@@ -29,15 +29,27 @@ class PromptFlow:
         self.report={"menu_seen":False,"account_option_seen":False,"account_option_sent":False,
                      "email_prompt_seen":False,"email_sent":False,"password_prompt_seen":False,
                      "password_sent":False,"license_selection_required":False,"denial_seen":False}
+    def halt(self):
+        self.stage="stopped"
+        self.buffer=""
+        return ("stop",None)
     def feed(self,chunk):
+        if self.stage=="stopped":
+            return ("stop",None)
         self.buffer=(self.buffer+chunk)[-32768:]
         text=ANSI.sub("",self.buffer).replace("\r","\n")
         if DENIAL.search(text):
             self.report["denial_seen"]=True
-            return ("stop",None)
+            return self.halt()
         if OTHER.search(text):
             self.report["license_selection_required"]=True
-            return ("stop",None)
+            return self.halt()
+        # A prompt from an earlier stage means the vendor is asking again.
+        # Stop instead of retrying credentials or guessing another menu choice.
+        if self.stage!="menu" and SELECT.search(text):
+            return self.halt()
+        if self.stage in ("password","result") and EMAIL.search(text):
+            return self.halt()
         if self.stage=="menu":
             if SELECT.search(text):
                 self.report["menu_seen"]=True
@@ -58,8 +70,8 @@ class PromptFlow:
             self.report["password_prompt_seen"]=True
             self.stage="result"; self.buffer=""
             return ("password",None)
-        elif self.stage=="result" and (EMAIL.search(text) or PASSWORD.search(text)):
-            return ("stop",None)
+        elif self.stage=="result" and PASSWORD.search(text):
+            return self.halt()
         return None
     def sent(self,action):
         self.report[{"menu":"account_option_sent","email":"email_sent","password":"password_sent"}[action]]=True

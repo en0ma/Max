@@ -29,32 +29,31 @@ jobs:
           persist-credentials: false
       - run: python -m unittest host.cinema4d.test_direct_account host.cinema4d.test_trial_host -v
   authorized-host:
-    if: github.actor == 'en0ma' && github.repository == 'en0ma/Max' && github.event_name == 'pull_request' && github.head_ref == 'test/interactive-cinema4d-acceptance' && github.event.pull_request.head.repo.full_name == github.repository && github.event.before == 'ab01820619ca20b1fb1ef705ae8cb41643fb69c6' && github.run_attempt == 1
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'en0ma' && github.event.repository.private && inputs.confirm_authorized_device
     needs: fixture
-    runs-on: windows-2022
-    timeout-minutes: 20
+    runs-on: [self-hosted, Windows, X64, cinema4d-licensed]
+    timeout-minutes: 10
     concurrency:
       group: maxon-licensed-host
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ab01820619ca20b1fb1ef705ae8cb41643fb69c6
           persist-credentials: false
-      - run: python -m unittest host.cinema4d.test_interactive_login -v
-      - run: python -m pip install --disable-pip-version-check --only-binary=:all: --no-deps pywinpty==3.1.2
-      - name: Install signed Maxon software
-        shell: pwsh
-        run: ./scripts/install-cinema4d-ci.ps1
-      - name: Interactive login
+      - name: Direct account baseline and optional native smoke on authorized host
         env:
           MAXON_EMAIL: ${{ secrets.MAXON_EMAIL }}
           MAXON_PASSWORD: ${{ secrets.MAXON_PASSWORD }}
-        run: python -m host.cinema4d.interactive_login
+          OMNI_C4DPY: ${{ vars.C4DPY_PATH }}
+          OMNI_AUTHORIZED_DEVICE: 'true'
+          OMNI_RUN_NATIVE: ${{ inputs.run_native }}
+          OMNI_MODULE_PATH: ${{ vars.C4D_MODULE_PATH }}
+          OMNI_PLUGIN_ID: ${{ vars.C4D_PLUGIN_ID || '1000001' }}
+        run: python -m host.cinema4d.direct_account
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: interactive-login-summary
-          path: interactive-login-summary.json
+          name: direct-account-summary
+          path: direct-account-summary.json
           if-no-files-found: ignore
           retention-days: 3

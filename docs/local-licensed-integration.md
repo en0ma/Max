@@ -19,3 +19,7 @@ The output directory includes `build-summary.json` (SDK/binary digests and Windo
 - [Most recent credentialed experiment](https://github.com/en0ma/Max/actions/runs/49336057763): build, MX1 authentication, entitlement lookup, release and logout succeeded. The corrected direct-login syntax timed out after 180.16 seconds without a host report; no licensing prompt was detected in captured output. No native runtime evidence.
 
 Next acceptance step: run the documented local command on an already authorized machine and inspect `existing-host-summary.json`. The temporary credentialed PR trigger has been removed; manual workflows remain available. Do not treat a green build-only job or successful cleanup as a licensed runtime pass.
+
+## Interactive prompt regression coverage
+
+The experimental `interactive_login.py` console driver remains separate from the existing-license acceptance path. The standard startup CI runs its fictional prompt fixtures without credentials, Maxon installation or pywinpty. Repeated menu or credential prompts and denials are terminal; the driver does not resend prompt responses. The direct-account workflow uses the original explicitly authorized manual job on a private repository and dedicated runner; no commit-specific credentialed PR trigger is retained. No interactive host success is implied by passing these fixtures.

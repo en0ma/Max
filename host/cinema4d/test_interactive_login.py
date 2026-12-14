@@ -26,4 +26,31 @@ class InteractiveLoginTests(unittest.TestCase):
     def test_ansi_and_bracket_menu(self):
         f=PromptFlow()
         self.assertEqual(f.feed("\x1b[32m[4] Maxon Account\x1b[0m\r\nPlease select:"),("menu","4"))
+    def test_repeated_menu_stops_without_another_submission(self):
+        f=PromptFlow()
+        self.assertEqual(f.feed("2. Maxon Account\nPlease select:"),("menu","2"))
+        f.sent("menu")
+        self.assertEqual(f.feed("Please select:"),("stop",None))
+        self.assertEqual(f.feed("Email address:"),("stop",None))
+        self.assertFalse(f.report["email_sent"])
+    def test_repeated_email_stops_before_password(self):
+        f=PromptFlow()
+        self.assertEqual(f.feed("Email address:"),("email",None))
+        f.sent("email")
+        self.assertEqual(f.feed("Email address:"),("stop",None))
+        self.assertEqual(f.feed("Password:"),("stop",None))
+        self.assertFalse(f.report["password_sent"])
+    def test_denial_is_terminal(self):
+        f=PromptFlow()
+        self.assertEqual(f.feed("Authentication failed"),("stop",None))
+        self.assertTrue(f.report["denial_seen"])
+        self.assertEqual(f.feed("Email address:"),("stop",None))
+    def test_return_to_menu_after_password_is_terminal(self):
+        f=PromptFlow()
+        self.assertEqual(f.feed("Email address:"),("email",None))
+        f.sent("email")
+        self.assertEqual(f.feed("Password:"),("password",None))
+        f.sent("password")
+        self.assertEqual(f.feed("2. Maxon Account\nPlease select:"),("stop",None))
+        self.assertTrue(f.report["password_sent"])
 if __name__=="__main__": unittest.main()
