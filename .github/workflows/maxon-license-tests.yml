@@ -32,7 +32,7 @@ jobs:
       - name: Checkout pinned trusted licensing implementation
         uses: actions/checkout@v4
         with:
-          ref: 708cf49d3dee29dd40ea8222a8e01f1ebdb345dc
+          ref: 6b96bde610a9bb9162045867b0f7f1210f5d5d51
           persist-credentials: false
       - name: Install signed Maxon App
         shell: pwsh
@@ -54,6 +54,7 @@ jobs:
           MAXON_EMAIL: ${{ secrets.MAXON_EMAIL }}
           MAXON_PASSWORD: ${{ secrets.MAXON_PASSWORD }}
           OMNI_LICENSE_MODE: check
+          OMNI_QUERY_TRIAL: 'true'
           OMNI_LICENSE_ID: net.maxon.license.app.bundle_maxonone-release~commercial
         run: python host/cinema4d/license_lab.py
       - uses: actions/upload-artifact@v4
