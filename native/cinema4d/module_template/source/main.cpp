@@ -9,6 +9,7 @@
 #include "omni_cinema_containers.h"
 #include "omni_cinema_parameter_write.h"
 #include "omni_cinema_wire.h"
+#include "omni_cinema_mailbox.h"
 using namespace cinema;
 namespace {
 struct CinemaSceneAccess {
@@ -25,6 +26,8 @@ public:
     Bool Execute(BaseDocument* doc, GeDialog* parentManager) override
     {
         if (!doc || !GeIsMainThread()) return false;
+        if (!omni::enqueue_mailbox_smoke(@MESSAGE_ID@)) return false;
+        GePrint(maxon::String("OmniBridge: main-thread mailbox probe queued"));
         if (!omni::reflection_smoke()) {
             GePrint(maxon::String("OmniBridge: runtime reflection probe failed"));
             return false;
@@ -81,10 +84,12 @@ public:
 }
 Bool cinema::PluginStart()
 {
+    if (!RegisterMessagePlugin(@MESSAGE_ID@, maxon::String("OmniBridge Mailbox Lab"), 0,
+        NewObjClear(omni::MainMailboxMessage, @MESSAGE_ID@))) return false;
     return RegisterCommandPlugin(@PLUGIN_ID@, maxon::String("OmniBridge Native Probe"), 0, nullptr,
         maxon::String("Native command smoke test"), NewObjClear(ProbeCommand));
 }
-void cinema::PluginEnd() {}
+void cinema::PluginEnd() { omni::main_mailbox().close(); }
 Bool cinema::PluginMessage(Int32 id, void* data)
 {
     return id == C4DPL_INIT_SYS;
