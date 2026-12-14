@@ -1,0 +1,26 @@
+import unittest
+from auto_discovery.synthesize import class_records, generate, select
+from tree_sitter import Parser, Language
+import tree_sitter_cpp
+
+class SynthesisTests(unittest.TestCase):
+    def parse(self, text):
+        raw=text.encode()
+        return list(class_records(raw,Parser(Language(tree_sitter_cpp.language())).parse(raw).root_node,"fixture.h"))
+    def test_scoped_public_const(self):
+        rows=self.parse("class BaseObject { Int32 GetPrivate() const; public: Vector GetNewValue() const; Int32 GetArg(int x) const; static Int32 GetStatic() const; Int32 GetMutable(); Int32* GetPtr() const; };")
+        self.assertEqual([r["method"] for r in rows],["GetNewValue"])
+        self.assertIn("capacity < 3",generate(rows[0]))
+    def test_other_class(self):
+        self.assertEqual(self.parse("struct Other { Int32 GetCount() const; };"),[])
+    def test_conditional_access(self):
+        rows=self.parse("class BaseObject { public:\n#if FOO\nprivate:\n#endif\nInt32 GetHidden() const;\npublic: Int32 GetPublic() const; };")
+        self.assertEqual([r["method"] for r in rows],["GetPublic"])
+    def test_round_robin(self):
+        rows=[{"class":"BaseTime","method":"GetA"},{"class":"BaseTime","method":"GetB"},{"class":"BaseObject","method":"GetC"}]
+        self.assertEqual([r["method"] for r in select(rows,2)],["GetA","GetC"])
+    def test_injection(self):
+        with self.assertRaises(ValueError):
+            generate({"class":"BaseObject","method":"GetX;bad","return":"Int32"})
+if __name__=="__main__":
+    unittest.main()
