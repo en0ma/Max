@@ -56,7 +56,17 @@ def main():
         if not report["list_ok"]:
             raise ValueError("license list failed")
         report["commercial_identifier_listed"]=listed_license(raw,selected)
+        # Publish only booleans for known public product identifiers, never
+        # raw account data, seat counts, machine names, or unique license IDs.
+        report["cinema4d_commercial_listed"]=listed_license(raw,"net.maxon.license.app.cinema4d-release~commercial")
+        report["maxonone_commercial_listed"]=listed_license(raw,"net.maxon.license.app.bundle_maxonone-release~commercial")
+        report["maxonone_trial_listed"]=(
+            listed_license(raw,"net.maxon.license.app.bundle_maxonone~trial") or
+            listed_license(raw,"net.maxon.license.app.bundle_maxonone-release~trial"))
         del raw
+        if mode=="check" and os.environ.get("OMNI_QUERY_TRIAL")=="true":
+            # Successful query is not proof of trial eligibility or activation.
+            report["trial_query_ok"],_=call([str(MX1),"license","trial","query"],env)
         if mode=="check":
             exit_code=0
         else:
