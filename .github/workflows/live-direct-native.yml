@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   evaluation:
-    if: github.ref == 'refs/heads/main' && github.repository == 'en0ma/Max' && github.actor == 'en0ma' && inputs.confirm_authorized_license && github.run_attempt == 1
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/interactive-cinema4d-acceptance') && github.repository == 'en0ma/Max' && github.actor == 'en0ma' && inputs.confirm_authorized_license && github.run_attempt == 1
     runs-on: windows-2022
     timeout-minutes: 60
     env:
@@ -143,16 +143,34 @@ jobs:
           if ($p.ExitCode -ne 0) { throw 'Maxon App installation failed' }
           Remove-Item $exe
           if (-not (Test-Path (Join-Path $env:ProgramFiles 'Maxon/Tools/mx1.exe'))) { throw 'MX1 not found' }
+      - name: Prepare interactive console on acceptance branch
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance'
+        run: |
+          python -m unittest host.cinema4d.test_interactive_login -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install --disable-pip-version-check --only-binary=:all: --no-deps pywinpty==3.1.2
       - name: Direct login and native evaluation with release
+        if: github.ref == 'refs/heads/main'
         timeout-minutes: 20
         env:
           MAXON_EMAIL: ${{ secrets.MAXON_EMAIL }}
           MAXON_PASSWORD: ${{ secrets.MAXON_PASSWORD }}
         run: python -m host.cinema4d.live_direct
+      - name: Interactive login and single-process native evaluation
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance'
+        timeout-minutes: 15
+        env:
+          MAXON_EMAIL: ${{ secrets.MAXON_EMAIL }}
+          MAXON_PASSWORD: ${{ secrets.MAXON_PASSWORD }}
+          OMNI_AUTHORIZED_DEVICE: 'true'
+          OMNI_RUN_NATIVE: 'true'
+        run: python -m host.cinema4d.interactive_login
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: live-direct-summary
-          path: live-direct-summary.json
+          path: |
+            live-direct-summary.json
+            interactive-login-summary.json
           if-no-files-found: ignore
           retention-days: 3

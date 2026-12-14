@@ -26,10 +26,10 @@ The experimental `interactive_login.py` console driver remains separate from the
 
 ## Manual hosted interactive acceptance
 
-The existing Direct Maxon Account authentication workflow also supports an owner-dispatched Windows hosted experiment from the integration branch. Use only an account with a license that is available and authorized for the fresh runner; a previously started device-bound trial is not transferable. Configure `MAXON_EMAIL` and `MAXON_PASSWORD` as Actions secrets, never workflow inputs. Run from a trusted checked-out revision only:
+The existing Live direct Maxon Account native evaluation workflow supports an owner-dispatched Windows hosted interactive experiment from the integration branch. The main-branch dispatch retains its original direct-account behavior. Use only an account with a license that is available and authorized for the fresh runner; a previously started device-bound trial is not transferable. Configure `MAXON_EMAIL` and `MAXON_PASSWORD` as Actions secrets, never workflow inputs. Run from a trusted checked-out revision only:
 
 ```bash
-gh workflow run direct-account.yml --repo en0ma/Max --ref test/interactive-cinema4d-acceptance -f interactive_hosted=true -f run_native=true -f confirm_authorized_device=true
+gh workflow run live-direct-native.yml --repo en0ma/Max --ref test/interactive-cinema4d-acceptance -f confirm_authorized_license=true
 ````
 
-The manual job builds before login, uses the vendor's interactive prompts once and runs the baseline and native command in one process. The artifact contains only fixed diagnostics and build hashes. No trial activation, explicit assignment, transfer or automatic credentialed PR job is introduced. Check baseline, native markers, process status, cleanup and mailbox evidence separately. For an existing licensed device, prefer the local build-and-test command above; it leaves its license untouched.
+The manual job builds before login, uses the vendor's interactive prompts once and runs the baseline and native command in one process. The artifact contains only fixed diagnostic reports. No trial activation, explicit assignment, transfer or automatic credentialed PR job is introduced. Check baseline, native markers, process status, cleanup and mailbox evidence separately. For an existing licensed device, prefer the local build-and-test command above; it leaves its license untouched.
