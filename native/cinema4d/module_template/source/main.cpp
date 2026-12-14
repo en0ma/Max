@@ -3,6 +3,7 @@
 #include "c4d.h"
 #include "omni_cinema_handles.h"
 #include "omni_scene_snapshot.h"
+#include "omni_cinema_parameters.h"
 using namespace cinema;
 namespace {
 struct CinemaSceneAccess {
@@ -35,7 +36,14 @@ public:
         if (snapshot.status != omni::SnapshotStatus::complete &&
             snapshot.status != omni::SnapshotStatus::truncated) return false;
         if (!snapshot.count) return false;
-        GePrint(maxon::String("OmniBridge: command-scoped native handle and scene snapshot smoke passed"));
+        // Read only from a single explicitly selected probe object, on the main thread.
+        const auto parameters = omni::observe_parameters(doc, scope, snapshot.rows[0].handle, 128, true);
+        if (parameters.status != omni::ParameterStatus::complete &&
+            parameters.status != omni::ParameterStatus::truncated) return false;
+        GePrint(maxon::String("OmniBridge: command-scoped handle, scene and parameter probe passed"));
+        GePrint(maxon::String("Parameter description records: ") + maxon::String::IntToString(static_cast<Int32>(parameters.count)));
+        if (parameters.status == omni::ParameterStatus::truncated)
+            GePrint(maxon::String("OmniBridge: parameter observation truncated"));
         if (snapshot.status == omni::SnapshotStatus::truncated)
             GePrint(maxon::String("OmniBridge: snapshot truncated at bounded capacity"));
         return true;
