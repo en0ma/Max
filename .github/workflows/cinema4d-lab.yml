@@ -64,6 +64,13 @@ jobs:
           } | ConvertTo-Json | Set-Content install-report.json
           "C4D_ROOT=$prefix" >> $env:GITHUB_ENV
           if ($sdk) { "C4D_SDK_ARCHIVE=$($sdk.FullName)" >> $env:GITHUB_ENV }
+      - name: Inventory actual SDK archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:C4D_SDK_ARCHIVE) { throw 'Bundled SDK archive missing' }
+          python -c "import zipfile,collections,json,os,hashlib,pathlib; p=pathlib.Path(os.environ['C4D_SDK_ARCHIVE']); z=zipfile.ZipFile(p); names=[n for n in z.namelist() if not n.endswith('/')]; h=[n for n in names if pathlib.PurePosixPath(n).suffix.lower() in ('.h','.hpp','.hxx','.inl')]; frameworks=collections.Counter(part for n in h for part in pathlib.PurePosixPath(n).parts if part.endswith('.framework')); report=dict(evidence='real_sdk_archive_inventory',runtime_tested=False,archive_sha256=hashlib.file_digest(p.open('rb'),'sha256').hexdigest(),files=len(names),headers=len(h),frameworks=len(frameworks),headers_per_framework=dict(frameworks)); pathlib.Path('sdk-archive-report.json').write_text(json.dumps(report,indent=2)); print(json.dumps(report,indent=2))"
+          if ($LASTEXITCODE -ne 0) { throw 'SDK archive inventory failed' }
       - name: Test SDK compiler logic
         shell: pwsh
         run: python -m unittest discover -s sdk_compiler -v
@@ -161,6 +168,12 @@ jobs:
           name: native-build-report
           path: native-build-report.json
           if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-archive-report
+          path: sdk-archive-report.json
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         if: always()
         with:
