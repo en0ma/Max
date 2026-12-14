@@ -1,5 +1,6 @@
 import unittest
-from host.cinema4d.interactive_login import PromptFlow
+from host.cinema4d.interactive_login import PromptFlow, assess_prompt_report
+from host.cinema4d.trial_lab import MARKERS
 
 class InteractiveLoginTests(unittest.TestCase):
     def test_wait_for_actual_prompts(self):
@@ -53,4 +54,17 @@ class InteractiveLoginTests(unittest.TestCase):
         f.sent("password")
         self.assertEqual(f.feed("2. Maxon Account\nPlease select:"),("stop",None))
         self.assertTrue(f.report["password_sent"])
+    def test_interactive_native_requires_real_report_and_all_markers(self):
+        report={"evidence":"single_process_native_integration","baseline_verified":True,
+                "plugin_found":True,"command_returned":True}
+        tail="\n".join(MARKERS)
+        self.assertTrue(assess_prompt_report("exited",0,report,tail,True)["native_sync_smoke_verified"])
+        self.assertFalse(assess_prompt_report("exited",0,report,"",True)["native_sync_smoke_verified"])
+        self.assertFalse(assess_prompt_report("timed_out",0,report,tail,True)["native_sync_smoke_verified"])
+        self.assertFalse(assess_prompt_report("exited",1,report,tail,True)["native_sync_smoke_verified"])
+        self.assertFalse(assess_prompt_report("exited",0,{"evidence":"fixture"},tail,True)["native_sync_smoke_verified"])
+    def test_interactive_baseline_requires_successful_process(self):
+        report={"evidence":"live_headless_host","cube_roundtrip":True}
+        self.assertTrue(assess_prompt_report("exited",0,report,"",False)["baseline_verified"])
+        self.assertFalse(assess_prompt_report("timed_out",0,report,"",False)["baseline_verified"])
 if __name__=="__main__": unittest.main()

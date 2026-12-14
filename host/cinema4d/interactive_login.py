@@ -13,6 +13,7 @@ import threading
 import time
 from host.cinema4d.license_lab import MX1, call, listed_license
 from host.cinema4d.trial_lab import TRIAL_IDS, console_categories
+from host.cinema4d.existing_host import assess
 
 ANSI=re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 MENU=re.compile(r"(?im)^\s*[\[(]?\s*(\d{1,2})\s*(?:[\])\].:\-]|\s)\s*(?:license(?:model)?::)?maxon\s*account\b")
@@ -76,7 +77,14 @@ class PromptFlow:
     def sent(self,action):
         self.report[{"menu":"account_option_sent","email":"email_sent","password":"password_sent"}[action]]=True
 
-def run_prompt(exe,script,env,account,destination,timeout=180):
+def assess_prompt_report(status,return_code,data,tail,native):
+    ok=status=="exited" and return_code==0
+    if native:
+        result=assess(ok,data,ANSI.sub("",tail).encode("utf-8"),{"status":status,"return_code":return_code})
+        return {k:v for k,v in result.items() if k!="diagnostics"}
+    return {"baseline_verified":bool(ok and data.get("evidence")=="live_headless_host" and data.get("cube_roundtrip") is True)}
+
+def run_prompt(exe,script,env,account,destination,timeout=180,*,native=False):
     from winpty import PtyProcess
     flow=PromptFlow()
     report={"status":"not_started","baseline_verified":False,"return_code":None,
@@ -103,18 +111,24 @@ def run_prompt(exe,script,env,account,destination,timeout=180):
             except queue.Full: pass
     try:
         config.write_bytes(updated+b"\r\ng_hideaccountmode=false\r\n")
-        proc=PtyProcess.spawn([str(exe),str(script)],cwd=str(exe.parent),
+        args=[str(exe),str(script)]
+        if native: args.append("g_additionalModulePath="+env["g_additionalModulePath"])
+        proc=PtyProcess.spawn(args,cwd=str(exe.parent),
                               env={**env,"OMNIBRIDGE_REPORT":str(destination)},dimensions=(40,160))
         thread=threading.Thread(target=reader,daemon=True); thread.start()
         report["status"]="running"
         deadline=time.monotonic()+timeout
+        exited_at=None
         while time.monotonic()<deadline:
+            if not proc.isalive():
+                if exited_at is None: exited_at=time.monotonic()
+                if time.monotonic()-exited_at>=2: break
             try: chunk=chunks.get(timeout=.25)
             except queue.Empty:
-                if not proc.isalive(): break
                 continue
             if chunk is None: break
             tail=(tail+chunk)[-65536:]
+            if not proc.isalive(): continue
             action=flow.feed(chunk)
             if action:
                 kind,value=action
@@ -124,21 +138,21 @@ def run_prompt(exe,script,env,account,destination,timeout=180):
                 elif kind=="password": value=account[1]
                 proc.write(value+"\r")
                 flow.sent(kind)
-            if destination.is_file() and not proc.isalive(): break
         if report["status"]=="running":
             report["status"]="timed_out" if proc.isalive() else "exited"
         if not proc.isalive():
             report["return_code"]=proc.exitstatus
         if destination.is_file():
             data=json.loads(destination.read_text(encoding="utf-8"))
-            report["baseline_verified"]=bool(report["status"]=="exited" and report["return_code"]==0 and data.get("evidence")=="live_headless_host" and data.get("cube_roundtrip") is True)
+            if not isinstance(data,dict): raise ValueError("invalid host report")
+            report.update(assess_prompt_report(report["status"],report["return_code"],data,tail,native))
     except Exception:
         report["status"]="probe_failed"
     finally:
         stop.set()
         if proc is not None:
             try:
-                if proc.isalive(): proc.terminate(force=True)
+                if proc.isalive() and not proc.terminate(force=True): report["termination_failed"]=True
             except Exception: report["termination_failed"]=True
         config.write_bytes(original)
         report["config_restored"]=config.read_bytes()==original
@@ -153,14 +167,23 @@ def main():
     account=tuple(env.pop(k,"") for k in ("MAXON_EMAIL","MAXON_PASSWORD"))
     for k in ("MAXON_EMAIL","MAXON_PASSWORD"): os.environ.pop(k,None)
     report={"evidence":"interactive_first_run_login","release_ok":None,"logout_ok":None,
-            "trial_start_attempted":False,"explicit_assignment_attempted":False,"baseline_verified":False}
+            "trial_start_attempted":False,"explicit_assignment_attempted":False,"baseline_verified":False,
+            "native_requested":env.get("OMNI_RUN_NATIVE")=="true","native_sync_smoke_verified":False}
     try:
+        if env.get("OMNI_AUTHORIZED_DEVICE")!="true": raise ValueError("authorization required")
         if not all(account) or any(any(ord(c)<32 for c in x) for x in account):
             raise ValueError("invalid credentials")
         exe=Path(env["OMNI_C4DPY"]).resolve(strict=True)
-        script=Path(__file__).resolve().with_name("smoke.py")
+        native=report["native_requested"]
+        env.pop("g_additionalModulePath",None)
+        if native:
+            module=Path(env["OMNI_MODULE_PATH"]).resolve(strict=True)
+            if not module.is_dir() or not list(module.rglob("omnibridge_probe*.xdl64")):
+                raise ValueError("compiled module missing")
+            env["g_additionalModulePath"]=str(module)
+        script=Path(__file__).resolve().with_name("integration_smoke.py" if native else "smoke.py")
         with tempfile.TemporaryDirectory(prefix="omni-prompt-") as tmp:
-            report.update(run_prompt(exe,script,env,account,Path(tmp)/"report.json"))
+            report.update(run_prompt(exe,script,env,account,Path(tmp)/"report.json",native=native))
     except Exception:
         report["status"]="preflight_or_probe_failed"
     finally:
@@ -180,6 +203,8 @@ def main():
                 report["logout_ok"],_=call([str(MX1),"user","logout"],env)
         print(json.dumps(report,indent=2))
         Path("interactive-login-summary.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
-    return 0 if report["baseline_verified"] and report.get("release_ok") and report.get("logout_ok") else 1
+    verified=report["baseline_verified"] and report.get("status")=="exited" and report.get("return_code")==0 and report.get("config_restored") and not report.get("termination_failed")
+    if report["native_requested"]: verified=verified and report["native_sync_smoke_verified"]
+    return 0 if verified and report.get("release_ok") and report.get("logout_ok") else 1
 
 if __name__=="__main__": raise SystemExit(main())

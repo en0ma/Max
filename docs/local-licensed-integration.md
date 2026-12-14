@@ -23,3 +23,13 @@ Next acceptance step: run the documented local command on an already authorized 
 ## Interactive prompt regression coverage
 
 The experimental `interactive_login.py` console driver remains separate from the existing-license acceptance path. The standard startup CI runs its fictional prompt fixtures without credentials, Maxon installation or pywinpty. Repeated menu or credential prompts and denials are terminal; the driver does not resend prompt responses. The direct-account workflow uses the original explicitly authorized manual job on a private repository and dedicated runner; no commit-specific credentialed PR trigger is retained. No interactive host success is implied by passing these fixtures.
+
+## Manual hosted interactive acceptance
+
+The existing Direct Maxon Account authentication workflow also supports an owner-dispatched Windows hosted experiment from the integration branch. Use only an account with a license that is available and authorized for the fresh runner; a previously started device-bound trial is not transferable. Configure `MAXON_EMAIL` and `MAXON_PASSWORD` as Actions secrets, never workflow inputs. Run from a trusted checked-out revision only:
+
+```bash
+gh workflow run direct-account.yml --repo en0ma/Max --ref test/interactive-cinema4d-acceptance -f interactive_hosted=true -f run_native=true -f confirm_authorized_device=true
+````
+
+The manual job builds before login, uses the vendor's interactive prompts once and runs the baseline and native command in one process. The artifact contains only fixed diagnostics and build hashes. No trial activation, explicit assignment, transfer or automatic credentialed PR job is introduced. Check baseline, native markers, process status, cleanup and mailbox evidence separately. For an existing licensed device, prefer the local build-and-test command above; it leaves its license untouched.
