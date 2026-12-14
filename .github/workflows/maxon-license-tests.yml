@@ -20,3 +20,46 @@ jobs:
           persist-credentials: false
       - name: Verify licensing lifecycle without credentials
         run: python -m unittest host.cinema4d.test_license_lab -v
+
+  live-login:
+    if: github.event_name == 'pull_request' && github.repository == 'en0ma/Max' && github.actor == 'en0ma' && github.event.pull_request.number == 1 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/maxon-license-lifecycle' && github.base_ref == 'main'
+    runs-on: windows-2022
+    timeout-minutes: 15
+    concurrency:
+      group: maxon-licensed-host
+      cancel-in-progress: false
+    steps:
+      - name: Checkout pinned trusted licensing implementation
+        uses: actions/checkout@v4
+        with:
+          ref: 708cf49d3dee29dd40ea8222a8e01f1ebdb345dc
+          persist-credentials: false
+      - name: Install signed Maxon App
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $exe = Join-Path $env:RUNNER_TEMP 'maxon-app.exe'
+          curl.exe --fail --location --retry 2 --output $exe 'https://mx-app-blob-prod.maxon.net/mx-package-production/website/windows/maxon/maxonapp/releases/2027.1.1/Maxon_App_2027.1.1_Windows.exe'
+          if ($LASTEXITCODE -ne 0) { throw 'Maxon App download failed' }
+          $sig = Get-AuthenticodeSignature $exe
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Maxon') { throw 'Maxon App signature verification failed' }
+          $p = Start-Process -FilePath $exe -ArgumentList @('--mode','unattended','--unattendedmodeui','none','--do_not_execute_maxonapp','1') -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw 'Maxon App installation failed' }
+          Remove-Item $exe
+          if (-not (Test-Path (Join-Path $env:ProgramFiles 'Maxon/Tools/mx1.exe'))) { throw 'MX1 not found' }
+      - name: Test actual Maxon credentials and logout
+        timeout-minutes: 8
+        env:
+          MAXON_EMAIL: ${{ secrets.MAXON_EMAIL }}
+          MAXON_PASSWORD: ${{ secrets.MAXON_PASSWORD }}
+          OMNI_LICENSE_MODE: check
+          OMNI_LICENSE_ID: net.maxon.license.app.bundle_maxonone-release~commercial
+        run: python host/cinema4d/license_lab.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: maxon-login-summary
+          path: maxon-license-summary.json
+          if-no-files-found: ignore
+          retention-days: 3
