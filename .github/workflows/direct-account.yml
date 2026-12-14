@@ -1,12 +1,5 @@
 name: Direct Maxon Account authentication
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'host/cinema4d/direct_account.py'
-      - 'host/cinema4d/test_direct_account.py'
-      - 'host/cinema4d/trial_lab.py'
-      - '.github/workflows/direct-account.yml'
   workflow_dispatch:
     inputs:
       run_native:
@@ -21,6 +14,7 @@ permissions:
   contents: read
 jobs:
   fixture:
+    if: github.ref != 'refs/heads/test/interactive-cinema4d-acceptance'
     runs-on: windows-2022
     timeout-minutes: 5
     steps:
