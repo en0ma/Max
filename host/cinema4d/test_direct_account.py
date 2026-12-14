@@ -18,9 +18,9 @@ class DirectAccountTests(unittest.TestCase):
             cfg.write_bytes(original)
             report=root/"report.json"
             def fake(args,**kw):
-                self.assertIn("LICENSEMODEL::MAXONACCOUNT",args)
-                self.assertIn("-g_licenseUsername=fixture@example.invalid",args)
-                self.assertIn("-g_licensePassword=fixture-password",args)
+                self.assertEqual(args[1],str(Path("fixture.py").resolve()))
+                self.assertEqual(args[2:],["g_licenseModel=LICENSEMODEL::MAXONACCOUNT",
+                    "g_licenseUsername=fixture@example.invalid","g_licensePassword=fixture-password"])
                 self.assertNotIn("MAXON_PASSWORD",kw["env"])
                 self.assertNotIn("MAXON_EMAIL",kw["env"])
                 self.assertIn(b"g_hideaccountmode=false",cfg.read_bytes())
