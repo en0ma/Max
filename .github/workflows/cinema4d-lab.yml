@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/cinema4d-lab.yml'
+      - 'sdk_compiler/**'
+      - 'native/cinema4d/**'
   workflow_dispatch:
     inputs:
       compile_sdk:
@@ -22,7 +24,7 @@ concurrency:
 jobs:
   install:
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       INSTALLER_URL: https://mx-app-blob-prod.maxon.net/mx-package-production/installer/windows/maxon/cinema4d/releases/2027.0.0/Cinema4D_2027_2027.0_Win.exe
       SDK_URL: ${{ vars.C4D_SDK_URL }}
@@ -62,7 +64,26 @@ jobs:
           } | ConvertTo-Json | Set-Content install-report.json
           "C4D_ROOT=$prefix" >> $env:GITHUB_ENV
           if ($sdk) { "C4D_SDK_ARCHIVE=$($sdk.FullName)" >> $env:GITHUB_ENV }
-      - name: Compile native candidate
+      - name: Test SDK compiler logic
+        shell: pwsh
+        run: python -m unittest discover -s sdk_compiler -v
+      - name: Ensure required Windows SDK
+        if: github.event_name == 'push' || inputs.compile_sdk == true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $include = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/Include/10.0.20348.0/um/Windows.h'
+          if (-not (Test-Path $include)) {
+            $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+            $vs = & $vswhere -latest -version '[17.0,18.0)' -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            if (-not $vs) { throw 'Visual Studio 2022 missing' }
+            $setup = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/setup.exe'
+            $p = Start-Process $setup -ArgumentList @('modify','--installPath',('"' + $vs + '"'),'--add','Microsoft.VisualStudio.Component.Windows10SDK.20348','--quiet','--norestart') -Wait -PassThru
+            if ($p.ExitCode -notin @(0,3010)) { throw "Windows SDK setup exited $($p.ExitCode)" }
+            if (-not (Test-Path $include)) { throw 'Required Windows SDK headers not installed' }
+          }
+          Write-Host 'Windows SDK 10.0.20348.0 present'
+      - name: Compile native candidate and generate SDK bindings
         if: github.event_name == 'push' || inputs.compile_sdk == true
         shell: pwsh
         run: |
@@ -91,6 +112,8 @@ jobs:
           $build = Join-Path $env:RUNNER_TEMP 'sdk-build'
           cmake --version
           python --version
+          $workspace = (Get-Location).Path
+          $nativeBuildExit = 1
           Push-Location $source
           try {
             cmake --list-presets
@@ -109,8 +132,86 @@ jobs:
             }
             if ($LASTEXITCODE -ne 0) { throw 'SDK configuration failed' }
             cmake --build $build --config Release --target omnibridge_probe --parallel 2
-            if ($LASTEXITCODE -ne 0) { throw 'Native build failed' }
+            $nativeBuildExit = $LASTEXITCODE
+            Write-Host "Native build exit: $nativeBuildExit"
           } finally { Pop-Location }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -version '[17.0,18.0)' -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $vcvars = Join-Path $vs 'VC/Auxiliary/Build/vcvars64.bat'
+          $msbuild = Join-Path $vs 'MSBuild/Current/Bin/MSBuild.exe'
+          $envLines = cmd.exe /d /c ('call "' + $vcvars + '" 10.0.20348.0 >nul && set')
+          if ($LASTEXITCODE -ne 0) { throw 'MSVC environment setup failed' }
+          foreach ($line in $envLines) {
+            if ($line -match '^([^=]+)=(.*) -Recurse -Filter 'omnibridge_probe*.xdl64' | Select-Object -First 1
+          if (-not $binary) { throw 'Native plugin artifact not found' }
+          New-Item -ItemType Directory -Force native-output | Out-Null
+          Copy-Item $binary.FullName native-output/
+          $buildEvidence = @{ evidence = 'native_sdk_compile_only'; target = 'omnibridge_probe'; sha256 = (Get-FileHash $binary.FullName -Algorithm SHA256).Hash; size_bytes = $binary.Length; host_execution = $false }
+          $buildEvidence | ConvertTo-Json | Set-Content native-build-report.json
+          Get-Content native-build-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cinema4d-install-report
+          path: install-report.json
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-build-report
+          path: native-build-report.json
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-compiler-report
+          path: sdk-report/sdk-compiler-report.json
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event.repository.private == true
+        with:
+          name: sdk-private-research
+          path: sdk-report/
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: (github.event_name == 'push' || inputs.compile_sdk == true) && github.event.repository.private == true
+        with:
+          name: omnibridge-native-candidate
+          path: native-output/
+          if-no-files-found: error
+  licensed-smoke:
+    if: github.event_name == 'workflow_dispatch' && inputs.run_licensed_smoke == true && github.event.repository.private == true
+    runs-on: [self-hosted, Windows, X64, cinema4d-licensed]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test real host
+        shell: pwsh
+        env:
+          C4DPY: ${{ vars.C4DPY_PATH }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:C4DPY -or -not (Test-Path $env:C4DPY)) { throw 'Configure C4DPY_PATH on licensed runner' }
+          $env:OMNIBRIDGE_REPORT = Join-Path $pwd 'host-report.json'
+          & $env:C4DPY (Join-Path $pwd 'host/cinema4d/smoke.py')
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $env:OMNIBRIDGE_REPORT)) { throw 'Live host smoke failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cinema4d-live-host-report
+          path: host-report.json
+          if-no-files-found: error
+) { [Environment]::SetEnvironmentVariable($Matches[1],$Matches[2],'Process') }
+          }
+          $clang = Get-Command clang-cl.exe -ErrorAction SilentlyContinue
+          if (-not $clang) { throw 'ClangCL missing from runner' }
+          $project = Get-ChildItem $build -Recurse -Filter '*omnibridge_probe*.vcxproj' | Select-Object -First 1
+          if (-not $project) { throw 'Generated plugin vcxproj not found' }
+          python "$workspace/sdk_compiler/scan.py" --project $project.FullName --msbuild $msbuild --clang $clang.Source --out "$workspace/sdk-report"
+          $scanExit = $LASTEXITCODE
+          if ($nativeBuildExit -ne 0) { throw "Native plugin build failed: $nativeBuildExit (scanner exit $scanExit)" }
+          if ($scanExit -ne 0) { throw "SDK binding compiler failed: $scanExit" }
           $binary = Get-ChildItem $source,$build -Recurse -Filter 'omnibridge_probe*.xdl64' | Select-Object -First 1
           if (-not $binary) { throw 'Native plugin artifact not found' }
           New-Item -ItemType Directory -Force native-output | Out-Null
