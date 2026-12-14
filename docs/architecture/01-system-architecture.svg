@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="670" viewBox="0 0 1200 670" role="img" aria-labelledby="title desc"><title id="title">System architecture</title><desc id="desc">A native, evidence-gated automation architecture for DCC hosts</desc><defs><marker id="built" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#237b72"/></marker><marker id="pending" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#b77927"/></marker><marker id="plan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#77849a"/></marker><marker id="neutral" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#9b9d96"/></marker></defs><rect width="1200" height="670" rx="18" fill="#fcfcf9"/><g font-family="Arial, Helvetica, sans-serif"><text x="44" y="35" font-size="13" font-weight="600" fill="#237b72"><tspan x="44" dy="0">OMNIBRIDGE     /     ARCHITECTURE NOTES     /     01</tspan></text>
+<text x="44" y="79" font-size="35" font-weight="700" fill="#172b3c"><tspan x="44" dy="0">System architecture</tspan></text>
+<text x="44" y="106" font-size="17" font-weight="400" fill="#536675"><tspan x="44" dy="0">A native, evidence-gated automation architecture for DCC hosts</tspan></text>
+<text x="47" y="129" font-size="12" font-weight="600" fill="#536675"><tspan x="47" dy="0">REQUEST PLANE  /  intended end-to-end flow</tspan></text>
+<text x="47" y="313" font-size="12" font-weight="600" fill="#536675"><tspan x="47" dy="0">DISCOVERY PLANE  /  implemented components</tspan></text>
+<text x="935" y="479" font-size="12" font-weight="600" fill="#536675"><tspan x="935" dy="0">Future adapter target</tspan></text>
+<polyline points="284,198 340,198" fill="none" stroke="#77849a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#plan)"/>
+<polyline points="590,198 650,198" fill="none" stroke="#77849a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#plan)"/>
+<polyline points="900,198 956,198" fill="none" stroke="#b77927" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#pending)"/>
+<polyline points="284,386 340,386" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<polyline points="590,386 650,386" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<polyline points="775,330 775,286 465,286 465,250" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<polyline points="775,442 775,516" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<polyline points="465,516 465,442" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<polyline points="1056,250 1056,330" fill="none" stroke="#77849a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#plan)"/>
+<rect x="44" y="146" width="240" height="104" rx="12" fill="#edf0f5" stroke="#77849a" stroke-width="1.35"/>
+<text x="59" y="179" font-size="19" font-weight="700" fill="#172b3c"><tspan x="59" dy="0">Client / MCP boundary</tspan></text>
+<text x="59" y="205" font-size="14" font-weight="400" fill="#536675"><tspan x="59" dy="0">External agent or DCC client</tspan><tspan x="59" dy="17.5">MCP transport — planned</tspan></text>
+<rect x="340" y="146" width="250" height="104" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="355" y="179" font-size="19" font-weight="700" fill="#172b3c"><tspan x="355" dy="0">Capability control plane</tspan></text>
+<text x="355" y="205" font-size="14" font-weight="400" fill="#536675"><tspan x="355" dy="0">Registry + route selection</tspan><tspan x="355" dy="17.5">Bounded request dispatcher</tspan></text>
+<rect x="650" y="146" width="250" height="104" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="665" y="179" font-size="19" font-weight="700" fill="#172b3c"><tspan x="665" dy="0">Native bridge boundary</tspan></text>
+<text x="665" y="205" font-size="14" font-weight="400" fill="#536675"><tspan x="665" dy="0">Fixed scratch-wire protocol</tspan><tspan x="665" dy="17.5">Owner-thread mailbox</tspan></text>
+<rect x="956" y="146" width="200" height="104" rx="12" fill="#fff1df" stroke="#b77927" stroke-width="1.35"/>
+<text x="971" y="179" font-size="19" font-weight="700" fill="#172b3c"><tspan x="971" dy="0">Cinema 4D</tspan></text>
+<text x="971" y="204" font-size="13" font-weight="400" fill="#536675"><tspan x="971" dy="0">Native SDK plugin</tspan><tspan x="971" dy="16.25">Live proof pending</tspan></text>
+<rect x="44" y="330" width="240" height="112" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="59" y="363" font-size="19" font-weight="700" fill="#172b3c"><tspan x="59" dy="0">SDK research</tspan></text>
+<text x="59" y="389" font-size="14" font-weight="400" fill="#536675"><tspan x="59" dy="0">Header inventory + dependency</tspan><tspan x="59" dy="17.5">Candidate signatures</tspan></text>
+<rect x="340" y="330" width="250" height="112" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="355" y="363" font-size="19" font-weight="700" fill="#172b3c"><tspan x="355" dy="0">Binding compiler</tspan></text>
+<text x="355" y="389" font-size="14" font-weight="400" fill="#536675"><tspan x="355" dy="0">Reviewed + discovered wrappers</tspan><tspan x="355" dy="17.5">MSVC compile / link evidence</tspan></text>
+<rect x="650" y="330" width="250" height="112" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="665" y="363" font-size="19" font-weight="700" fill="#172b3c"><tspan x="665" dy="0">Application Genome</tspan></text>
+<text x="665" y="389" font-size="14" font-weight="400" fill="#536675"><tspan x="665" dy="0">Canonical IDs + evidence</tspan><tspan x="665" dy="17.5">No automatic authorization</tspan></text>
+<rect x="956" y="330" width="200" height="112" rx="12" fill="#edf0f5" stroke="#77849a" stroke-width="1.35"/>
+<text x="971" y="363" font-size="19" font-weight="700" fill="#172b3c"><tspan x="971" dy="0">Houdini</tspan></text>
+<text x="971" y="388" font-size="13" font-weight="400" fill="#536675"><tspan x="971" dy="0">Future native adapter</tspan><tspan x="971" dy="16.25">Not implemented</tspan></text>
+<rect x="340" y="516" width="560" height="88" rx="12" fill="#f4f4f0" stroke="#9b9d96" stroke-width="1.35"/>
+<text x="355" y="547" font-size="17" font-weight="700" fill="#172b3c"><tspan x="355" dy="0">Runtime evidence &amp; policy</tspan></text>
+<text x="355" y="575" font-size="14" font-weight="400" fill="#536675"><tspan x="355" dy="0">Build, fixture and host proof remain separate; only reviewed routes can execute.</tspan></text>
+<rect x="44" y="638" width="12" height="12" rx="2" fill="#e9f3f1" stroke="#237b72" stroke-width="1"/>
+<text x="63" y="645" font-size="12" font-weight="400" fill="#536675"><tspan x="63" dy="0">Implemented component</tspan></text>
+<rect x="330" y="638" width="12" height="12" rx="2" fill="#fff1df" stroke="#b77927" stroke-width="1"/>
+<text x="349" y="645" font-size="12" font-weight="400" fill="#536675"><tspan x="349" dy="0">Live proof pending / target</tspan></text>
+<rect x="616" y="638" width="12" height="12" rx="2" fill="#edf0f5" stroke="#77849a" stroke-width="1"/>
+<text x="635" y="645" font-size="12" font-weight="400" fill="#536675"><tspan x="635" dy="0">Planned or unconnected</tspan></text>
+<rect x="902" y="638" width="12" height="12" rx="2" fill="#f4f4f0" stroke="#9b9d96" stroke-width="1"/>
+<text x="921" y="645" font-size="12" font-weight="400" fill="#536675"><tspan x="921" dy="0">Evidence / boundary</tspan></text></g></svg>
