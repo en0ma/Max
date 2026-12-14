@@ -1,0 +1,29 @@
+import unittest
+from host.cinema4d.interactive_login import PromptFlow
+
+class InteractiveLoginTests(unittest.TestCase):
+    def test_wait_for_actual_prompts(self):
+        f=PromptFlow()
+        self.assertIsNone(f.feed("Enter the license method:\r\n1. Maxon App\r\n2. Maxon Account\r\n"))
+        self.assertEqual(f.feed("Please select: "),("menu","2"))
+        f.sent("menu")
+        self.assertIsNone(f.feed("Account email "))
+        self.assertEqual(f.feed("address []: "),("email",None))
+        f.sent("email")
+        self.assertEqual(f.feed("Password: "),("password",None))
+        f.sent("password")
+        self.assertTrue(f.report["password_sent"])
+        self.assertEqual(f.feed("Password: "),("stop",None))
+    def test_unknown_menu_never_guesses(self):
+        f=PromptFlow()
+        self.assertIsNone(f.feed("1. Maxon App\r\nPlease select: "))
+        self.assertTrue(f.report["menu_seen"])
+        self.assertFalse(f.report["account_option_seen"])
+    def test_denial_and_selection(self):
+        for prompt in ("Authentication failed","Please choose one of the following options: "):
+            f=PromptFlow()
+            self.assertEqual(f.feed(prompt),("stop",None))
+    def test_ansi_and_bracket_menu(self):
+        f=PromptFlow()
+        self.assertEqual(f.feed("\x1b[32m[4] Maxon Account\x1b[0m\r\nPlease select:"),("menu","4"))
+if __name__=="__main__": unittest.main()
