@@ -14,7 +14,7 @@ on:
         type: boolean
         default: true
       confirm_authorized_device:
-        description: Confirm this dedicated runner is authorized for the selected account license
+        description: Confirm the selected Windows runner is authorized for the account license
         type: boolean
         default: false
 permissions:
@@ -58,7 +58,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
   prompt-login:
-    if: github.event_name == 'pull_request' && github.repository == 'en0ma/Max' && github.actor == 'en0ma' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/interactive-cinema4d-acceptance' && github.event.before == 'c9b7771630a32bdbbc3898d9c26f8cb450950764' && github.run_attempt == 1
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'en0ma/Max' && github.actor == 'en0ma' && github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.confirm_authorized_device && github.run_attempt == 1
     concurrency:
       group: maxon-licensed-host
       cancel-in-progress: false
