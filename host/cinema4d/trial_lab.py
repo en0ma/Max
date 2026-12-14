@@ -51,14 +51,19 @@ def run_host(exe, script, env, report_path, *, account=None):
             username,password=account
             if not username or not password:
                 raise ValueError("missing account credentials")
-            args=[str(exe),"-g_licenseModel","LICENSEMODEL::MAXONACCOUNT",
-                  "-g_licenseUsername="+username,"-g_licensePassword="+password]
+            # Match the Maxon SDK support subprocess example: script first,
+            # global settings as single name=value arguments, without a dash.
+            args=[str(exe),str(Path(script).resolve()),
+                  "g_licenseModel=LICENSEMODEL::MAXONACCOUNT",
+                  "g_licenseUsername="+username,"g_licensePassword="+password]
         env.pop("MAXON_EMAIL",None)
         env.pop("MAXON_PASSWORD",None)
         module_path=env.get("g_additionalModulePath")
         if module_path:
             args.append("g_additionalModulePath="+module_path)
-        args.append(str(Path(script).resolve()))
+        if account is None:
+            args.append(str(Path(script).resolve()))
+        diagnostic["argument_form"]="sdk_support_name_value" if account is not None else "sdk_manual_flags"
         p=subprocess.run(args,cwd=exe.resolve().parent,
                          env=env,stdin=subprocess.DEVNULL,
                          capture_output=True,timeout=180,check=False)
