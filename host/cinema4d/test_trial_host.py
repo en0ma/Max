@@ -57,4 +57,24 @@ class TrialHostDiagnosticsTests(unittest.TestCase):
         self.assertTrue(d["python_traceback"])
         self.assertFalse(d["license_prompt"])
 
+    def test_vendor_log_categories_and_cleanup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            paths=[]
+            def fake(args,**kw):
+                log=Path(next(x.split("=",1)[1] for x in args if x.startswith("g_logfile=")))
+                paths.append(log)
+                log.write_bytes(b"x"*131072+b"No license. private fixture token")
+                raise subprocess.TimeoutExpired(args,180,output=b"OmniBridge: script entered")
+            with patch("host.cinema4d.trial_lab.subprocess.run",side_effect=fake):
+                ok,data,raw,d=run_host(root/"c4dpy.exe","fixture.py",{"OMNI_CAPTURE_STARTUP_LOG":"true"},root/"host.json")
+            self.assertFalse(ok)
+            self.assertTrue(d["script_entered"])
+            self.assertFalse(d["c4d_imported"])
+            self.assertTrue(d["vendor_log_present"])
+            self.assertTrue(d["vendor_log_tail_only"])
+            self.assertTrue(d["vendor_log_categories"]["license_error"])
+            self.assertNotIn("private fixture token",json.dumps(d))
+            self.assertFalse(paths[0].parent.exists())
+
 if __name__=="__main__": unittest.main()
