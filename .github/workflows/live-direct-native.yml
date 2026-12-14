@@ -9,7 +9,8 @@ on:
           - '300'
           - '600'
           - '900'
-        default: '600'
+          - '1800'
+        default: '1800'
       confirm_authorized_license:
         description: Confirm the selected account license permits use on this Windows runner
         type: boolean
@@ -23,7 +24,7 @@ jobs:
   evaluation:
     if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/interactive-cinema4d-acceptance') && github.repository == 'en0ma/Max' && github.actor == 'en0ma' && inputs.confirm_authorized_license && github.run_attempt == 1
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       INSTALLER_URL: https://mx-app-blob-prod.maxon.net/mx-package-production/installer/windows/maxon/cinema4d/releases/2027.0.0/Cinema4D_2027_2027.0_Win.exe
       PLUGIN_ID: ${{ vars.C4D_PLUGIN_ID || '1000001' }}
@@ -166,13 +167,13 @@ jobs:
         run: python -m host.cinema4d.live_direct
       - name: Interactive login and single-process native evaluation
         if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance'
-        timeout-minutes: 25
+        timeout-minutes: 40
         env:
           MAXON_EMAIL: ${{ secrets.MAXON_EMAIL }}
           MAXON_PASSWORD: ${{ secrets.MAXON_PASSWORD }}
           OMNI_AUTHORIZED_DEVICE: 'true'
           OMNI_RUN_NATIVE: 'true'
-          OMNI_HOST_TIMEOUT_SECONDS: ${{ inputs.host_timeout_seconds || '600' }}
+          OMNI_HOST_TIMEOUT_SECONDS: ${{ inputs.host_timeout_seconds || '1800' }}
         run: python -m host.cinema4d.interactive_login
       - uses: actions/upload-artifact@v4
         if: always()

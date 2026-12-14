@@ -34,7 +34,7 @@ gh workflow run live-direct-native.yml --repo en0ma/Max --ref test/interactive-c
 
 The manual job builds before login, uses the vendor's interactive prompts once and runs the baseline and native command in one process. The artifact contains only fixed diagnostic reports. No trial activation, explicit assignment, transfer or automatic credentialed PR job is introduced. Check baseline, native markers, process status, cleanup and mailbox evidence separately. For an existing licensed device, prefer the local build-and-test command above; it leaves its license untouched.
 
-The interactive host deadline defaults to 600 seconds (10 minutes). The manual workflow offers 300, 600 or 900 seconds; the launcher accepts `OMNI_HOST_TIMEOUT_SECONDS` between 180 and 900 seconds. The interactive step has a 25-minute cap to accommodate bounded cleanup. A denied or repeated prompt still stops immediately. The report includes the selected deadline and elapsed time; extending the timeout does not change license eligibility or verify live execution. The older main-branch direct-login path is unchanged.
+The interactive host deadline defaults to 1800 seconds (30 minutes). The manual workflow offers 300, 600, 900 or 1800 seconds; the launcher accepts `OMNI_HOST_TIMEOUT_SECONDS` between 180 and 1800 seconds. The interactive step has a 40-minute cap to accommodate bounded cleanup. A denied or repeated prompt still stops immediately. The report includes the selected deadline and elapsed time; extending the timeout does not change license eligibility or verify live execution. The older main-branch direct-login path is unchanged.
 
 ### Interactive run 49376642993
 

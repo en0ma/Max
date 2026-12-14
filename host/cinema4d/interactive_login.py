@@ -84,8 +84,8 @@ def assess_prompt_report(status,return_code,data,tail,native):
         return {k:v for k,v in result.items() if k!="diagnostics"}
     return {"baseline_verified":bool(ok and data.get("evidence")=="live_headless_host" and data.get("cube_roundtrip") is True)}
 
-DEFAULT_HOST_TIMEOUT_SECONDS=600
-MAX_HOST_TIMEOUT_SECONDS=900
+DEFAULT_HOST_TIMEOUT_SECONDS=1800
+MAX_HOST_TIMEOUT_SECONDS=1800
 
 def host_timeout_seconds(env):
     timeout=int(env.get("OMNI_HOST_TIMEOUT_SECONDS",str(DEFAULT_HOST_TIMEOUT_SECONDS)))
