@@ -202,6 +202,41 @@ def probe_existing_session(exe,script,env,destination,timeout,*,native):
         if native: result["native_sync_smoke_verified"]=False
     return {**result,"diagnostics":diag}
 
+def run_phases(exe,env,account,root,timeout,module,report):
+    """Prove a stock host before exposing it to our additional module."""
+    env={k:v for k,v in env.items() if k!="g_additionalModulePath"}
+    script=Path(__file__).resolve().with_name("smoke.py")
+    began=time.monotonic()
+    report["native_attempted"]=False
+    report["existing_session_attempted"]=False
+    try:
+        first=run_prompt(exe,script,env,account,root/"report.json",timeout=timeout,native=False)
+        report.update(first)
+        report["first_process"]=dict(first)
+        remaining=int(timeout-(time.monotonic()-began))
+        if should_probe_existing_session(first) and remaining>=1:
+            report["existing_session_attempted"]=True
+            follow=probe_existing_session(exe,script,env,root/"existing.json",remaining,native=False)
+            report["existing_session"]=follow
+            report["baseline_verified"]=follow["baseline_verified"]
+            for k in ("status","return_code","report_present","script_entered","c4d_imported","cube_readback"):
+                if k in follow["diagnostics"]: report[k]=follow["diagnostics"][k]
+        report["stock_host_verified"]=bool(report["baseline_verified"] and report.get("status")=="exited"
+                                            and report.get("return_code")==0 and report.get("config_restored")
+                                            and not report.get("termination_failed"))
+        remaining=int(timeout-(time.monotonic()-began))
+        if module is not None and report["stock_host_verified"] and remaining>=1:
+            report["native_attempted"]=True
+            native_env={**env,"g_additionalModulePath":str(module)}
+            native_script=script.with_name("integration_smoke.py")
+            result=probe_existing_session(exe,native_script,native_env,root/"native.json",remaining,native=True)
+            report["native_process"]=result
+            for k in ("native_plugin_found","native_command_returned","native_markers",
+                      "native_sync_smoke_verified","mailbox_event_verified"):
+                if k in result: report[k]=result[k]
+    finally:
+        report["total_host_elapsed_seconds"]=round(time.monotonic()-began,2)
+
 def main():
     env=os.environ.copy()
     account=tuple(env.pop(k,"") for k in ("MAXON_EMAIL","MAXON_PASSWORD"))
@@ -222,25 +257,10 @@ def main():
             module=Path(env["OMNI_MODULE_PATH"]).resolve(strict=True)
             if not module.is_dir() or not list(module.rglob("omnibridge_probe*.xdl64")):
                 raise ValueError("compiled module missing")
-            env["g_additionalModulePath"]=str(module)
-        script=Path(__file__).resolve().with_name("integration_smoke.py" if native else "smoke.py")
+        else:
+            module=None
         with tempfile.TemporaryDirectory(prefix="omni-prompt-") as tmp:
-            began=time.monotonic()
-            first=run_prompt(exe,script,env,account,Path(tmp)/"report.json",timeout=timeout,native=native)
-            report.update(first)
-            report["first_process"]=dict(first)
-            report["existing_session_attempted"]=False
-            remaining=int(timeout-(time.monotonic()-began))
-            if should_probe_existing_session(first) and remaining>=1:
-                report["existing_session_attempted"]=True
-                follow=probe_existing_session(exe,script,env,Path(tmp)/"existing.json",
-                                              remaining,native=native)
-                report["existing_session"]=follow
-                for k in ("baseline_verified","native_plugin_found","native_command_returned",
-                          "native_markers","native_sync_smoke_verified","mailbox_event_verified"):
-                    if k in follow: report[k]=follow[k]
-                for k in ("status","return_code","report_present","script_entered","c4d_imported","cube_readback"):
-                    if k in follow["diagnostics"]: report[k]=follow["diagnostics"][k]
+            run_phases(exe,env,account,Path(tmp),timeout,module,report)
     except Exception:
         report["status"]="preflight_or_probe_failed"
     finally:

@@ -1,5 +1,5 @@
 import unittest
-from host.cinema4d.interactive_login import PromptFlow, assess_prompt_report, host_timeout_seconds, should_probe_existing_session, probe_existing_session
+from host.cinema4d.interactive_login import PromptFlow, assess_prompt_report, host_timeout_seconds, should_probe_existing_session, probe_existing_session, run_phases
 from unittest.mock import patch
 from pathlib import Path
 from host.cinema4d.trial_lab import MARKERS
@@ -94,4 +94,25 @@ class InteractiveLoginTests(unittest.TestCase):
         self.assertTrue(run.call_args.kwargs["existing_license"])
         self.assertNotIn("account",run.call_args.kwargs)
         self.assertEqual(run.call_args.kwargs["timeout"],90)
+    def test_stock_host_failure_blocks_native_launch(self):
+        first={"status":"timed_out","return_code":None,"baseline_verified":False,"config_restored":True}
+        report={}
+        with patch("host.cinema4d.interactive_login.run_prompt",return_value=first) as login, patch("host.cinema4d.interactive_login.probe_existing_session") as follow:
+            run_phases(Path("c4dpy.exe"),{"g_additionalModulePath":"unwanted"},("email","pw"),Path("."),600,Path("plugins"),report)
+        self.assertFalse(report["stock_host_verified"])
+        self.assertFalse(report["native_attempted"])
+        self.assertEqual(login.call_args.args[1].name,"smoke.py")
+        self.assertNotIn("g_additionalModulePath",login.call_args.args[2])
+        follow.assert_not_called()
+    def test_native_launched_only_after_stock_host_success(self):
+        first={"status":"exited","return_code":0,"baseline_verified":True,"config_restored":True}
+        report={}
+        with patch("host.cinema4d.interactive_login.run_prompt",return_value=first), patch("host.cinema4d.interactive_login.probe_existing_session",return_value={"native_sync_smoke_verified":True}) as follow:
+            run_phases(Path("c4dpy.exe"),{},("email","pw"),Path("."),600,Path("plugins"),report)
+        self.assertTrue(report["stock_host_verified"])
+        self.assertTrue(report["native_attempted"])
+        self.assertTrue(report["native_sync_smoke_verified"])
+        self.assertEqual(follow.call_args.args[1].name,"integration_smoke.py")
+        self.assertEqual(follow.call_args.args[2]["g_additionalModulePath"],"plugins")
+        self.assertTrue(follow.call_args.kwargs["native"])
 if __name__=="__main__": unittest.main()
