@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="670" viewBox="0 0 1200 670" role="img" aria-labelledby="title desc"><title id="title">Native runtime &amp; ownership</title><desc id="desc">Bounded messages cross threads; document objects and SDK calls stay on the host owner thread</desc><defs><marker id="built" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#237b72"/></marker><marker id="pending" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#b77927"/></marker><marker id="plan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#77849a"/></marker><marker id="neutral" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#9b9d96"/></marker></defs><rect width="1200" height="670" rx="18" fill="#fcfcf9"/><g font-family="Arial, Helvetica, sans-serif"><text x="44" y="35" font-size="13" font-weight="600" fill="#237b72"><tspan x="44" dy="0">OMNIBRIDGE     /     ARCHITECTURE NOTES     /     04</tspan></text>
+<text x="44" y="79" font-size="35" font-weight="700" fill="#172b3c"><tspan x="44" dy="0">Native runtime &amp; ownership</tspan></text>
+<text x="44" y="106" font-size="17" font-weight="400" fill="#536675"><tspan x="44" dy="0">Bounded messages cross threads; document objects and SDK calls stay on the host owner thread</tspan></text>
+<text x="47" y="130" font-size="12" font-weight="600" fill="#536675"><tspan x="47" dy="0">WORKER THREAD</tspan></text>
+<text x="417" y="130" font-size="12" font-weight="600" fill="#536675"><tspan x="417" dy="0">HOST OWNER THREAD</tspan></text>
+<text x="827" y="130" font-size="12" font-weight="600" fill="#536675"><tspan x="827" dy="0">SCOPED HOST OPERATIONS</tspan></text>
+<polyline points="190,262 190,336" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<polyline points="336,393 375,393 375,205 414,205" fill="none" stroke="#b77927" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#pending)"/>
+<polyline points="746,205 824,205" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<polyline points="580,262 580,336" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<polyline points="746,393 824,393" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<polyline points="990,262 990,336" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<polyline points="580,450 580,520" fill="none" stroke="#b77927" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#pending)"/>
+<polyline points="990,450 990,520" fill="none" stroke="#b77927" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#pending)"/>
+<rect x="44" y="148" width="292" height="114" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="59" y="181" font-size="19" font-weight="700" fill="#172b3c"><tspan x="59" dy="0">Producer / worker</tspan></text>
+<text x="59" y="207" font-size="14" font-weight="400" fill="#536675"><tspan x="59" dy="0">Serialize fixed OB01 frames</tspan><tspan x="59" dy="17.5">No host pointers cross boundary</tspan></text>
+<rect x="44" y="336" width="292" height="114" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="59" y="369" font-size="19" font-weight="700" fill="#172b3c"><tspan x="59" dy="0">Mailbox</tspan></text>
+<text x="59" y="395" font-size="14" font-weight="400" fill="#536675"><tspan x="59" dy="0">Bounded batch, ticket, state</tspan><tspan x="59" dy="17.5">Thread-safe submit / collect</tspan></text>
+<rect x="414" y="148" width="332" height="114" rx="12" fill="#fff1df" stroke="#b77927" stroke-width="1.35"/>
+<text x="429" y="181" font-size="19" font-weight="700" fill="#172b3c"><tspan x="429" dy="0">Main-thread callback</tspan></text>
+<text x="429" y="207" font-size="14" font-weight="400" fill="#536675"><tspan x="429" dy="0">SpecialEventAdd + MessageData</tspan><tspan x="429" dy="17.5">Take / execute / complete</tspan></text>
+<rect x="414" y="336" width="332" height="114" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="429" y="369" font-size="19" font-weight="700" fill="#172b3c"><tspan x="429" dy="0">Command-scoped handles</tspan></text>
+<text x="429" y="395" font-size="14" font-weight="400" fill="#536675"><tspan x="429" dy="0">Scope + generation + slot</tspan><tspan x="429" dy="17.5">Weak references, doc membership</tspan></text>
+<rect x="824" y="148" width="332" height="114" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="839" y="181" font-size="19" font-weight="700" fill="#172b3c"><tspan x="839" dy="0">Native SDK adapters</tspan></text>
+<text x="839" y="207" font-size="14" font-weight="400" fill="#536675"><tspan x="839" dy="0">Scene, descriptions, registry</tspan><tspan x="839" dy="17.5">Container / reflection snapshots</tspan></text>
+<rect x="824" y="336" width="332" height="114" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="839" y="369" font-size="19" font-weight="700" fill="#172b3c"><tspan x="839" dy="0">Guarded scratch writes</tspan></text>
+<text x="839" y="395" font-size="14" font-weight="400" fill="#536675"><tspan x="839" dy="0">Compare-and-set + undo</tspan><tspan x="839" dy="17.5">Readback or state uncertain</tspan></text>
+<rect x="414" y="520" width="742" height="84" rx="12" fill="#fff1df" stroke="#b77927" stroke-width="1.35"/>
+<text x="429" y="553" font-size="19" font-weight="700" fill="#172b3c"><tspan x="429" dy="0">Host boundary</tspan></text>
+<text x="429" y="579" font-size="14" font-weight="400" fill="#536675"><tspan x="429" dy="0">Native code compiles; fixture mailbox / wire tests pass. In-host callback and scratch operations need live proof.</tspan></text>
+<rect x="44" y="638" width="12" height="12" rx="2" fill="#e9f3f1" stroke="#237b72" stroke-width="1"/>
+<text x="63" y="645" font-size="12" font-weight="400" fill="#536675"><tspan x="63" dy="0">Implemented component</tspan></text>
+<rect x="330" y="638" width="12" height="12" rx="2" fill="#fff1df" stroke="#b77927" stroke-width="1"/>
+<text x="349" y="645" font-size="12" font-weight="400" fill="#536675"><tspan x="349" dy="0">Live proof pending / target</tspan></text>
+<rect x="616" y="638" width="12" height="12" rx="2" fill="#edf0f5" stroke="#77849a" stroke-width="1"/>
+<text x="635" y="645" font-size="12" font-weight="400" fill="#536675"><tspan x="635" dy="0">Planned or unconnected</tspan></text>
+<rect x="902" y="638" width="12" height="12" rx="2" fill="#f4f4f0" stroke="#9b9d96" stroke-width="1"/>
+<text x="921" y="645" font-size="12" font-weight="400" fill="#536675"><tspan x="921" dy="0">Evidence / boundary</tspan></text></g></svg>
