@@ -26,7 +26,7 @@ TYPES = {
     "Float64": ("double", ("value",)),
     "Float32": ("float", ("value",)),
     "Vector": ("double", tuple("value."+x for x in "xyz")),
-    "Matrix": ("double", tuple("value."+v+"."+x for v in ("off","v1","v2","v3") for x in "xyz")),
+    "Matrix": ("double", tuple("value."+v+"."+x for v in ("off","sqmat.v1","sqmat.v2","sqmat.v3") for x in "xyz")),
 }
 NAME = re.compile(r"^(?:Get|Is|Has)[A-Za-z0-9_]+$")
 IDENT = re.compile(r"^[A-Za-z_][A-Za-z_0-9]*$")
