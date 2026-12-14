@@ -1,0 +1,197 @@
+"""R005.6: class-scoped automatic candidate synthesis (compile-only).
+
+No method allowlist is used. The class allowlist limits the experiment.
+Unpreprocessed syntax is a hypothesis; C++ compilation validates type and
+signature, not semantics. Never link or expose these unreviewed candidates.
+"""
+import argparse
+from collections import Counter, defaultdict
+import hashlib
+import json
+from pathlib import Path, PurePosixPath
+import re
+import subprocess
+import tempfile
+import zipfile
+
+CLASSES = ("BaseTime","PointObject","PolygonObject","BaseDocument","BaseObject",
+           "BaseDraw","BaseList2D","BaseContainer","GeData","BaseMaterial")
+# Native name -> (transport element type, component expressions).
+TYPES = {
+    "Bool": ("std::uint8_t", ("value",)),
+    "bool": ("std::uint8_t", ("value",)),
+    "Int32": ("std::int32_t", ("value",)),
+    "Int64": ("std::int64_t", ("value",)),
+    "Float": ("double", ("value",)),
+    "Float64": ("double", ("value",)),
+    "Float32": ("float", ("value",)),
+    "Vector": ("double", tuple("value."+x for x in "xyz")),
+    "Matrix": ("double", tuple("value."+v+"."+x for v in ("off","v1","v2","v3") for x in "xyz")),
+}
+NAME = re.compile(r"^(?:Get|Is|Has)[A-Za-z0-9_]+$")
+IDENT = re.compile(r"^[A-Za-z_][A-Za-z_0-9]*$")
+HEADER = '#include "c4d.h"\n#include <cstdint>\n#include <type_traits>\n#include <utility>\n'
+def spelling(source,node):
+    return source[node.start_byte:node.end_byte].decode("utf-8","replace")
+def class_records(source,root,header):
+    """Extract only direct, error-free members with visible access labels."""
+    stack=[root]
+    while stack:
+        node=stack.pop()
+        stack.extend(reversed(node.named_children))
+        if node.type not in ("class_specifier","struct_specifier"):
+            continue
+        name=node.child_by_field_name("name")
+        body=node.child_by_field_name("body")
+        if not name or not body:
+            continue
+        cls=spelling(source,name)
+        if cls not in CLASSES:
+            continue
+        access="private" if node.type=="class_specifier" else "public"
+        # A conditional access label cannot be interpreted without preprocessing.
+        for child in body.named_children:
+            if child.type=="access_specifier":
+                access=spelling(source,child).strip().rstrip(":")
+                continue
+            if child.type.startswith("preproc_"):
+                access="unknown"
+                continue
+            if child.type not in ("field_declaration","declaration","function_definition"):
+                continue
+            if access!="public" or child.has_error:
+                continue
+            typ=child.child_by_field_name("type")
+            decl=child.child_by_field_name("declarator")
+            if not typ or not decl or decl.type!="function_declarator":
+                continue
+            method=decl.child_by_field_name("declarator")
+            params=decl.child_by_field_name("parameters")
+            if not method or not params or method.type not in ("identifier","field_identifier"):
+                continue
+            name=spelling(source,method)
+            ret=spelling(source,typ).strip().removeprefix("cinema::")
+            if not NAME.fullmatch(name):
+                continue
+            # Strictly zero parameters, const, no ref qualifier, no static,
+            # no attributes or trailing return, and no extra declarators.
+            if spelling(source,params).strip()!="()":
+                continue
+            tail=source[params.end_byte:decl.end_byte].decode("utf-8","replace").strip()
+            if tail not in ("const","const noexcept"):
+                continue
+            if any(x.type in ("storage_class_specifier","type_qualifier","attribute_declaration",
+                              "attribute_specifier","explicit_function_specifier") for x in child.named_children):
+                continue
+            if ret not in TYPES:
+                continue
+            yield {"class":cls,"method":name,"return":ret,"header":header,
+                   "line":child.start_point.row+1,"noexcept":tail.endswith("noexcept")}
+def discover(archive):
+    from tree_sitter import Language,Parser
+    import tree_sitter_cpp
+    parser=Parser(Language(tree_sitter_cpp.language()))
+    found=defaultdict(list)
+    with zipfile.ZipFile(archive) as z:
+        for name in sorted(z.namelist()):
+            path=PurePosixPath(name)
+            if "cinema.framework" not in path.parts or path.suffix.lower() not in (".h",".hpp",".hxx",".inl"):
+                continue
+            raw=z.read(name)
+            # Only parse headers mentioning one of the target class names.
+            if not any(re.search(rb"\b"+c.encode()+rb"\b",raw) for c in CLASSES):
+                continue
+            for row in class_records(raw,parser.parse(raw).root_node,name):
+                found[(row["class"],row["method"])].append(row)
+    # Ambiguous declarations (including preprocessor alternatives) are excluded.
+    rows=[v[0] for _,v in sorted(found.items()) if len(v)==1]
+    return rows,sum(len(v)>1 for v in found.values())
+def generate(row):
+    cls,method,ret=(row[k] for k in ("class","method","return"))
+    if cls not in CLASSES or not NAME.fullmatch(method) or ret not in TYPES:
+        raise ValueError("candidate outside supported grammar")
+    ctype,fields=TYPES[ret]
+    native="bool" if ret=="bool" else "cinema::"+ret
+    writes="\n".join(f"    out[{i}] = static_cast<{ctype}>({field});" for i,field in enumerate(fields))
+    symbol=f"ob_auto_{cls}_{method}"
+    return HEADER+f'''using Obj = cinema::{cls};
+using Ret = {native};
+static_assert(std::is_same_v<decltype(std::declval<const Obj&>().{method}()), Ret>);
+using Signature = Ret (Obj::*)() const;
+constexpr Signature method_ptr = static_cast<Signature>(&Obj::{method});
+extern "C" int {symbol}(const Obj* self, {ctype}* out, std::uint32_t capacity) {{
+    if (!self || !out || capacity < {len(fields)}) return 0;
+    const Ret value = (self->*method_ptr)();
+{writes}
+    return 1;
+}}
+'''
+def select(rows,limit):
+    # Round-robin by class to avoid a large class monopolizing the budget.
+    groups=defaultdict(list)
+    for row in rows:
+        groups[row["class"]].append(row)
+    out=[]
+    while len(out)<limit and any(groups.values()):
+        for cls in CLASSES:
+            if groups[cls] and len(out)<limit:
+                out.append(groups[cls].pop(0))
+    return out
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("--archive",type=Path,required=True)
+    p.add_argument("--build",type=Path,required=True)
+    p.add_argument("--project",type=Path,required=True)
+    p.add_argument("--out",type=Path,required=True)
+    p.add_argument("--limit",type=int,default=32,choices=range(1,65))
+    a=p.parse_args()
+    a.out.mkdir(parents=True,exist_ok=True)
+    report={"evidence":"real_sdk_automatic_signature_hypotheses","runtime_tested":False,
+            "linked":False,"reviewed_for_invocation":False,"classes_scoped":len(CLASSES),
+            "discovered":0,"attempted":0,"compiled":0,"status":"started"}
+    details=[]
+    try:
+        from sdk_compiler.msvc_verify import trace_command,windows_args,reusable_flags,classify
+        with a.archive.open("rb") as f:
+            report["archive_sha256"]=hashlib.file_digest(f,"sha256").hexdigest()
+        rows,duplicates=discover(a.archive)
+        report["discovered"]=len(rows)
+        report["ambiguous_excluded"]=duplicates
+        report["discovered_by_type"]=dict(Counter(x["return"] for x in rows))
+        report["discovered_by_class"]=dict(Counter(x["class"] for x in rows))
+        _,command=trace_command(a.build)
+        flags=reusable_flags(windows_args(command))
+        if not any(x.upper().startswith("/I") for x in flags):
+            raise RuntimeError("no reusable native include flags")
+        selected=select(rows,a.limit)
+        accepted=Counter()
+        rejected=Counter()
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            for i,row in enumerate(selected):
+                src=root/f"probe_{i}.cpp"
+                obj=root/f"probe_{i}.obj"
+                src.write_text(generate(row),encoding="utf-8")
+                proc=subprocess.run(["cl.exe",*flags,"/c",str(src),"/Fo"+str(obj)],
+                    cwd=a.project.resolve().parent,capture_output=True,text=True,errors="replace",timeout=120)
+                ok=proc.returncode==0 and obj.exists()
+                reason="compiled" if ok else classify(proc.stdout+"\n"+proc.stderr)
+                report["attempted"]+=1
+                report["compiled"]+=int(ok)
+                (accepted if ok else rejected)[row["return"] if ok else reason]+=1
+                details.append({**row,"status":reason,"diagnostics":"" if ok else (proc.stdout+"\n"+proc.stderr)[-4000:]})
+        report["compiled_by_type"]=dict(accepted)
+        report["rejections"]=dict(rejected)
+        report["status"]="compiled_candidates" if report["compiled"] else "no_candidates_compiled"
+        (a.out/"automatic-candidates.private.json").write_text(json.dumps({"discovered":rows,"trials":details},indent=2),encoding="utf-8")
+    except Exception as exc:
+        report["status"]="infrastructure_failure"
+        report["failure_type"]=type(exc).__name__
+        raise
+    finally:
+        (a.out/"automatic-report.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
+        print(json.dumps(report,indent=2))
+    if not report["compiled"]:
+        raise SystemExit(1)
+if __name__=="__main__":
+    main()
