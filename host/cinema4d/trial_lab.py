@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 from host.cinema4d.license_lab import MX1, call, listed_license
 
 TRIAL_IDS=("net.maxon.license.app.bundle_maxonone~trial",
@@ -42,7 +43,12 @@ def run_host(exe, script, env, report_path, *, account=None):
     began=monotonic()
     raw=b""
     data={}
+    log_dir=None
+    log_path=None
     try:
+        if env.pop("OMNI_CAPTURE_STARTUP_LOG","")=="true":
+            log_dir=tempfile.TemporaryDirectory(prefix="omni-startup-")
+            log_path=Path(log_dir.name)/"host.log"
         # MX1 has already authenticated; select the documented Maxon App
         # license model rather than waiting on first-run interactive input.
         if account is None:
@@ -63,6 +69,8 @@ def run_host(exe, script, env, report_path, *, account=None):
             args.append("g_additionalModulePath="+module_path)
         if account is None:
             args.append(str(Path(script).resolve()))
+        if log_path is not None:
+            args.append("g_logfile="+str(log_path))
         diagnostic["argument_form"]="sdk_support_name_value" if account is not None else "sdk_manual_flags"
         p=subprocess.run(args,cwd=exe.resolve().parent,
                          env=env,stdin=subprocess.DEVNULL,
@@ -91,6 +99,27 @@ def run_host(exe, script, env, report_path, *, account=None):
     finally:
         diagnostic["elapsed_seconds"]=round(monotonic()-began,2)
         diagnostic.update(console_categories(raw))
+        diagnostic["script_entered"]=b"OmniBridge: script entered" in raw
+        diagnostic["c4d_imported"]=b"OmniBridge: c4d imported" in raw
+        diagnostic["cube_readback"]=b"OmniBridge: cube readback verified" in raw
+        if log_dir is not None:
+            diagnostic["vendor_log_present"]=False
+            diagnostic["vendor_log_bytes"]=0
+            try:
+                if log_path.is_file():
+                    diagnostic["vendor_log_present"]=True
+                    with log_path.open("rb") as fp:
+                        size=fp.seek(0,2)
+                        diagnostic["vendor_log_bytes"]=size
+                        fp.seek(max(0,size-131072))
+                        tail=fp.read(131072)
+                    diagnostic["vendor_log_categories"]=console_categories(tail)
+                    diagnostic["vendor_log_tail_only"]=size>131072
+            except OSError:
+                diagnostic["vendor_log_read_failed"]=True
+            finally:
+                try: log_dir.cleanup()
+                except OSError: diagnostic["vendor_log_cleanup_failed"]=True
         if report_path.exists(): report_path.unlink()
 
 def main():
