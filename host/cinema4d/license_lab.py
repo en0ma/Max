@@ -84,20 +84,22 @@ def main():
                 raise ValueError("assignment failed")
             # c4dpy is a disposable process; subprocess.run waits for exit
             # and kills the direct process on timeout. Do not publish host logs.
-            ok,_=call([str(c4dpy),str(Path("host/cinema4d/smoke.py").resolve())],env,180)
-            if ok and host_report.is_file():
-                data=json.loads(host_report.read_text(encoding="utf-8"))
-                report["host_smoke_ok"]=(data.get("evidence")=="live_headless_host" and
-                                         data.get("cube_roundtrip") is True)
-                if report["host_smoke_ok"] and type(data.get("version")) is int:
-                    report["host_version"]=data["version"]
-                host_report.unlink()
+            # Import lazily: trial_lab also imports the shared MX1 helper.
+            from host.cinema4d.trial_lab import run_host
+            ok,data,_,diagnostics=run_host(c4dpy,"host/cinema4d/smoke.py",env,host_report)
+            report["host_diagnostics"]=diagnostics
+            report["host_smoke_ok"]=(ok and data.get("evidence")=="live_headless_host" and
+                                     data.get("cube_roundtrip") is True)
+            if report["host_smoke_ok"] and type(data.get("version")) is int:
+                report["host_version"]=data["version"]
             exit_code=0 if report["host_smoke_ok"] else 1
     except Exception:
         # Only fixed status fields are printed. Never dump exceptions.
         exit_code=1
     finally:
-        if report["assignment_attempted"]:
+        if report["assignment_attempted"] and not report["assignment_ok"]:
+            report["assignment_state_uncertain"]=True
+        if report["assignment_ok"]:
             report["release_ok"],_=call([str(MX1),"license","release",selected],env)
             if not report["release_ok"]: exit_code=1
         if attempted:
