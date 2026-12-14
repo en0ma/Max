@@ -41,6 +41,8 @@ jobs:
           set -euo pipefail
           g++ -std=c++20 -Wall -Wextra -Werror -pthread -I native/cinema4d/module_template/source native/tests/handle_scope_test.cpp -o "$RUNNER_TEMP/handle-scope-test"
           "$RUNNER_TEMP/handle-scope-test"
+          g++ -std=c++20 -Wall -Wextra -Werror -pthread -I native/cinema4d/module_template/source native/tests/scene_snapshot_test.cpp -o "$RUNNER_TEMP/scene-snapshot-test"
+          "$RUNNER_TEMP/scene-snapshot-test"
   install:
     runs-on: windows-2022
     timeout-minutes: 60
