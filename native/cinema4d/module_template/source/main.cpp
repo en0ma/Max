@@ -8,6 +8,7 @@
 #include "omni_cinema_reflection.h"
 #include "omni_cinema_containers.h"
 #include "omni_cinema_parameter_write.h"
+#include "omni_cinema_wire.h"
 using namespace cinema;
 namespace {
 struct CinemaSceneAccess {
@@ -38,6 +39,11 @@ public:
             GePrint(maxon::String("OmniBridge: isolated container probe failed"));
             return false;
         }
+        if (!omni::scratch_wire_smoke()) {
+            GePrint(maxon::String("OmniBridge: scratch wire protocol probe failed"));
+            return false;
+        }
+        GePrint(maxon::String("OmniBridge: scratch wire protocol probe passed"));
         if (!omni::scratch_parameter_write_smoke()) {
             GePrint(maxon::String("OmniBridge: isolated parameter write/undo probe failed"));
             return false;
