@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="670" viewBox="0 0 1200 670" role="img" aria-labelledby="title desc"><title id="title">Capability routing &amp; dispatch</title><desc id="desc">Research inventories are descriptive; reviewed route objects are authoritative</desc><defs><marker id="built" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#237b72"/></marker><marker id="pending" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#b77927"/></marker><marker id="plan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#77849a"/></marker><marker id="neutral" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#9b9d96"/></marker></defs><rect width="1200" height="670" rx="18" fill="#fcfcf9"/><g font-family="Arial, Helvetica, sans-serif"><text x="44" y="35" font-size="13" font-weight="600" fill="#237b72"><tspan x="44" dy="0">OMNIBRIDGE     /     ARCHITECTURE NOTES     /     03</tspan></text>
+<text x="44" y="79" font-size="35" font-weight="700" fill="#172b3c"><tspan x="44" dy="0">Capability routing &amp; dispatch</tspan></text>
+<text x="44" y="106" font-size="17" font-weight="400" fill="#536675"><tspan x="44" dy="0">Research inventories are descriptive; reviewed route objects are authoritative</tspan></text>
+<text x="47" y="127" font-size="12" font-weight="600" fill="#536675"><tspan x="47" dy="0">VALIDATION &amp; ROUTING</tspan></text>
+<text x="47" y="317" font-size="12" font-weight="600" fill="#536675"><tspan x="47" dy="0">EVIDENCE / OWNER-THREAD EXECUTION</tspan></text>
+<polyline points="262,200 310,200" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<polyline points="564,200 612,200" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<polyline points="866,200 914,200" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<polyline points="1035,256 1035,290 739,290 739,334" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<polyline points="262,405 310,405" fill="none" stroke="#b77927" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#pending)"/>
+<polyline points="437,334 437,290 739,290 739,256" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<polyline points="866,405 914,405" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<rect x="44" y="144" width="218" height="112" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="59" y="177" font-size="19" font-weight="700" fill="#172b3c"><tspan x="59" dy="0">Request envelope</tspan></text>
+<text x="59" y="203" font-size="14" font-weight="400" fill="#536675"><tspan x="59" dy="0">Bounded strict JSON</tspan><tspan x="59" dy="17.5">ID, capability, arguments</tspan></text>
+<rect x="310" y="144" width="254" height="112" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="325" y="177" font-size="19" font-weight="700" fill="#172b3c"><tspan x="325" dy="0">Dispatcher</tspan></text>
+<text x="325" y="203" font-size="14" font-weight="400" fill="#536675"><tspan x="325" dy="0">Schema + session checks</tspan><tspan x="325" dy="17.5">Duplicate / queue limits</tspan></text>
+<rect x="612" y="144" width="254" height="112" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="627" y="177" font-size="19" font-weight="700" fill="#172b3c"><tspan x="627" dy="0">Policy linker</tspan></text>
+<text x="627" y="203" font-size="14" font-weight="400" fill="#536675"><tspan x="627" dy="0">Exact effect + permission</tspan><tspan x="627" dy="17.5">Host / binary / session context</tspan></text>
+<rect x="914" y="144" width="242" height="112" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="929" y="177" font-size="19" font-weight="700" fill="#172b3c"><tspan x="929" dy="0">Reviewed route</tspan></text>
+<text x="929" y="203" font-size="14" font-weight="400" fill="#536675"><tspan x="929" dy="0">Equivalent semantics only</tspan><tspan x="929" dy="17.5">Deterministic strategy order</tspan></text>
+<rect x="44" y="334" width="218" height="142" rx="12" fill="#f4f4f0" stroke="#9b9d96" stroke-width="1.35"/>
+<text x="59" y="367" font-size="19" font-weight="700" fill="#172b3c"><tspan x="59" dy="0">Evidence inventory</tspan></text>
+<text x="59" y="393" font-size="14" font-weight="400" fill="#536675"><tspan x="59" dy="0">Discovered</tspan><tspan x="59" dy="17.5">Object compiled</tspan><tspan x="59" dy="17.5">Linked export</tspan></text>
+<rect x="310" y="334" width="254" height="142" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="325" y="367" font-size="19" font-weight="700" fill="#172b3c"><tspan x="325" dy="0">Admission decision</tspan></text>
+<text x="325" y="393" font-size="14" font-weight="400" fill="#536675"><tspan x="325" dy="0">No inventory-only execution</tspan><tspan x="325" dy="17.5">Reject missing approval</tspan><tspan x="325" dy="17.5">Reject context mismatch</tspan></text>
+<rect x="612" y="334" width="254" height="142" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="627" y="367" font-size="19" font-weight="700" fill="#172b3c"><tspan x="627" dy="0">Handler on owner</tspan></text>
+<text x="627" y="393" font-size="14" font-weight="400" fill="#536675"><tspan x="627" dy="0">Recheck permission</tspan><tspan x="627" dy="17.5">Validate and invoke</tspan><tspan x="627" dy="17.5">Verify outcome</tspan></text>
+<rect x="914" y="334" width="242" height="142" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="929" y="367" font-size="19" font-weight="700" fill="#172b3c"><tspan x="929" dy="0">Result / quarantine</tspan></text>
+<text x="929" y="393" font-size="14" font-weight="400" fill="#536675"><tspan x="929" dy="0">Verified reply or denial</tspan><tspan x="929" dy="17.5">Uncertain state: quarantine</tspan><tspan x="929" dy="17.5">No automatic retry</tspan></text>
+<rect x="310" y="540" width="846" height="64" rx="12" fill="#fff1df" stroke="#b77927" stroke-width="1.35"/>
+<text x="325" y="573" font-size="19" font-weight="700" fill="#172b3c"><tspan x="325" dy="0">Fixture boundary</tspan></text>
+<text x="325" y="599" font-size="14" font-weight="400" fill="#536675"><tspan x="325" dy="0">Python handler and scratch-process fixtures are verified; native production routing is not yet connected.</tspan></text>
+<rect x="44" y="638" width="12" height="12" rx="2" fill="#e9f3f1" stroke="#237b72" stroke-width="1"/>
+<text x="63" y="645" font-size="12" font-weight="400" fill="#536675"><tspan x="63" dy="0">Implemented component</tspan></text>
+<rect x="330" y="638" width="12" height="12" rx="2" fill="#fff1df" stroke="#b77927" stroke-width="1"/>
+<text x="349" y="645" font-size="12" font-weight="400" fill="#536675"><tspan x="349" dy="0">Live proof pending / target</tspan></text>
+<rect x="616" y="638" width="12" height="12" rx="2" fill="#edf0f5" stroke="#77849a" stroke-width="1"/>
+<text x="635" y="645" font-size="12" font-weight="400" fill="#536675"><tspan x="635" dy="0">Planned or unconnected</tspan></text>
+<rect x="902" y="638" width="12" height="12" rx="2" fill="#f4f4f0" stroke="#9b9d96" stroke-width="1"/>
+<text x="921" y="645" font-size="12" font-weight="400" fill="#536675"><tspan x="921" dy="0">Evidence / boundary</tspan></text></g></svg>
