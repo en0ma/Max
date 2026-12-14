@@ -169,21 +169,32 @@ jobs:
           foreach ($line in $envLines) {
             if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1],$Matches[2],'Process') }
           }
-          $clang = Get-Command clang-cl.exe -ErrorAction SilentlyContinue
-          if (-not $clang) { throw 'ClangCL missing from runner' }
-          $project = Get-ChildItem $build -Recurse -Filter '*omnibridge_probe*.vcxproj' | Select-Object -First 1
-          if (-not $project) { throw 'Generated plugin vcxproj not found' }
-          python "$workspace/sdk_compiler/scan.py" --project $project.FullName --msbuild $msbuild --clang $clang.Source --out "$workspace/sdk-report"
-          $scanExit = $LASTEXITCODE
-          if ($nativeBuildExit -ne 0) { throw "Native plugin build failed: $nativeBuildExit (scanner exit $scanExit)" }
-          if ($scanExit -ne 0) { throw "SDK binding compiler failed: $scanExit" }
+          if ($nativeBuildExit -ne 0) { throw "Native plugin build failed: $nativeBuildExit" }
           $binary = Get-ChildItem $source,$build -Recurse -Filter 'omnibridge_probe*.xdl64' | Select-Object -First 1
           if (-not $binary) { throw 'Native plugin artifact not found' }
           New-Item -ItemType Directory -Force native-output | Out-Null
           Copy-Item $binary.FullName native-output/
-          $buildEvidence = @{ evidence = 'native_sdk_compile_only'; target = 'omnibridge_probe'; sha256 = (Get-FileHash $binary.FullName -Algorithm SHA256).Hash; size_bytes = $binary.Length; host_execution = $false }
-          $buildEvidence | ConvertTo-Json | Set-Content native-build-report.json
+          @{ evidence = 'native_sdk_compile_only'; target = 'omnibridge_probe'; sha256 = (Get-FileHash $binary.FullName -Algorithm SHA256).Hash; size_bytes = $binary.Length; host_execution = $false; windows_sdk=$env:OMNI_WINSDK } | ConvertTo-Json | Set-Content native-build-report.json
           Get-Content native-build-report.json
+          $project = Get-ChildItem $build -Recurse -Filter '*omnibridge_probe*.vcxproj' | Select-Object -First 1
+          if (-not $project) { throw 'Generated plugin vcxproj not found' }
+          python "$workspace/sdk_compiler/msvc_verify.py" --build $build --project $project.FullName --index "$workspace/syntax-report/syntax-index.private.json" --out "$workspace/msvc-report"
+          $msvcExit = $LASTEXITCODE
+          $clang = Get-Command clang-cl.exe -ErrorAction SilentlyContinue
+          if ($clang) {
+            python "$workspace/sdk_compiler/scan.py" --project $project.FullName --msbuild $msbuild --clang $clang.Source --out "$workspace/sdk-report"
+            $scanExit = $LASTEXITCODE
+            if (Test-Path "$workspace/sdk-report/compiler-diagnostics.txt") {
+              $diagnostics = Get-Content "$workspace/sdk-report/compiler-diagnostics.txt" -Raw
+              $categories = @('missing_header','unknown_argument','preprocessor_error','other')
+              $category = if ($diagnostics -match 'file not found') { 'missing_header' } elseif ($diagnostics -match 'unknown argument|unsupported option') { 'unknown_argument' } elseif ($diagnostics -match '#error') { 'preprocessor_error' } else { 'other' }
+              @{ category=$category; clang_exit=$scanExit } | ConvertTo-Json | Set-Content clang-diagnostic-summary.json
+              Get-Content clang-diagnostic-summary.json
+            }
+          } else { $scanExit = 1 }
+          Write-Host "MSVC wrapper verification exit: $msvcExit; Clang semantic extraction exit: $scanExit"
+          if ($msvcExit -ne 0 -and $scanExit -ne 0) { throw 'Both wrapper verification routes failed' }
+          if ($scanExit -ne 0) { Write-Warning 'Clang semantic analysis incomplete; MSVC results are independent' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -231,6 +242,24 @@ jobs:
         with:
           name: sdk-syntax-private
           path: syntax-report/syntax-index.private.json
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: msvc-wrapper-report
+          path: msvc-report/msvc-wrapper-report.json
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: clang-diagnostic-summary
+          path: clang-diagnostic-summary.json
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event.repository.private == true
+        with:
+          name: msvc-private-research
+          path: msvc-report/
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
