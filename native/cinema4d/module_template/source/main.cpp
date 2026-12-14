@@ -4,6 +4,7 @@
 #include "omni_cinema_handles.h"
 #include "omni_scene_snapshot.h"
 #include "omni_cinema_parameters.h"
+#include "omni_cinema_containers.h"
 #include "omni_cinema_parameter_write.h"
 using namespace cinema;
 namespace {
@@ -21,6 +22,10 @@ public:
     Bool Execute(BaseDocument* doc, GeDialog* parentManager) override
     {
         if (!doc || !GeIsMainThread()) return false;
+        if (!omni::scratch_container_smoke()) {
+            GePrint(maxon::String("OmniBridge: isolated container probe failed"));
+            return false;
+        }
         if (!omni::scratch_parameter_write_smoke()) {
             GePrint(maxon::String("OmniBridge: isolated parameter write/undo probe failed"));
             return false;
