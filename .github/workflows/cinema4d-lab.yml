@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/cinema4d-lab.yml'
       - 'sdk_compiler/**'
+      - 'research_sdk/**'
       - 'native/cinema4d/**'
   workflow_dispatch:
     inputs:
@@ -74,22 +75,30 @@ jobs:
       - name: Test SDK compiler logic
         shell: pwsh
         run: python -m unittest discover -s sdk_compiler -v
-      - name: Ensure required Windows SDK
+      - name: SDK-wide syntax discovery (no native toolchain required)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --disable-pip-version-check --only-binary=:all: tree-sitter==0.25.2 tree-sitter-cpp==0.23.4
+          if ($LASTEXITCODE -ne 0) { throw 'Parser install failed' }
+          python -m unittest discover -s research_sdk -v
+          if ($LASTEXITCODE -ne 0) { throw 'Syntax inventory tests failed' }
+          python research_sdk/inventory.py --archive $env:C4D_SDK_ARCHIVE --out syntax-report
+          if ($LASTEXITCODE -ne 0) { throw 'Syntax inventory failed' }
+      - name: Select installed Windows SDK
         if: github.event_name == 'push' || inputs.compile_sdk == true
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $include = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/Include/10.0.20348.0/um/Windows.h'
-          if (-not (Test-Path $include)) {
-            $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-            $vs = & $vswhere -latest -version '[17.0,18.0)' -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-            if (-not $vs) { throw 'Visual Studio 2022 missing' }
-            $setup = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/setup.exe'
-            $p = Start-Process $setup -ArgumentList @('modify','--installPath',('"' + $vs + '"'),'--add','Microsoft.VisualStudio.Component.Windows10SDK.20348','--quiet','--norestart') -Wait -PassThru
-            if ($p.ExitCode -notin @(0,3010)) { throw "Windows SDK setup exited $($p.ExitCode)" }
-            if (-not (Test-Path $include)) { throw 'Required Windows SDK headers not installed' }
-          }
-          Write-Host 'Windows SDK 10.0.20348.0 present'
+          $root = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/Include'
+          $installed = @(Get-ChildItem $root -Directory | Where-Object { $_.Name -match '^10\.0\.\d+\.\d+$' -and (Test-Path (Join-Path $_.FullName 'um/Windows.h')) } | Sort-Object { [version]$_.Name } -Descending)
+          if (-not $installed.Count) { throw 'No installed Windows SDK found' }
+          $exact = $installed | Where-Object Name -eq '10.0.20348.0' | Select-Object -First 1
+          $chosen = if ($exact) { $exact.Name } else { $installed[0].Name }
+          Write-Host "Installed SDK versions: $($installed.Name -join ', ')"
+          Write-Host "Selected Windows SDK: $chosen; reference match: $([bool]$exact)"
+          "OMNI_WINSDK=$chosen" >> $env:GITHUB_ENV
+          @{ selected=$chosen; maxon_reference='10.0.20348.0'; reference_match=[bool]$exact } | ConvertTo-Json | Set-Content toolchain-report.json
       - name: Compile native candidate and generate SDK bindings
         if: github.event_name == 'push' || inputs.compile_sdk == true
         shell: pwsh
@@ -132,10 +141,10 @@ jobs:
             $options = @("-DMAXON_SDK_MODULES_DIR=$modules", '-DMAXON_FILTER_UNUSED_FRAMEWORKS=ON')
             if ($preset) {
               Write-Host "Using SDK preset $($preset.name)"
-              cmake --preset $preset.name -B $build @options
+              cmake --preset $preset.name -B $build -A "x64,version=$env:OMNI_WINSDK" @options
             } else {
               Write-Host 'No matching preset detected; using explicit v143 generator'
-              cmake -S $source -B $build -G 'Visual Studio 17 2022' -A x64 -T v143 @options
+              cmake -S $source -B $build -G 'Visual Studio 17 2022' -A "x64,version=$env:OMNI_WINSDK" -T v143 @options
             }
             if ($LASTEXITCODE -ne 0) { throw 'SDK configuration failed' }
             cmake --build $build --config Release --target omnibridge_probe --parallel 2
@@ -146,7 +155,7 @@ jobs:
           $vs = & $vswhere -latest -version '[17.0,18.0)' -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           $vcvars = Join-Path $vs 'VC/Auxiliary/Build/vcvars64.bat'
           $msbuild = Join-Path $vs 'MSBuild/Current/Bin/MSBuild.exe'
-          $envLines = cmd.exe /d /c ('call "' + $vcvars + '" 10.0.20348.0 >nul && set')
+          $envLines = cmd.exe /d /c ('call "' + $vcvars + '" ' + $env:OMNI_WINSDK + ' >nul && set')
           if ($LASTEXITCODE -ne 0) { throw 'MSVC environment setup failed' }
           foreach ($line in $envLines) {
             if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1],$Matches[2],'Process') }
@@ -184,6 +193,24 @@ jobs:
           name: sdk-archive-report
           path: sdk-archive-report.json
           if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-syntax-report
+          path: syntax-report/syntax-report.json
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-toolchain-report
+          path: toolchain-report.json
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event.repository.private == true
+        with:
+          name: sdk-syntax-private
+          path: syntax-report/syntax-index.private.json
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
         with:
