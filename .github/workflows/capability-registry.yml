@@ -8,7 +8,7 @@ on:
       - 'parameter_synthesis/**'
       - 'auto_discovery/**'
       - 'native/cinema4d/module_template/source/**'
-      - 'native/tests/scratch_wire_host.cpp'
+      - 'native/tests/**'
       - '.github/workflows/capability-registry.yml'
   workflow_dispatch:
 permissions:
@@ -23,6 +23,10 @@ jobs:
           persist-credentials: false
       - name: Build private scratch process fixture
         run: g++ -std=c++20 -Wall -Wextra -Werror -pthread -I native/cinema4d/module_template/source native/tests/scratch_wire_host.cpp -o "$RUNNER_TEMP/omni-scratch-host"
+      - name: Verify owner-thread mailbox
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -pthread -I native/cinema4d/module_template/source native/tests/main_mailbox_test.cpp -o "$RUNNER_TEMP/main-mailbox-test"
+          "$RUNNER_TEMP/main-mailbox-test"
       - name: Test registry, dispatcher and native IPC roundtrip
         run: |
           export OMNI_SCRATCH_HOST="$RUNNER_TEMP/omni-scratch-host"
