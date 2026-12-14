@@ -11,3 +11,11 @@ pwsh -File scripts/build-and-test-cinema4d.ps1 -Cinema4D 'C:\Program Files\Maxon
 Adjust the installed directory and supply an official matching `-SdkArchive` if needed. For native compilation without any host launch use `-BuildOnly` instead of `-ConfirmAuthorizedHost`. The script stages a private build in a fresh temporary directory and prints its location. The SDK and binary remain local. Experimental IDs are only suitable for an isolated lab; use assigned IDs for production. The launcher reads the existing license; it neither logs in nor assigns/releases licenses.
 
 The output directory includes `build-summary.json` (SDK/binary digests and Windows SDK) and, for a live test, `existing-host-summary.json`. Share only these sanitized reports. The synchronous plugin checks and asynchronous mailbox marker are separate; a successful build is not a live result. Do not run on an artist's working session, or attach a licensed machine to a public-repository self-hosted runner.
+
+## Acceptance record — 2026-12-14
+
+- [Standalone build, actual SDK](https://github.com/en0ma/Max/actions/runs/49342558023): succeeded, SDK SHA-256 `a3704a7c7d87d1ea000615ac63efbb28a033ea69f0d51fa4f72f82ce39073daf`, binary SHA-256 `a5a96dbb6afaf5959e6d378cdf3745203fdd88e214614bb1273a5e308b56d2cf`, Windows SDK 10.0.26100.0. The run used BuildOnly and did not launch Cinema 4D.
+- [Integration regression tests](https://github.com/en0ma/Max/actions/runs/49342557938): 26 passed; authorized live-host job skipped.
+- [Most recent credentialed experiment](https://github.com/en0ma/Max/actions/runs/49336057763): build, MX1 authentication, entitlement lookup, release and logout succeeded. The corrected direct-login syntax timed out after 180.16 seconds without a host report; no licensing prompt was detected in captured output. No native runtime evidence.
+
+Next acceptance step: run the documented local command on an already authorized machine and inspect `existing-host-summary.json`. The temporary credentialed PR trigger has been removed; manual workflows remain available. Do not treat a green build-only job or successful cleanup as a licensed runtime pass.
