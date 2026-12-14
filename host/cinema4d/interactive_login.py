@@ -1,0 +1,173 @@
+"""One bounded interactive first-run login experiment. Never log terminal output.
+
+Use the vendor's real console menu, not licensing CLI flags. No trial start,
+device changes, explicit reassignment, or repeated credential submissions.
+"""
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import tempfile
+import threading
+import time
+from host.cinema4d.license_lab import MX1, call, listed_license
+from host.cinema4d.trial_lab import TRIAL_IDS, console_categories
+
+ANSI=re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+MENU=re.compile(r"(?im)^\s*[\[(]?\s*(\d{1,2})\s*(?:[\])\].:\-]|\s)\s*(?:license(?:model)?::)?maxon\s*account\b")
+EMAIL=re.compile(r"(?i)(?:account\s+)?(?:e-?mail(?:\s+address)?|user\s*name)(?:\s*\[[^\]\r\n]*\])?\s*:\s*$")
+PASSWORD=re.compile(r"(?i)(?:account\s+)?password(?:\s*\[[^\]\r\n]*\])?\s*:\s*$")
+SELECT=re.compile(r"(?i)(?:please\s+select|enter\s+the\s+license\s+method|select\s+licen[cs](?:e|ing)\s+method|choose\s+licen[cs]e)\s*[:?]?\s*$")
+DENIAL=re.compile(r"(?i)(?:invalid\s+(?:password|credentials)|authentication\s+failed|login\s+failed|no\s+license|license\s+(?:not\s+found|unavailable)|not\s+licensed)")
+OTHER=re.compile(r"(?i)(?:please\s+choose\s+one\s+of\s+the\s+following\s+options|select\s+(?:a\s+)?license\s+type|assign\s+(?:a\s+)?license|transfer\s+(?:a\s+)?license|verification\s+code|two.factor|captcha)\s*[:?]?\s*$")
+
+class PromptFlow:
+    def __init__(self):
+        self.buffer=""
+        self.stage="menu"
+        self.report={"menu_seen":False,"account_option_seen":False,"account_option_sent":False,
+                     "email_prompt_seen":False,"email_sent":False,"password_prompt_seen":False,
+                     "password_sent":False,"license_selection_required":False,"denial_seen":False}
+    def feed(self,chunk):
+        self.buffer=(self.buffer+chunk)[-32768:]
+        text=ANSI.sub("",self.buffer).replace("\r","\n")
+        if DENIAL.search(text):
+            self.report["denial_seen"]=True
+            return ("stop",None)
+        if OTHER.search(text):
+            self.report["license_selection_required"]=True
+            return ("stop",None)
+        if self.stage=="menu":
+            if SELECT.search(text):
+                self.report["menu_seen"]=True
+                matches=set(MENU.findall(text))
+                if len(matches)==1:
+                    self.report["account_option_seen"]=True
+                    self.stage="email"; self.buffer=""
+                    return ("menu",matches.pop())
+            if EMAIL.search(text):
+                self.report["email_prompt_seen"]=True
+                self.stage="password"; self.buffer=""
+                return ("email",None)
+        elif self.stage=="email" and EMAIL.search(text):
+            self.report["email_prompt_seen"]=True
+            self.stage="password"; self.buffer=""
+            return ("email",None)
+        elif self.stage=="password" and PASSWORD.search(text):
+            self.report["password_prompt_seen"]=True
+            self.stage="result"; self.buffer=""
+            return ("password",None)
+        elif self.stage=="result" and (EMAIL.search(text) or PASSWORD.search(text)):
+            return ("stop",None)
+        return None
+    def sent(self,action):
+        self.report[{"menu":"account_option_sent","email":"email_sent","password":"password_sent"}[action]]=True
+
+def run_prompt(exe,script,env,account,destination,timeout=180):
+    from winpty import PtyProcess
+    flow=PromptFlow()
+    report={"status":"not_started","baseline_verified":False,"return_code":None,
+            "script_entered":False,"c4d_imported":False,"cube_readback":False}
+    proc=None
+    chunks=queue.Queue(maxsize=128)
+    stop=threading.Event()
+    tail=""
+    config=exe.parent/"resource"/"config.txt"
+    original=config.read_bytes()
+    updated=re.sub(rb"(?m)^[ \t]*g_hideaccountmode[ \t]*=.*$",b"",original)
+    def reader():
+        try:
+            while not stop.is_set():
+                chunk=proc.read(4096)
+                if not chunk: break
+                while not stop.is_set():
+                    try: chunks.put(chunk,timeout=.2); break
+                    except queue.Full: pass
+        except Exception:
+            pass
+        finally:
+            try: chunks.put(None,timeout=.2)
+            except queue.Full: pass
+    try:
+        config.write_bytes(updated+b"\r\ng_hideaccountmode=false\r\n")
+        proc=PtyProcess.spawn([str(exe),str(script)],cwd=str(exe.parent),
+                              env={**env,"OMNIBRIDGE_REPORT":str(destination)},dimensions=(40,160))
+        thread=threading.Thread(target=reader,daemon=True); thread.start()
+        report["status"]="running"
+        deadline=time.monotonic()+timeout
+        while time.monotonic()<deadline:
+            try: chunk=chunks.get(timeout=.25)
+            except queue.Empty:
+                if not proc.isalive(): break
+                continue
+            if chunk is None: break
+            tail=(tail+chunk)[-65536:]
+            action=flow.feed(chunk)
+            if action:
+                kind,value=action
+                if kind=="stop":
+                    report["status"]="stopped_at_unhandled_or_denied_prompt"; break
+                if kind=="email": value=account[0]
+                elif kind=="password": value=account[1]
+                proc.write(value+"\r")
+                flow.sent(kind)
+            if destination.is_file() and not proc.isalive(): break
+        if report["status"]=="running":
+            report["status"]="timed_out" if proc.isalive() else "exited"
+        if not proc.isalive():
+            report["return_code"]=proc.exitstatus
+        if destination.is_file():
+            data=json.loads(destination.read_text(encoding="utf-8"))
+            report["baseline_verified"]=bool(report["status"]=="exited" and report["return_code"]==0 and data.get("evidence")=="live_headless_host" and data.get("cube_roundtrip") is True)
+    except Exception:
+        report["status"]="probe_failed"
+    finally:
+        stop.set()
+        if proc is not None:
+            try:
+                if proc.isalive(): proc.terminate(force=True)
+            except Exception: report["termination_failed"]=True
+        config.write_bytes(original)
+        report["config_restored"]=config.read_bytes()==original
+        report.update(flow.report)
+        report.update(console_categories(tail))
+        for key,marker in (("script_entered","script entered"),("c4d_imported","c4d imported"),("cube_readback","cube readback verified")):
+            report[key]="OmniBridge: "+marker in tail
+    return report
+
+def main():
+    env=os.environ.copy()
+    account=tuple(env.pop(k,"") for k in ("MAXON_EMAIL","MAXON_PASSWORD"))
+    for k in ("MAXON_EMAIL","MAXON_PASSWORD"): os.environ.pop(k,None)
+    report={"evidence":"interactive_first_run_login","release_ok":None,"logout_ok":None,
+            "trial_start_attempted":False,"explicit_assignment_attempted":False,"baseline_verified":False}
+    try:
+        if not all(account) or any(any(ord(c)<32 for c in x) for x in account):
+            raise ValueError("invalid credentials")
+        exe=Path(env["OMNI_C4DPY"]).resolve(strict=True)
+        script=Path(__file__).resolve().with_name("smoke.py")
+        with tempfile.TemporaryDirectory(prefix="omni-prompt-") as tmp:
+            report.update(run_prompt(exe,script,env,account,Path(tmp)/"report.json"))
+    except Exception:
+        report["status"]="preflight_or_probe_failed"
+    finally:
+        # Local cleanup only, after sending credentials to the vendor prompt.
+        # If exact entitlement is ambiguous, do not guess which seat to release.
+        if report.get("password_sent") and MX1.is_file():
+            try:
+                login,_=call([str(MX1),"user","login","-u",account[0],"-p",account[1]],env)
+                report["cleanup_login_ok"]=login
+                if login:
+                    ok,raw=call([str(MX1),"license","list"],env)
+                    ids=[x for x in TRIAL_IDS+("net.maxon.license.app.cinema4d-release~commercial","net.maxon.license.app.bundle_maxonone-release~commercial") if listed_license(raw,x)]
+                    if ok and len(ids)==1:
+                        report["release_ok"],_=call([str(MX1),"license","release",ids[0]],env)
+                    else: report["cleanup_entitlement_ambiguous"]=True
+            finally:
+                report["logout_ok"],_=call([str(MX1),"user","logout"],env)
+        print(json.dumps(report,indent=2))
+        Path("interactive-login-summary.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
+    return 0 if report["baseline_verified"] and report.get("release_ok") and report.get("logout_ok") else 1
+
+if __name__=="__main__": raise SystemExit(main())
