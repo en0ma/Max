@@ -16,7 +16,7 @@ struct CinemaObjectPolicy {
     void free(Link& link) const { cinema::BaseLink::Free(link); }
     Object* resolve(Document* doc,Link link) const {
         // BaseLink performs document/type-aware resolution. Never use ForceGetLink.
-        return static_cast<Object*>(link->GetLink(doc,cinema::Obase));
+        return static_cast<Object*>(link->GetLink(doc,Obase));
     }
 };
 using CinemaObjectScope=HandleScope<CinemaObjectPolicy,64>;
