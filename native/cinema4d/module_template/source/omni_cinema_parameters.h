@@ -5,6 +5,18 @@
 
 namespace omni {
 using namespace cinema;
+inline Value convert_text(const maxon::String& text) {
+    // UTF-8 needs at most four bytes per Unicode scalar. Bound allocation and
+    // avoid silently truncating a code point. Embedded NULs are length tracked.
+    Value v;
+    if(text.GetLength()>256) { v.kind=ValueKind::text_too_long; return v; }
+    std::array<maxon::Char,1025> bytes{};
+    auto converted=text.GetCStringBlock(maxon::Block<maxon::Char>(bytes.data(),static_cast<maxon::Int>(bytes.size())));
+    if(converted.IsError()) { v.kind=ValueKind::encoding_failed; return v; }
+    const auto n=converted.GetValue();
+    if(n<0 || n>=static_cast<maxon::Int>(bytes.size())) { v.kind=ValueKind::encoding_failed; return v; }
+    return text_value(bytes.data(),static_cast<std::size_t>(n));
+}
 inline Value convert_value(const GeData& data) {
     Value v;
     // DA_LONG is shared by integer and Boolean data. Preserve integer value
@@ -14,6 +26,8 @@ inline Value convert_value(const GeData& data) {
         case DA_LONG: return integer_value(data.GetInt32(),false);
         case DA_LLONG: return integer_value(data.GetInt64(),true);
         case DA_REAL: return numeric_value(data.GetFloat());
+        case DA_STRING: return convert_text(data.GetString());
+        case DA_CONTAINER: v.kind=ValueKind::container; return v;
         case DA_VECTOR: {
             const auto n=data.GetVector();
             return vector_value(n.x,n.y,n.z);
@@ -74,10 +88,36 @@ inline ParameterSnapshot observe_parameters(BaseDocument* doc,CinemaObjectScope&
             row.path[static_cast<std::size_t>(i)]={level.id,level.dtype,level.creator};
         }
         row.hidden=metadata->GetBool(DESC_HIDE);
-        row.read_only=metadata->GetBool(DESC_READONLY);
+        // DESC_EDITABLE is metadata, not permission to write a parameter.
+        if(const auto* editable=metadata->GetDataPointer(DESC_EDITABLE)) {
+            if(editable->GetType()==DA_LONG) {
+                row.editable_known=true;
+                row.editable_metadata=editable->GetInt32()!=0;
+            }
+        }
+        if(const auto* label=metadata->GetDataPointer(DESC_NAME))
+            if(label->GetType()==DA_STRING) row.label=convert_text(label->GetString());
+        row.choice_start=result.choice_count;
+        if(const auto* cycleData=metadata->GetDataPointer(DESC_CYCLE)) {
+            if(cycleData->GetType()==DA_CONTAINER) {
+                if(const auto* cycle=cycleData->GetContainer()) {
+                    for(Int32 i=0;i<17;++i) {
+                        const auto* choice=cycle->GetIndexData(i);
+                        if(!choice) break;
+                        if(i>=16 || result.choice_count>=result.choices.size()) {
+                            row.choices_truncated=true; break;
+                        }
+                        auto& entry=result.choices[result.choice_count++];
+                        entry.id=cycle->GetIndexId(i);
+                        entry.label=convert_value(*choice);
+                        ++row.choice_count;
+                    }
+                }
+            }
+        }
         const auto dtype=row.path[row.depth-1].dtype;
         if(!read_values || row.hidden) continue;
-        if(dtype!=DTYPE_LONG && dtype!=DTYPE_BOOL && dtype!=DTYPE_REAL && dtype!=DTYPE_VECTOR) {
+        if(dtype!=DTYPE_LONG && dtype!=DTYPE_BOOL && dtype!=DTYPE_REAL && dtype!=DTYPE_VECTOR && dtype!=DTYPE_STRING) {
             row.value.kind=ValueKind::unsupported;
             continue;
         }
