@@ -1,0 +1,23 @@
+name: Capability registry tests
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'capability_registry/**'
+      - 'binding_codegen/**'
+      - 'parameter_synthesis/**'
+      - 'auto_discovery/**'
+      - '.github/workflows/capability-registry.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  registry-fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test evidence reconciliation
+        run: python3 -m unittest discover -s capability_registry -v
