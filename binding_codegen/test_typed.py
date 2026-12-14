@@ -12,7 +12,7 @@ class TypedTests(unittest.TestCase):
         c=next(c for c in CONTRACTS if c[1]=="GetMg")
         _,code=generate(c)
         self.assertIn("capacity < 12",code)
-        self.assertIn("value.v3.z",code)
+        self.assertIn("value.sqmat.v3.z",code)
     def test_args(self):
         c=next(c for c in CONTRACTS if c[1]=="GetInt32")
         _,code=generate(c)
