@@ -9,6 +9,10 @@ on:
       - '.github/workflows/direct-account.yml'
   workflow_dispatch:
     inputs:
+      run_native:
+        description: Also test prebuilt local OmniBridge module (C4D_MODULE_PATH must be configured)
+        type: boolean
+        default: true
       confirm_authorized_device:
         description: Confirm this dedicated runner is authorized for the selected account license
         type: boolean
@@ -36,12 +40,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Direct account baseline on authorized host
+      - name: Direct account baseline and optional native smoke on authorized host
         env:
           MAXON_EMAIL: ${{ secrets.MAXON_EMAIL }}
           MAXON_PASSWORD: ${{ secrets.MAXON_PASSWORD }}
           OMNI_C4DPY: ${{ vars.C4DPY_PATH }}
           OMNI_AUTHORIZED_DEVICE: 'true'
+          OMNI_RUN_NATIVE: ${{ inputs.run_native }}
+          OMNI_MODULE_PATH: ${{ vars.C4D_MODULE_PATH }}
+          OMNI_PLUGIN_ID: ${{ vars.C4D_PLUGIN_ID || '1000001' }}
         run: python -m host.cinema4d.direct_account
       - uses: actions/upload-artifact@v4
         if: always()
