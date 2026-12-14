@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="670" viewBox="0 0 1200 670" role="img" aria-labelledby="title desc"><title id="title">CI &amp; live validation lifecycle</title><desc id="desc">Build first, test the authorized host, and preserve distinct evidence and cleanup states</desc><defs><marker id="built" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#237b72"/></marker><marker id="pending" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#b77927"/></marker><marker id="plan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#77849a"/></marker><marker id="neutral" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#9b9d96"/></marker></defs><rect width="1200" height="670" rx="18" fill="#fcfcf9"/><g font-family="Arial, Helvetica, sans-serif"><text x="44" y="35" font-size="13" font-weight="600" fill="#237b72"><tspan x="44" dy="0">OMNIBRIDGE     /     ARCHITECTURE NOTES     /     05</tspan></text>
+<text x="44" y="79" font-size="35" font-weight="700" fill="#172b3c"><tspan x="44" dy="0">CI &amp; live validation lifecycle</tspan></text>
+<text x="44" y="106" font-size="17" font-weight="400" fill="#536675"><tspan x="44" dy="0">Build first, test the authorized host, and preserve distinct evidence and cleanup states</tspan></text>
+<text x="47" y="128" font-size="12" font-weight="600" fill="#536675"><tspan x="47" dy="0">PRE-FLIGHT &amp; EXECUTION</tspan></text>
+<text x="47" y="328" font-size="12" font-weight="600" fill="#536675"><tspan x="47" dy="0">RESULTS &amp; CLEANUP</tspan></text>
+<polyline points="296,200 342,200" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<polyline points="594,200 640,200" fill="none" stroke="#b77927" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#pending)"/>
+<polyline points="892,200 938,200" fill="none" stroke="#b77927" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#pending)"/>
+<polyline points="1047,255 1047,300 766,300 766,345" fill="none" stroke="#b77927" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#pending)"/>
+<polyline points="892,400 938,400" fill="none" stroke="#77849a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="7 5" marker-end="url(#plan)"/>
+<polyline points="640,400 594,400" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<polyline points="342,400 296,400" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<polyline points="766,455 766,525" fill="none" stroke="#b77927" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#pending)"/>
+<polyline points="468,455 468,525" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<rect x="44" y="145" width="252" height="110" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="59" y="178" font-size="19" font-weight="700" fill="#172b3c"><tspan x="59" dy="0">Credential-free CI</tspan></text>
+<text x="59" y="204" font-size="14" font-weight="400" fill="#536675"><tspan x="59" dy="0">Python fixtures + C++ tests</tspan><tspan x="59" dy="17.5">Registry, wire and mailbox</tspan></text>
+<rect x="342" y="145" width="252" height="110" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="357" y="178" font-size="19" font-weight="700" fill="#172b3c"><tspan x="357" dy="0">Native compile</tspan></text>
+<text x="357" y="204" font-size="14" font-weight="400" fill="#536675"><tspan x="357" dy="0">Signed installer + bundled SDK</tspan><tspan x="357" dy="17.5">MSVC target + wrapper checks</tspan></text>
+<rect x="640" y="145" width="252" height="110" rx="12" fill="#fff1df" stroke="#b77927" stroke-width="1.35"/>
+<text x="655" y="178" font-size="19" font-weight="700" fill="#172b3c"><tspan x="655" dy="0">Authorized live run</tspan></text>
+<text x="655" y="204" font-size="14" font-weight="400" fill="#536675"><tspan x="655" dy="0">Explicit license / host selection</tspan><tspan x="655" dy="17.5">Account auth; host launch</tspan></text>
+<rect x="938" y="145" width="218" height="110" rx="12" fill="#fff1df" stroke="#b77927" stroke-width="1.35"/>
+<text x="953" y="178" font-size="19" font-weight="700" fill="#172b3c"><tspan x="953" dy="0">Host baseline</tspan></text>
+<text x="953" y="204" font-size="14" font-weight="400" fill="#536675"><tspan x="953" dy="0">Detached cube roundtrip</tspan><tspan x="953" dy="17.5">Report + process status</tspan></text>
+<rect x="44" y="345" width="252" height="110" rx="12" fill="#f4f4f0" stroke="#9b9d96" stroke-width="1.35"/>
+<text x="59" y="378" font-size="19" font-weight="700" fill="#172b3c"><tspan x="59" dy="0">Public evidence</tspan></text>
+<text x="59" y="404" font-size="14" font-weight="400" fill="#536675"><tspan x="59" dy="0">Aggregate counts + fixed status</tspan><tspan x="59" dy="17.5">No credentials or SDK binaries</tspan></text>
+<rect x="342" y="345" width="252" height="110" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="357" y="378" font-size="19" font-weight="700" fill="#172b3c"><tspan x="357" dy="0">Cleanup</tspan></text>
+<text x="357" y="404" font-size="14" font-weight="400" fill="#536675"><tspan x="357" dy="0">Attempt release when appropriate</tspan><tspan x="357" dy="17.5">Logout; record failures</tspan></text>
+<rect x="640" y="345" width="252" height="110" rx="12" fill="#fff1df" stroke="#b77927" stroke-width="1.35"/>
+<text x="655" y="378" font-size="19" font-weight="700" fill="#172b3c"><tspan x="655" dy="0">Native assertions</tspan></text>
+<text x="655" y="404" font-size="14" font-weight="400" fill="#536675"><tspan x="655" dy="0">Load module; invoke command</tspan><tspan x="655" dy="17.5">Require markers + readback</tspan></text>
+<rect x="938" y="345" width="218" height="110" rx="12" fill="#edf0f5" stroke="#77849a" stroke-width="1.35"/>
+<text x="953" y="378" font-size="19" font-weight="700" fill="#172b3c"><tspan x="953" dy="0">GUI / mailbox</tspan></text>
+<text x="953" y="404" font-size="14" font-weight="400" fill="#536675"><tspan x="953" dy="0">Event loop proof separate</tspan><tspan x="953" dy="17.5">Viewport requires GUI</tspan></text>
+<rect x="342" y="525" width="814" height="80" rx="12" fill="#f4f4f0" stroke="#9b9d96" stroke-width="1.35"/>
+<text x="357" y="558" font-size="19" font-weight="700" fill="#172b3c"><tspan x="357" dy="0">Evidence gate</tspan></text>
+<text x="357" y="584" font-size="14" font-weight="400" fill="#536675"><tspan x="357" dy="0">Fixture success ≠ SDK compile ≠ licensed execution ≠ production parity. Stop on a license or verification failure.</tspan></text>
+<rect x="44" y="638" width="12" height="12" rx="2" fill="#e9f3f1" stroke="#237b72" stroke-width="1"/>
+<text x="63" y="645" font-size="12" font-weight="400" fill="#536675"><tspan x="63" dy="0">Implemented component</tspan></text>
+<rect x="330" y="638" width="12" height="12" rx="2" fill="#fff1df" stroke="#b77927" stroke-width="1"/>
+<text x="349" y="645" font-size="12" font-weight="400" fill="#536675"><tspan x="349" dy="0">Live proof pending / target</tspan></text>
+<rect x="616" y="638" width="12" height="12" rx="2" fill="#edf0f5" stroke="#77849a" stroke-width="1"/>
+<text x="635" y="645" font-size="12" font-weight="400" fill="#536675"><tspan x="635" dy="0">Planned or unconnected</tspan></text>
+<rect x="902" y="638" width="12" height="12" rx="2" fill="#f4f4f0" stroke="#9b9d96" stroke-width="1"/>
+<text x="921" y="645" font-size="12" font-weight="400" fill="#536675"><tspan x="921" dy="0">Evidence / boundary</tspan></text></g></svg>
