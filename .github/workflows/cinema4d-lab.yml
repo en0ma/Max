@@ -26,7 +26,7 @@ jobs:
     env:
       INSTALLER_URL: https://mx-app-blob-prod.maxon.net/mx-package-production/installer/windows/maxon/cinema4d/releases/2027.0.0/Cinema4D_2027_2027.0_Win.exe
       SDK_URL: ${{ vars.C4D_SDK_URL }}
-      PLUGIN_ID: ${{ vars.C4D_PLUGIN_ID }}
+      PLUGIN_ID: ${{ vars.C4D_PLUGIN_ID || '1000001' }}
       MODULE_ID: ${{ vars.C4D_MODULE_ID }}
     steps:
       - uses: actions/checkout@v4
@@ -65,7 +65,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($env:PLUGIN_ID -notmatch '^[1-9][0-9]{0,9}$' -or $env:MODULE_ID -notmatch '^[a-z][a-z0-9]*(\.[a-z][a-z0-9_]*){2,}$') { throw 'Set assigned C4D_PLUGIN_ID and owned C4D_MODULE_ID repository variables' }
+          if ($env:PLUGIN_ID -notmatch '^[1-9][0-9]{0,9}$' -or $env:MODULE_ID -notmatch '^[a-z][a-z0-9]*(\.[a-z][a-z0-9_]*){2,}$') { throw 'Set a valid C4D_PLUGIN_ID and owned C4D_MODULE_ID repository variables' }
           $zip = $env:C4D_SDK_ARCHIVE
           if ($env:SDK_URL) {
             $uri = [uri]$env:SDK_URL
@@ -102,13 +102,13 @@ jobs:
           path: install-report.json
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
-        if: inputs.compile_sdk == true
+        if: inputs.compile_sdk == true && github.event.repository.private == true
         with:
           name: omnibridge-native-candidate
           path: native-output/
           if-no-files-found: error
   licensed-smoke:
-    if: github.event_name == 'workflow_dispatch' && inputs.run_licensed_smoke == true
+    if: github.event_name == 'workflow_dispatch' && inputs.run_licensed_smoke == true && github.event.repository.private == true
     runs-on: [self-hosted, Windows, X64, cinema4d-licensed]
     timeout-minutes: 10
     steps:
