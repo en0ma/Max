@@ -1,0 +1,147 @@
+"""Generate, compile and stage typed native getters for plugin linking.
+
+Only reviewed methods proposed by the SDK syntax inventory are eligible.
+No runtime access, object ownership, or production ABI is established.
+Raw native pointers below are internal plugin inputs, not remote handles.
+"""
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+from sdk_compiler.msvc_verify import trace_command, windows_args, reusable_flags, classify
+
+# class, method, native return, wire output, argument signature
+CONTRACTS = [
+    ("PointObject","GetPointCount","Int32","i32",()),
+    ("PolygonObject","GetPolygonCount","Int32","i32",()),
+    ("BaseDocument","GetFps","Int32","i32",()),
+    ("BaseTime","Get","Float","f64",()),
+    ("BaseObject","GetRelPos","Vector","vec3",()),
+    ("BaseObject","GetAbsPos","Vector","vec3",()),
+    ("BaseObject","GetRelRot","Vector","vec3",()),
+    ("BaseObject","GetRelScale","Vector","vec3",()),
+    ("BaseObject","GetMg","Matrix","mat12",()),
+    ("BaseObject","GetMl","Matrix","mat12",()),
+    ("BaseObject","GetRelMl","Matrix","mat12",()),
+    ("BaseContainer","GetInt32","Int32","i32",("Int32","Int32")),
+    ("BaseContainer","GetFloat","Float","f64",("Int32","Float")),
+]
+WIRE = {"i32":("std::int32_t",1), "f64":("double",1),
+        "vec3":("double",3), "mat12":("double",12)}
+
+def proposed(records):
+    labels=set()
+    names={c[1] for c in CONTRACTS}
+    for row in records:
+        if "cinema.framework" not in row["header"].split("/"):
+            continue
+        for sym in row["symbols"]:
+            if sym["kind"] not in ("function_declarator","function_definition"):
+                continue
+            label=sym["label"]
+            for name in names:
+                if re.search(r"\b"+re.escape(name)+r"\s*\(",label):
+                    labels.add(name)
+    return [c for c in CONTRACTS if c[1] in labels]
+
+def generate(contract):
+    if contract not in CONTRACTS:
+        raise ValueError("unreviewed contract")
+    cls,method,ret,wire,args=contract
+    symbol="omni_"+cls+"_"+method
+    outtype,count=WIRE[wire]
+    # Cinema's public aliases are resolved by the actual compiler.
+    signature=", ".join("cinema::"+x for x in args)
+    wireargs=", ".join(("std::int32_t" if x=="Int32" else "double")+" a"+str(i) for i,x in enumerate(args))
+    actualargs=", ".join("static_cast<cinema::"+x+">(a"+str(i)+")" for i,x in enumerate(args))
+    if wire=="vec3":
+        fields=["value."+x for x in ("x","y","z")]
+    elif wire=="mat12":
+        fields=["value."+v+"."+x for v in ("off","v1","v2","v3") for x in ("x","y","z")]
+    else:
+        fields=["value"]
+    copies="\n".join(f"    out[{i}] = static_cast<{outtype}>({field});" for i,field in enumerate(fields))
+    text=f'''namespace ob_{cls}_{method} {{
+using Obj = cinema::{cls};
+using Ret = cinema::{ret};
+using Signature = Ret (Obj::*)({signature}) const;
+constexpr Signature native_method = static_cast<Signature>(&Obj::{method});
+extern "C" __declspec(dllexport) int {symbol}(const Obj* obj{", " if wireargs else ""}{wireargs}, {outtype}* out, std::uint32_t capacity) {{
+    if (!obj || !out || capacity < {count}) return 0;
+    const Ret value = (obj->*native_method)({actualargs});
+{copies}
+    return 1;
+}}
+}}
+'''
+    return symbol,text
+
+HEADER='#include "c4d.h"\n#include <cstdint>\n'
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("--build",type=Path,required=True)
+    p.add_argument("--project",type=Path,required=True)
+    p.add_argument("--index",type=Path,required=True)
+    p.add_argument("--module-source",type=Path,required=True)
+    p.add_argument("--out",type=Path,required=True)
+    a=p.parse_args()
+    a.out.mkdir(parents=True,exist_ok=True)
+    report={"evidence":"real_sdk_typed_binding_compile","runtime_tested":False,
+            "link_verified":False,"proposals":0,"compiled":0,"compiled_by_wire":{},
+            "rejections":{},"status":"started"}
+    def save():
+        (a.out/"typed-binding-report.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
+    try:
+        _,command=trace_command(a.build)
+        flags=reusable_flags(windows_args(command))
+        if not any(x.upper().startswith("/I") for x in flags):
+            raise RuntimeError("native compiler include flags missing")
+        candidates=proposed(json.loads(a.index.read_text(encoding="utf-8")))
+        report["proposals"]=len(candidates)
+        accepted,details=[],[]
+        types,rejections=Counter(),Counter()
+        with tempfile.TemporaryDirectory() as tmp:
+            temp=Path(tmp)
+            for contract in candidates:
+                symbol,text=generate(contract)
+                src=temp/(symbol+".cpp")
+                obj=temp/(symbol+".obj")
+                src.write_text(HEADER+text,encoding="utf-8")
+                r=subprocess.run(["cl.exe",*flags,"/c",str(src),"/Fo"+str(obj)],
+                    cwd=a.project.resolve().parent,capture_output=True,text=True,errors="replace",timeout=120)
+                ok=r.returncode==0 and obj.is_file()
+                reason="compiled" if ok else classify(r.stdout+"\n"+r.stderr)
+                details.append({"symbol":symbol,"wire":contract[3],"status":reason,
+                    "diagnostics":"" if ok else (r.stdout+"\n"+r.stderr)[-5000:]})
+                if ok:
+                    accepted.append((symbol,text,contract[3]))
+                    types[contract[3]]+=1
+                else:
+                    rejections[reason]+=1
+        report.update(compiled=len(accepted),compiled_by_wire=dict(types),rejections=dict(rejections))
+        (a.out/"typed-details.private.json").write_text(json.dumps(details,indent=2),encoding="utf-8")
+        if not accepted:
+            raise RuntimeError("No typed bindings compiled")
+        source=a.module_source.resolve()
+        if source.name!="main.cpp" or not source.is_file():
+            raise RuntimeError("Native module source missing")
+        header=source.parent/"omnibridge_generated.h"
+        header.write_text(HEADER+"\n".join(x[1] for x in accepted),encoding="utf-8")
+        original=source.read_text(encoding="utf-8-sig")
+        include='#include "omnibridge_generated.h"'
+        if include not in original:
+            source.write_text(original+"\n"+include+"\n",encoding="utf-8")
+        (a.out/"expected-exports.private.json").write_text(json.dumps([x[0] for x in accepted]),encoding="utf-8")
+        report["status"]="compiled_and_staged_for_link"
+    except Exception as exc:
+        report["status"]="failed"
+        report["failure"]=str(exc)
+        raise
+    finally:
+        save()
+        print(json.dumps(report,indent=2))
+if __name__=="__main__":
+    main()
