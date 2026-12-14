@@ -1,0 +1,25 @@
+name: Headless startup diagnostics tests
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'host/cinema4d/trial_lab.py'
+      - 'host/cinema4d/test_trial_host.py'
+      - '.github/workflows/headless-startup-tests.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'host/cinema4d/trial_lab.py'
+      - 'host/cinema4d/test_trial_host.py'
+      - '.github/workflows/headless-startup-tests.yml'
+permissions:
+  contents: read
+jobs:
+  diagnostics:
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python -m unittest host.cinema4d.test_trial_host -v
