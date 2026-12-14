@@ -1,5 +1,7 @@
 import unittest
-from host.cinema4d.interactive_login import PromptFlow, assess_prompt_report, host_timeout_seconds
+from host.cinema4d.interactive_login import PromptFlow, assess_prompt_report, host_timeout_seconds, should_probe_existing_session, probe_existing_session
+from unittest.mock import patch
+from pathlib import Path
 from host.cinema4d.trial_lab import MARKERS
 
 class InteractiveLoginTests(unittest.TestCase):
@@ -74,4 +76,22 @@ class InteractiveLoginTests(unittest.TestCase):
         for value in ("0","179","901","invalid",""):
             with self.assertRaises(ValueError):
                 host_timeout_seconds({"OMNI_HOST_TIMEOUT_SECONDS":value})
+    def test_existing_session_only_after_clean_first_run_exit(self):
+        first={"status":"exited","return_code":0,"password_sent":True,
+               "config_restored":True,"report_present":False,"script_entered":False}
+        self.assertTrue(should_probe_existing_session(first))
+        for key,value in (("status","timed_out"),("return_code",1),("password_sent",False),
+                          ("config_restored",False),("report_present",True),("script_entered",True),
+                          ("denial_seen",True),("license_error",True),("license_selection_required",True),
+                          ("unanswered_prompt_at_exit",True),("termination_failed",True)):
+            self.assertFalse(should_probe_existing_session({**first,key:value}),key)
+    def test_existing_session_does_not_send_credentials(self):
+        data={"evidence":"live_headless_host","cube_roundtrip":True}
+        diag={"status":"exited","return_code":0}
+        with patch("host.cinema4d.interactive_login.run_host",return_value=(True,data,b"",diag)) as run:
+            result=probe_existing_session(Path("c4dpy.exe"),Path("smoke.py"),{},Path("report.json"),90,native=False)
+        self.assertTrue(result["baseline_verified"])
+        self.assertTrue(run.call_args.kwargs["existing_license"])
+        self.assertNotIn("account",run.call_args.kwargs)
+        self.assertEqual(run.call_args.kwargs["timeout"],90)
 if __name__=="__main__": unittest.main()

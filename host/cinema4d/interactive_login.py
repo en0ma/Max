@@ -12,7 +12,7 @@ import tempfile
 import threading
 import time
 from host.cinema4d.license_lab import MX1, call, listed_license
-from host.cinema4d.trial_lab import TRIAL_IDS, console_categories
+from host.cinema4d.trial_lab import TRIAL_IDS, console_categories, run_host
 from host.cinema4d.existing_host import assess
 
 ANSI=re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -97,7 +97,7 @@ def run_prompt(exe,script,env,account,destination,timeout=DEFAULT_HOST_TIMEOUT_S
     from winpty import PtyProcess
     flow=PromptFlow()
     report={"status":"not_started","baseline_verified":False,"return_code":None,
-            "script_entered":False,"c4d_imported":False,"cube_readback":False}
+            "script_entered":False,"c4d_imported":False,"cube_readback":False,"report_present":False}
     report["host_timeout_seconds"]=timeout
     began=time.monotonic()
     proc=None
@@ -139,8 +139,11 @@ def run_prompt(exe,script,env,account,destination,timeout=DEFAULT_HOST_TIMEOUT_S
                 continue
             if chunk is None: break
             tail=(tail+chunk)[-65536:]
-            if not proc.isalive(): continue
             action=flow.feed(chunk)
+            if not proc.isalive():
+                if action and action[0]=="stop": report["status"]="stopped_at_unhandled_or_denied_prompt"
+                elif action: report["unanswered_prompt_at_exit"]=True
+                continue
             if action:
                 kind,value=action
                 if kind=="stop":
@@ -153,7 +156,8 @@ def run_prompt(exe,script,env,account,destination,timeout=DEFAULT_HOST_TIMEOUT_S
             report["status"]="timed_out" if proc.isalive() else "exited"
         if not proc.isalive():
             report["return_code"]=proc.exitstatus
-        if destination.is_file():
+        report["report_present"]=destination.is_file()
+        if report["report_present"]:
             data=json.loads(destination.read_text(encoding="utf-8"))
             if not isinstance(data,dict): raise ValueError("invalid host report")
             report.update(assess_prompt_report(report["status"],report["return_code"],data,tail,native))
@@ -169,10 +173,34 @@ def run_prompt(exe,script,env,account,destination,timeout=DEFAULT_HOST_TIMEOUT_S
         report["config_restored"]=config.read_bytes()==original
         report["elapsed_seconds"]=round(time.monotonic()-began,2)
         report.update(flow.report)
-        report.update(console_categories(tail))
+        cleaned=ANSI.sub("",tail)
+        report.update(console_categories(cleaned))
+        report["denial_seen"]=report["denial_seen"] or bool(DENIAL.search(cleaned))
+        report["license_selection_required"]=report["license_selection_required"] or bool(OTHER.search(cleaned))
+        report["repl_prompt_seen"]=bool(re.search(r"(?m)^\s*>>>\s*$",cleaned))
+        report["console_characters"]=len(tail)
         for key,marker in (("script_entered","script entered"),("c4d_imported","c4d imported"),("cube_readback","cube readback verified")):
             report[key]="OmniBridge: "+marker in tail
     return report
+
+def should_probe_existing_session(first):
+    """One normal launch only; never resend credentials or override a denial."""
+    return (first.get("status")=="exited" and first.get("return_code")==0
+            and first.get("password_sent") is True and first.get("config_restored") is True
+            and first.get("report_present") is False and first.get("script_entered") is False
+            and not any(first.get(k) for k in ("denial_seen","license_error",
+                "license_selection_required","unanswered_prompt_at_exit","termination_failed",
+                "python_traceback","plugin_error")))
+
+def probe_existing_session(exe,script,env,destination,timeout,*,native):
+    env={**env,"OMNI_CAPTURE_STARTUP_LOG":"true"}
+    ok,data,raw,diag=run_host(exe,str(script),env,destination,existing_license=True,timeout=timeout)
+    result=assess_prompt_report(diag["status"],diag["return_code"],data,
+                                raw.decode("utf-8",errors="replace"),native)
+    if not ok:
+        result["baseline_verified"]=False
+        if native: result["native_sync_smoke_verified"]=False
+    return {**result,"diagnostics":diag}
 
 def main():
     env=os.environ.copy()
@@ -197,7 +225,22 @@ def main():
             env["g_additionalModulePath"]=str(module)
         script=Path(__file__).resolve().with_name("integration_smoke.py" if native else "smoke.py")
         with tempfile.TemporaryDirectory(prefix="omni-prompt-") as tmp:
-            report.update(run_prompt(exe,script,env,account,Path(tmp)/"report.json",timeout=timeout,native=native))
+            began=time.monotonic()
+            first=run_prompt(exe,script,env,account,Path(tmp)/"report.json",timeout=timeout,native=native)
+            report.update(first)
+            report["first_process"]=dict(first)
+            report["existing_session_attempted"]=False
+            remaining=int(timeout-(time.monotonic()-began))
+            if should_probe_existing_session(first) and remaining>=1:
+                report["existing_session_attempted"]=True
+                follow=probe_existing_session(exe,script,env,Path(tmp)/"existing.json",
+                                              remaining,native=native)
+                report["existing_session"]=follow
+                for k in ("baseline_verified","native_plugin_found","native_command_returned",
+                          "native_markers","native_sync_smoke_verified","mailbox_event_verified"):
+                    if k in follow: report[k]=follow[k]
+                for k in ("status","return_code","report_present","script_entered","c4d_imported","cube_readback"):
+                    if k in follow["diagnostics"]: report[k]=follow["diagnostics"][k]
     except Exception:
         report["status"]="preflight_or_probe_failed"
     finally:

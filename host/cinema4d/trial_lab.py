@@ -34,7 +34,7 @@ def console_categories(raw):
         "plugin_error":any(x in raw for x in (b"failed to load plugin",b"cannot load plugin",b"plugin could not be loaded")),
     }
 
-def run_host(exe, script, env, report_path, *, account=None, existing_license=False):
+def run_host(exe, script, env, report_path, *, account=None, existing_license=False, timeout=180):
     from time import monotonic
     if report_path.exists():
         report_path.unlink()
@@ -78,7 +78,7 @@ def run_host(exe, script, env, report_path, *, account=None, existing_license=Fa
         diagnostic["argument_form"]="existing_license" if existing_license else ("sdk_support_name_value" if account is not None else "sdk_manual_flags")
         p=subprocess.run(args,cwd=exe.resolve().parent,
                          env=env,stdin=subprocess.DEVNULL,
-                         capture_output=True,timeout=180,check=False)
+                         capture_output=True,timeout=timeout,check=False)
         raw=p.stdout+p.stderr
         diagnostic["return_code"]=p.returncode
         diagnostic["status"]="exited"
