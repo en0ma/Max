@@ -1,0 +1,22 @@
+name: Maxon license lifecycle tests
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'host/cinema4d/license_lab.py'
+      - 'host/cinema4d/test_license_lab.py'
+      - '.github/workflows/maxon-license-tests.yml'
+      - '.github/workflows/maxon-licensed-lab.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lifecycle-fixture:
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify licensing lifecycle without credentials
+        run: python -m unittest host.cinema4d.test_license_lab -v
