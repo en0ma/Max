@@ -2,8 +2,17 @@
 // Viewport and reflection probes follow after the build baseline.
 #include "c4d.h"
 #include "omni_cinema_handles.h"
+#include "omni_scene_snapshot.h"
 using namespace cinema;
 namespace {
+struct CinemaSceneAccess {
+    using Document=BaseDocument;
+    using Object=BaseObject;
+    Object* first(Document* doc) { return doc->GetFirstObject(); }
+    Object* next(Object* obj) { return obj->GetNext(); }
+    Object* child(Object* obj) { return obj->GetDown(); }
+    std::int32_t type(Object* obj) { return static_cast<std::int32_t>(obj->GetType()); }
+};
 class ProbeCommand final : public CommandData
 {
 public:
@@ -22,7 +31,13 @@ public:
         if (scope.resolve(doc, handle, resolved) != omni::Status::ok || resolved != object) return false;
         if (scope.release(handle) != omni::Status::ok) return false;
         if (scope.resolve(doc, handle, resolved) != omni::Status::stale || resolved) return false;
-        GePrint(maxon::String("OmniBridge: command-scoped native handle smoke passed"));
+        auto snapshot = omni::observe_scene<CinemaSceneAccess, omni::CinemaObjectScope>(doc, scope);
+        if (snapshot.status != omni::SnapshotStatus::complete &&
+            snapshot.status != omni::SnapshotStatus::truncated) return false;
+        if (!snapshot.count) return false;
+        GePrint(maxon::String("OmniBridge: command-scoped native handle and scene snapshot smoke passed"));
+        if (snapshot.status == omni::SnapshotStatus::truncated)
+            GePrint(maxon::String("OmniBridge: snapshot truncated at bounded capacity"));
         return true;
     }
 };
