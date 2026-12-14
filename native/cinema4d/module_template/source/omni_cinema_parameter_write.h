@@ -1,7 +1,15 @@
 #pragma once
 #include "omni_cinema_parameters.h"
 #include "omni_parameter_write.h"
+#if __has_include("description/ocube.h")
+#include "description/ocube.h"
+#elif __has_include("ocube.h")
+#include "ocube.h"
+#elif __has_include("c4d_objects/description/ocube.h")
 #include "c4d_objects/description/ocube.h"
+#else
+#error Cube description header unavailable
+#endif
 
 namespace omni {
 // Deliberately restricted to an isolated document created by this probe.
