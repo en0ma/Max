@@ -1,0 +1,226 @@
+"""R005.7: discover parameterized const methods and synthesize typed schemas.
+
+A syntax candidate is not a runtime capability. Only independent compilation
+is attempted; nothing in this module is linked, registered, or invoked.
+"""
+import argparse
+from collections import Counter, defaultdict
+import hashlib
+import json
+from pathlib import Path, PurePosixPath
+import re
+import subprocess
+import tempfile
+import zipfile
+
+from auto_discovery.synthesize import CLASSES, TYPES, NAME, HEADER, spelling
+
+INPUTS = {
+    "Bool": ("std::uint8_t",1), "bool": ("std::uint8_t",1),
+    "Int32": ("std::int32_t",1), "Int64": ("std::int64_t",1),
+    "Float": ("double",1), "Float64": ("double",1), "Float32": ("float",1),
+    "Vector": ("double",3), "const Vector&": ("double",3),
+}
+def native(t):
+    if t=="bool":
+        return "bool"
+    if t=="const Vector&":
+        return "const cinema::Vector&"
+    return "cinema::"+t
+
+def parse_arg(raw,node):
+    if node.type not in ("parameter_declaration","optional_parameter_declaration") or node.has_error:
+        return None
+    t=node.child_by_field_name("type")
+    d=node.child_by_field_name("declarator")
+    if not t:
+        return None
+    name=spelling(raw,t).strip().removeprefix("cinema::")
+    qualifiers=[spelling(raw,x).strip() for x in node.named_children if x.type=="type_qualifier"]
+    if d and d.type in ("reference_declarator","abstract_reference_declarator"):
+        text=spelling(raw,d).strip()
+        if name!="Vector" or qualifiers!=["const"] or not re.fullmatch(r"&\s*(?:[A-Za-z_]\w*)?",text):
+            return None
+        name="const Vector&"
+    elif qualifiers or (d and d.type not in ("identifier","field_identifier")):
+        return None
+    return name if name in INPUTS else None
+
+def records(raw,root,header):
+    stack=[root]
+    while stack:
+        node=stack.pop()
+        stack.extend(reversed(node.named_children))
+        if node.type not in ("class_specifier","struct_specifier"):
+            continue
+        n=node.child_by_field_name("name")
+        b=node.child_by_field_name("body")
+        if not n or not b:
+            continue
+        cls=spelling(raw,n)
+        if cls not in CLASSES:
+            continue
+        access="private" if node.type=="class_specifier" else "public"
+        for child in b.named_children:
+            if child.type=="access_specifier":
+                access=spelling(raw,child).strip().rstrip(":")
+                continue
+            if child.type.startswith("preproc_"):
+                access="unknown"
+                continue
+            if child.type not in ("field_declaration","declaration","function_definition") or access!="public" or child.has_error:
+                continue
+            t=child.child_by_field_name("type")
+            d=child.child_by_field_name("declarator")
+            if not t or not d or d.type!="function_declarator":
+                continue
+            if any(x.type in ("storage_class_specifier","type_qualifier","attribute_declaration",
+                              "attribute_specifier","explicit_function_specifier") for x in child.named_children):
+                continue
+            m=d.child_by_field_name("declarator")
+            p=d.child_by_field_name("parameters")
+            if not m or not p or m.type not in ("identifier","field_identifier"):
+                continue
+            method=spelling(raw,m)
+            ret=spelling(raw,t).strip().removeprefix("cinema::")
+            if not NAME.fullmatch(method) or ret not in TYPES:
+                continue
+            tail=raw[p.end_byte:d.end_byte].decode("utf-8","replace").strip()
+            if tail not in ("const","const noexcept"):
+                continue
+            if not 1<=len(p.named_children)<=3:
+                continue
+            args=tuple(parse_arg(raw,x) for x in p.named_children)
+            if None in args:
+                continue
+            yield {"class":cls,"method":method,"return":ret,"args":list(args),"header":header,
+                   "line":child.start_point.row+1}
+
+def key(row):
+    return (row["class"],row["method"],tuple(row["args"]))
+def discover(archive):
+    from tree_sitter import Language,Parser
+    import tree_sitter_cpp
+    parser=Parser(Language(tree_sitter_cpp.language()))
+    grouped=defaultdict(list)
+    with zipfile.ZipFile(archive) as z:
+        for name in sorted(z.namelist()):
+            path=PurePosixPath(name)
+            if "cinema.framework" not in path.parts or path.suffix.lower() not in (".h",".hpp",".hxx",".inl"):
+                continue
+            raw=z.read(name)
+            if not any(re.search(rb"\b"+c.encode()+rb"\b",raw) for c in CLASSES):
+                continue
+            for r in records(raw,parser.parse(raw).root_node,name):
+                grouped[key(r)].append(r)
+    # Different argument signatures are valid overload candidates; duplicate
+    # exact signatures are excluded, including conflicting preprocessing branches.
+    return [v[0] for _,v in sorted(grouped.items()) if len(v)==1],sum(len(v)>1 for v in grouped.values())
+
+def schema(row):
+    cls,m,ret,args=row["class"],row["method"],row["return"],row["args"]
+    if cls not in CLASSES or not NAME.fullmatch(m) or ret not in TYPES or not 1<=len(args)<=3 or any(a not in INPUTS for a in args):
+        raise ValueError("unsupported signature")
+    signature=cls+"::"+m+"("+",".join(args)+") const -> "+ret
+    sid=hashlib.sha256(signature.encode()).hexdigest()[:24]
+    return {"id":"obp_"+sid,"native_signature":signature,
+            "parameters":[{"name":"a"+str(i),"native_type":a,"wire_element":INPUTS[a][0],"components":INPUTS[a][1]} for i,a in enumerate(args)],
+            "result":{"native_type":ret,"wire_element":TYPES[ret][0],"components":len(TYPES[ret][1])},
+            "evidence":"syntax_candidate","runtime_enabled":False,
+            "requirements":["valid_host_object","owner_thread","semantic_review","runtime_verification"]}
+
+def generate(row):
+    desc=schema(row)
+    cls,m,ret,args=row["class"],row["method"],row["return"],row["args"]
+    ctype,fields=TYPES[ret]
+    params=[]; checks=[]; locals_=[]; calls=[]
+    for i,a in enumerate(args):
+        name=f"a{i}"
+        wire,size=INPUTS[a]
+        if size==3:
+            params += [f"double {name}x",f"double {name}y",f"double {name}z"]
+            locals_.append(f"    const cinema::Vector {name}({name}x, {name}y, {name}z);")
+            calls.append(name)
+        else:
+            params.append(f"{wire} {name}")
+            if a in ("Bool","bool"):
+                checks.append(f"    if ({name} > 1) return 0;")
+            calls.append(f"static_cast<{native(a)}>({name})")
+    signature=", ".join(native(x) for x in args)
+    writes="\n".join(f"    out[{i}] = static_cast<{ctype}>({f});" for i,f in enumerate(fields))
+    body="\n".join(checks+locals_)
+    return HEADER+f'''using Obj = cinema::{cls};
+using Ret = {native(ret)};
+using Signature = Ret (Obj::*)({signature}) const;
+constexpr Signature method_ptr = static_cast<Signature>(&Obj::{m});
+extern "C" int {desc["id"]}(const Obj* self, {", ".join(params)}, {ctype}* out, std::uint32_t capacity) {{
+    if (!self || !out || capacity < {len(fields)}) return 0;
+{body}
+    const Ret value = (self->*method_ptr)({", ".join(calls)});
+{writes}
+    return 1;
+}}
+'''
+def select(rows,limit):
+    groups=defaultdict(list)
+    for r in rows:
+        groups[(r["class"],len(r["args"]))].append(r)
+    result=[]
+    while len(result)<limit and any(groups.values()):
+        for k in sorted(groups):
+            if groups[k] and len(result)<limit:
+                result.append(groups[k].pop(0))
+    return result
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("--archive",type=Path,required=True)
+    p.add_argument("--build",type=Path,required=True)
+    p.add_argument("--project",type=Path,required=True)
+    p.add_argument("--out",type=Path,required=True)
+    p.add_argument("--limit",type=int,default=24,choices=range(1,65))
+    a=p.parse_args()
+    a.out.mkdir(parents=True,exist_ok=True)
+    report={"evidence":"real_sdk_parameterized_compile_only","runtime_enabled":False,"linked":False,
+            "discovered":0,"attempted":0,"compiled":0,"status":"started"}
+    details=[]
+    try:
+        from sdk_compiler.msvc_verify import trace_command,windows_args,reusable_flags,classify
+        rows,dup=discover(a.archive)
+        report.update(discovered=len(rows),ambiguous_excluded=dup,
+                      discovered_by_arity=dict(Counter(len(r["args"]) for r in rows)))
+        _,command=trace_command(a.build)
+        flags=reusable_flags(windows_args(command))
+        if not any(x.upper().startswith("/I") for x in flags):
+            raise RuntimeError("native compiler include flags missing")
+        counts,rejects=Counter(),Counter()
+        with tempfile.TemporaryDirectory() as tmp:
+            temp=Path(tmp)
+            for row in select(rows,a.limit):
+                desc=schema(row)
+                src=temp/(desc["id"]+".cpp")
+                obj=temp/(desc["id"]+".obj")
+                src.write_text(generate(row),encoding="utf-8")
+                r=subprocess.run(["cl.exe",*flags,"/c",str(src),"/Fo"+str(obj)],
+                    cwd=a.project.resolve().parent,capture_output=True,text=True,errors="replace",timeout=120)
+                ok=r.returncode==0 and obj.exists()
+                reason="compiled_object_only" if ok else classify(r.stdout+"\n"+r.stderr)
+                desc["evidence"]=reason
+                details.append({"schema":desc,"source":row,"diagnostics":"" if ok else (r.stdout+"\n"+r.stderr)[-4000:]})
+                report["attempted"]+=1
+                report["compiled"]+=int(ok)
+                (counts if ok else rejects)[len(row["args"]) if ok else reason]+=1
+        report.update(compiled_by_arity=dict(counts),rejections=dict(rejects))
+        report["status"]="compiled_candidates" if report["compiled"] else "no_candidates_compiled"
+    except Exception as exc:
+        report["status"]="infrastructure_failure"
+        report["failure_type"]=type(exc).__name__
+        raise
+    finally:
+        (a.out/"parameter-report.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
+        (a.out/"parameter-schemas.private.json").write_text(json.dumps(details,indent=2),encoding="utf-8")
+        print(json.dumps(report,indent=2))
+    if not report["compiled"]:
+        raise SystemExit(1)
+if __name__=="__main__":
+    main()
