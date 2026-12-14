@@ -60,7 +60,7 @@ def generate(contract):
     if wire=="vec3":
         fields=["value."+x for x in ("x","y","z")]
     elif wire=="mat12":
-        fields=["value."+v+"."+x for v in ("off","v1","v2","v3") for x in ("x","y","z")]
+        fields=["value."+v+"."+x for v in ("off","sqmat.v1","sqmat.v2","sqmat.v3") for x in ("x","y","z")]
     else:
         fields=["value"]
     copies="\n".join(f"    out[{i}] = static_cast<{outtype}>({field});" for i,field in enumerate(fields))
