@@ -43,4 +43,18 @@ class DirectAccountTests(unittest.TestCase):
             self.assertFalse(result["host_baseline_verified"])
             self.assertEqual(cfg.read_bytes(),b"original")
             self.assertEqual(result["diagnostics"]["status"],"launch_failed")
+    def test_native_evidence_requires_all_markers(self):
+        from host.cinema4d.trial_lab import MARKERS
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d); exe=root/"c4dpy.exe"; exe.touch()
+            cfg=root/"resource"/"config.txt"; cfg.parent.mkdir(); cfg.write_bytes(b"original")
+            data={"evidence":"headless_native_command_probe","plugin_found":True,"command_returned":True}
+            for count in (len(MARKERS)-1,len(MARKERS)):
+                raw="\n".join(MARKERS[:count]).encode()
+                with patch("host.cinema4d.direct_account.run_host",return_value=(True,data,raw,{"status":"exited"})):
+                    result=probe(exe,"fixture.py",{},("fixture","password"),root/"report.json",native=True)
+                self.assertEqual(result["native_sync_smoke_verified"],count==len(MARKERS))
+                self.assertFalse(result["mailbox_event_verified"])
+                self.assertTrue(result["config_restored"])
+                self.assertEqual(cfg.read_bytes(),b"original")
 if __name__=="__main__": unittest.main()
