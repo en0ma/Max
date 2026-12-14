@@ -1,0 +1,130 @@
+name: Cinema 4D native lab
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/cinema4d-lab.yml'
+  workflow_dispatch:
+    inputs:
+      compile_sdk:
+        description: Attempt native SDK compilation (requires SDK and developer IDs)
+        type: boolean
+        default: false
+      run_licensed_smoke:
+        description: Run c4dpy on a separately configured licensed self-hosted runner
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: cinema4d-lab
+  cancel-in-progress: false
+jobs:
+  install:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      INSTALLER_URL: https://mx-app-blob-prod.maxon.net/mx-package-production/installer/windows/maxon/cinema4d/releases/2027.0.0/Cinema4D_2027_2027.0_Win.exe
+      SDK_URL: ${{ vars.C4D_SDK_URL }}
+      PLUGIN_ID: ${{ vars.C4D_PLUGIN_ID }}
+      MODULE_ID: ${{ vars.C4D_MODULE_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and install official Cinema 4D
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $root = Join-Path $env:RUNNER_TEMP 'c4d-lab'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          $exe = Join-Path $root 'installer.exe'
+          curl.exe --fail --location --retry 3 --output $exe $env:INSTALLER_URL
+          if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
+          $sig = Get-AuthenticodeSignature $exe
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Maxon') { throw 'Installer signature verification failed' }
+          $sha = (Get-FileHash $exe -Algorithm SHA256).Hash
+          $prefix = Join-Path $root 'app'
+          $p = Start-Process -FilePath $exe -ArgumentList @('--prefix', ('"' + $prefix + '"'), '--mode', 'unattended', '--unattendedmodeui', 'none') -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installer returned $($p.ExitCode)" }
+          Remove-Item $exe
+          $hostExe = Get-ChildItem $prefix -Recurse -Filter c4dpy.exe | Select-Object -First 1
+          if (-not $hostExe) { throw 'c4dpy.exe not found' }
+          $sdk = Get-ChildItem $prefix -Recurse -Filter sdk.zip | Select-Object -First 1
+          @{
+            evidence = 'installation_only'
+            installer_sha256 = $sha
+            c4dpy_file_version = $hostExe.VersionInfo.FileVersion
+            c4dpy_present = $true
+            bundled_sdk_present = [bool]$sdk
+            free_gb = [math]::Round((Get-PSDrive C).Free / 1GB,2)
+          } | ConvertTo-Json | Set-Content install-report.json
+          "C4D_ROOT=$prefix" >> $env:GITHUB_ENV
+          if ($sdk) { "C4D_SDK_ARCHIVE=$($sdk.FullName)" >> $env:GITHUB_ENV }
+      - name: Compile native candidate
+        if: inputs.compile_sdk == true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:PLUGIN_ID -notmatch '^[1-9][0-9]{0,9}$' -or $env:MODULE_ID -notmatch '^[a-z][a-z0-9]*(\.[a-z][a-z0-9_]*){2,}$') { throw 'Set assigned C4D_PLUGIN_ID and owned C4D_MODULE_ID repository variables' }
+          $zip = $env:C4D_SDK_ARCHIVE
+          if ($env:SDK_URL) {
+            $uri = [uri]$env:SDK_URL
+            if ($uri.Scheme -ne 'https' -or $uri.Host -notmatch '(^|\.)maxon\.net$') { throw 'Use official HTTPS Maxon SDK URL' }
+            $zip = Join-Path $env:RUNNER_TEMP 'sdk.zip'
+            curl.exe --fail --location --retry 3 --output $zip $env:SDK_URL
+            if ($LASTEXITCODE -ne 0) { throw 'SDK download failed' }
+          }
+          if (-not $zip) { throw 'No bundled SDK found; configure C4D_SDK_URL' }
+          $sdk = Join-Path $env:RUNNER_TEMP 'sdk'
+          Expand-Archive $zip $sdk
+          $root = Get-ChildItem $sdk -Recurse -Filter CMakePresets.json | Where-Object { Test-Path (Join-Path $_.DirectoryName 'frameworks/cinema.framework') } | Select-Object -First 1
+          if (-not $root) { throw 'Cinema 4D SDK project root not found' }
+          $source = $root.DirectoryName
+          $module = Join-Path $source 'plugins/omnibridge_probe'
+          Copy-Item native/cinema4d/module_template $module -Recurse
+          foreach ($file in @('source/main.cpp','project/CMakeLists.txt')) {
+            $path = Join-Path $module $file
+            (Get-Content $path -Raw).Replace('@PLUGIN_ID@',$env:PLUGIN_ID).Replace('@MODULE_ID@',$env:MODULE_ID) | Set-Content $path
+          }
+          $build = Join-Path $env:RUNNER_TEMP 'sdk-build'
+          cmake -S $source -B $build -G 'Visual Studio 17 2022' -A x64
+          if ($LASTEXITCODE -ne 0) { throw 'SDK configuration failed' }
+          cmake --build $build --config Release --target omnibridge_probe
+          if ($LASTEXITCODE -ne 0) { throw 'Native build failed' }
+          $binary = Get-ChildItem $source,$build -Recurse -Filter 'omnibridge_probe*.xdl64' | Select-Object -First 1
+          if (-not $binary) { throw 'Native plugin artifact not found' }
+          New-Item -ItemType Directory -Force native-output | Out-Null
+          Copy-Item $binary.FullName native-output/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cinema4d-install-report
+          path: install-report.json
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: inputs.compile_sdk == true
+        with:
+          name: omnibridge-native-candidate
+          path: native-output/
+          if-no-files-found: error
+  licensed-smoke:
+    if: github.event_name == 'workflow_dispatch' && inputs.run_licensed_smoke == true
+    runs-on: [self-hosted, Windows, X64, cinema4d-licensed]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test real host
+        shell: pwsh
+        env:
+          C4DPY: ${{ vars.C4DPY_PATH }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:C4DPY -or -not (Test-Path $env:C4DPY)) { throw 'Configure C4DPY_PATH on licensed runner' }
+          $env:OMNIBRIDGE_REPORT = Join-Path $pwd 'host-report.json'
+          & $env:C4DPY (Join-Path $pwd 'host/cinema4d/smoke.py')
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $env:OMNIBRIDGE_REPORT)) { throw 'Live host smoke failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cinema4d-live-host-report
+          path: host-report.json
+          if-no-files-found: error

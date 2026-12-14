@@ -1,5 +1,5 @@
 # Max — OmniBridge native host laboratory
 
-R004 tests the actual Cinema 4D host independently of MCP. The initial workflow targets Cinema 4D 2027.0.0 x64 on Windows and collects installation evidence. Native compilation and licensed execution are separate gates. No application binaries, SDK archives, license data, or credentials belong in this repository.
+R004: initial GitHub Actions host installation and optional compile and licensed smoke tests. Cinema 4D 2027.0.0 x64. No vendor binaries, license data or credentials are committed. R003 source archive is not imported.
 
-The initial research workflows are not proof of feature parity. R003 remains in the separately supplied source archive until imported here.
+Use Actions > Cinema 4D native lab. For optional compilation set repository variables C4D_PLUGIN_ID (assigned by Maxon), C4D_MODULE_ID (owned reverse-domain identifier), and C4D_SDK_URL if no SDK is bundled. For optional real headless smoke, use a dedicated licensed runner with labels cinema4d-licensed, Windows, X64 and set C4DPY_PATH. **Make the repository private before connecting a self-hosted runner.** Never run untrusted code on a licensed machine. Native compile and live execution are separate; the viewport requires GUI.
