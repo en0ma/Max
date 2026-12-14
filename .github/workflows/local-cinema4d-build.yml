@@ -1,5 +1,10 @@
 name: Local Cinema 4D build entrypoint
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/build-and-test-cinema4d.ps1'
+      - '.github/workflows/local-cinema4d-build.yml'
   workflow_dispatch:
 permissions:
   contents: read
