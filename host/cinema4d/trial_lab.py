@@ -21,18 +21,58 @@ MARKERS=(
     "OmniBridge: command-scoped handle, scene and parameter probe passed",
 )
 
+def console_categories(raw):
+    """Only fixed categories; never expose raw console, paths or credentials."""
+    if isinstance(raw,str):
+        raw=raw.encode("utf-8",errors="replace")
+    raw=(raw or b"").lower()
+    return {
+        "license_prompt":any(x in raw for x in (b"enter the license method",b"select license method",b"choose license",b"select licensing")),
+        "license_error":any(x in raw for x in (b"no license",b"license not found",b"licensing failed",b"license error",b"not licensed",b"license unavailable")),
+        "python_traceback":b"traceback (most recent call last)" in raw,
+        "plugin_error":any(x in raw for x in (b"failed to load plugin",b"cannot load plugin",b"plugin could not be loaded")),
+    }
+
 def run_host(exe, script, env, report_path):
+    from time import monotonic
     if report_path.exists():
         report_path.unlink()
     env={**env,"OMNIBRIDGE_REPORT":str(report_path)}
+    diagnostic={"status":"not_started","return_code":None,"report_present":False}
+    began=monotonic()
+    raw=b""
+    data={}
     try:
-        p=subprocess.run([str(exe),str(Path(script).resolve())],env=env,
+        # MX1 has already authenticated; select the documented Maxon App
+        # license model rather than waiting on first-run interactive input.
+        p=subprocess.run([str(exe),str(Path(script).resolve()),
+                          "-g_licenseModel","LICENSEMODEL::MAXONAPP"],
+                         env=env,stdin=subprocess.DEVNULL,
                          capture_output=True,timeout=180,check=False)
-        data=json.loads(report_path.read_text(encoding="utf-8")) if report_path.is_file() else {}
-        return p.returncode==0,data,p.stdout+p.stderr
-    except (OSError,ValueError,subprocess.TimeoutExpired):
-        return False,{},b""
+        raw=p.stdout+p.stderr
+        diagnostic["return_code"]=p.returncode
+        diagnostic["status"]="exited"
+        if report_path.is_file():
+            diagnostic["report_present"]=True
+            data=json.loads(report_path.read_text(encoding="utf-8"))
+            if not isinstance(data,dict):
+                diagnostic["status"]="invalid_report"
+                data={}
+        return p.returncode==0 and diagnostic["status"]=="exited",data,raw,diagnostic
+    except subprocess.TimeoutExpired as exc:
+        raw=(exc.stdout or b"")+(exc.stderr or b"")
+        diagnostic["status"]="timed_out"
+        diagnostic["report_present"]=report_path.is_file()
+        return False,{},raw,diagnostic
+    except OSError:
+        diagnostic["status"]="launch_failed"
+        return False,{},raw,diagnostic
+    except (ValueError,UnicodeError):
+        diagnostic["status"]="invalid_report"
+        return False,{},raw,diagnostic
     finally:
+        diagnostic["elapsed_seconds"]=round(monotonic()-began,2)
+        diagnostic.update(console_categories(raw))
         if report_path.exists(): report_path.unlink()
 
 def main():
@@ -90,11 +130,11 @@ def main():
         # Trial start normally activates locally. Do not assign or transfer a
         # trial to a different device. The host baseline determines usability.
         root=Path(env["RUNNER_TEMP"])
-        ok,data,_=run_host(exe,"host/cinema4d/smoke.py",env,root/"trial-baseline.json")
+        ok,data,_,report["baseline_diagnostics"]=run_host(exe,"host/cinema4d/smoke.py",env,root/"trial-baseline.json")
         report["baseline_ok"]=ok and data.get("cube_roundtrip") is True
         if not report["baseline_ok"]: raise ValueError("baseline failed")
         env["g_additionalModulePath"]=str(module)
-        ok,data,console=run_host(exe,"host/cinema4d/native_smoke.py",env,root/"trial-native.json")
+        ok,data,console,report["native_diagnostics"]=run_host(exe,"host/cinema4d/native_smoke.py",env,root/"trial-native.json")
         report["native_plugin_found"]=data.get("plugin_found") is True
         report["native_command_returned"]=data.get("command_returned") is True
         for i,marker in enumerate(MARKERS):
