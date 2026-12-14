@@ -33,7 +33,7 @@ def console_categories(raw):
         "plugin_error":any(x in raw for x in (b"failed to load plugin",b"cannot load plugin",b"plugin could not be loaded")),
     }
 
-def run_host(exe, script, env, report_path):
+def run_host(exe, script, env, report_path, *, account=None):
     from time import monotonic
     if report_path.exists():
         report_path.unlink()
@@ -45,7 +45,16 @@ def run_host(exe, script, env, report_path):
     try:
         # MX1 has already authenticated; select the documented Maxon App
         # license model rather than waiting on first-run interactive input.
-        args=[str(exe),"-g_licenseModel","LICENSEMODEL::MAXONAPP"]
+        if account is None:
+            args=[str(exe),"-g_licenseModel","LICENSEMODEL::MAXONAPP"]
+        else:
+            username,password=account
+            if not username or not password:
+                raise ValueError("missing account credentials")
+            args=[str(exe),"-g_licenseModel","LICENSEMODEL::MAXONACCOUNT",
+                  "-g_licenseUsername="+username,"-g_licensePassword="+password]
+        env.pop("MAXON_EMAIL",None)
+        env.pop("MAXON_PASSWORD",None)
         module_path=env.get("g_additionalModulePath")
         if module_path:
             args.append("g_additionalModulePath="+module_path)
