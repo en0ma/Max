@@ -1,7 +1,7 @@
 name: Interactive Cinema 4D licensing prompt
 on:
   pull_request:
-    types: [synchronize]
+    types: [opened]
     branches: [main]
     paths: ['.github/workflows/interactive-login.yml']
 permissions:
@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   prompt-login:
-    if: github.repository == 'en0ma/Max' && github.actor == 'en0ma' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/live-cinema4d-integration' && github.event.before == '3e31cfca8c397283116dc5259ad5e3d45fff2895' && github.run_attempt == 1
+    if: github.repository == 'en0ma/Max' && github.actor == 'en0ma' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/interactive-cinema4d-acceptance' && github.base_ref == 'main' && github.run_attempt == 1
     runs-on: windows-2022
     timeout-minutes: 20
     env:
@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 3e31cfca8c397283116dc5259ad5e3d45fff2895
+          ref: b781ae1414a2782ff4ab1d499e297f458f081c87
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
