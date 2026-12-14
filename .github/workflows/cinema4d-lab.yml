@@ -149,7 +149,17 @@ jobs:
           $envLines = cmd.exe /d /c ('call "' + $vcvars + '" 10.0.20348.0 >nul && set')
           if ($LASTEXITCODE -ne 0) { throw 'MSVC environment setup failed' }
           foreach ($line in $envLines) {
-            if ($line -match '^([^=]+)=(.*) -Recurse -Filter 'omnibridge_probe*.xdl64' | Select-Object -First 1
+            if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1],$Matches[2],'Process') }
+          }
+          $clang = Get-Command clang-cl.exe -ErrorAction SilentlyContinue
+          if (-not $clang) { throw 'ClangCL missing from runner' }
+          $project = Get-ChildItem $build -Recurse -Filter '*omnibridge_probe*.vcxproj' | Select-Object -First 1
+          if (-not $project) { throw 'Generated plugin vcxproj not found' }
+          python "$workspace/sdk_compiler/scan.py" --project $project.FullName --msbuild $msbuild --clang $clang.Source --out "$workspace/sdk-report"
+          $scanExit = $LASTEXITCODE
+          if ($nativeBuildExit -ne 0) { throw "Native plugin build failed: $nativeBuildExit (scanner exit $scanExit)" }
+          if ($scanExit -ne 0) { throw "SDK binding compiler failed: $scanExit" }
+          $binary = Get-ChildItem $source,$build -Recurse -Filter 'omnibridge_probe*.xdl64' | Select-Object -First 1
           if (-not $binary) { throw 'Native plugin artifact not found' }
           New-Item -ItemType Directory -Force native-output | Out-Null
           Copy-Item $binary.FullName native-output/
@@ -185,64 +195,6 @@ jobs:
         with:
           name: sdk-private-research
           path: sdk-report/
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        if: (github.event_name == 'push' || inputs.compile_sdk == true) && github.event.repository.private == true
-        with:
-          name: omnibridge-native-candidate
-          path: native-output/
-          if-no-files-found: error
-  licensed-smoke:
-    if: github.event_name == 'workflow_dispatch' && inputs.run_licensed_smoke == true && github.event.repository.private == true
-    runs-on: [self-hosted, Windows, X64, cinema4d-licensed]
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Test real host
-        shell: pwsh
-        env:
-          C4DPY: ${{ vars.C4DPY_PATH }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if (-not $env:C4DPY -or -not (Test-Path $env:C4DPY)) { throw 'Configure C4DPY_PATH on licensed runner' }
-          $env:OMNIBRIDGE_REPORT = Join-Path $pwd 'host-report.json'
-          & $env:C4DPY (Join-Path $pwd 'host/cinema4d/smoke.py')
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $env:OMNIBRIDGE_REPORT)) { throw 'Live host smoke failed' }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cinema4d-live-host-report
-          path: host-report.json
-          if-no-files-found: error
-) { [Environment]::SetEnvironmentVariable($Matches[1],$Matches[2],'Process') }
-          }
-          $clang = Get-Command clang-cl.exe -ErrorAction SilentlyContinue
-          if (-not $clang) { throw 'ClangCL missing from runner' }
-          $project = Get-ChildItem $build -Recurse -Filter '*omnibridge_probe*.vcxproj' | Select-Object -First 1
-          if (-not $project) { throw 'Generated plugin vcxproj not found' }
-          python "$workspace/sdk_compiler/scan.py" --project $project.FullName --msbuild $msbuild --clang $clang.Source --out "$workspace/sdk-report"
-          $scanExit = $LASTEXITCODE
-          if ($nativeBuildExit -ne 0) { throw "Native plugin build failed: $nativeBuildExit (scanner exit $scanExit)" }
-          if ($scanExit -ne 0) { throw "SDK binding compiler failed: $scanExit" }
-          $binary = Get-ChildItem $source,$build -Recurse -Filter 'omnibridge_probe*.xdl64' | Select-Object -First 1
-          if (-not $binary) { throw 'Native plugin artifact not found' }
-          New-Item -ItemType Directory -Force native-output | Out-Null
-          Copy-Item $binary.FullName native-output/
-          $buildEvidence = @{ evidence = 'native_sdk_compile_only'; target = 'omnibridge_probe'; sha256 = (Get-FileHash $binary.FullName -Algorithm SHA256).Hash; size_bytes = $binary.Length; host_execution = $false }
-          $buildEvidence | ConvertTo-Json | Set-Content native-build-report.json
-          Get-Content native-build-report.json
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: cinema4d-install-report
-          path: install-report.json
-          if-no-files-found: warn
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: native-build-report
-          path: native-build-report.json
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: (github.event_name == 'push' || inputs.compile_sdk == true) && github.event.repository.private == true
