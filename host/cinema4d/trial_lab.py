@@ -34,7 +34,7 @@ def console_categories(raw):
         "plugin_error":any(x in raw for x in (b"failed to load plugin",b"cannot load plugin",b"plugin could not be loaded")),
     }
 
-def run_host(exe, script, env, report_path, *, account=None):
+def run_host(exe, script, env, report_path, *, account=None, existing_license=False):
     from time import monotonic
     if report_path.exists():
         report_path.unlink()
@@ -51,7 +51,11 @@ def run_host(exe, script, env, report_path, *, account=None):
             log_path=Path(log_dir.name)/"host.log"
         # MX1 has already authenticated; select the documented Maxon App
         # license model rather than waiting on first-run interactive input.
-        if account is None:
+        if existing_license:
+            if account is not None:
+                raise ValueError("existing license mode cannot take credentials")
+            args=[str(exe),str(Path(script).resolve())]
+        elif account is None:
             args=[str(exe),"-g_licenseModel","LICENSEMODEL::MAXONAPP"]
         else:
             username,password=account
@@ -67,11 +71,11 @@ def run_host(exe, script, env, report_path, *, account=None):
         module_path=env.get("g_additionalModulePath")
         if module_path:
             args.append("g_additionalModulePath="+module_path)
-        if account is None:
+        if account is None and not existing_license:
             args.append(str(Path(script).resolve()))
         if log_path is not None:
             args.append("g_logfile="+str(log_path))
-        diagnostic["argument_form"]="sdk_support_name_value" if account is not None else "sdk_manual_flags"
+        diagnostic["argument_form"]="existing_license" if existing_license else ("sdk_support_name_value" if account is not None else "sdk_manual_flags")
         p=subprocess.run(args,cwd=exe.resolve().parent,
                          env=env,stdin=subprocess.DEVNULL,
                          capture_output=True,timeout=180,check=False)
