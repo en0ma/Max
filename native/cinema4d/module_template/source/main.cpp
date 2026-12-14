@@ -5,6 +5,7 @@
 #include "omni_scene_snapshot.h"
 #include "omni_cinema_parameters.h"
 #include "omni_cinema_registry.h"
+#include "omni_cinema_reflection.h"
 #include "omni_cinema_containers.h"
 #include "omni_cinema_parameter_write.h"
 using namespace cinema;
@@ -23,6 +24,11 @@ public:
     Bool Execute(BaseDocument* doc, GeDialog* parentManager) override
     {
         if (!doc || !GeIsMainThread()) return false;
+        if (!omni::reflection_smoke()) {
+            GePrint(maxon::String("OmniBridge: runtime reflection probe failed"));
+            return false;
+        }
+        GePrint(maxon::String("OmniBridge: runtime reflection probe passed"));
         if (!omni::registry_smoke(@PLUGIN_ID@)) {
             GePrint(maxon::String("OmniBridge: installed registry probe failed"));
             return false;
