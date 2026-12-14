@@ -19,8 +19,12 @@ struct CinemaRegistryAccess {
     }
 };
 struct CommandMetadata {
-    bool found=false, state_observed=false, enabled=false, checked=false;
-    Value name{},help{};
+    bool found=false;
+    bool state_observed=false;
+    bool enabled=false;
+    bool checked=false;
+    Value name{};
+    Value help{};
 };
 // Explicitly opt in to context-dependent command status. Do not CallCommand,
 // inspect private plugin structures, or cache pointers to registry entries.
