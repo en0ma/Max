@@ -1,6 +1,6 @@
-name: Cinema 4D unlicensed startup preflight
+name: Cinema 4D configured startup preflight
 on:
-  push:
+  pull_request:
     branches: [main]
     paths:
       - '.github/workflows/startup-preflight.yml'
