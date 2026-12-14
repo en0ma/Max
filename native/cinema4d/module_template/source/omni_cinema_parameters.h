@@ -12,7 +12,7 @@ inline Value convert_text(const maxon::String& text) {
     if(text.GetLength()>256) { v.kind=ValueKind::text_too_long; return v; }
     std::array<maxon::Char,1025> bytes{};
     auto converted=text.GetCStringBlock(maxon::Block<maxon::Char>(bytes.data(),static_cast<maxon::Int>(bytes.size())));
-    if(converted.IsError()) { v.kind=ValueKind::encoding_failed; return v; }
+    if(converted == maxon::FAILED) { v.kind=ValueKind::encoding_failed; return v; }
     const auto n=converted.GetValue();
     if(n<0 || n>=static_cast<maxon::Int>(bytes.size())) { v.kind=ValueKind::encoding_failed; return v; }
     return text_value(bytes.data(),static_cast<std::size_t>(n));
