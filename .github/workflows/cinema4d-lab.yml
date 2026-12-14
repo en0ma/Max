@@ -45,6 +45,8 @@ jobs:
           "$RUNNER_TEMP/scene-snapshot-test"
           g++ -std=c++20 -Wall -Wextra -Werror -I native/cinema4d/module_template/source native/tests/parameter_value_test.cpp -o "$RUNNER_TEMP/parameter-value-test"
           "$RUNNER_TEMP/parameter-value-test"
+          g++ -std=c++20 -Wall -Wextra -Werror -I native/cinema4d/module_template/source native/tests/parameter_write_test.cpp -o "$RUNNER_TEMP/parameter-write-test"
+          "$RUNNER_TEMP/parameter-write-test"
   install:
     runs-on: windows-2022
     timeout-minutes: 60
