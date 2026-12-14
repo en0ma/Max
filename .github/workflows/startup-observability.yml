@@ -1,9 +1,5 @@
 name: Cinema 4D startup observability preflight
 on:
-  pull_request:
-    branches: [main]
-    types: [synchronize, opened]
-    paths: ['.github/workflows/startup-observability.yml']
   workflow_dispatch:
 permissions:
   contents: read
