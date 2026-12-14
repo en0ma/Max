@@ -1,13 +1,5 @@
 name: Existing licensed Cinema 4D integration
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'host/cinema4d/existing_host.py'
-      - 'host/cinema4d/integration_smoke.py'
-      - 'host/cinema4d/test_existing_host.py'
-      - 'host/cinema4d/trial_lab.py'
-      - '.github/workflows/existing-host.yml'
   workflow_dispatch:
     inputs:
       confirm_authorized_device:
