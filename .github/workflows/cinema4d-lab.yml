@@ -6,6 +6,7 @@ on:
       - '.github/workflows/cinema4d-lab.yml'
       - 'sdk_compiler/**'
       - 'research_sdk/**'
+      - 'dependency_engine/**'
       - 'native/cinema4d/**'
   workflow_dispatch:
     inputs:
@@ -85,6 +86,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Syntax inventory tests failed' }
           python research_sdk/inventory.py --archive $env:C4D_SDK_ARCHIVE --out syntax-report
           if ($LASTEXITCODE -ne 0) { throw 'Syntax inventory failed' }
+      - name: Build SDK dependency index
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m unittest discover -s dependency_engine -v
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency index tests failed' }
+          python dependency_engine/dependency.py --index syntax-report/syntax-index.private.json --syntax-report syntax-report/syntax-report.json --out dependency-report
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency indexing failed' }
       - name: Select installed Windows SDK
         if: github.event_name == 'push' || inputs.compile_sdk == true
         shell: pwsh
@@ -199,6 +208,18 @@ jobs:
           name: sdk-syntax-report
           path: syntax-report/syntax-report.json
           if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sdk-dependency-report
+          path: dependency-report/dependency-report.json
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event.repository.private == true
+        with:
+          name: sdk-dependency-private
+          path: dependency-report/dependency-index.private.json
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
         with:
