@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/cinema4d-lab.yml'
       - 'sdk_compiler/**'
+      - 'binding_codegen/**'
       - 'research_sdk/**'
       - 'dependency_engine/**'
       - 'native/cinema4d/**'
@@ -75,7 +76,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'SDK archive inventory failed' }
       - name: Test SDK compiler logic
         shell: pwsh
-        run: python -m unittest discover -s sdk_compiler -v
+        run: |
+          python -m unittest discover -s sdk_compiler -v
+          if ($LASTEXITCODE -ne 0) { throw 'Compiler tests failed' }
+          python -m unittest discover -s binding_codegen -v
+          if ($LASTEXITCODE -ne 0) { throw 'Typed generator tests failed' }
       - name: SDK-wide syntax discovery (no native toolchain required)
         shell: pwsh
         run: |
@@ -180,6 +185,27 @@ jobs:
           if (-not $project) { throw 'Generated plugin vcxproj not found' }
           python "$workspace/sdk_compiler/msvc_verify.py" --build $build --project $project.FullName --index "$workspace/syntax-report/syntax-index.private.json" --out "$workspace/msvc-report"
           $msvcExit = $LASTEXITCODE
+          if ($msvcExit -ne 0) { throw 'Scalar binding regression failed' }
+          $itemsRaw = & $msbuild $project.FullName /nologo /p:Configuration=Release /p:Platform=x64 /getItem:ClCompile
+          if ($LASTEXITCODE -ne 0) { throw 'MSBuild source lookup failed' }
+          $items = ($itemsRaw -join [Environment]::NewLine) | ConvertFrom-Json
+          $main = @($items.Items.ClCompile | Where-Object { [IO.Path]::GetFileName($_.Identity) -eq 'main.cpp' })
+          if ($main.Count -ne 1 -or -not (Test-Path $main[0].FullPath)) { throw 'Cannot uniquely identify compiled plugin source' }
+          python -m binding_codegen.typed --build $build --project $project.FullName --index "$workspace/syntax-report/syntax-index.private.json" --module-source $main[0].FullPath --out "$workspace/typed-report"
+          if ($LASTEXITCODE -ne 0) { throw 'Typed binding generation or object verification failed' }
+          $expected = @(Get-Content "$workspace/typed-report/expected-exports.private.json" -Raw | ConvertFrom-Json)
+          if (-not $expected.Count) { throw 'No expected generated exports' }
+          cmake --build $build --config Release --target omnibridge_probe --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'Generated plugin link failed' }
+          $exports = & dumpbin.exe /nologo /exports $binary.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Plugin export inspection failed' }
+          $exportText = $exports -join [Environment]::NewLine
+          $missing = @($expected | Where-Object { $exportText -notmatch ('(?m)^\s*\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+' + [regex]::Escape($_) + '(?:\s|$)') })
+          $linkReport = @{ evidence='real_sdk_plugin_link_and_export_check'; expected_exports=$expected.Count; verified_exports=($expected.Count-$missing.Count); link_verified=($missing.Count -eq 0); runtime_tested=$false; sha256=(Get-FileHash $binary.FullName -Algorithm SHA256).Hash; size_bytes=(Get-Item $binary.FullName).Length }
+          $linkReport | ConvertTo-Json | Set-Content typed-link-report.json
+          Get-Content typed-link-report.json
+          if ($missing.Count) { throw 'One or more generated exports missing from linked plugin' }
+          Copy-Item $binary.FullName native-output/ -Force
           $clang = Get-Command clang-cl.exe -ErrorAction SilentlyContinue
           if ($clang) {
             python "$workspace/sdk_compiler/scan.py" --project $project.FullName --msbuild $msbuild --clang $clang.Source --out "$workspace/sdk-report"
@@ -195,6 +221,7 @@ jobs:
           Write-Host "MSVC wrapper verification exit: $msvcExit; Clang semantic extraction exit: $scanExit"
           if ($msvcExit -ne 0 -and $scanExit -ne 0) { throw 'Both wrapper verification routes failed' }
           if ($scanExit -ne 0) { Write-Warning 'Clang semantic analysis incomplete; MSVC results are independent' }
+          exit 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -249,6 +276,24 @@ jobs:
           name: msvc-wrapper-report
           path: msvc-report/msvc-wrapper-report.json
           if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: typed-binding-report
+          path: typed-report/typed-binding-report.json
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: typed-link-report
+          path: typed-link-report.json
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event.repository.private == true
+        with:
+          name: typed-private-research
+          path: typed-report/
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
         with:
