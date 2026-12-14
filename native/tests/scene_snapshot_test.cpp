@@ -37,7 +37,7 @@ int main() {
     }
     {
         Scope scope;
-        auto s=omni::observe_scene<Access,Scope,4>(&d,scope,2);
+        auto s=omni::observe_scene<Access,Scope,4>(&d,scope,Access{},2);
         assert(s.status==SnapshotStatus::truncated && s.count==2);
     }
     {
