@@ -84,11 +84,22 @@ def assess_prompt_report(status,return_code,data,tail,native):
         return {k:v for k,v in result.items() if k!="diagnostics"}
     return {"baseline_verified":bool(ok and data.get("evidence")=="live_headless_host" and data.get("cube_roundtrip") is True)}
 
-def run_prompt(exe,script,env,account,destination,timeout=180,*,native=False):
+DEFAULT_HOST_TIMEOUT_SECONDS=600
+MAX_HOST_TIMEOUT_SECONDS=900
+
+def host_timeout_seconds(env):
+    timeout=int(env.get("OMNI_HOST_TIMEOUT_SECONDS",str(DEFAULT_HOST_TIMEOUT_SECONDS)))
+    if not 180<=timeout<=MAX_HOST_TIMEOUT_SECONDS:
+        raise ValueError("host timeout outside supported range")
+    return timeout
+
+def run_prompt(exe,script,env,account,destination,timeout=DEFAULT_HOST_TIMEOUT_SECONDS,*,native=False):
     from winpty import PtyProcess
     flow=PromptFlow()
     report={"status":"not_started","baseline_verified":False,"return_code":None,
             "script_entered":False,"c4d_imported":False,"cube_readback":False}
+    report["host_timeout_seconds"]=timeout
+    began=time.monotonic()
     proc=None
     chunks=queue.Queue(maxsize=128)
     stop=threading.Event()
@@ -156,6 +167,7 @@ def run_prompt(exe,script,env,account,destination,timeout=180,*,native=False):
             except Exception: report["termination_failed"]=True
         config.write_bytes(original)
         report["config_restored"]=config.read_bytes()==original
+        report["elapsed_seconds"]=round(time.monotonic()-began,2)
         report.update(flow.report)
         report.update(console_categories(tail))
         for key,marker in (("script_entered","script entered"),("c4d_imported","c4d imported"),("cube_readback","cube readback verified")):
@@ -174,6 +186,8 @@ def main():
         if not all(account) or any(any(ord(c)<32 for c in x) for x in account):
             raise ValueError("invalid credentials")
         exe=Path(env["OMNI_C4DPY"]).resolve(strict=True)
+        timeout=host_timeout_seconds(env)
+        report["host_timeout_seconds"]=timeout
         native=report["native_requested"]
         env.pop("g_additionalModulePath",None)
         if native:
@@ -183,7 +197,7 @@ def main():
             env["g_additionalModulePath"]=str(module)
         script=Path(__file__).resolve().with_name("integration_smoke.py" if native else "smoke.py")
         with tempfile.TemporaryDirectory(prefix="omni-prompt-") as tmp:
-            report.update(run_prompt(exe,script,env,account,Path(tmp)/"report.json",native=native))
+            report.update(run_prompt(exe,script,env,account,Path(tmp)/"report.json",timeout=timeout,native=native))
     except Exception:
         report["status"]="preflight_or_probe_failed"
     finally:

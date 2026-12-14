@@ -1,5 +1,5 @@
 import unittest
-from host.cinema4d.interactive_login import PromptFlow, assess_prompt_report
+from host.cinema4d.interactive_login import PromptFlow, assess_prompt_report, host_timeout_seconds
 from host.cinema4d.trial_lab import MARKERS
 
 class InteractiveLoginTests(unittest.TestCase):
@@ -67,4 +67,11 @@ class InteractiveLoginTests(unittest.TestCase):
         report={"evidence":"live_headless_host","cube_roundtrip":True}
         self.assertTrue(assess_prompt_report("exited",0,report,"",False)["baseline_verified"])
         self.assertFalse(assess_prompt_report("timed_out",0,report,"",False)["baseline_verified"])
+    def test_live_timeout_default_and_overrides(self):
+        self.assertEqual(host_timeout_seconds({}),600)
+        for value in (180,300,600,900):
+            self.assertEqual(host_timeout_seconds({"OMNI_HOST_TIMEOUT_SECONDS":str(value)}),value)
+        for value in ("0","179","901","invalid",""):
+            with self.assertRaises(ValueError):
+                host_timeout_seconds({"OMNI_HOST_TIMEOUT_SECONDS":value})
 if __name__=="__main__": unittest.main()

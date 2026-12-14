@@ -2,6 +2,14 @@ name: Live direct Maxon Account native evaluation
 on:
   workflow_dispatch:
     inputs:
+      host_timeout_seconds:
+        description: Interactive Cinema 4D process timeout on the acceptance branch
+        type: choice
+        options:
+          - '300'
+          - '600'
+          - '900'
+        default: '600'
       confirm_authorized_license:
         description: Confirm the selected account license permits use on this Windows runner
         type: boolean
@@ -158,12 +166,13 @@ jobs:
         run: python -m host.cinema4d.live_direct
       - name: Interactive login and single-process native evaluation
         if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance'
-        timeout-minutes: 15
+        timeout-minutes: 25
         env:
           MAXON_EMAIL: ${{ secrets.MAXON_EMAIL }}
           MAXON_PASSWORD: ${{ secrets.MAXON_PASSWORD }}
           OMNI_AUTHORIZED_DEVICE: 'true'
           OMNI_RUN_NATIVE: 'true'
+          OMNI_HOST_TIMEOUT_SECONDS: ${{ inputs.host_timeout_seconds || '600' }}
         run: python -m host.cinema4d.interactive_login
       - uses: actions/upload-artifact@v4
         if: always()
