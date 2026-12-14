@@ -45,8 +45,12 @@ def run_host(exe, script, env, report_path):
     try:
         # MX1 has already authenticated; select the documented Maxon App
         # license model rather than waiting on first-run interactive input.
-        p=subprocess.run([str(exe),str(Path(script).resolve()),
-                          "-g_licenseModel","LICENSEMODEL::MAXONAPP"],
+        args=[str(exe),"-g_licenseModel","LICENSEMODEL::MAXONAPP"]
+        module_path=env.get("g_additionalModulePath")
+        if module_path:
+            args.append("g_additionalModulePath="+module_path)
+        args.append(str(Path(script).resolve()))
+        p=subprocess.run(args,cwd=exe.resolve().parent,
                          env=env,stdin=subprocess.DEVNULL,
                          capture_output=True,timeout=180,check=False)
         raw=p.stdout+p.stderr
