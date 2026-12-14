@@ -10,7 +10,8 @@ The native SDK, generated bindings, capability registry, dispatcher and mailbox 
 - Post-release account audit: run 49326474599, trial remains listed.
 - Commercial lifecycle and startup fixtures: run 49326474469, 19 passing tests.
 - Direct-account and startup fixtures: run 49329455456, 8 passing tests.
-- Live direct-account experiment: PR 6, run 49330996404; consult the actual run for results.
+- Live direct-account experiment: PR 6, [run 49330996404](https://github.com/en0ma/Max/actions/runs/49330996404). Native build, MX1 login, entitlement list, release and logout succeeded. The baseline timed out after 180.08 seconds at a licensing prompt; no host report was produced and native command verification was not reached.
+- Consolidated licensing, startup and direct-account fixture suite: [run 49331924974](https://github.com/en0ma/Max/actions/runs/49331924974), 22 tests passed.
 
 ## Workflows
 
