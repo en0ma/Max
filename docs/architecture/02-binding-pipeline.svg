@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="670" viewBox="0 0 1200 670" role="img" aria-labelledby="title desc"><title id="title">SDK discovery &amp; binding compiler</title><desc id="desc">Compile evidence is not runtime evidence, and neither is automatic authorization</desc><defs><marker id="built" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#237b72"/></marker><marker id="pending" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#b77927"/></marker><marker id="plan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#77849a"/></marker><marker id="neutral" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#9b9d96"/></marker></defs><rect width="1200" height="670" rx="18" fill="#fcfcf9"/><g font-family="Arial, Helvetica, sans-serif"><text x="44" y="35" font-size="13" font-weight="600" fill="#237b72"><tspan x="44" dy="0">OMNIBRIDGE     /     ARCHITECTURE NOTES     /     02</tspan></text>
+<text x="44" y="79" font-size="35" font-weight="700" fill="#172b3c"><tspan x="44" dy="0">SDK discovery &amp; binding compiler</tspan></text>
+<text x="44" y="106" font-size="17" font-weight="400" fill="#536675"><tspan x="44" dy="0">Compile evidence is not runtime evidence, and neither is automatic authorization</tspan></text>
+<text x="47" y="127" font-size="12" font-weight="600" fill="#536675"><tspan x="47" dy="0">OFFLINE RESEARCH</tspan></text>
+<text x="47" y="321" font-size="12" font-weight="600" fill="#536675"><tspan x="47" dy="0">EVIDENCE &amp; ADMISSION</tspan></text>
+<polyline points="246,200 278,200" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<polyline points="480,200 512,200" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<polyline points="714,200 746,200" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<polyline points="948,200 980,200" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<polyline points="379,256 379,296 205,296 205,338" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<polyline points="1068,256 1068,296 579,296 579,338" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<polyline points="366,396 418,396" fill="none" stroke="#237b72" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#built)"/>
+<polyline points="740,396 792,396" fill="none" stroke="#b77927" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#pending)"/>
+<polyline points="974,454 974,526" fill="none" stroke="#b77927" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"  marker-end="url(#pending)"/>
+<rect x="44" y="144" width="202" height="112" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="59" y="177" font-size="19" font-weight="700" fill="#172b3c"><tspan x="59" dy="0">Vendor SDK</tspan></text>
+<text x="59" y="202" font-size="13" font-weight="400" fill="#536675"><tspan x="59" dy="0">Official archive</tspan><tspan x="59" dy="16.25">SHA-256 + version</tspan></text>
+<rect x="278" y="144" width="202" height="112" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="293" y="177" font-size="19" font-weight="700" fill="#172b3c"><tspan x="293" dy="0">Syntax inventory</tspan></text>
+<text x="293" y="202" font-size="13" font-weight="400" fill="#536675"><tspan x="293" dy="0">Tree-sitter C++</tspan><tspan x="293" dy="16.25">Headers + declarations</tspan></text>
+<rect x="512" y="144" width="202" height="112" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="527" y="177" font-size="19" font-weight="700" fill="#172b3c"><tspan x="527" dy="0">Dependency index</tspan></text>
+<text x="527" y="202" font-size="13" font-weight="400" fill="#536675"><tspan x="527" dy="0">Include resolution</tspan><tspan x="527" dy="16.25">Cycles + unresolved edges</tspan></text>
+<rect x="746" y="144" width="202" height="112" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="761" y="177" font-size="19" font-weight="700" fill="#172b3c"><tspan x="761" dy="0">Candidate synthesis</tspan></text>
+<text x="761" y="202" font-size="13" font-weight="400" fill="#536675"><tspan x="761" dy="0">Reviewed contracts</tspan><tspan x="761" dy="16.25">Const / parameter routes</tspan></text>
+<rect x="980" y="144" width="176" height="112" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="995" y="177" font-size="19" font-weight="700" fill="#172b3c"><tspan x="995" dy="0">MSVC gate</tspan></text>
+<text x="995" y="202" font-size="13" font-weight="400" fill="#536675"><tspan x="995" dy="0">Exact signatures</tspan><tspan x="995" dy="16.25">Compile / link</tspan></text>
+<rect x="44" y="338" width="322" height="116" rx="12" fill="#f4f4f0" stroke="#9b9d96" stroke-width="1.35"/>
+<text x="59" y="371" font-size="19" font-weight="700" fill="#172b3c"><tspan x="59" dy="0">Research evidence</tspan></text>
+<text x="59" y="397" font-size="14" font-weight="400" fill="#536675"><tspan x="59" dy="0">Discovered declarations and source hashes</tspan><tspan x="59" dy="17.5">Ambiguous / rejected candidates retained</tspan></text>
+<rect x="418" y="338" width="322" height="116" rx="12" fill="#e9f3f1" stroke="#237b72" stroke-width="1.35"/>
+<text x="433" y="371" font-size="19" font-weight="700" fill="#172b3c"><tspan x="433" dy="0">Capability registry</tspan></text>
+<text x="433" y="397" font-size="14" font-weight="400" fill="#536675"><tspan x="433" dy="0">Canonical signature identity</tspan><tspan x="433" dy="17.5">Deduplication + evidence promotion</tspan></text>
+<rect x="792" y="338" width="364" height="116" rx="12" fill="#fff1df" stroke="#b77927" stroke-width="1.35"/>
+<text x="807" y="371" font-size="19" font-weight="700" fill="#172b3c"><tspan x="807" dy="0">Reviewed runtime route</tspan></text>
+<text x="807" y="397" font-size="14" font-weight="400" fill="#536675"><tspan x="807" dy="0">Explicit approval + typed contract</tspan><tspan x="807" dy="17.5">Host and binary identity; effect + permissions</tspan></text>
+<rect x="418" y="526" width="738" height="78" rx="12" fill="#f4f4f0" stroke="#9b9d96" stroke-width="1.35"/>
+<text x="433" y="559" font-size="19" font-weight="700" fill="#172b3c"><tspan x="433" dy="0">Fail closed</tspan></text>
+<text x="433" y="585" font-size="14" font-weight="400" fill="#536675"><tspan x="433" dy="0">Clang semantic extraction incomplete; compile failures and absent runtime proof do not authorize calls.</tspan></text>
+<rect x="44" y="638" width="12" height="12" rx="2" fill="#e9f3f1" stroke="#237b72" stroke-width="1"/>
+<text x="63" y="645" font-size="12" font-weight="400" fill="#536675"><tspan x="63" dy="0">Implemented component</tspan></text>
+<rect x="330" y="638" width="12" height="12" rx="2" fill="#fff1df" stroke="#b77927" stroke-width="1"/>
+<text x="349" y="645" font-size="12" font-weight="400" fill="#536675"><tspan x="349" dy="0">Live proof pending / target</tspan></text>
+<rect x="616" y="638" width="12" height="12" rx="2" fill="#edf0f5" stroke="#77849a" stroke-width="1"/>
+<text x="635" y="645" font-size="12" font-weight="400" fill="#536675"><tspan x="635" dy="0">Planned or unconnected</tspan></text>
+<rect x="902" y="638" width="12" height="12" rx="2" fill="#f4f4f0" stroke="#9b9d96" stroke-width="1"/>
+<text x="921" y="645" font-size="12" font-weight="400" fill="#536675"><tspan x="921" dy="0">Evidence / boundary</tspan></text></g></svg>
