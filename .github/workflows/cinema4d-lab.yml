@@ -6,6 +6,7 @@ on:
       - '.github/workflows/cinema4d-lab.yml'
       - 'sdk_compiler/**'
       - 'binding_codegen/**'
+      - 'auto_discovery/**'
       - 'research_sdk/**'
       - 'dependency_engine/**'
       - 'native/cinema4d/**'
@@ -89,6 +90,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Parser install failed' }
           python -m unittest discover -s research_sdk -v
           if ($LASTEXITCODE -ne 0) { throw 'Syntax inventory tests failed' }
+          python -m unittest discover -s auto_discovery -v
+          if ($LASTEXITCODE -ne 0) { throw 'Automatic synthesis tests failed' }
           python research_sdk/inventory.py --archive $env:C4D_SDK_ARCHIVE --out syntax-report
           if ($LASTEXITCODE -ne 0) { throw 'Syntax inventory failed' }
       - name: Build SDK dependency index
@@ -206,6 +209,9 @@ jobs:
           Get-Content typed-link-report.json
           if ($missing.Count) { throw 'One or more generated exports missing from linked plugin' }
           Copy-Item $binary.FullName native-output/ -Force
+          python -m auto_discovery.synthesize --archive $zip --build $build --project $project.FullName --out "$workspace/automatic-report" --limit 32
+          $autoExit = $LASTEXITCODE
+          Write-Host "Automatic signature synthesis exit: $autoExit"
           $clang = Get-Command clang-cl.exe -ErrorAction SilentlyContinue
           if ($clang) {
             python "$workspace/sdk_compiler/scan.py" --project $project.FullName --msbuild $msbuild --clang $clang.Source --out "$workspace/sdk-report"
@@ -221,6 +227,7 @@ jobs:
           Write-Host "MSVC wrapper verification exit: $msvcExit; Clang semantic extraction exit: $scanExit"
           if ($msvcExit -ne 0 -and $scanExit -ne 0) { throw 'Both wrapper verification routes failed' }
           if ($scanExit -ne 0) { Write-Warning 'Clang semantic analysis incomplete; MSVC results are independent' }
+          if ($autoExit -ne 0) { throw 'Automatic signature synthesis did not compile any candidates' }
           exit 0
       - uses: actions/upload-artifact@v4
         if: always()
@@ -276,6 +283,18 @@ jobs:
           name: msvc-wrapper-report
           path: msvc-report/msvc-wrapper-report.json
           if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: automatic-signature-report
+          path: automatic-report/automatic-report.json
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event.repository.private == true
+        with:
+          name: automatic-signature-private
+          path: automatic-report/
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
         with:
