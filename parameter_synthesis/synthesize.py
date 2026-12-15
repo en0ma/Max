@@ -29,6 +29,13 @@ for _type in tuple(INPUTS):
     if not _type.startswith("const "):
         INPUTS["const "+_type+"&"]=INPUTS[_type]
 
+# Const receiver-family pointers may be investigated as borrowed inputs.
+# The native C++ argument is NOT a wire pointer. A future runtime route
+# needs reviewed resource resolution, lifetime and document membership.
+RESOURCE_INPUTS={"const "+kind+"*" for kind in (
+    "BaseList2D","GeListNode","BaseObject","BaseDocument","BaseMaterial",
+    "PointObject","PolygonObject","SplineObject")}
+
 def native(t):
     return native_type(t)
 
@@ -41,6 +48,12 @@ def parse_arg(raw,node):
         return None
     name=spelling(raw,t).strip().removeprefix("cinema::")
     qualifiers=[spelling(raw,x).strip() for x in node.named_children if x.type=="type_qualifier"]
+    if d and d.type in ("pointer_declarator","abstract_pointer_declarator"):
+        text=spelling(raw,d).strip()
+        candidate="const "+name+"*"
+        if qualifiers!=["const"] or candidate not in RESOURCE_INPUTS or not re.fullmatch(r"\*\s*(?:[A-Za-z_]\w*)?",text):
+            return None
+        return candidate
     if d and d.type in ("reference_declarator","abstract_reference_declarator"):
         text=spelling(raw,d).strip()
         if name not in INPUTS or qualifiers!=["const"] or not re.fullmatch(r"&\s*(?:[A-Za-z_]\w*)?",text):
@@ -100,7 +113,7 @@ def records(raw,root,header):
             if not 1<=len(p.named_children)<=6:
                 continue
             args=tuple(parse_arg(raw,x) for x in p.named_children)
-            if None in args:
+            if None in args or (ret=="void" and any(a in RESOURCE_INPUTS for a in args)):
                 continue
             yield {"class":cls,"method":method,"return":ret,"args":list(args),"header":header,
                    "line":child.start_point.row+1,"effect":"write" if ret=="void" else "read"}
@@ -128,18 +141,29 @@ def schema(row):
     cls,m,ret,args=row["class"],row["method"],row["return"],row["args"]
     effect=row.get("effect","read")
     write=effect=="write"
-    if (not IDENT.fullmatch(cls) or not 1<=len(args)<=6 or any(a not in INPUTS for a in args) or
-        (write and (ret!="void" or not MUTATION_NAME.fullmatch(m))) or
+    if (not IDENT.fullmatch(cls) or not 1<=len(args)<=6 or any(a not in INPUTS and a not in RESOURCE_INPUTS for a in args) or
+        (write and (ret!="void" or not MUTATION_NAME.fullmatch(m) or any(a in RESOURCE_INPUTS for a in args))) or
         (not write and (effect!="read" or not NAME.fullmatch(m) or ret not in TYPES))):
         raise ValueError("unsupported signature")
     signature=cls+"::"+m+"("+",".join(args)+")"+("" if write else " const")+" -> "+ret
     sid=hashlib.sha256(signature.encode()).hexdigest()[:24]
+    parameters=[]
+    for i,a in enumerate(args):
+        item={"name":"a"+str(i),"native_type":a}
+        if a in RESOURCE_INPUTS:
+            item.update(wire_element="scoped_resource_id",components=1,nullable=False,
+                        ownership="borrowed_input_hypothesis",resource_type=a[6:-1],
+                        native_pointer_on_wire=False)
+        else:item.update(wire_element=INPUTS[a][0],components=INPUTS[a][1])
+        parameters.append(item)
     return {"id":"obp_"+sid,"native_signature":signature,"effect":effect,
-            "parameters":[{"name":"a"+str(i),"native_type":a,"wire_element":INPUTS[a][0],"components":INPUTS[a][1]} for i,a in enumerate(args)],
+            "parameters":parameters,
             "result":{"native_type":"void","components":0} if write else {"native_type":ret,"wire_element":TYPES[ret][0],"components":len(TYPES[ret][1])},
             "evidence":"syntax_candidate","runtime_enabled":False,
             "requirements":["valid_host_object","owner_thread","semantic_review","runtime_verification"]+
-                (["reviewed_mutation_policy","undo","independent_readback"] if write else [])}
+                (["reviewed_mutation_policy","undo","independent_readback"] if write else [])+
+                (["trusted_scoped_resource_resolution","borrowed_lifetime_review","reviewed_document_context","retention_review"]
+                    if any(a in RESOURCE_INPUTS for a in args) else [])}
 
 def generate(row):
     desc=schema(row)
@@ -149,6 +173,13 @@ def generate(row):
     params=[]; checks=[]; locals_=[]; calls=[]
     for i,a in enumerate(args):
         name=f"a{i}"
+        if a in RESOURCE_INPUTS:
+            # Only a trusted native caller could supply a resolved pointer.
+            # This generated object is compile-only and never linked/routed.
+            params.append(f"{native(a)} {name}")
+            checks.append(f"    if (!{name}) return 0;")
+            calls.append(name)
+            continue
         wire,size=INPUTS[a]
         if size==3:
             params += [f"double {name}x",f"double {name}y",f"double {name}z"]
@@ -202,10 +233,15 @@ extern "C" int {desc["id"]}(const Obj* self, {", ".join(params)}, {ctype}* out, 
 def select(rows,limit):
     groups=defaultdict(list)
     for r in rows:
-        groups[(r.get("effect","read"),r["class"],len(r["args"]))].append(r)
+        resource=any(a in RESOURCE_INPUTS for a in r["args"])
+        groups[(r.get("effect","read"),r["class"],len(r["args"]),resource)].append(r)
     result=[]
-    # Alternate effects, then round robin across classes and arities.
-    queues={effect:[k for k in sorted(groups,key=lambda k:(class_priority(k[1]),k[2])) if k[0]==effect] for effect in ("read","write")}
+    # Reserve one trial for the distinct borrowed-input family if present,
+    # without treating it as safe to invoke. Other trials remain round-robin.
+    resource_keys=sorted((k for k in groups if k[3]),key=lambda k:(class_priority(k[1]),k[2]))
+    if resource_keys and limit>=3:
+        result.append(groups[resource_keys[0]].pop(0))
+    queues={effect:[k for k in sorted(groups,key=lambda k:(class_priority(k[1]),k[2],k[3])) if k[0]==effect and groups[k]] for effect in ("read","write")}
     while len(result)<limit and any(groups.values()):
         for effect in ("read","write"):
             keys=queues[effect]
@@ -232,12 +268,14 @@ def main():
         rows,dup=discover(a.archive)
         report.update(discovered=len(rows),ambiguous_excluded=dup,
                       discovered_by_arity=dict(Counter(len(r["args"]) for r in rows)),
-                      discovered_by_effect=dict(Counter(r["effect"] for r in rows)))
+                      discovered_by_effect=dict(Counter(r["effect"] for r in rows)),
+                      discovered_with_resource_inputs=sum(any(a in RESOURCE_INPUTS for a in r["args"]) for r in rows))
         _,command=trace_command(a.build)
         flags=reusable_flags(windows_args(command))
         if not any(x.upper().startswith("/I") for x in flags):
             raise RuntimeError("native compiler include flags missing")
         counts,rejects,compiled_effects=Counter(),Counter(),Counter()
+        resource_trials=resource_compiled=0
         with tempfile.TemporaryDirectory() as tmp:
             temp=Path(tmp)
             for row in select(rows,a.limit):
@@ -253,9 +291,12 @@ def main():
                 details.append({"schema":desc,"source":row,"diagnostics":"" if ok else (r.stdout+"\n"+r.stderr)[-4000:]})
                 report["attempted"]+=1
                 report["compiled"]+=int(ok)
+                if any(a in RESOURCE_INPUTS for a in row["args"]):
+                    resource_trials+=1;resource_compiled+=int(ok)
                 if ok: compiled_effects[row["effect"]]+=1
                 (counts if ok else rejects)[len(row["args"]) if ok else reason]+=1
-        report.update(compiled_by_arity=dict(counts),compiled_by_effect=dict(compiled_effects),rejections=dict(rejects))
+        report.update(compiled_by_arity=dict(counts),compiled_by_effect=dict(compiled_effects),rejections=dict(rejects),
+                      resource_input_trials=resource_trials,resource_input_compiled=resource_compiled)
         report["status"]="compiled_candidates" if report["compiled"] else "no_candidates_compiled"
     except Exception as exc:
         report["status"]="infrastructure_failure"

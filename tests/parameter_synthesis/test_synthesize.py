@@ -60,6 +60,23 @@ class ParameterTests(unittest.TestCase):
         self.assertIn("const bool a1_native",code)
         self.assertIn("a1 > 1",code)
         self.assertFalse(schema(row)["runtime_enabled"])
+    def test_borrowed_resource_inputs_are_compile_only(self):
+        from parameter_synthesis.synthesize import select
+        rows=self.parse("struct Extra { Bool HasTarget(const BaseObject* obj) const; Int32 GetValue(Int32 x) const; void SetTarget(const BaseObject* obj); Bool HasMutable(BaseObject* obj) const; Bool HasDouble(const BaseObject** obj) const; Bool HasScalar(const Int32* obj) const; Bool HasQualified(const BaseObject* const obj) const; };")
+        self.assertEqual([r["method"] for r in rows],["HasTarget","GetValue"])
+        row=rows[0];desc=schema(row)
+        self.assertEqual(desc["parameters"][0]["wire_element"],"scoped_resource_id")
+        self.assertEqual(desc["parameters"][0]["ownership"],"borrowed_input_hypothesis")
+        self.assertFalse(desc["parameters"][0]["native_pointer_on_wire"])
+        self.assertFalse(desc["runtime_enabled"])
+        self.assertIn("borrowed_lifetime_review",desc["requirements"])
+        code=generate(row)
+        self.assertIn("const cinema::BaseObject* a0",code)
+        self.assertIn("if (!a0) return 0;",code)
+        self.assertEqual(select(rows,3)[0]["method"],"HasTarget")
+        with self.assertRaises(ValueError):
+            schema({**row,"method":"SetTarget","return":"void","effect":"write"})
+
     def test_reject_injected_type(self):
         with self.assertRaises(ValueError):
             generate({"class":"BaseObject","method":"GetFoo","return":"Bool","args":["Int32*"]})
