@@ -336,3 +336,55 @@ def verify_agent_jobs(c4d,workspace,identity,*,editor_options=None):
         raise RuntimeError("agent job checkpoint identity mismatch")
     return {"verified":True,"stages":3,"objects":5,"evaluated_geometry":True,"resumed":True,
             "editable_mesh":True,"material_assignment":True}
+
+
+def verify_procedural_jobs(c4d,workspace,identity,*,editor_options=None):
+    """Build an editable extrusion and a configured light via capability IDs.
+
+    The licensed run must observe actual generated polygons on a clone.
+    Fixture callers can install a synthetic SDK for contract testing only.
+    """
+    root=Path(workspace)/"procedural-job-conformance"
+    options={**(editor_options or {}),"resource_rules":primitive_factories(c4d)}
+    checkpoints=ExternalCheckpoints(c4d,root,identity,policy_revision="procedural-profile-v1",editor_options=options)
+    editor=ExternalEditor.new(c4d,root,**options)
+    def call(ident,operation,**args):
+        return {"id":ident,"capability_id":editor.by_name[operation],"arguments":args}
+    ref=lambda ident:{"$result":[ident,"object_id"]}
+    profile=[[-30,-20,0],[30,-20,0],[30,20,0],[-30,20,0]]
+    plan=[
+        [call("extrude","create_reviewed_object",factory="extrude",parent_id="",name="Editable extrusion"),
+         call("profile","create_linear_spline",name="Profile",parent_id=ref("extrude"),points=profile,closed=True),
+         call("direction","set_parameter",object_id=ref("extrude"),parameter="extrude.direction",value=c4d.EXTRUDEOBJECT_DIRECTION_Z),
+         call("depth","set_parameter",object_id=ref("extrude"),parameter="extrude.offset",value=40.0),
+         call("light","create_reviewed_object",factory="light",parent_id="",name="Studio key"),
+         call("light_color","set_parameter",object_id=ref("light"),parameter="light.color",value=[.8,.9,1.0]),
+         call("light_power","set_parameter",object_id=ref("light"),parameter="light.brightness",value=.75)],
+        [call("profile_read","get_linear_spline",object_id=ref("profile")),
+         call("geometry","evaluate_geometry",object_id=ref("extrude"),frame=0),
+         call("offset_read","get_parameter",object_id=ref("extrude"),parameter="extrude.offset"),
+         call("light_read","get_parameter",object_id=ref("light"),parameter="light.color")],
+        [call("new_depth","set_parameter",object_id=ref("extrude"),parameter="extrude.offset",value=80.0)],
+        [call("geometry_after","evaluate_geometry",object_id=ref("extrude"),frame=0),
+         call("offset_after","get_parameter",object_id=ref("extrude"),parameter="extrude.offset")]
+    ]
+    service=AgentJobs(checkpoints);job=service.create(editor,plan)
+    service.advance(job)
+    service=AgentJobs(checkpoints)
+    for _ in range(3):service.advance(job)
+    result=service.load(job);out=result["results"]
+    def generated(result):
+        return [row for row in result["geometry"] if row["origin"]=="generator_cache" and row["polygons"]>0]
+    before,after=generated(out["geometry"]),generated(out["geometry_after"])
+    if (result["status"]!="completed" or not before or not after or before==after or
+        not close(out["profile_read"]["points"],profile) or not out["profile_read"]["closed"] or
+        not close(out["offset_read"]["value"],40.0) or not close(out["offset_after"]["value"],80.0) or
+        not close(out["light_read"]["value"],[.8,.9,1.0])):
+        raise RuntimeError("procedural job readback mismatch")
+    restored=checkpoints.restore(result["checkpoint"])
+    rows=restored.describe()["objects"]
+    profile_row=next((row for row in rows if row["object_id"]==out["profile"]["object_id"]),None)
+    if len(rows)!=3 or profile_row is None or profile_row["parent_id"]!=out["extrude"]["object_id"]:
+        raise RuntimeError("procedural hierarchy mismatch")
+    return {"verified":True,"stages":4,"editable_profile":True,"generated_geometry":True,
+            "parameter_revision":True,"light_settings":True,"resumed":True}

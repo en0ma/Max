@@ -57,6 +57,19 @@ class Node:
     def SetRelRot(self,x):self.rot=x
     def SetRelScale(self,x):self.scale=x
     def GetMg(self):return SimpleNamespace(off=self.pos,v1=Vec(1,0,0),v2=Vec(0,1,0),v3=Vec(0,0,1))
+class ParameterNode(Node):
+    def __init__(self,kind,fields):
+        super().__init__(kind,"");self.fields=fields;self.cache=None
+    def GetDescription(self,flags):
+        return [(SimpleNamespace(GetBool=lambda key:False),DescriptionPath([SimpleNamespace(id=ident,dtype=dtype,creator=0)]),None)
+                for ident,(dtype,value) in self.fields.items()]
+    def GetEnabling(self,path):return True
+    def GetParameter(self,path,flags):return self.fields[path[0].id][1]
+    def SetParameter(self,path,value,flags):
+        ident=path[0].id;self.fields[ident]=(self.fields[ident][0],value);return True
+    def GetCache(self):return self.cache
+class DescriptionPath(list):
+    def GetDepth(self):return len(self)
 class Point(Node):
     def __init__(self,kind,name):
         super().__init__(kind,name);self.points=[Vec(0,0,0),Vec(1,0,0),Vec(1,1,0),Vec(0,1,0)]
@@ -321,6 +334,44 @@ class ExternalEditorTests(unittest.TestCase):
             job=jobs.create(editor,[[first],[valid]])
             self.assertEqual(jobs.advance(job)["status"],"ready")
             self.assertEqual(jobs.advance(job)["status"],"completed")
+
+    def test_procedural_job_parameter_rules_and_generated_observation(self):
+        from unittest.mock import patch
+        from host.cinema4d.agent_jobs import verify_procedural_jobs
+        from host.cinema4d.external_editor import creative_parameter_rules
+        c4d=api()
+        constants={"Oextrude":40,"Olight":41,"EXTRUDEOBJECT_EXTRUSIONOFFSET":50,"EXTRUDEOBJECT_DIRECTION":51,
+            "EXTRUDEOBJECT_DIRECTION_X":1,"EXTRUDEOBJECT_DIRECTION_Y":2,"EXTRUDEOBJECT_DIRECTION_Z":3,
+            "LIGHT_COLOR":52,"LIGHT_BRIGHTNESS":53,"LIGHT_TYPE":54,
+            "LIGHT_TYPE_OMNI":0,"LIGHT_TYPE_SPOT":1,"LIGHT_TYPE_AREA":2,"LIGHT_TYPE_DISTANT":3,
+            "DTYPE_REAL":1,"DTYPE_LONG":2,"DTYPE_VECTOR":3,"DESCFLAGS_DESC_NONE":0,"DESCFLAGS_GET_NONE":0,
+            "DESCFLAGS_SET_NONE":0,"DESC_HIDE":1,"DESC_READONLY":2,"BUILDFLAGS_NONE":0}
+        for key,value in constants.items():setattr(c4d,key,value)
+        c4d.BaseTime=lambda frame,fps:(frame,fps)
+        def blank():
+            doc=Doc();doc.root=None;doc.materials=[];return doc
+        c4d.documents.BaseDocument=blank
+        c4d.BaseObject=lambda kind:ParameterNode(kind,{50:(1,20.),51:(2,0)} if kind==40 else
+            {52:(3,Vec(1,1,1)),53:(1,1.),54:(2,0)})
+        rules=creative_parameter_rules(c4d)
+        self.assertEqual(rules["extrude.direction"]["choices"]["EXTRUDEOBJECT_DIRECTION_Z"],3)
+        with tempfile.TemporaryDirectory() as tmp:
+            probe=ExternalEditor.new(c4d,tmp,rules=rules)
+            with self.assertRaises(Rejected):probe._param_value(rules["extrude.direction"],99,write=True)
+            # This is deliberately a synthetic cache; only licensed SDK
+            # acceptance can establish native extrusion behavior.
+            def passes(doc,*args):
+                node=doc.root
+                while node is not None:
+                    if node.GetType()==40:
+                        node.cache=Mesh()
+                        node.cache.points[2].z=node.fields[50][1]
+                    node=node.GetNext()
+                return True
+            with patch.object(Doc,"ExecutePasses",passes):
+                result=verify_procedural_jobs(c4d,tmp,("a"*64,"fixture","b"*64),editor_options={"rules":rules})
+            self.assertEqual(result,{"verified":True,"stages":4,"editable_profile":True,"generated_geometry":True,
+                "parameter_revision":True,"light_settings":True,"resumed":True})
 
     def test_linear_spline_creation_closure_and_restore(self):
         from host.cinema4d.external_owner import ExternalOwner

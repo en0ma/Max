@@ -280,8 +280,9 @@ def verify_managed_sessions(workspace,manifest,identity,plugin_id):
     network=verify_network_sessions(sessions)
     from host.cinema4d.external_editor import verify_external_editor
     external_editor=verify_external_editor(c4d,workspace)
-    from host.cinema4d.agent_jobs import verify_agent_jobs
+    from host.cinema4d.agent_jobs import verify_agent_jobs,verify_procedural_jobs
     agent_jobs=verify_agent_jobs(c4d,workspace,identity)
+    procedural_jobs=verify_procedural_jobs(c4d,workspace,identity)
     return {"verified":True,"interleaved_documents":2,"resumed":True,"monotonic_identity":True,
             "undo_isolated":True,"external_import":True,"external_source_preserved":True,"network":network,
-            "external_editor":external_editor,"agent_jobs":agent_jobs}
+            "external_editor":external_editor,"agent_jobs":agent_jobs,"procedural_jobs":procedural_jobs}

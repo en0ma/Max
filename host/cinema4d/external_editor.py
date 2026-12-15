@@ -144,10 +144,39 @@ def observed_state(doc,c4d=None):
 
 def parameter_rules(c4d):
     """Default explicit reviewed fields, in native units rather than wire quantization."""
-    return {name:{"type":getattr(c4d,p["object_symbol"]),"path":((getattr(c4d,p["sdk_symbol"]),
+    rules={name:{"type":getattr(c4d,p["object_symbol"]),"path":((getattr(c4d,p["sdk_symbol"]),
             getattr(c4d,{"Float":"DTYPE_REAL","Int32":"DTYPE_LONG","Vector":"DTYPE_VECTOR","Bool":"DTYPE_BOOL"}[p["native_type"]]),-1),),
             "codec":p["native_type"],"minimum":p["minimum"]/p["factor"],"maximum":p["maximum"]/p["factor"]}
             for name,p in PARAMETERS.items()}
+    rules.update(creative_parameter_rules(c4d))
+    return rules
+
+def creative_parameter_rules(c4d):
+    """Explicit reviewed description families, not arbitrary caller IDs.
+    
+    Only install a rule when the corresponding SDK symbols are available.
+    Native reads may report other enum choices; writes are restricted to the
+    declared subset. Actual description metadata still gates each invocation.
+    """
+    fields=(
+        ("extrude.offset","Oextrude","EXTRUDEOBJECT_EXTRUSIONOFFSET","Float",0.01,100000,()),
+        ("extrude.direction","Oextrude","EXTRUDEOBJECT_DIRECTION","Int32",0,2147483647,
+            ("EXTRUDEOBJECT_DIRECTION_X","EXTRUDEOBJECT_DIRECTION_Y","EXTRUDEOBJECT_DIRECTION_Z")),
+        ("light.color","Olight","LIGHT_COLOR","Vector",0,1,()),
+        ("light.brightness","Olight","LIGHT_BRIGHTNESS","Float",0,1,()),
+        ("light.type","Olight","LIGHT_TYPE","Int32",0,2147483647,
+            ("LIGHT_TYPE_OMNI","LIGHT_TYPE_SPOT","LIGHT_TYPE_AREA","LIGHT_TYPE_DISTANT")),
+    )
+    rules={}
+    for name,receiver,field,codec,minimum,maximum,enums in fields:
+        symbols=[receiver,field,{"Float":"DTYPE_REAL","Int32":"DTYPE_LONG","Vector":"DTYPE_VECTOR"}[codec],*enums]
+        values=[getattr(c4d,s,None) for s in symbols]
+        if any(type(v) is not int for v in values):continue
+        kind,ident,dtype,*choices=values
+        rule={"type":kind,"path":((ident,dtype,-1),),"codec":codec,"minimum":minimum,"maximum":maximum}
+        if enums:rule["choices"]=dict(zip(enums,choices))
+        rules[name]=rule
+    return rules
 
 class ExternalEditor:
     def __init__(self,c4d,doc,workspace,source_hash,*,rules=None,node_rules=None,assets=None,resource_rules=None,source_path=None):
@@ -509,6 +538,8 @@ class ExternalEditor:
         if codec in ("Float","Int32"):
             if type(value) not in ((int,) if codec=="Int32" else (int,float)) or not math.isfinite(value): raise Rejected("invalid native scalar")
             if write and not rule["minimum"]<=value<=rule["maximum"]: raise Rejected("parameter bounds")
+            if write and "choices" in rule and value not in rule["choices"].values():
+                raise Rejected("unreviewed enum choice")
             return value
         if codec=="String": return validate_value(value,{"type":"string","maxLength":4096})
         raise Rejected("unsupported parameter codec")
@@ -672,7 +703,11 @@ class ExternalEditor:
                 except Rejected: continue
                 try: self._parameter(obj,key,True); writable=not bool(obj.GetCTracks())
                 except Rejected: writable=False
-                found.append({"parameter":key,"codec":rule["codec"],"writable":writable})
+                item={"parameter":key,"codec":rule["codec"],"writable":writable}
+                if "choices" in rule:item["choices"]=rule["choices"]
+                if rule["codec"] in ("Float","Int32","Vector"):
+                    item.update(minimum=rule["minimum"],maximum=rule["maximum"])
+                found.append(item)
             return {"parameters":found}
         if name=="get_parameter":
             rule,descid=self._parameter(obj,args["parameter"],False)
