@@ -1037,7 +1037,7 @@ class ExternalEditor:
         c4d=self.c4d
         base={k:v for k,v in args.items() if k in ("object_id","material_id","index","parameter","frame","shader","port")}
         reader={"set_transform":"get_transform",
-                "set_polygon":"get_polygon","replace_mesh":"get_mesh","set_linear_spline_closed":"get_linear_spline","set_uv":"get_uv","set_node_port":"get_node_port","set_bitmap_asset":"get_bitmap_asset","set_material_color":"get_material_color","set_parameter":"get_parameter","set_keyframe":"get_keyframe","set_keyframe_tangents":"get_keyframe_tangents"}[name]
+                "replace_mesh":"get_mesh","set_linear_spline_closed":"get_linear_spline","set_uv":"get_uv","set_node_port":"get_node_port","set_bitmap_asset":"get_bitmap_asset","set_material_color":"get_material_color","set_parameter":"get_parameter","set_keyframe":"get_keyframe","set_keyframe_tangents":"get_keyframe_tangents"}[name]
         before=self._read(reader,base)
         desired={k:v for k,v in args.items() if k not in base}
         if name=="set_transform":
@@ -1054,12 +1054,6 @@ class ExternalEditor:
             def mutate():
                 obj[c4d.SPLINEOBJECT_CLOSED]=args["closed"]
                 obj.Message(c4d.MSG_UPDATE)
-        elif name=="set_polygon":
-            if callable(getattr(obj,"GetNgonCount",None)) and obj.GetNgonCount(): raise Rejected("direct polygon edits on n-gon topology are not reviewed")
-            indices=args["indices"]
-            if len(set(indices))!=len(indices) or max(indices)>=obj.GetPointCount(): raise Rejected("invalid polygon indices")
-            values=indices if len(indices)==4 else indices+[indices[-1]]
-            def mutate(): obj.SetPolygon(args["index"],c4d.CPolygon(*values)); obj.Message(c4d.MSG_UPDATE)
         elif name=="replace_mesh":
             if not isinstance(obj,c4d.PolygonObject) or obj.GetTags() or obj.GetNgonCount(): raise Rejected("resize requires tagless non-n-gon mesh")
             points,faces=args["points"],args["polygons"]
@@ -1607,7 +1601,7 @@ def verify_external_editor(c4d,workspace):
     uv_id=by_name["UVW quad"]
     root_id=by_name["Assembly"]
     initial_render=call("get_render_settings")
-    if info["fps"]!=30 or call("get_polygon",object_id=mesh_id,index=0)!={"indices":[0,1,2,3]}:
+    if info["fps"]!=30 or call("sdk.polygon.GetPolygon",receiver_id=mesh_id,a0=0)!={"value":[0,1,2,3]}:
         raise RuntimeError("mixed external import mismatch")
     call("begin_edit_transaction")
     call("triangulate_uv_mesh",object_id=uv_id)

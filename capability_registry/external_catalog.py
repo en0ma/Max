@@ -34,8 +34,6 @@ SCHEMAS={
     "get_linear_spline":("read",{"object_id":IDENT},"Read points and closure of a bounded single-segment linear spline."),
     "set_linear_spline_closed":("write",{"object_id":IDENT,"closed":{"type":"boolean"}},"Change closure on a static tagless single-segment linear spline with readback."),
     "get_geometry":("read",{"object_id":IDENT},"Read editable point and polygon counts."),
-    "get_polygon":("read",{"object_id":IDENT,"index":INDEX},"Read a triangle or quadrilateral polygon."),
-    "set_polygon":("write",{"object_id":IDENT,"index":INDEX,"indices":{"type":"array","minItems":3,"maxItems":4,"items":INDEX}},"Replace one polygon without resizing the mesh."),
     "get_mesh":("read",{"object_id":IDENT},"Read bounded mesh point and triangle/quad arrays."),
     "replace_mesh":("write",{"object_id":IDENT,"points":{"type":"array","minItems":3,"maxItems":4096,"items":VECTOR},"polygons":{"type":"array","minItems":1,"maxItems":4096,"items":{"type":"array","minItems":3,"maxItems":4,"items":INDEX}}},"Resize and replace a tagless non-n-gon polygon mesh."),
     "triangulate_mesh":("write",{"object_id":IDENT},"Split quads into triangles using a deterministic diagonal on a tagless non-n-gon mesh."),

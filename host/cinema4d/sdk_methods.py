@@ -54,6 +54,10 @@ def invoke(editor,ident,method_id,args,*,doc=None):
             matches=[ident for ident,(native,_) in zip(editor.object_order,rows) if native==value]
             if len(matches)!=1:raise Rejected("SDK result outside scoped document")
             value=editor.oid(matches[0])
+    elif kind=="polygon":
+        value=[value.a,value.b,value.c] if value.c==value.d else [value.a,value.b,value.c,value.d]
+        if any(type(i) is not int or not 0<=i<obj.GetPointCount() for i in value):
+            raise RuntimeError("invalid native polygon result")
     elif kind in ("vector","matrix"):
         value=vec(value) if kind=="vector" else list(matrix(value))
         if len(value)!=(3 if kind=="vector" else 12) or any(not math.isfinite(v) for v in value):
@@ -100,6 +104,15 @@ def prepare_writer(editor,args):
                 not math.isfinite(v) or not row["bounds"][0]<=v<=row["bounds"][1] for v in value)):
                 raise Rejected("SDK writer vector bounds")
             native.append(editor.c4d.Vector(*value));canonical.append(value)
+        elif kind=="polygon":
+            if (type(value) is not list or len(value) not in (3,4) or
+                any(type(i) is not int or not 0<=i<obj.GetPointCount() for i in value) or
+                len(set(value))!=len(value)):
+                raise Rejected("invalid native polygon indices")
+            if callable(getattr(obj,"GetNgonCount",None)) and obj.GetNgonCount():
+                raise Rejected("direct polygon edits on n-gon topology are not reviewed")
+            native.append(editor.c4d.CPolygon(*(value if len(value)==4 else value+[value[-1]])))
+            canonical.append(value)
         elif kind=="text":
             if type(value) is not str or not 1<=len(value)<=256 or "\0" in value:raise Rejected("SDK writer text")
             native.append(value);canonical.append(value)

@@ -21,6 +21,7 @@ SPECS=(
     ("point","GetPointCount",(),"count",None),
     ("point","GetPoint",("integer",),"vector","point_index"),
     ("polygon","GetPolygonCount",(),"count",None),
+    ("polygon","GetPolygon",("integer",),"polygon","polygon_index"),
     ("spline","IsClosed",(),"boolean",None),
 )
 
@@ -74,6 +75,7 @@ WRITER_SPECS=(
     ("object","SetRelScale",("vector",),"get_transform","scale",(1e-6,1e6),None),
     ("object","SetName",("text",),"get_name","name",None,None),
     ("point","SetPoint",("integer","vector"),"get_point","value",(-1e9,1e9),"point_index"),
+    ("polygon","SetPolygon",("integer","polygon"),"get_polygon","indices",None,"polygon_index"),
 )
 
 def writer_contracts():
@@ -140,9 +142,9 @@ def native_contracts(reader_policy=(),writer_policy=()):
     equivalence review proves their semantics and units coincide.
     """
     import copy
-    from capability_registry.external_catalog import IDENT,NAME,VECTOR
+    from capability_registry.external_catalog import IDENT,NAME,VECTOR,INDEX
     codecs={"integer":{"type":"integer","minimum":-2147483648,"maximum":2147483647},
-            "vector":VECTOR,"text":NAME,"boolean":{"type":"boolean"},"float":{"type":"number","minimum":-1e9,"maximum":1e9}}
+            "vector":VECTOR,"polygon":{"type":"array","minItems":3,"maxItems":4,"items":INDEX},"text":NAME,"boolean":{"type":"boolean"},"float":{"type":"number","minimum":-1e9,"maximum":1e9}}
     rows=[]
     readers=reader_contracts(reader_policy)
     for row in readers+writer_contracts()+local_writer_contracts(writer_policy,readers):
