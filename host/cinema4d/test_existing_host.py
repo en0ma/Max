@@ -91,4 +91,16 @@ class ExistingHostTests(unittest.TestCase):
         self.assertFalse(assess(False,data,raw+marker*2,{})["external_rpc_verified"])
         self.assertFalse(assess(True,{**data,"rpc_result":{**data["rpc_result"],"client_pid":9}},raw+marker*2,{})["external_rpc_verified"])
         self.assertFalse(assess(True,{**data,"rpc_result":{**data["rpc_result"],"auth_rejected":False}},raw+marker*2,{})["external_rpc_verified"])
+    def test_mcp_requires_separate_verified_exchange_and_four_native_batches(self):
+        data={"evidence":"single_process_native_integration","baseline_verified":True,
+              "plugin_found":True,"nonce":"a"*32,"native_completion_verified":True,"harness_result":0,"pid":9,
+              "rpc_result":{"verified":True,"auth_rejected":True,"batches":2,"client_pid":10},
+              "mcp_result":{"verified":True,"auth_rejected":True,"batches":2,"client_pid":11}}
+        raw=("".join(MARKERS)+"OmniBridge: native challenge completion passed").encode()
+        marker=b"OmniBridge: external RPC native mailbox batch completed"
+        self.assertTrue(assess(True,data,raw+marker*4,{})["mcp_roundtrip_verified"])
+        self.assertFalse(assess(True,data,raw+marker*3,{})["mcp_roundtrip_verified"])
+        for change in ({"verified":False},{"client_pid":10},{"auth_rejected":False},{"batches":1}):
+            altered={**data,"mcp_result":{**data["mcp_result"],**change}}
+            self.assertFalse(assess(True,altered,raw+marker*4,{})["mcp_roundtrip_verified"])
 if __name__=="__main__": unittest.main()

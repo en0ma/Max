@@ -34,7 +34,17 @@ def assess(ok,data,console,diagnostics):
                   rpc.get("auth_rejected") is True and rpc.get("batches")==2 and
                   type(rpc_pid) is int and rpc_pid>0 and rpc_pid!=data.get("pid") and
                   console.count(b"OmniBridge: external RPC native mailbox batch completed")>=2)
-    return {"external_rpc_verified":bool(rpc_verified),
+    mcp=data.get("mcp_result") if isinstance(data.get("mcp_result"),dict) else {}
+    mcp_pid=mcp.get("client_pid")
+    mcp_verified=(rpc_verified and mcp.get("verified") is True and mcp.get("auth_rejected") is True and
+                  mcp.get("batches")==2 and type(mcp_pid) is int and mcp_pid>0 and
+                  mcp_pid not in (rpc_pid,data.get("pid")) and
+                  console.count(b"OmniBridge: external RPC native mailbox batch completed")>=4)
+    return {"mcp_roundtrip_verified":bool(mcp_verified),
+            "mcp_client_pid":mcp_pid if type(mcp_pid) is int and mcp_pid>0 else None,
+            "mcp_native_batches":mcp.get("batches") if type(mcp.get("batches")) is int and 0<=mcp["batches"]<=2 else None,
+            "mcp_auth_rejected":mcp.get("auth_rejected") is True,
+            "external_rpc_verified":bool(rpc_verified),
             "rpc_client_pid":rpc_pid if type(rpc_pid) is int and rpc_pid>0 else None,
             "rpc_auth_rejected":rpc.get("auth_rejected") is True,
             "rpc_native_batches":rpc.get("batches") if type(rpc.get("batches")) is int and 0<=rpc["batches"]<=2 else None,
@@ -87,6 +97,7 @@ def run_native_app(exe,env,timeout,expected_version):
         result["mailbox_event_verified"]=bool(fresh and result["mailbox_event_verified"])
         result["headless_mailbox_roundtrip_verified"]=bool(fresh and result["native_sync_smoke_verified"] and result["headless_mailbox_roundtrip_verified"])
         result["external_rpc_verified"]=bool(fresh and result["native_sync_smoke_verified"] and result["headless_mailbox_roundtrip_verified"] and result["external_rpc_verified"])
+        result["mcp_roundtrip_verified"]=bool(fresh and result["external_rpc_verified"] and result["mcp_roundtrip_verified"])
         if fresh:
             result["native_host_pid"]=data["pid"]
             result["native_host_version"]=data["host_version"]

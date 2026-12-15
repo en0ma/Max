@@ -65,8 +65,9 @@ def client(port,token):
         if parse_response(recv_exact(sock,2*RES.size),2)!=[desired,desired]:
             raise ValueError("write readback mismatch")
 
-def run_exchange(executor,python):
+def run_exchange(executor,python,*,mcp_info=None):
     """Owner calls executor; worker sees only bytes, never host objects."""
+    limit=45 if mcp_info is not None else LIMIT
     pending=queue.Queue(maxsize=1)
     report={"verified":False,"auth_rejected":False,"batches":0,"client_pid":None}
     token=secrets.token_bytes(32)
@@ -75,20 +76,20 @@ def run_exchange(executor,python):
     with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as listener:
         listener.bind(("127.0.0.1",0))
         listener.listen(2)
-        listener.settimeout(LIMIT)
+        listener.settimeout(limit)
         port=listener.getsockname()[1]
         def serve():
             try:
                 sock,_=listener.accept()
                 with sock:
-                    sock.settimeout(LIMIT)
+                    sock.settimeout(limit)
                     if hmac.compare_digest(recv_exact(sock,32),token):
                         raise ValueError("expected rejection probe")
                     sock.sendall(b"\0")
                     report["auth_rejected"]=True
                 sock,_=listener.accept()
                 with sock:
-                    sock.settimeout(LIMIT)
+                    sock.settimeout(limit)
                     if not hmac.compare_digest(recv_exact(sock,32),token):
                         sock.sendall(b"\0")
                         return
@@ -97,8 +98,8 @@ def run_exchange(executor,python):
                         raw=recv_exact(sock,(index+1)*REQ.size)
                         validate_batch(raw,index)
                         future=Future()
-                        pending.put((raw,future),timeout=LIMIT)
-                        response=future.result(timeout=LIMIT)
+                        pending.put((raw,future),timeout=limit)
+                        response=future.result(timeout=limit)
                         parse_response(response,index+1)
                         sock.sendall(response)
                         report["batches"]+=1
@@ -111,11 +112,11 @@ def run_exchange(executor,python):
             proc=subprocess.Popen([str(Path(python).resolve(strict=True)),"-I",str(Path(__file__).resolve()),"--client"],
                 stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=env)
             report["client_pid"]=proc.pid
-            proc.stdin.write(json.dumps({"port":port,"token":token.hex()}).encode())
+            proc.stdin.write(json.dumps({"port":port,"token":token.hex(),"mcp_info":mcp_info}).encode())
             proc.stdin.close()
             worker=threading.Thread(target=serve,daemon=True)
             worker.start()
-            deadline=time.monotonic()+LIMIT
+            deadline=time.monotonic()+limit
             while worker.is_alive() and time.monotonic()<deadline:
                 try: raw,future=pending.get(timeout=.1)
                 except queue.Empty: continue
@@ -133,10 +134,10 @@ def run_exchange(executor,python):
                 proc.wait(timeout=2)
             if worker is not None and worker.is_alive():
                 listener.close()
-                worker.join(timeout=LIMIT+1)
+                worker.join(timeout=limit+1)
     return report
 
-def run_live():
+def run_live(*,mcp=False):
     import c4d
     nonce=os.environ["OMNI_NATIVE_NONCE"]
     if len(nonce)!=32 or any(ch not in "0123456789abcdef" for ch in nonce):
@@ -157,8 +158,13 @@ def run_live():
         if not name.startswith(prefix) or len(name)!=len(prefix)+2*(len(raw)//REQ.size)*RES.size:
             raise RuntimeError("missing native response")
         return bytes.fromhex(name[len(prefix):])
-    return run_exchange(execute,os.environ["OMNI_RPC_CLIENT_PYTHON"])
+    info={"host":"Cinema 4D","version":c4d.GetC4DVersion(),"pid":os.getpid()} if mcp else None
+    return run_exchange(execute,os.environ["OMNI_RPC_CLIENT_PYTHON"],mcp_info=info)
 
 if __name__=="__main__" and sys.argv[1:]==["--client"]:
     config=json.loads(sys.stdin.buffer.read(1024))
-    client(config["port"],bytes.fromhex(config["token"]))
+    if config.get("mcp_info") is not None:
+        import runpy
+        runpy.run_path(str(Path(__file__).with_name("mcp_lab.py")))["run_client"](config)
+    else:
+        client(config["port"],bytes.fromhex(config["token"]))

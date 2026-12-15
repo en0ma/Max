@@ -11,6 +11,9 @@ on:
       - 'host/cinema4d/test_native_smoke.py'
       - 'host/cinema4d/rpc_lab.py'
       - 'host/cinema4d/test_rpc_lab.py'
+      - 'host/cinema4d/mcp_lab.py'
+      - 'host/cinema4d/test_mcp_lab.py'
+      - 'host/cinema4d/requirements-mcp.txt'
       - 'host/cinema4d/test_existing_host.py'
       - 'host/cinema4d/test_trial_runtime.py'
       - 'host/cinema4d/license_lab.py'
@@ -32,6 +35,9 @@ on:
       - 'host/cinema4d/test_native_smoke.py'
       - 'host/cinema4d/rpc_lab.py'
       - 'host/cinema4d/test_rpc_lab.py'
+      - 'host/cinema4d/mcp_lab.py'
+      - 'host/cinema4d/test_mcp_lab.py'
+      - 'host/cinema4d/requirements-mcp.txt'
       - 'host/cinema4d/test_existing_host.py'
       - 'host/cinema4d/test_trial_runtime.py'
       - 'host/cinema4d/license_lab.py'
@@ -52,4 +58,5 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: python -m unittest host.cinema4d.test_trial_host host.cinema4d.test_license_lab host.cinema4d.test_direct_account host.cinema4d.test_interactive_login host.cinema4d.test_trial_runtime host.cinema4d.test_existing_host host.cinema4d.test_native_smoke host.cinema4d.test_rpc_lab -v
+      - run: python -m pip install --disable-pip-version-check -r host/cinema4d/requirements-mcp.txt
+      - run: python -m unittest host.cinema4d.test_trial_host host.cinema4d.test_license_lab host.cinema4d.test_direct_account host.cinema4d.test_interactive_login host.cinema4d.test_trial_runtime host.cinema4d.test_existing_host host.cinema4d.test_native_smoke host.cinema4d.test_rpc_lab host.cinema4d.test_mcp_lab -v

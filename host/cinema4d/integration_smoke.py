@@ -43,7 +43,10 @@ def main():
             completed=report["native_completion_verified"] if report["nonce"] is not None else report["command_returned"]
             report["harness_result"]=0 if result==0 and report["plugin_found"] and completed else 1
             if report["harness_result"]==0 and os.environ.get("OMNI_RPC_CLIENT_PYTHON"):
-                report["rpc_result"]=runpy.run_path(str(here/"rpc_lab.py"))["run_live"]()
+                live=runpy.run_path(str(here/"rpc_lab.py"))["run_live"]
+                report["rpc_result"]=live()
+                if report["rpc_result"].get("verified") is True:
+                    report["mcp_result"]=live(mcp=True)
         return report["harness_result"]
     except Exception as exc:
         report["harness_result"]=1

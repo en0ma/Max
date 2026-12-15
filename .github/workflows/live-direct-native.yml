@@ -60,9 +60,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Install pinned MCP SDK before licensed operations
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'trial_native'
+        run: |
+          python -m pip install --disable-pip-version-check -r host/cinema4d/requirements-mcp.txt
+          if ($LASTEXITCODE -ne 0) { throw 'MCP SDK installation failed' }
+          python -I -c "import mcp; from mcp.server.fastmcp import FastMCP"
+          if ($LASTEXITCODE -ne 0) { throw 'MCP SDK unavailable to isolated Python' }
       - name: Verify trial and native launcher regressions before installation
         if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'trial_native'
-        run: python -m unittest host.cinema4d.test_existing_host host.cinema4d.test_trial_runtime host.cinema4d.test_trial_host host.cinema4d.test_native_smoke host.cinema4d.test_rpc_lab -v
+        run: python -m unittest host.cinema4d.test_existing_host host.cinema4d.test_trial_runtime host.cinema4d.test_trial_host host.cinema4d.test_native_smoke host.cinema4d.test_rpc_lab host.cinema4d.test_mcp_lab -v
       - name: Select latest official Cinema 4D for trial runtime
         if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && (inputs.runtime_method == 'trial_runtime' || inputs.runtime_method == 'trial_native')
         shell: pwsh
@@ -252,6 +259,12 @@ jobs:
         run: |
           $report = Get-Content maxon-trial-runtime-summary.json -Raw -ErrorAction Stop | ConvertFrom-Json
           if (-not $report.external_rpc_verified) { throw 'Cross-process native RPC was not verified; native and mailbox evidence retained.' }
+      - name: Require MCP client through actual native RPC
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'trial_native'
+        shell: pwsh
+        run: |
+          $report = Get-Content maxon-trial-runtime-summary.json -Raw -ErrorAction Stop | ConvertFrom-Json
+          if (-not $report.mcp_roundtrip_verified) { throw 'MCP native roundtrip was not verified; prior evidence retained.' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
