@@ -162,6 +162,48 @@ class ExternalEditorTests(unittest.TestCase):
             self.assertFalse(result["simulation_replay_verified"])
             owner.close()
 
+    def test_multiframe_observation_is_bounded_and_independent(self):
+        from unittest.mock import patch
+        from host.cinema4d.external_owner import ExternalOwner
+        from host.cinema4d.agent_jobs import ExternalCheckpoints,AgentJobs
+        from host.cinema4d.observation import sample_evaluated_geometry
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"source.c4d";save(Doc(),source)
+            c4d=api();c4d.BaseTime=lambda frame,fps:(frame,fps);c4d.BUILDFLAGS_NONE=0
+            identity=("a"*64,"fixture","b"*64)
+            editor=ExternalEditor.open(c4d,source,root/"output",rules={})
+            mesh=editor.describe()["objects"][1]["object_id"]
+            owner=ExternalOwner(editor,identity)
+            def passes(doc,*args):
+                frame=doc.time[0]
+                doc.root.child.points[0].x=frame
+                doc.root.child.pos.x=frame
+                return True
+            with patch.object(Doc,"SetTime",lambda doc,time:setattr(doc,"time",time)),patch.object(Doc,"ExecutePasses",passes):
+                def sample(frames):
+                    return owner.invoke(editor.by_name["sample_evaluated_geometry"],{"object_id":mesh,"frames":frames})
+                data=sample([0,5,10])
+                self.assertEqual(data["total_points"],12)
+                self.assertEqual(data["total_polygons"],3)
+                self.assertEqual([s["frame"] for s in data["samples"]],[0,5,10])
+                self.assertEqual([s["source_global_matrix"][0] for s in data["samples"]],[0,5,10])
+                self.assertEqual(len({s["geometry_sha256"] for s in data["samples"]}),3)
+                self.assertFalse(data["simulation_replay_verified"])
+                self.assertEqual(data["evaluation_mode"],"independent_document_clones")
+                self.assertEqual(sample([0,5,10]),data)
+                self.assertEqual(editor.doc.root.child.points[0].x,0)
+                self.assertEqual(editor.doc.root.child.pos.x,0)
+                for frames in ([5,5],[5,0],[],list(range(9))):
+                    with self.assertRaises(Rejected):sample(frames)
+                with patch("host.cinema4d.observation.MAX_SAMPLE_POINTS",7):
+                    with self.assertRaises(Rejected):sample_evaluated_geometry(editor,mesh,[0,1])
+            checkpoints=ExternalCheckpoints(c4d,root/"jobs",identity,policy_revision="fixture",editor_options={"rules":{}})
+            jobs=AgentJobs(checkpoints)
+            read={"id":"read","capability_id":editor.by_name["sample_evaluated_geometry"],"arguments":{"object_id":mesh,"frames":[0,1]}}
+            write={"id":"write","capability_id":editor.by_name["rename_object"],"arguments":{"object_id":mesh,"name":"edited"}}
+            with self.assertRaises(ValueError):jobs.create(editor,[[read,write]])
+            owner.close()
+
     def test_durable_jobs_resume_and_explicit_recovery(self):
         from host.cinema4d.agent_jobs import ExternalCheckpoints,AgentJobs,atomic_json
         with tempfile.TemporaryDirectory() as tmp:

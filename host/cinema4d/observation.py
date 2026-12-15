@@ -8,11 +8,19 @@ import hashlib
 import json
 import math
 from host.cinema4d.external_editor import Rejected,observed_state,vec
+from host.cinema4d.external_document import matrix
 MAX_NODES=4096
 MAX_POINTS=1_000_000
 MAX_POLYGONS=1_000_000
+MAX_SAMPLE_FRAMES=8
+MAX_SAMPLE_NODES=8192
+MAX_SAMPLE_POINTS=2_000_000
+MAX_SAMPLE_POLYGONS=2_000_000
 
-def evaluate_geometry(editor,ident,frame):
+def evaluate_geometry(editor,ident,frame,*,limits=None,include_transform=False):
+    node_limit,point_limit,polygon_limit=(MAX_NODES,MAX_POINTS,MAX_POLYGONS)
+    if limits is not None:
+        node_limit,point_limit,polygon_limit=(min(a,b) for a,b in zip(limits,(node_limit,point_limit,polygon_limit)))
     editor.check()
     if editor.transaction is not None: raise Rejected("evaluate at a committed boundary")
     c4d=editor.c4d
@@ -29,7 +37,7 @@ def evaluate_geometry(editor,ident,frame):
     leaves=[];nodes=0;points=0;polygons=0
     def visit(obj,depth,origin):
         nonlocal nodes,points,polygons
-        if depth>64 or nodes>=MAX_NODES:raise Rejected("evaluated hierarchy limit")
+        if depth>64 or nodes>=node_limit:raise Rejected("evaluated hierarchy limit")
         nodes+=1
         # Deformation replaces the generator/source geometry where available.
         deformed=obj.GetDeformCache()
@@ -44,7 +52,7 @@ def evaluate_geometry(editor,ident,frame):
             count=obj.GetPointCount()
             n_poly=obj.GetPolygonCount() if isinstance(obj,c4d.PolygonObject) else 0
             points+=count;polygons+=n_poly
-            if count<0 or n_poly<0 or points>MAX_POINTS or polygons>MAX_POLYGONS:raise Rejected("evaluated geometry budget")
+            if count<0 or n_poly<0 or points>point_limit or polygons>polygon_limit:raise Rejected("evaluated geometry budget")
             coords=[vec(p) for p in obj.GetAllPoints()]
             if len(coords)!=count or any(not math.isfinite(v) for p in coords for v in p):raise RuntimeError("invalid evaluated points")
             faces=[]
@@ -60,5 +68,41 @@ def evaluate_geometry(editor,ident,frame):
             child=child.GetNext()
     visit(source,0,"source")
     if observed_state(editor.doc,c4d)!=before:raise RuntimeError("evaluation changed source scene")
-    return {"object_id":ident,"frame":frame,"fps":fps,"points":points,"polygons":polygons,
+    result={"object_id":ident,"frame":frame,"fps":fps,"points":points,"polygons":polygons,
             "evaluated_nodes":nodes,"geometry":leaves,"simulation_replay_verified":False}
+    if include_transform:
+        transform=list(matrix(source.GetMg()))
+        if len(transform)!=12 or any(not math.isfinite(v) for v in transform):
+            raise RuntimeError("invalid evaluated transform")
+        result["source_global_matrix"]=transform
+    return result
+
+
+def sample_evaluated_geometry(editor,ident,frames):
+    """Independent frame observations, not sequential simulation or bake.
+
+    Each frame evaluates a fresh clone, with both per-frame and aggregate
+    work limits. Only compact summaries leave the owner thread.
+    """
+    editor.check()
+    if editor.transaction is not None:raise Rejected("evaluate at a committed boundary")
+    if (type(frames) is not list or not 1<=len(frames)<=MAX_SAMPLE_FRAMES or
+        any(type(frame) is not int or not -100000<=frame<=100000 for frame in frames) or
+        any(a>=b for a,b in zip(frames,frames[1:]))):
+        raise Rejected("sample frames must be strictly increasing")
+    nodes=points=polygons=0
+    samples=[]
+    for frame in frames:
+        result=evaluate_geometry(editor,ident,frame,include_transform=True,
+            limits=(MAX_SAMPLE_NODES-nodes,MAX_SAMPLE_POINTS-points,MAX_SAMPLE_POLYGONS-polygons))
+        nodes+=result["evaluated_nodes"];points+=result["points"];polygons+=result["polygons"]
+        # Fingerprint includes each leaf's local bounds, topology and geometry
+        # digest, but not the selected source object's evaluated transform.
+        geometry_hash=hashlib.sha256(json.dumps(result["geometry"],sort_keys=True,
+            separators=(",",":"),allow_nan=False).encode()).hexdigest()
+        samples.append({"frame":frame,"points":result["points"],"polygons":result["polygons"],
+                        "evaluated_nodes":result["evaluated_nodes"],"mesh_leaves":len(result["geometry"]),
+                        "geometry_sha256":geometry_hash,"source_global_matrix":result["source_global_matrix"]})
+    return {"object_id":ident,"fps":editor.doc.GetFps(),"samples":samples,
+            "total_evaluated_nodes":nodes,"total_points":points,"total_polygons":polygons,
+            "evaluation_mode":"independent_document_clones","simulation_replay_verified":False}

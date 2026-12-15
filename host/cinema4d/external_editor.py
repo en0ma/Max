@@ -422,6 +422,9 @@ class ExternalEditor:
         if name=="evaluate_geometry":
             from host.cinema4d.observation import evaluate_geometry
             return evaluate_geometry(self,args["object_id"],args["frame"])
+        if name=="sample_evaluated_geometry":
+            from host.cinema4d.observation import sample_evaluated_geometry
+            return sample_evaluated_geometry(self,args["object_id"],args["frames"])
         if name=="inspect_assets":
             return self._inspect_assets(doc)
         if name=="render_frames":
