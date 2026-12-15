@@ -25,7 +25,7 @@ ENV_KEYS={"SYSTEMROOT","WINDIR","PATH","TEMP","TMP","SYSTEMDRIVE","HOME","USERPR
           "PROCESSOR_ARCHITECTURE","NUMBER_OF_PROCESSORS","OS"}
 STAGES={"configuration","sdk_import","stdio_connect","initialize","list_tools","host_info",
         "capabilities","invalid_arguments","native_read","native_write","replay_rejection",
-        "session_close","complete","raw_client"}
+        "session_close","complete","raw_client","city_generate"}
 ERROR_TYPES={"RuntimeError","ValueError","TypeError","AttributeError","ImportError",
              "ModuleNotFoundError","OSError","FileNotFoundError","PermissionError",
              "TimeoutError","EOFError","ConnectionError","ConnectionResetError",
@@ -99,9 +99,32 @@ def client(port,token):
         if parse_response(recv_exact(sock,2*RES.size),2)!=[desired,desired]:
             raise ValueError("write readback mismatch")
 
-def run_exchange(executor,python,*,mcp_info=None):
+def city_request(rows,cols,spacing,base,variation,seed):
+    values=(rows,cols,spacing,base,variation,seed)
+    ranges=((1,8),(1,8),(100,500),(50,500),(1,500),(0,65535))
+    if any(type(v) is not int or not lo<=v<=hi for v,(lo,hi) in zip(values,ranges)):
+        raise ValueError("invalid city parameters")
+    return REQ.pack(MAGIC,1,3,*values)
+
+def city_layout(raw):
+    if len(raw)!=REQ.size: raise ValueError("invalid city frame")
+    magic,seq,op,rows,cols,spacing,base,variation,seed=REQ.unpack(raw)
+    if (magic,seq,op)!=(MAGIC,1,3) or raw!=city_request(rows,cols,spacing,base,variation,seed):
+        raise ValueError("invalid city frame")
+    return [(i%cols*spacing,base+(seed+i*73+i//cols*19)%variation,i//cols*spacing,spacing*3//5)
+            for i in range(rows*cols)]
+
+def city_response(raw,response):
+    layout=city_layout(raw)
+    expected=(len(layout),sum(h for _,h,_,_ in layout),max(h for _,h,_,_ in layout))
+    if len(response)!=RES.size or RES.unpack(response)!=(MAGIC,1,0,*expected):
+        raise ValueError("city response mismatch")
+    return expected
+
+def run_exchange(executor,python,*,mcp_info=None,city=False):
     """Owner calls executor; worker sees only bytes, never host objects."""
     limit=45 if mcp_info is not None else LIMIT
+    batch_count=1 if city else 2
     pending=queue.Queue(maxsize=1)
     stop=threading.Event()
     report={"verified":False,"auth_rejected":False,"batches":0,"client_pid":None,
@@ -139,15 +162,17 @@ def run_exchange(executor,python,*,mcp_info=None):
                         sock.sendall(b"\0")
                         return
                     sock.sendall(b"\1")
-                    for index in range(2):
+                    for index in range(batch_count):
                         report["broker_stage"]="read_batch"
                         raw=recv_exact(sock,(index+1)*REQ.size)
-                        validate_batch(raw,index)
+                        if city: city_layout(raw)
+                        else: validate_batch(raw,index)
                         future=Future()
                         report["broker_stage"]="owner_dispatch"
                         pending.put((raw,future),timeout=limit)
                         response=future.result(timeout=limit)
-                        parse_response(response,index+1)
+                        if city: city_response(raw,response)
+                        else: parse_response(response,index+1)
                         report["broker_stage"]="respond"
                         sock.sendall(response)
                         report["batches"]+=1
@@ -160,7 +185,7 @@ def run_exchange(executor,python,*,mcp_info=None):
             proc=subprocess.Popen([str(Path(python).resolve(strict=True)),"-I",str(Path(__file__).resolve()),"--client"],
                 stdin=subprocess.PIPE,stdout=trace,stderr=subprocess.DEVNULL,env=env)
             report["client_pid"]=proc.pid
-            proc.stdin.write(json.dumps({"port":port,"token":token.hex(),"mcp_info":mcp_info}).encode())
+            proc.stdin.write(json.dumps({"port":port,"token":token.hex(),"mcp_info":mcp_info,"city":city}).encode())
             proc.stdin.close()
             worker=threading.Thread(target=serve,daemon=True)
             worker.start()
@@ -174,7 +199,7 @@ def run_exchange(executor,python,*,mcp_info=None):
             stop.set()
             worker.join(timeout=2)
             code=proc.wait(timeout=max(.1,deadline-time.monotonic()))
-            report["verified"]=code==0 and not worker.is_alive() and report["auth_rejected"] and report["batches"]==2
+            report["verified"]=code==0 and not worker.is_alive() and report["auth_rejected"] and report["batches"]==batch_count
         except Exception as exc:
             report["client_error_type"]=error_type(exc)
         finally:
@@ -190,13 +215,16 @@ def run_exchange(executor,python,*,mcp_info=None):
             report.update({k:v for k,v in details.items() if v is not None})
     return report
 
-def run_live(*,mcp=False):
+def run_live(*,mcp=False,city=False):
     import c4d
     nonce=os.environ["OMNI_NATIVE_NONCE"]
     if len(nonce)!=32 or any(ch not in "0123456789abcdef" for ch in nonce):
         raise ValueError("invalid challenge")
     plugin_id=int(os.environ["OMNI_PLUGIN_ID"])
     def execute(raw):
+        if city:
+            import runpy
+            return runpy.run_path(str(Path(__file__).with_name("city_scene.py")))["execute"](raw,nonce,plugin_id)
         # No scene objects cross the thread boundary. This document is disposable.
         doc=c4d.documents.BaseDocument()
         cube=c4d.BaseObject(c4d.Ocube)
@@ -212,7 +240,7 @@ def run_live(*,mcp=False):
             raise RuntimeError("missing native response")
         return bytes.fromhex(name[len(prefix):])
     info={"host":"Cinema 4D","version":c4d.GetC4DVersion(),"pid":os.getpid()} if mcp else None
-    return run_exchange(execute,os.environ["OMNI_RPC_CLIENT_PYTHON"],mcp_info=info)
+    return run_exchange(execute,os.environ["OMNI_RPC_CLIENT_PYTHON"],mcp_info=info,city=city)
 
 if __name__=="__main__" and sys.argv[1:]==["--client"]:
     try:

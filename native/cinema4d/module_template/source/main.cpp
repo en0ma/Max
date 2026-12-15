@@ -26,6 +26,8 @@ public:
     Bool Execute(BaseDocument* doc, GeDialog* parentManager) override
     {
         if (!doc || !GeIsMainThread()) return false;
+        if (doc->GetFirstObject() && doc->GetFirstObject()->GetName().StartsWith(maxon::String("OmniBridge City Challenge ")))
+            return omni::city_command(doc);
         // The RPC lab carrier is separate from the original one-shot smoke.
         if (doc->GetFirstObject() && doc->GetFirstObject()->GetName().StartsWith(maxon::String("OmniBridge RPC Challenge ")))
             return omni::rpc_scratch_command(doc);

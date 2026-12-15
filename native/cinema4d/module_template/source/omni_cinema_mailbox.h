@@ -25,7 +25,8 @@ inline wire::BatchResult execute_scratch_batch(const wire::Batch& batch) {
 // Headless c4dpy does not guarantee delivery of GUI events while a script
 // runs. Exercise the same bounded mailbox and real scratch endpoint with an
 // explicit owner-thread drain instead. This does NOT prove CoreMessage delivery.
-inline bool headless_mailbox_exchange(const wire::Batch& batch,wire::BatchResult& observed) {
+template<class Execute>
+inline bool headless_mailbox_exchange_with(const wire::Batch& batch,wire::BatchResult& observed,Execute execute) {
     if(!GeIsMainThread()) return false;
     wire::Mailbox mailbox;
     if(!batch.count || batch.count>batch.frames.size()) return false;
@@ -75,7 +76,7 @@ inline bool headless_mailbox_exchange(const wire::Batch& batch,wire::BatchResult
         if(mailbox.submit(batch,extra)==wire::MailStatus::busy &&
            mailbox.take(received,input)==wire::MailStatus::ok &&
            received==expected && input.count==batch.count && input.frames==batch.frames) {
-            const auto result=execute_scratch_batch(input);
+            const auto result=execute(input);
             drained=mailbox.complete(received,result)==wire::MailStatus::ok;
         }
     }
@@ -87,6 +88,9 @@ inline bool headless_mailbox_exchange(const wire::Batch& batch,wire::BatchResult
     signal.notify_one();
     producer.join();
     return drained && worker_ok && mailbox.close()==wire::MailStatus::ok;
+}
+inline bool headless_mailbox_exchange(const wire::Batch& batch,wire::BatchResult& observed) {
+    return headless_mailbox_exchange_with(batch,observed,execute_scratch_batch);
 }
 inline bool headless_mailbox_roundtrip() {
     wire::Batch batch;
@@ -156,6 +160,80 @@ inline bool rpc_scratch_command(BaseDocument* doc) {
     object->SetName(receipt);
     if(object->GetName()!=receipt) return false;
     GePrint(maxon::String("OmniBridge: external RPC native mailbox batch completed"));
+    return true;
+}
+// City lab: one isolated null carrier, one fixed op=3 request, no external paths.
+inline bool city_command(BaseDocument* doc) {
+    if(!doc || !GeIsMainThread()) return false;
+    auto* root=doc->GetFirstObject();
+    if(!root || root->GetType()!=Onull || root->GetNext() || root->GetDown()) return false;
+    const std::string prefix="OmniBridge City Challenge ";
+    std::array<maxon::Char,256> bytes{};
+    auto converted=root->GetName().GetCStringBlock(maxon::Block<maxon::Char>(bytes.data(),static_cast<maxon::Int>(bytes.size())));
+    if(converted==maxon::FAILED || converted.GetValue()<0 ||
+       converted.GetValue()>=static_cast<maxon::Int>(bytes.size())) return false;
+    const std::string input(bytes.data(),static_cast<std::size_t>(converted.GetValue()));
+    const auto offset=prefix.size()+33;
+    if(input.compare(0,prefix.size(),prefix)!=0 || input.size()!=offset+72 || input[offset-1]!=' ') return false;
+    const auto nonce=input.substr(prefix.size(),32);
+    for(char ch:nonce) if(rpc_hex(ch)<0) return false;
+    wire::Batch batch;
+    batch.count=1;
+    for(std::size_t j=0;j<batch.frames[0].size();++j) {
+        const int hi=rpc_hex(input[offset+2*j]),lo=rpc_hex(input[offset+2*j+1]);
+        if(hi<0 || lo<0) return false;
+        batch.frames[0][j]=static_cast<std::uint8_t>(16*hi+lo);
+    }
+    wire::BatchResult observed;
+    // Only the owner callback captures scene pointers. The mailbox worker sees bytes.
+    const auto execute=[&](const wire::Batch& request) {
+        wire::BatchResult out;
+        if(!GeIsMainThread() || request.count!=1) return out;
+        const auto& f=request.frames[0];
+        const auto rows=wire::read_u32(f,12),cols=wire::read_u32(f,16);
+        const auto spacing=wire::read_u32(f,20),base=wire::read_u32(f,24);
+        const auto variation=wire::read_u32(f,28),seed=wire::read_u32(f,32);
+        if(wire::read_u32(f,0)!=0x3130424f || wire::read_u32(f,4)!=1 || wire::read_u32(f,8)!=3 ||
+           rows<1 || rows>8 || cols<1 || cols>8 || spacing<100 || spacing>500 ||
+           base<50 || base>500 || variation<1 || variation>500 || seed>65535) return out;
+        std::uint32_t sum=0,highest=0;
+        const auto width=spacing*3/5;
+        const DescID id=ConstDescID(DescLevel(PRIM_CUBE_LEN));
+        BaseObject* previous=nullptr;
+        for(std::uint32_t i=0;i<rows*cols;++i) {
+            const auto h=base+((seed+i*73+(i/cols)*19)%variation);
+            auto* cube=BaseObject::Alloc(Ocube);
+            if(!cube) return out;
+            doc->InsertObject(cube,root,previous);
+            previous=cube;
+            cube->SetName(maxon::String("Building ")+maxon::String::IntToString(static_cast<Int32>(i+1)));
+            const Vector size(width,h,width);
+            const Vector position((i%cols)*spacing,static_cast<double>(h)/2,(i/cols)*spacing);
+            if(!cube->SetParameter(id,GeData(size),DESCFLAGS_SET::NONE)) return out;
+            cube->SetRelPos(position);
+            GeData value;
+            if(!cube->GetParameter(id,value,DESCFLAGS_GET::NONE) || value.GetType()!=DA_VECTOR) return out;
+            const auto actual=value.GetVector();
+            const auto pos=cube->GetRelPos();
+            if(actual.x!=size.x || actual.y!=size.y || actual.z!=size.z ||
+               pos.x!=position.x || pos.y!=position.y || pos.z!=position.z || cube->GetUp()!=root) return out;
+            sum+=h;
+            if(h>highest) highest=h;
+        }
+        out.frames[0]=wire::response(1,wire::Code::ok,{rows*cols,sum,highest});
+        out.count=1;
+        out.completed=true;
+        return out;
+    };
+    if(!headless_mailbox_exchange_with(batch,observed,execute)) return false;
+    std::string reply="OmniBridge City Response "+nonce+" ";
+    const char hex[]="0123456789abcdef";
+    for(auto b:observed.frames[0]) { reply+=hex[b>>4]; reply+=hex[b&15]; }
+    maxon::String receipt;
+    if(receipt.SetCString(reply.c_str())==maxon::FAILED) return false;
+    root->SetName(receipt);
+    if(root->GetName()!=receipt) return false;
+    GePrint(maxon::String("OmniBridge: native city generated and verified"));
     return true;
 }
 // Created only by main-thread plugin code. Each batch owns a new disposable

@@ -103,4 +103,16 @@ class ExistingHostTests(unittest.TestCase):
         for change in ({"verified":False},{"client_pid":10},{"auth_rejected":False},{"batches":1}):
             altered={**data,"mcp_result":{**data["mcp_result"],**change}}
             self.assertFalse(assess(True,altered,raw+marker*4,{})["mcp_roundtrip_verified"])
+    def test_city_requires_distinct_mcp_client_and_native_save_markers(self):
+        data={"evidence":"single_process_native_integration","baseline_verified":True,
+              "plugin_found":True,"nonce":"a"*32,"native_completion_verified":True,"harness_result":0,"pid":9,
+              "rpc_result":{"verified":True,"auth_rejected":True,"batches":2,"client_pid":10},
+              "mcp_result":{"verified":True,"auth_rejected":True,"batches":2,"client_pid":11},
+              "city_result":{"verified":True,"auth_rejected":True,"batches":1,"client_pid":12}}
+        raw=("".join(MARKERS)+"OmniBridge: native challenge completion passed").encode()+b"OmniBridge: external RPC native mailbox batch completed"*4
+        native=b"OmniBridge: native city generated and verified"
+        saved=b"OmniBridge: city scene saved and reopened"
+        self.assertTrue(assess(True,data,raw+native+saved,{})["city_mcp_verified"])
+        self.assertFalse(assess(True,data,raw+native,{})["city_mcp_verified"])
+        self.assertFalse(assess(True,{**data,"city_result":{**data["city_result"],"client_pid":11}},raw+native+saved,{})["city_mcp_verified"])
 if __name__=="__main__": unittest.main()

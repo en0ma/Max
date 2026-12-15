@@ -265,6 +265,14 @@ jobs:
         run: |
           $report = Get-Content maxon-trial-runtime-summary.json -Raw -ErrorAction Stop | ConvertFrom-Json
           if (-not $report.mcp_roundtrip_verified) { throw 'MCP native roundtrip was not verified; prior evidence retained.' }
+      - name: Require editable city generated through MCP and reopened
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'trial_native'
+        shell: pwsh
+        run: |
+          $report = Get-Content maxon-trial-runtime-summary.json -Raw -ErrorAction Stop | ConvertFrom-Json
+          if (-not $report.city_mcp_verified) { throw 'Native city MCP acceptance failed; previous evidence retained.' }
+          $scene = Get-Item omnibridge-city.c4d -ErrorAction Stop
+          if ($scene.Length -ne $report.native_result.city_scene_bytes -or (Get-FileHash $scene.FullName -Algorithm SHA256).Hash.ToLower() -ne $report.native_result.city_scene_sha256) { throw 'City artifact fingerprint mismatch.' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -275,6 +283,7 @@ jobs:
             maxon-license-summary.json
             maxon-trial-runtime-summary.json
             cinema4d-runtime-proof.c4d
+            omnibridge-city.c4d
             install-report.json
             toolchain-report.json
           if-no-files-found: ignore

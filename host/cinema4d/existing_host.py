@@ -4,6 +4,8 @@ No credential use, license assignment, release or logout. Leave an existing
 license untouched. The caller must authorize this host and its license.
 """
 import json
+import hashlib
+import shutil
 import os
 import re
 import secrets
@@ -41,7 +43,17 @@ def assess(ok,data,console,diagnostics):
                   mcp.get("batches")==2 and type(mcp_pid) is int and mcp_pid>0 and
                   mcp_pid not in (rpc_pid,data.get("pid")) and
                   console.count(b"OmniBridge: external RPC native mailbox batch completed")>=4)
-    return {"mcp_roundtrip_verified":bool(mcp_verified),
+    city=data.get("city_result") if isinstance(data.get("city_result"),dict) else {}
+    city_pid=city.get("client_pid")
+    city_verified=(mcp_verified and city.get("verified") is True and city.get("auth_rejected") is True and city.get("batches")==1 and
+                   type(city_pid) is int and city_pid>0 and city_pid not in (data.get("pid"),rpc_pid,mcp_pid) and
+                   b"OmniBridge: native city generated and verified" in console and b"OmniBridge: city scene saved and reopened" in console)
+    return {"city_mcp_verified":bool(city_verified),
+            "city_client_stage":city.get("client_stage") if city.get("client_stage") in STAGES else None,
+            "city_client_error_type":city.get("client_error_type") if city.get("client_error_type") in ERROR_TYPES else None,
+            "city_broker_stage":city.get("broker_stage") if city.get("broker_stage") in BROKER_STAGES else None,
+            "city_broker_error_type":city.get("broker_error_type") if city.get("broker_error_type") in ERROR_TYPES else None,
+            "mcp_roundtrip_verified":bool(mcp_verified),
             "mcp_client_stage":mcp.get("client_stage") if mcp.get("client_stage") in STAGES else None,
             "mcp_client_error_type":mcp.get("client_error_type") if mcp.get("client_error_type") in ERROR_TYPES else None,
             "mcp_broker_stage":mcp.get("broker_stage") if mcp.get("broker_stage") in BROKER_STAGES else None,
@@ -92,9 +104,23 @@ def run_native_app(exe,env,timeout,expected_version):
             child.pop(key,None)
         script=Path(__file__).resolve().with_name("integration_smoke.py")
         with tempfile.TemporaryDirectory(prefix="omni-native-") as tmp:
+            city_scene=Path(tmp)/"city.c4d"
+            city_receipt=Path(tmp)/"city.json"
+            child.update(OMNI_CITY_SCENE=str(city_scene),OMNI_CITY_RECEIPT=str(city_receipt))
             ok,data,console,diag=run_host(exe,str(script),child,Path(tmp)/"report.json",
                                         existing_license=True,timeout=timeout)
-        result.update(assess(ok,data,console,diag))
+            result.update(assess(ok,data,console,diag))
+            receipt={}
+            if city_receipt.is_file():
+                try: receipt=json.loads(city_receipt.read_text(encoding="utf-8"))
+                except (ValueError,OSError): pass
+            city_file_ok=(result["city_mcp_verified"] and data.get("nonce")==nonce and data.get("host_version")==expected_version and
+                          receipt=={"nonce":nonce,"buildings":36,"saved":True,"reopened":True} and city_scene.is_file() and city_scene.stat().st_size>0)
+            result["city_mcp_verified"]=bool(city_file_ok)
+            if city_file_ok:
+                output=Path("omnibridge-city.c4d")
+                shutil.copyfile(city_scene,output)
+                result.update(city_buildings=36,city_scene_bytes=output.stat().st_size,city_scene_sha256=hashlib.sha256(output.read_bytes()).hexdigest())
         fresh=(data.get("nonce")==nonce and type(data.get("pid")) is int and data["pid"]>0
                and type(expected_version) is int and expected_version>0
                and type(data.get("host_version")) is int and data["host_version"]==expected_version)
@@ -104,6 +130,7 @@ def run_native_app(exe,env,timeout,expected_version):
         result["headless_mailbox_roundtrip_verified"]=bool(fresh and result["native_sync_smoke_verified"] and result["headless_mailbox_roundtrip_verified"])
         result["external_rpc_verified"]=bool(fresh and result["native_sync_smoke_verified"] and result["headless_mailbox_roundtrip_verified"] and result["external_rpc_verified"])
         result["mcp_roundtrip_verified"]=bool(fresh and result["external_rpc_verified"] and result["mcp_roundtrip_verified"])
+        result["city_mcp_verified"]=bool(fresh and result["mcp_roundtrip_verified"] and result["city_mcp_verified"])
         if fresh:
             result["native_host_pid"]=data["pid"]
             result["native_host_version"]=data["host_version"]

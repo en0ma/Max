@@ -33,6 +33,12 @@ class CubeRead(BaseModel):
 class CubeWrite(CubeRead):
     verified: Literal[True]
 
+class CityResult(BaseModel):
+    buildings: int
+    total_height: int
+    tallest: int
+    verified: Literal[True]
+
 def stage(value):
     print('OMNI_STAGE '+value,flush=True)
 
@@ -97,6 +103,23 @@ def run_server():
         raise ValueError("invalid session")
     session=ScratchSession(config["port"],token)
     server=FastMCP("OmniBridge Scratch Lab")
+    if config.get("city") is True:
+        @server.tool()
+        def generate_city(rows: Annotated[int,Field(strict=True,ge=1,le=8)], cols: Annotated[int,Field(strict=True,ge=1,le=8)], spacing: Annotated[int,Field(strict=True,ge=100,le=500)], base: Annotated[int,Field(strict=True,ge=50,le=500)], variation: Annotated[int,Field(strict=True,ge=1,le=500)], seed: Annotated[int,Field(strict=True,ge=0,le=65535)]) -> CityResult:
+            """Build a new disposable grid of native cube buildings and verify their saved scene."""
+            raw=RPC["city_request"](rows,cols,spacing,base,variation,seed)
+            with session.lock:
+                if session.phase!=0: raise ValueError("city already attempted")
+                session.phase=-1
+                try:
+                    session.connect()
+                    session.sock.sendall(raw)
+                    count,total,tallest=RPC["city_response"](raw,RPC["recv_exact"](session.sock,RPC["RES"].size))
+                    return CityResult(buildings=count,total_height=total,tallest=tallest,verified=True)
+                finally:
+                    session.close()
+        server.run(transport="stdio")
+        return
     @server.tool()
     def get_host_info() -> HostInfo:
         """Return launch-time host identity and the restricted lab scope."""
@@ -133,6 +156,22 @@ async def check_session(config):
             if initialized.serverInfo.name!="OmniBridge Scratch Lab": raise ValueError("unexpected server")
             stage('list_tools')
             listed=await session.list_tools()
+            if config.get("city") is True:
+                if {tool.name for tool in listed.tools}!={"generate_city"}: raise ValueError("unexpected city surface")
+                stage("invalid_arguments")
+                bad=await session.call_tool("generate_city",arguments={"rows":9,"cols":6,"spacing":200,"base":100,"variation":400,"seed":1})
+                if not bad.isError: raise ValueError("invalid city accepted")
+                stage("city_generate")
+                args={"rows":6,"cols":6,"spacing":200,"base":100,"variation":400,"seed":secrets.randbelow(65536)}
+                result=await session.call_tool("generate_city",arguments=args)
+                layout=RPC["city_layout"](RPC["city_request"](**args))
+                expected={"buildings":len(layout),"total_height":sum(h for _,h,_,_ in layout),"tallest":max(h for _,h,_,_ in layout),"verified":True}
+                if result.isError or result.structuredContent!=expected: raise ValueError("city MCP response mismatch")
+                stage("replay_rejection")
+                replay=await session.call_tool("generate_city",arguments=args)
+                if not replay.isError: raise ValueError("city replay accepted")
+                stage("session_close")
+                return
             if {tool.name for tool in listed.tools}!=NAMES: raise ValueError("unexpected tool surface")
             async def call(name,args=None):
                 result=await session.call_tool(name,arguments=args or {})

@@ -39,4 +39,21 @@ class MCPLabTests(unittest.TestCase):
         self.assertEqual(set(env),{"APPDATA","LOCALAPPDATA","PATH"})
         data=rpc.child_diagnostics(b"OMNI_STAGE initialize\nOMNI_ERROR ValueError\nOMNI_ERROR secret\nOMNI_STAGE secret\nsecret")
         self.assertEqual(data,{"client_stage":"initialize","client_error_type":"ValueError"})
+    def test_city_mcp_native_fixture(self):
+        calls=[]
+        def fixture(raw):
+            calls.append(raw)
+            layout=rpc.city_layout(raw)
+            return rpc.RES.pack(rpc.MAGIC,1,0,len(layout),sum(h for _,h,_,_ in layout),max(h for _,h,_,_ in layout))
+        report=rpc.run_exchange(fixture,sys.executable,mcp_info={"host":"fixture","version":1,"pid":123},city=True)
+        self.assertTrue(report["verified"],report)
+        self.assertEqual(report["batches"],1)
+        self.assertEqual(len(calls),1)
+        self.assertEqual(len(rpc.city_layout(calls[0])),36)
+    def test_city_contract_bounds(self):
+        for args in ((9,6,200,100,400,1),(6,6,0,100,400,1),(6,6,200,100,0,1),(6,6,200,100,400,65536)):
+            with self.assertRaises(ValueError): rpc.city_request(*args)
+        raw=rpc.city_request(2,2,200,100,400,0)
+        self.assertEqual(rpc.city_layout(raw),[(0,100,0,120),(200,173,0,120),(0,265,200,120),(200,338,200,120)])
+        with self.assertRaises(ValueError): rpc.city_response(raw,rpc.RES.pack(rpc.MAGIC,1,0,4,1,1))
 if __name__=="__main__": unittest.main()
