@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 import runpy
 from typing import Annotated, Literal
-from pydantic import BaseModel, Field, ConfigDict, create_model
+from pydantic import BaseModel, Field, ConfigDict, create_model, TypeAdapter
 from mcp.types import CallToolResult, TextContent, ImageContent
 
 RPC=runpy.run_path(str(Path(__file__).with_name("rpc_lab.py")))
@@ -16,7 +16,7 @@ if ROOT not in sys.path: sys.path.insert(0,ROOT)
 from capability_registry.scene_catalog import lab_catalog, contracts, vector_codec, SCALAR_PARAMETERS, OBJECT_KINDS, TRANSACTION_WRITES, TRANSACTION_READS, parameter_names, BOOLEAN_PARAMETERS
 from capability_registry.scene_schema import compile_models
 from capability_registry.genome import generated_routes
-from capability_registry.composition import composition_catalog, expand, collect
+from capability_registry.composition import composition_catalog, expand, collect, resolve, ResultRef
 from host.cinema4d.preview import MAX_PNG_BYTES, png_bytes_receipt
 
 TOOLS={row["name"] for row in contracts()+composition_catalog(contracts())}
@@ -120,48 +120,71 @@ def register(server,session,manifest=None):
             frame=(ident,*values)
         return row,frame
 
-    def prepare(capability_id,arguments,start_sequence):
+    def prepare(capability_id,arguments):
         row=by_id.get(capability_id)
         if row is None: raise ValueError("unknown capability")
-        if row.get("execution_strategy")=="composition":
-            args=models[capability_id][0].model_validate(arguments,strict=True).model_dump()
-            return row,[prepare_native(ident,values) for ident,values in expand(row,args,start_sequence=start_sequence,object_identity=opaque)]
-        return row,[prepare_native(capability_id,arguments)]
+        if row.get("execution_strategy")!="composition":
+            native,frame=prepare_native(capability_id,arguments)
+            return row,[(native,frame,None,None)]
+        args=models[capability_id][0].model_validate(arguments,strict=True).model_dump()
+        prepared=[]
+        for member,values in expand(row,args):
+            native=by_id[member["capability_id"]]
+            if any(isinstance(v,ResultRef) for v in values.values()):
+                # Independently validate static fields and scoped identities
+                # before any side effect. Dependent fields are checked when
+                # actual verified producer results are available.
+                fields=models[native["id"]][0].model_fields
+                for field,v in values.items():
+                    if isinstance(v,ResultRef): continue
+                    TypeAdapter(fields[field].rebuild_annotation()).validate_python(v,strict=True)
+                    kind=native["input_types"][field]
+                    if kind=="object_id" or (kind=="root_or_object_id" and v): local(v)
+                    if kind=="material_id": local_material(v)
+                frame=None
+            else:
+                _,frame=prepare_native(native["id"],values)
+            prepared.append((native,frame,member["key"],values))
+        return row,prepared
 
     def preflight(prepared):
-        """Validate all expanded frames and transitions before any native call."""
+        """Validate known frames and all expanded transitions/budgets."""
         if closed: raise ValueError("scene closed")
         predicted=transaction
         next_seq=sequence
-        flattened=[(row,frame) for _,steps in prepared for row,frame in steps]
-        if any(row["opcode"]==10 for row,_ in flattened[:-1]): raise ValueError("save must be last")
+        flattened=[item for _,steps in prepared for item in steps]
+        if any(row["opcode"]==10 for row,_,_,_ in flattened[:-1]): raise ValueError("save must be last")
         for outer,steps in prepared:
             if outer.get("requires_transaction") and not predicted:
                 raise Rejected("write composition requires active transaction")
-            for row,frame in steps:
+            for row,frame,_,_ in steps:
                 op=row["opcode"]
                 predicted=transaction_after(predicted,op)
                 next_seq+=1
-                RPC["scene_request"](next_seq,op,*frame)
-                # Leave enough requests for rollback/commit and a final save,
-                # even if a later native semantic rejection stops the batch.
+                if frame is not None: RPC["scene_request"](next_seq,op,*frame)
                 reserve=0 if op==10 else 2 if predicted else 1
                 if next_seq+reserve>RPC["SCENE_MAX"]:
                     raise ValueError("scene request budget reserved for cleanup")
 
     def execute_prepared(prepared):
         row,steps=prepared
-        results=[]
+        results={}
         images=[]
-        for step in steps:
-            result,image=execute(step)
-            results.append(result)
+        for native,frame,key,values in steps:
+            if frame is None:
+                try:
+                    _,frame=prepare_native(native["id"],resolve(values,results))
+                    RPC["scene_request"](sequence+1,native["opcode"],*frame)
+                except (ValueError,KeyError,TypeError) as exc:
+                    raise Rejected("dependent composition argument rejected") from exc
+            result,image=execute((native,frame))
+            results[key]=result
             if image is not None: images.append(image)
         if row.get("execution_strategy")=="composition":
             result=collect(row,results)
             result=models[row["id"]][1].model_validate(result,strict=True).model_dump()
             return result,images
-        return results[0],images
+        return results[None],images
 
     def tool_result(model,images):
         data=model.model_dump()
@@ -262,7 +285,7 @@ def register(server,session,manifest=None):
     def invoke_capability(capability_id:str,arguments:dict)->Annotated[CallToolResult,InvocationResult]:
         """Invoke a reviewed capability by its ID; render results include image content."""
         with session.lock:
-            prepared=prepare(capability_id,arguments,sequence)
+            prepared=prepare(capability_id,arguments)
             preflight([prepared])
             result,images=execute_prepared(prepared)
             return tool_result(InvocationResult(capability_id=capability_id,result=result),images)
@@ -271,12 +294,7 @@ def register(server,session,manifest=None):
         """Prevalidate expanded calls, then execute in order. Stop on failure; a write composition can be partially applied until the caller rolls back its active transaction."""
         with session.lock:
             if not 1<=len(calls)<=8: raise ValueError("batch size")
-            prepared=[]
-            next_sequence=sequence
-            for c in calls:
-                item=prepare(c.capability_id,c.arguments,next_sequence)
-                prepared.append(item)
-                next_sequence+=len(item[1])
+            prepared=[prepare(c.capability_id,c.arguments) for c in calls]
             preflight(prepared)
             outcomes=[]
             images=[]
@@ -545,16 +563,22 @@ async def check(session,listed):
     await call("rollback_edit_transaction")
     if await call("get_material_assignment",object_id=mesh)!={"material_id":material}:
         raise ValueError("material detach undo mismatch")
-    # Allocation dataflow uses the sequence after the preceding batch member.
-    recipe=await session.call_tool("invoke_batch",arguments={"calls":[
+    # Nested recipe, conditional branch, and actual output-to-input dataflow.
+    transform_args={"parent_id":group,"position":[7,8,9],"rotation_mrad":[0,0,0],"scale_permille":[1000]*3}
+    composed=await session.call_tool("invoke_batch",arguments={"calls":[
         {"capability_id":ids["begin_edit_transaction"],"arguments":{}},
-        {"capability_id":ids["create_positioned_object"],"arguments":{"kind":"cube","parent_id":group,"position":[7,8,9]}}]})
-    if recipe.isError or not recipe.structuredContent["completed"]: raise ValueError("allocation composition failed")
-    created=recipe.structuredContent["outcomes"][1]["result"]
+        {"capability_id":ids["create_transformed_cube"],"arguments":{**transform_args,"enable_fillet":True}}]})
+    if composed.isError or not composed.structuredContent["completed"]: raise ValueError("nested composition failed")
+    created=composed.structuredContent["outcomes"][1]["result"]
     if created["position"]!=[7,8,9] or created["parent_id"]!=group or created["kind"]!="cube":
         raise ValueError("allocation composition result mismatch")
+    if await call("copy_position",source_id=a,object_id=created["object_id"])!={"position":[-ax,100,0]}:
+        raise ValueError("verified result dataflow mismatch")
     await call("commit_edit_transaction")
     await call("delete_object",object_id=created["object_id"],expected_count=1)
+    await call("begin_edit_transaction")
+    await call("create_transformed_cube",**transform_args,enable_fillet=False)
+    await call("rollback_edit_transaction")
     await call("set_position",object_id=camera,position=[0,180,-950])
     if await call("render_preview",object_id=camera,width=96,height=64)!={"width":96,"height":64,"verified":True}: raise ValueError("first preview mismatch")
     if await call("render_preview",object_id=camera,width=128,height=96)!={"width":128,"height":96,"verified":True}: raise ValueError("second preview mismatch")

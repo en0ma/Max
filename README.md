@@ -336,7 +336,7 @@ Cinema 4D and Houdini are products of their respective owners. Vendor SDKs and a
 
 ### Integrated Genome contracts
 
-The value binding compiler derives its reviewed getter signatures directly from the scene catalog, eliminating a duplicate signature list. The private Genome includes explicit parameter nodes, native-signature and composition-dependency edges, and scoped resource-lifetime policies. Dynamic discovery includes the reviewed cube vector and scalar fields. The composition engine supports typed forward dependencies on deterministic allocated object identities, with all native frames preflighted; create_positioned_object uses that mechanism. Material references may be detached with expected identity and transaction rollback. The 147-request acceptance fixture covers these paths; this is not SDK-wide arbitrary invocation or complete production runtime verification.
+The value binding compiler derives its reviewed getter signatures directly from the scene catalog, eliminating a duplicate signature list. The private Genome includes explicit parameter nodes, native-signature and composition-dependency edges, and scoped resource-lifetime policies. Dynamic discovery includes the reviewed cube vector and scalar fields. The composition engine supports typed forward dependencies on deterministic allocated object identities, with all native frames preflighted; create_transformed_cube uses that mechanism. Material references may be detached with expected identity and transaction rollback. The 147-request acceptance fixture covers these paths; this is not SDK-wide arbitrary invocation or complete production runtime verification.
 
 ### SDK lexical semantics and wider compiler candidates
 
@@ -344,4 +344,8 @@ The SDK inventory now records qualified type declarations, declared inheritance/
 
 ### Complete reviewed description paths
 
-Dynamic description matching compares all levels (up to sixteen) of a reviewed path, including data types and explicit creator constraints, and copies the actual resolved SDK DescID. Strict Boolean set/get operations are available for cube fillet, with independent host readback and rollback checks. The 154-request fixture now covers 49 native contracts and three compositions. Nested path matching is tested in a portable native fixture; new nested SDK parameters still need reviewed selectors and licensed evidence.
+Dynamic description matching compares all levels (up to sixteen) of a reviewed path, including data types and explicit creator constraints, and copies the actual resolved SDK DescID. Strict Boolean set/get operations are available for cube fillet, with independent host readback and rollback checks. The 165-request fixture now covers 49 native contracts and four compositions. Nested path matching is tested in a portable native fixture; new nested SDK parameters still need reviewed selectors and licensed evidence.
+
+### Typed DAG composition execution
+
+Reviewed recipes compile a topologically ordered dependency graph, flatten nested compositions, select Boolean input-controlled branches, and use actual verified native results for dataflow. All static fields, known frames and the complete selected request budget are checked before execution. Dependent arguments are validated before their consuming operation. Write recipes require an active transaction; failure stops the plan without automatic retry or commit. The nested cube recipe replaces the old position-only recipe, and copy_position demonstrates read-to-write dataflow. The 165-request fixture exercises both conditional branches. Arbitrary user-supplied plans and result-dependent branching are not authorized.

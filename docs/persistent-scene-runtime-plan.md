@@ -176,3 +176,8 @@ Extract scoped declarations, inheritance, alias targets, method spelling and own
 ## Full reviewed description path matching and Boolean codec
 
 Generate bounded complete description paths from the parameter catalog and compare every level against live metadata; reject wrong depth, type, creator and ambiguous matches. Add strict JSON Boolean invocation for the reviewed cube fillet parameter (SDK 2027 PRIM_CUBE_DOFILLET), including discovery, independent host verification and rollback. Native path matcher tests cover nested paths; no unrestricted dynamic mutation is authorized. The cumulative fixture increases to 154 calls.
+
+
+## Typed DAG composition execution
+
+Replace sequence-only recipes with reviewed typed dependency graphs. Topologically order and flatten nested recipes; reject cycles, unknown dependencies, invalid types and conditionally unavailable outputs. Select Boolean input-controlled branches at preflight; pass actual verified native results to consumers, validating dependent frames immediately before invocation. Static arguments and full selected budget are prevalidated; writes remain inside active transactions. Add nested cube and copy-position recipes and exercise both branch choices in the 165-request fixture. No arbitrary user-authored execution plans or result-dependent branches are enabled.

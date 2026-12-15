@@ -1,98 +1,174 @@
-"""Reviewed, bounded host-side capability compositions.
+"""Compile reviewed typed DAG recipes into bounded primitive execution plans.
 
-A recipe compiles to existing native capability identities, not arbitrary
-commands or a new native opcode. All argument mappings and output types are
-checked before it can be published. Production authorization is not inherited.
+Conditions are strict Boolean recipe inputs/literals evaluated before the
+first native request. Result-dependent arguments use actual verified output,
+not predicted identities. Nested recipes are flattened; no recursion, loops,
+or unreviewed native commands are accepted.
 """
+from dataclasses import dataclass
 from capability_registry.registry import key_for
 from capability_registry.scene_catalog import TRANSACTION_WRITES, TRANSACTION_READS
 
+def inp(name): return ("input",name)
+def res(step,field): return ("result",step,field)
+def lit(kind,value): return ("literal",kind,value)
+def step(capability,arguments,**options):
+    return {"capability":capability,"arguments":arguments,**options}
+def recipe(name,effect,description,inputs,steps,outputs):
+    return {"name":name,"effect":effect,"description":description,"inputs":inputs,"steps":steps,"outputs":outputs}
+
+TRANSFORM={"position":"position3","rotation_mrad":"rotation3","scale_permille":"scale3"}
 RECIPES=(
-    ("inspect_transform","read","Read local position, rotation and scale together.",
-     ("get_position","get_rotation","get_scale")),
-    ("set_transform","write","Set and verify position, rotation and scale inside an active edit transaction.",
-     ("set_position","set_rotation","set_scale")),
-    ("create_positioned_object","write","Allocate a managed primitive and set its local position in an active transaction.",
-     ("create_object","set_position"),{"set_position":{"object_id":("create_object","object_id")}}),
+    recipe("inspect_transform","read","Read local position, rotation and scale together.",
+           {"object_id":"object_id"},
+           {field:step(method,{"object_id":inp("object_id")}) for field,method in zip(TRANSFORM,("get_position","get_rotation","get_scale"))},
+           {field:res(field,field) for field in TRANSFORM}),
+    recipe("set_transform","write","Set and verify local position, rotation and scale inside an active transaction.",
+           {"object_id":"object_id",**TRANSFORM},
+           {field:step(method,{"object_id":inp("object_id"),field:inp(field)}) for field,method in zip(TRANSFORM,("set_position","set_rotation","set_scale"))},
+           {field:res(field,field) for field in TRANSFORM}),
+    recipe("create_transformed_cube","write","Allocate a cube, invoke the reviewed transform recipe, and optionally enable fillet.",
+           {"parent_id":"root_or_object_id",**TRANSFORM,"enable_fillet":"boolean"},
+           {"allocate":step("create_object",{"kind":lit("primitive_kind","cube"),"parent_id":inp("parent_id")}),
+            "transform":step("set_transform",{"object_id":res("allocate","object_id"),**{field:inp(field) for field in TRANSFORM}}),
+            "fillet":step("set_boolean_parameter",{"object_id":res("allocate","object_id"),"parameter":lit("boolean_parameter","cube.fillet"),"value":lit("boolean",True)},when=inp("enable_fillet"),after=["transform"])},
+           {**{field:res("allocate",field) for field in ("object_id","kind","parent_id")},**{field:res("transform",field) for field in TRANSFORM}}),
+    recipe("copy_position","write","Copy an independently read local position to another managed object.",
+           {"source_id":"object_id","object_id":"object_id"},
+           {"read":step("get_position",{"object_id":inp("source_id")}),
+            "write":step("set_position",{"object_id":inp("object_id"),"position":res("read","position")})},
+           {"position":res("write","position")}),
 )
 
-def compile_recipe(native_rows,recipe):
-    name,effect,description,steps,*bindings=recipe
-    links=bindings[0] if bindings else {}
-    if len(bindings)>1 or not set(links)<=set(steps): raise ValueError("invalid composition bindings")
-    if effect not in ("read","write") or not 2<=len(steps)<=8 or len(set(steps))!=len(steps):
-        raise ValueError("invalid composition recipe")
-    rows={r["name"]:r for r in native_rows}
-    if len(rows)!=len(native_rows) or name in rows:
-        raise ValueError("duplicate capability name")
-    inputs,outputs={},{}
-    members=[]
-    earlier={}
-    for step in steps:
-        row=rows.get(step)
+def _order(steps):
+    deps={}
+    for alias,row in steps.items():
+        if not alias or "." in alias: raise ValueError("invalid step alias")
+        dep=set(row.get("after",[]))
+        for expr in row["arguments"].values():
+            if expr[0]=="result": dep.add(expr[1])
+        if not dep<=set(steps): raise ValueError("unknown dependency")
+        deps[alias]=dep
+    ordered=[]
+    while len(ordered)<len(steps):
+        ready=next((a for a in steps if a not in ordered and deps[a]<=set(ordered)),None)
+        if ready is None: raise ValueError("cyclic composition")
+        ordered.append(ready)
+    return ordered
+
+def compile_recipe(native_rows,definition,nested=()):
+    name,effect=definition["name"],definition["effect"]
+    steps=definition["steps"]
+    if effect not in ("read","write") or not 1<=len(steps)<=8: raise ValueError("invalid composition recipe")
+    rows={r["name"]:r for r in [*native_rows,*nested]}
+    if len(rows)!=len(native_rows)+len(nested) or name in rows: raise ValueError("duplicate capability name")
+    inputs=dict(definition["inputs"])
+    resolved={}
+    flat=[]
+    dependency_ids=[]
+    def source(expr):
+        if expr[0]=="input" and len(expr)==2 and expr[1] in inputs:
+            return {"input":expr[1],"type":inputs[expr[1]]}
+        if expr[0]=="literal" and len(expr)==3:
+            if expr[1]=="boolean" and type(expr[2]) is not bool: raise ValueError("invalid Boolean literal")
+            return {"literal":expr[2],"type":expr[1]}
+        if expr[0]=="result" and len(expr)==3 and expr[1] in resolved and expr[2] in resolved[expr[1]]:
+            return resolved[expr[1]][expr[2]]
+        raise ValueError("unknown or invalid composition source")
+    for alias in _order(steps):
+        spec=steps[alias]
+        row=rows.get(spec["capability"])
         if row is None or row.get("runtime_enabled") is not False or row.get("review_scope")!="isolated_scene_lab":
             raise ValueError("unreviewed composition dependency")
-        op=row.get("opcode")
-        allowed=TRANSACTION_READS if effect=="read" else TRANSACTION_WRITES
-        if row["effect"]!=effect or op not in allowed:
-            raise ValueError("unsupported composition dependency")
-        mapped=links.get(step,{})
-        if not set(mapped)<=set(row["input_types"]): raise ValueError("unknown bound input")
-        sources={}
-        for field,kind in row["input_types"].items():
-            if field in mapped:
-                producer,output=mapped[field]
-                prior=earlier.get(producer)
-                # Only monotonically allocated scoped object IDs can be
-                # predicted safely before the owner executes a native request.
-                if prior is None or prior[1]["opcode"] not in (4,19,20) or output!="object_id" or kind!="object_id" or prior[1]["output_types"].get(output)!=kind:
-                    raise ValueError("unpredictable or incompatible dataflow")
-                sources[field]={"step":prior[0],"field":output,"type":"allocated_object"}
-                continue
-            if field in inputs and inputs[field]!=kind: raise ValueError("incompatible composition input")
-            inputs[field]=kind
-        for field,kind in row["output_types"].items():
-            if field in outputs: raise ValueError("ambiguous composition output")
-            outputs[field]=kind
-        earlier[step]=(len(members),row)
-        members.append({"capability_id":row["id"],"input_fields":list(row["input_types"]),
-                        "output_fields":list(row["output_types"]),"sources":sources})
+        if effect=="read" and row["effect"]!="read": raise ValueError("write in read composition")
+        if row["effect"] not in ("read","write"): raise ValueError("unsupported effect")
+        if set(spec["arguments"])!=set(row["input_types"]): raise ValueError("incomplete composition arguments")
+        args={field:source(expr) for field,expr in spec["arguments"].items()}
+        if any(args[f]["type"]!=kind for f,kind in row["input_types"].items()):
+            raise ValueError("incompatible composition input")
+        guards=[]
+        if "when" in spec:
+            guard=source(spec["when"])
+            if guard["type"]!="boolean" or "step" in guard: raise ValueError("condition must be an input or literal Boolean")
+            guards=[guard]
+        dependency_ids.append(row["id"])
+        if row.get("execution_strategy")=="composition":
+            def substitute(src):
+                if "input" in src: return args[src["input"]]
+                if "step" in src: return {**src,"step":alias+"."+src["step"]}
+                return src
+            for child in row["steps"]:
+                child_guards=[substitute(g) for g in child["guards"]]
+                if any("step" in g for g in child_guards): raise ValueError("unpredictable nested condition")
+                flat.append({**child,"key":alias+"."+child["key"],
+                             "arguments":{f:substitute(s) for f,s in child["arguments"].items()},
+                             "guards":[*guards,*child_guards]})
+            outputs={f:substitute(s) for f,s in row["outputs"].items()}
+        else:
+            op=row.get("opcode")
+            allowed=TRANSACTION_READS if row["effect"]=="read" else TRANSACTION_WRITES
+            if op not in allowed: raise ValueError("unsupported composition dependency")
+            flat.append({"key":alias,"capability_id":row["id"],"arguments":args,"guards":guards,
+                         "output_types":dict(row["output_types"])})
+            outputs={f:{"step":alias,"field":f,"type":kind} for f,kind in row["output_types"].items()}
+        resolved[alias]=outputs
+    if not 1<=len(flat)<=8: raise ValueError("expanded composition limit")
+    available={}
+    for member in flat:
+        for src in member["arguments"].values():
+            if "step" not in src: continue
+            prior=available.get(src["step"])
+            if prior is None or prior["output_types"].get(src["field"])!=src["type"] or any(g not in member["guards"] for g in prior["guards"]):
+                raise ValueError("missing or conditionally unavailable dataflow")
+        available[member["key"]]=member
+    outputs={field:source(expr) for field,expr in definition["outputs"].items()}
+    for src in outputs.values():
+        if "step" not in src or available[src["step"]]["guards"]: raise ValueError("output must be an unconditional verified result")
     return {"id":key_for("scene.composition.v1:"+name),"name":name,"effect":effect,
-            "description":description,"native_symbols":[],"review_scope":"isolated_scene_lab",
-            "runtime_enabled":False,"execution_strategy":"composition",
-            "input_types":inputs,"output_types":outputs,"steps":members,
-            "native_request_count":len(members),"requires_transaction":effect=="write"}
+            "description":definition["description"],"native_symbols":[],"review_scope":"isolated_scene_lab",
+            "runtime_enabled":False,"execution_strategy":"composition","input_types":inputs,
+            "output_types":{f:s["type"] for f,s in outputs.items()},"outputs":outputs,
+            "steps":flat,"dependency_ids":dependency_ids,
+            "native_request_count":len(flat),"requires_transaction":effect=="write"}
 
-def composition_catalog(native_rows):
-    rows=[compile_recipe(native_rows,recipe) for recipe in RECIPES]
-    ids=[r["id"] for r in native_rows+rows]
+def composition_catalog(native_rows,recipes=RECIPES):
+    pending={r["name"]:r for r in recipes}
+    if len(pending)!=len(recipes): raise ValueError("duplicate recipe")
+    compiled=[]
+    while pending:
+        ready=next((name for name,definition in pending.items() if not any(s["capability"] in pending for s in definition["steps"].values())),None)
+        if ready is None: raise ValueError("recursive composition")
+        compiled.append(compile_recipe(native_rows,pending.pop(ready),compiled))
+    ids=[r["id"] for r in native_rows+compiled]
     if len(set(ids))!=len(ids): raise ValueError("duplicate composition identity")
-    return rows
+    return compiled
 
-def expand(row,arguments,*,start_sequence=0,object_identity=None):
-    """Arguments have already passed the complete composition schema."""
-    if row.get("execution_strategy")!="composition":
-        raise ValueError("not a composition")
-    if set(arguments)!=set(row["input_types"]): raise ValueError("invalid composition arguments")
+@dataclass(frozen=True)
+class ResultRef:
+    step:str
+    field:str
+
+def expand(row,arguments):
+    if row.get("execution_strategy")!="composition" or set(arguments)!=set(row["input_types"]):
+        raise ValueError("invalid composition arguments")
+    def value(src):
+        if "input" in src: return arguments[src["input"]]
+        if "literal" in src: return src["literal"]
+        return ResultRef(src["step"],src["field"])
     expanded=[]
-    for step in row["steps"]:
-        values={}
-        for field in step["input_fields"]:
-            source=step["sources"].get(field)
-            if source is None:
-                values[field]=arguments[field]
-            else:
-                if object_identity is None: raise ValueError("missing allocation identity context")
-                values[field]=object_identity(start_sequence+source["step"]+1)
-        expanded.append((step["capability_id"],values))
+    for member in row["steps"]:
+        guards=[value(g) for g in member["guards"]]
+        if any(type(g) is not bool for g in guards): raise ValueError("invalid composition condition")
+        if all(guards):
+            expanded.append((member,{f:value(src) for f,src in member["arguments"].items()}))
+    if not expanded: raise ValueError("empty execution plan")
     return expanded
 
+def resolve(values,results):
+    return {f:results[v.step][v.field] if isinstance(v,ResultRef) else v for f,v in values.items()}
+
 def collect(row,results):
-    if len(results)!=len(row["steps"]): raise ValueError("incomplete composition")
-    out={}
-    for step,result in zip(row["steps"],results):
-        if set(result)!=set(step["output_fields"]) or set(out)&set(result):
-            raise ValueError("invalid composition result")
-        out.update(result)
-    if set(out)!=set(row["output_types"]): raise ValueError("composition result mismatch")
-    return out
+    try:
+        return {f:results[src["step"]][src["field"]] for f,src in row["outputs"].items()}
+    except KeyError as exc:
+        raise ValueError("incomplete composition result") from exc

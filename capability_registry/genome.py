@@ -78,8 +78,8 @@ def build_genome(research,rows,syntax_records=()):
         for name in row.get("parameter_names",[]):
             edges.append({"from":row["id"],"to":parameter_ids[name],"kind":"reviewed_parameter"})
     for row in compositions:
-        for step in row["steps"]:
-            edges.append({"from":row["id"],"to":step["capability_id"],"kind":"composition_dependency"})
+        for dependency in row["dependency_ids"]:
+            edges.append({"from":row["id"],"to":dependency,"kind":"composition_dependency"})
     from capability_registry.sdk_graph import build_sdk_graph
     sdk_graph=build_sdk_graph(syntax_records)
     # Retain reviewed operational resource policies with the capability rows;
