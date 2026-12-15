@@ -18,4 +18,4 @@ not load plugins, invoke functions, execute commands, or retry failed mutations.
 It does not infer semantic equivalence or synthesize compositions.
 
 Run the complete fixture suite:
-    python -m unittest discover -s capability_registry -v
+    python -m unittest discover -s tests/capability_registry -t . -v

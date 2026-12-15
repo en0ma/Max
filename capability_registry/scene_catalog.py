@@ -73,6 +73,12 @@ def main():
     a=p.parse_args()
     with a.archive.open("rb") as f: digest=hashlib.file_digest(f,"sha256").hexdigest()
     manifest=build(json.loads(a.index.read_text(encoding="utf-8")),digest)
+    # Report only our reviewed symbol labels, never private SDK declarations.
+    seen=discovered_symbols(json.loads(a.index.read_text(encoding="utf-8")))
+    missing={row["name"]:[name for name in row["native_symbols"] if name not in seen]
+             for row in manifest["capabilities"] if not row["syntax_symbols_observed"]}
+    if missing:
+        print(json.dumps({"missing_reviewed_symbol_hints":missing},sort_keys=True),flush=True)
     lab_catalog(manifest)
     a.out.write_text(json.dumps(manifest,indent=2),encoding="utf-8")
     print(json.dumps({"evidence":manifest["evidence"],"contracts":len(manifest["capabilities"]),

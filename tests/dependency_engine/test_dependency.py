@@ -1,5 +1,5 @@
 import unittest
-from dependency import index
+from dependency_engine.dependency import index
 
 def row(name,*deps):
     return {"header":name,"includes":[{"resolution":"unique_suffix","candidates":[d]} for d in deps]}

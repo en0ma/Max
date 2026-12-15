@@ -69,7 +69,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'MCP SDK unavailable to isolated Python' }
       - name: Verify trial and native launcher regressions before installation
         if: github.ref == 'refs/heads/feature/persistent-scene-runtime' && inputs.runtime_method == 'trial_native'
-        run: python -m unittest host.cinema4d.test_existing_host host.cinema4d.test_trial_runtime host.cinema4d.test_trial_host host.cinema4d.test_native_smoke host.cinema4d.test_rpc_lab host.cinema4d.test_mcp_lab host.cinema4d.test_scene_mcp -v
+        run: python -m unittest tests.cinema4d.test_existing_host tests.cinema4d.test_trial_runtime tests.cinema4d.test_trial_host tests.cinema4d.test_native_smoke tests.cinema4d.test_rpc_lab tests.cinema4d.test_mcp_lab tests.cinema4d.test_scene_mcp -v
       - name: Select latest official Cinema 4D for trial runtime
         if: github.ref == 'refs/heads/feature/persistent-scene-runtime' && (inputs.runtime_method == 'trial_runtime' || inputs.runtime_method == 'trial_native')
         shell: pwsh
@@ -212,7 +212,7 @@ jobs:
       - name: Prepare interactive console on acceptance branch
         if: github.ref == 'refs/heads/feature/persistent-scene-runtime' && inputs.runtime_method == 'interactive_native'
         run: |
-          python -m unittest host.cinema4d.test_interactive_login -v
+          python -m unittest tests.cinema4d.test_interactive_login -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install --disable-pip-version-check --only-binary=:all: --no-deps pywinpty==3.1.2
       - name: Legacy main-only direct login (not used in trial mode)

@@ -15,7 +15,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify startup diagnostics fixtures
-        run: python -m unittest host.cinema4d.test_trial_host host.cinema4d.test_direct_account host.cinema4d.test_license_lab -v
+        run: python -m unittest tests.cinema4d.test_trial_host tests.cinema4d.test_direct_account tests.cinema4d.test_license_lab -v
       - name: Download and install official Cinema 4D
         shell: pwsh
         run: |

@@ -167,23 +167,23 @@ On a Unix-like environment with `g++` installed, reproduce the registry CI fixtu
 mkdir -p build
 g++ -std=c++20 -Wall -Wextra -Werror -pthread \
   -I native/cinema4d/module_template/source \
-  native/tests/scratch_wire_host.cpp -o build/omni-scratch-host
+  tests/native/scratch_wire_host.cpp -o build/omni-scratch-host
 
 g++ -std=c++20 -Wall -Wextra -Werror -pthread \
   -I native/cinema4d/module_template/source \
-  native/tests/main_mailbox_test.cpp -o build/main-mailbox-test
+  tests/native/main_mailbox_test.cpp -o build/main-mailbox-test
 
 ./build/main-mailbox-test
 OMNI_SCRATCH_HOST="$PWD/build/omni-scratch-host" \
-  python3 -m unittest discover -s capability_registry -v
+  python3 -m unittest discover -s tests/capability_registry -t . -v
 ```
 
 The licensing and startup suite uses fictional credentials and mocked processes; it does not contact Maxon or activate a license.
 
 ```bash
-python -m unittest host.cinema4d.test_license_lab \
-  host.cinema4d.test_trial_host \
-  host.cinema4d.test_direct_account -v
+python -m unittest tests.cinema4d.test_license_lab \
+  tests.cinema4d.test_trial_host \
+  tests.cinema4d.test_direct_account -v
 ```
 
 See the [capability registry workflow](.github/workflows/capability-registry.yml) and [startup regression workflow](.github/workflows/headless-startup-tests.yml) for the CI reference commands.

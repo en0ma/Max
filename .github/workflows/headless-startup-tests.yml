@@ -19,7 +19,7 @@ jobs:
       - name: Run all Cinema 4D license-free regression tests
         shell: pwsh
         run: |
-          $tests = @(Get-ChildItem host/cinema4d -Filter 'test_*.py' -File | Sort-Object Name | ForEach-Object { "host.cinema4d.$($_.BaseName)" })
-          if ($tests.Count -eq 0) { throw 'No regression modules discovered' }
-          python -m unittest @tests -v
+          $tests = @(Get-ChildItem tests/cinema4d -Filter 'test_*.py' -File -Recurse)
+          if ($tests.Count -eq 0) { throw 'No Cinema 4D regression modules discovered' }
+          python -m unittest discover -s tests/cinema4d -t . -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -32,7 +32,7 @@ class NativeSmokeTests(unittest.TestCase):
             with patch.dict(sys.modules,{"c4d":c4d}),patch.dict(os.environ,{"OMNIBRIDGE_REPORT":str(dest),"OMNI_PLUGIN_ID":"1000001"}):
                 os.environ.pop("OMNI_NATIVE_NONCE",None)
                 if challenge: os.environ["OMNI_NATIVE_NONCE"]="a"*32
-                code=runpy.run_path(str(Path(__file__).with_name("native_smoke.py")))["main"]()
+                code=runpy.run_path(str(Path(__file__).resolve().parents[2] / "host" / "cinema4d" / "native_smoke.py"))["main"]()
             c4d.documents.SetActiveDocument.assert_not_called()
             c4d.documents.KillDocument.assert_not_called()
             return code,json.loads(dest.read_text(encoding="utf-8"))
@@ -86,10 +86,10 @@ class IntegrationEntryPointTests(unittest.TestCase):
             env={"OMNIBRIDGE_REPORT":str(dest),"OMNI_NATIVE_NONCE":"a"*32}
             with patch.dict(os.environ,env),patch("runpy.run_path",side_effect=child_run):
                 if receipt and child_result==0 and baseline_ok:
-                    real_run_path(str(Path(__file__).with_name("integration_smoke.py")),run_name="__main__")
+                    real_run_path(str(Path(__file__).resolve().parents[2] / "host" / "cinema4d" / "integration_smoke.py"),run_name="__main__")
                 else:
                     with self.assertRaisesRegex(RuntimeError,"integration smoke failed"):
-                        real_run_path(str(Path(__file__).with_name("integration_smoke.py")),run_name="__main__")
+                        real_run_path(str(Path(__file__).resolve().parents[2] / "host" / "cinema4d" / "integration_smoke.py"),run_name="__main__")
             return json.loads(dest.read_text(encoding="utf-8"))
     def test_successful_entry_returns_without_system_exit(self):
         report=self.execute_entry()

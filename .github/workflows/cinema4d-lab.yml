@@ -11,7 +11,7 @@ on:
       - 'research_sdk/**'
       - 'dependency_engine/**'
       - 'native/cinema4d/**'
-      - 'native/tests/**'
+      - 'tests/native/**'
   workflow_dispatch:
     inputs:
       compile_sdk:
@@ -39,17 +39,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          g++ -std=c++20 -Wall -Wextra -Werror -pthread -I native/cinema4d/module_template/source native/tests/handle_scope_test.cpp -o "$RUNNER_TEMP/handle-scope-test"
+          g++ -std=c++20 -Wall -Wextra -Werror -pthread -I native/cinema4d/module_template/source tests/native/handle_scope_test.cpp -o "$RUNNER_TEMP/handle-scope-test"
           "$RUNNER_TEMP/handle-scope-test"
-          g++ -std=c++20 -Wall -Wextra -Werror -pthread -I native/cinema4d/module_template/source native/tests/scene_snapshot_test.cpp -o "$RUNNER_TEMP/scene-snapshot-test"
+          g++ -std=c++20 -Wall -Wextra -Werror -pthread -I native/cinema4d/module_template/source tests/native/scene_snapshot_test.cpp -o "$RUNNER_TEMP/scene-snapshot-test"
           "$RUNNER_TEMP/scene-snapshot-test"
-          g++ -std=c++20 -Wall -Wextra -Werror -I native/cinema4d/module_template/source native/tests/parameter_value_test.cpp -o "$RUNNER_TEMP/parameter-value-test"
+          g++ -std=c++20 -Wall -Wextra -Werror -I native/cinema4d/module_template/source tests/native/parameter_value_test.cpp -o "$RUNNER_TEMP/parameter-value-test"
           "$RUNNER_TEMP/parameter-value-test"
-          g++ -std=c++20 -Wall -Wextra -Werror -I native/cinema4d/module_template/source native/tests/parameter_write_test.cpp -o "$RUNNER_TEMP/parameter-write-test"
+          g++ -std=c++20 -Wall -Wextra -Werror -I native/cinema4d/module_template/source tests/native/parameter_write_test.cpp -o "$RUNNER_TEMP/parameter-write-test"
           "$RUNNER_TEMP/parameter-write-test"
-          g++ -std=c++20 -Wall -Wextra -Werror -I native/cinema4d/module_template/source native/tests/container_snapshot_test.cpp -o "$RUNNER_TEMP/container-snapshot-test"
+          g++ -std=c++20 -Wall -Wextra -Werror -I native/cinema4d/module_template/source tests/native/container_snapshot_test.cpp -o "$RUNNER_TEMP/container-snapshot-test"
           "$RUNNER_TEMP/container-snapshot-test"
-          g++ -std=c++20 -Wall -Wextra -Werror -I native/cinema4d/module_template/source native/tests/plugin_registry_test.cpp -o "$RUNNER_TEMP/plugin-registry-test"
+          g++ -std=c++20 -Wall -Wextra -Werror -I native/cinema4d/module_template/source tests/native/plugin_registry_test.cpp -o "$RUNNER_TEMP/plugin-registry-test"
           "$RUNNER_TEMP/plugin-registry-test"
   install:
     runs-on: windows-2022
@@ -104,9 +104,9 @@ jobs:
       - name: Test SDK compiler logic
         shell: pwsh
         run: |
-          python -m unittest discover -s sdk_compiler -v
+          python -m unittest discover -s tests/sdk_compiler -t . -v
           if ($LASTEXITCODE -ne 0) { throw 'Compiler tests failed' }
-          python -m unittest discover -s binding_codegen -v
+          python -m unittest discover -s tests/binding_codegen -t . -v
           if ($LASTEXITCODE -ne 0) { throw 'Typed generator tests failed' }
       - name: SDK-wide syntax discovery (no native toolchain required)
         shell: pwsh
@@ -114,11 +114,11 @@ jobs:
           $ErrorActionPreference = 'Stop'
           python -m pip install --disable-pip-version-check --only-binary=:all: tree-sitter==0.25.2 tree-sitter-cpp==0.23.4
           if ($LASTEXITCODE -ne 0) { throw 'Parser install failed' }
-          python -m unittest discover -s research_sdk -v
+          python -m unittest discover -s tests/research_sdk -t . -v
           if ($LASTEXITCODE -ne 0) { throw 'Syntax inventory tests failed' }
-          python -m unittest discover -s auto_discovery -v
+          python -m unittest discover -s tests/auto_discovery -t . -v
           if ($LASTEXITCODE -ne 0) { throw 'Automatic synthesis tests failed' }
-          python -m unittest discover -s parameter_synthesis -v
+          python -m unittest discover -s tests/parameter_synthesis -t . -v
           if ($LASTEXITCODE -ne 0) { throw 'Parameterized synthesis tests failed' }
           python research_sdk/inventory.py --archive $env:C4D_SDK_ARCHIVE --out syntax-report
           if ($LASTEXITCODE -ne 0) { throw 'Syntax inventory failed' }
@@ -126,7 +126,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          python -m unittest discover -s dependency_engine -v
+          python -m unittest discover -s tests/dependency_engine -t . -v
           if ($LASTEXITCODE -ne 0) { throw 'Dependency index tests failed' }
           python dependency_engine/dependency.py --index syntax-report/syntax-index.private.json --syntax-report syntax-report/syntax-report.json --out dependency-report
           if ($LASTEXITCODE -ne 0) { throw 'Dependency indexing failed' }

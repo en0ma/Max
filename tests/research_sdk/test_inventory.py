@@ -2,7 +2,7 @@ import tempfile
 from pathlib import Path
 import unittest
 import zipfile
-from inventory import inventory
+from research_sdk.inventory import inventory
 
 class TestInventory(unittest.TestCase):
     def test_archive(self):

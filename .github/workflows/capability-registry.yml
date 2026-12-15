@@ -16,13 +16,13 @@ jobs:
         with:
           persist-credentials: false
       - name: Build private scratch process fixture
-        run: g++ -std=c++20 -Wall -Wextra -Werror -pthread -I native/cinema4d/module_template/source native/tests/scratch_wire_host.cpp -o "$RUNNER_TEMP/omni-scratch-host"
+        run: g++ -std=c++20 -Wall -Wextra -Werror -pthread -I native/cinema4d/module_template/source tests/native/scratch_wire_host.cpp -o "$RUNNER_TEMP/omni-scratch-host"
       - name: Compile and execute all native C++ regression fixtures
         shell: bash
         run: |
           set -euo pipefail
           shopt -s nullglob
-          tests=(native/tests/*_test.cpp)
+          tests=(tests/native/*_test.cpp)
           if (( ${#tests[@]} == 0 )); then echo 'No native regression fixtures found'; exit 1; fi
           for source in "${tests[@]}"; do
             name="$(basename "$source" .cpp)"
@@ -34,11 +34,13 @@ jobs:
       - name: Test registry, dispatcher and native IPC roundtrip
         run: |
           export OMNI_SCRATCH_HOST="$RUNNER_TEMP/omni-scratch-host"
-          python3 -m unittest discover -s capability_registry -v
+          python3 -m unittest discover -s tests/capability_registry -t . -v
       - name: Test Application Genome discovery and binding pipeline
         shell: bash
         run: |
           set -euo pipefail
-          for suite in research_sdk dependency_engine sdk_compiler binding_codegen auto_discovery parameter_synthesis; do
-            python3 -m unittest discover -s "$suite" -v
+          for suite in tests/*/; do
+            case "$suite" in tests/cinema4d/|tests/native/|tests/capability_registry/|tests/__pycache__/) continue ;; esac
+            if [[ ! -f "${suite}__init__.py" ]]; then echo "Missing package marker: $suite"; exit 1; fi
+            python3 -m unittest discover -s "$suite" -t . -v
           done
