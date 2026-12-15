@@ -69,6 +69,22 @@ class ParameterNode(Node):
         ident=path[0].id;self.fields[ident]=(self.fields[ident][0],value);return True
     def GetCache(self):return self.cache
     def Message(self,what):pass
+class WeightTag(Node):
+    def __init__(self):
+        super().__init__(70,"weights");self.joints=[];self.weights=[];self.geom=None;self.rest=[]
+    def AddJoint(self,joint):
+        self.joints.append(joint);self.weights.append([]);return len(self.joints)-1
+    def GetJointCount(self):return len(self.joints)
+    def GetJoint(self,index,doc):return self.joints[index]
+    def SetGeomMg(self,mg):self.geom=mg
+    def GetGeomMg(self):return self.geom
+    def CalculateBoneStates(self,index):
+        self.rest=[{k:joint.GetMg() for k in ("m_bMg","m_bMi","m_oMg","m_oMi")} for joint in self.joints]
+    def GetJointRestState(self,index):return self.rest[index]
+    def SetWeightMap(self,index,values):self.weights[index]=list(values);return True
+    def GetWeightMap(self,index,count):return list(self.weights[index])
+    def WeightDirty(self):pass
+    def Message(self,what):pass
 class LinkList:
     def __init__(self,other=None):self.entries=list(other.entries) if other is not None else []
     def GetObjectCount(self):return len(self.entries)
@@ -172,6 +188,45 @@ def api():
         documents=SimpleNamespace(SaveDocument=save,LoadDocument=load))
 
 class ExternalEditorTests(unittest.TestCase):
+    def test_native_weight_maps_joint_references_and_rollback(self):
+        from host.cinema4d.agent_jobs import ExternalCheckpoints
+        from host.cinema4d.external_owner import ExternalOwner
+        c4d=api();c4d.Ojoint=71;c4d.Tweights=70;c4d.NOTOK=-1
+        c4d.modules=SimpleNamespace(character=SimpleNamespace(CAWeightTag=WeightTag))
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"source.c4d";doc=Doc()
+            doc.InsertObject(Node(71,"joint b"));doc.InsertObject(Node(71,"joint a"))
+            save(doc,source);identity=("a"*64,"fixture","b"*64)
+            editor=ExternalEditor.open(c4d,source,root/"output",rules={})
+            owner=ExternalOwner(editor,identity)
+            def call(operation,**args):return owner.invoke(editor.by_name[operation],args)
+            rows=call("inventory")["objects"]
+            joints=[rows[0]["object_id"],rows[1]["object_id"]]
+            mesh=next(r["object_id"] for r in rows if r["name"]=="original mesh")
+            args={"object_id":mesh,"joint_ids":joints,"weights":[[1.,1.,0.,0.],[0.,0.,1.,1.]]}
+            call("begin_edit_transaction")
+            with self.assertRaises(Rejected):call("create_skin_weights",**{**args,"weights":[[1.,1.,1.,1.],[1.,1.,1.,1.]]})
+            created=call("create_skin_weights",**args)
+            self.assertEqual(created["joint_ids"],joints)
+            with self.assertRaises(Rejected):call("delete_object",object_id=joints[0])
+            call("rollback_edit_transaction")
+            with self.assertRaises(Rejected):call("get_skin_weights",object_id=mesh)
+            call("begin_edit_transaction")
+            call("create_skin_weights",**args)
+            call("commit_edit_transaction")
+            call("begin_edit_transaction")
+            replacement={**args,"weights":[[.5,.5,.5,.5],[.5,.5,.5,.5]]}
+            self.assertEqual(call("replace_skin_weights",**replacement)["weights"],replacement["weights"])
+            call("rollback_edit_transaction")
+            self.assertEqual(call("get_skin_weights",object_id=mesh),created)
+            call("begin_edit_transaction");call("replace_skin_weights",**replacement);call("commit_edit_transaction")
+            cp=ExternalCheckpoints(c4d,root/"cp",identity,policy_revision="fixture",editor_options={"rules":{}})
+            restored=cp.restore(cp.save(editor))
+            actual=restored.invoke(restored.by_name["get_skin_weights"],{"object_id":mesh})
+            self.assertEqual(actual["weights"],replacement["weights"])
+            self.assertEqual(actual["joint_rest"],created["joint_rest"])
+            owner.close()
+
     def test_native_resource_link_codec_and_deletion_guard(self):
         from host.cinema4d.agent_jobs import ExternalCheckpoints
         from host.cinema4d.external_owner import ExternalOwner

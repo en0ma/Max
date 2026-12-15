@@ -466,10 +466,15 @@ def verify_joint_jobs(c4d,workspace,identity):
          call("mid","create_reviewed_object",factory="joint",parent_id=ref("root"),name="Mid joint"),
          call("tip","create_reviewed_object",factory="joint",parent_id=ref("mid"),name="Tip joint"),
          call("mid_pose","set_transform",object_id=ref("mid"),position=[0,50,0],rotation=[0,0,0],scale=[1,1,1]),
-         call("tip_pose","set_transform",object_id=ref("tip"),position=[0,50,0],rotation=[0,0,0],scale=[1,1,1])],
+         call("tip_pose","set_transform",object_id=ref("tip"),position=[0,50,0],rotation=[0,0,0],scale=[1,1,1]),
+         call("mesh","create_polygon_mesh",name="Weighted strip",parent_id="",
+              points=[[-10,0,0],[10,0,0],[10,50,0],[-10,50,0]],polygons=[[0,1,2,3]]),
+         call("weights","create_skin_weights",object_id=ref("mesh"),joint_ids=[ref("root"),ref("mid")],
+              weights=[[1.,1.,0.,0.],[0.,0.,1.,1.]])],
         [call("start","upsert_vector_keyframe",object_id=ref("root"),channel="rotation",frame=0,value=[0,0,0],interpolation="linear"),
          call("end","upsert_vector_keyframe",object_id=ref("root"),channel="rotation",frame=24,value=[0,0,1.0],interpolation="linear")],
-        [call("pose","sample_joint_pose",object_id=ref("root"),frames=[0,12,24])]
+        [call("pose","sample_joint_pose",object_id=ref("root"),frames=[0,12,24]),
+         call("weights_read","get_skin_weights",object_id=ref("mesh"))]
     ]
     service=AgentJobs(checkpoints);job=service.create(editor,plan)
     service.advance(job);service=AgentJobs(checkpoints);service.advance(job);service.advance(job)
@@ -477,9 +482,11 @@ def verify_joint_jobs(c4d,workspace,identity):
     tip=out["tip"]["object_id"];mid=out["mid"]["object_id"]
     samples=[next(j for j in sample["joints"] if j["object_id"]==tip) for sample in poses["samples"]]
     if (result["status"]!="completed" or poses["joint_count"]!=3 or any(j["parent_id"]!=mid for j in samples) or
-        close(samples[0]["global_matrix"][:3],samples[-1]["global_matrix"][:3])):
+        close(samples[0]["global_matrix"][:3],samples[-1]["global_matrix"][:3]) or
+        out["weights_read"]["joint_ids"]!=[out["root"]["object_id"],mid] or
+        not close(out["weights_read"]["weights"],[[1.,1.,0.,0.],[0.,0.,1.,1.]])):
         raise RuntimeError("joint pose conformance mismatch")
-    return {"verified":True,"joints":3,"animated_pose":True,"resumed":True,"skin_deformation_verified":False}
+    return {"verified":True,"joints":3,"animated_pose":True,"resumed":True,"weight_maps_verified":True,"skin_deformation_verified":False}
 
 
 def verify_mograph_jobs(c4d,workspace,identity,*,editor_options=None):

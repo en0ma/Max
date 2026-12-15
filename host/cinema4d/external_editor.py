@@ -654,6 +654,9 @@ class ExternalEditor:
 
     def _read(self,name,args,doc=None):
         doc=self.doc if doc is None else doc
+        if name=="get_skin_weights":
+            from host.cinema4d.skin_weights import read
+            return read(self,args,doc)
         if name=="get_resource_links":
             from host.cinema4d.sdk_links import read
             return read(self,args,doc)
@@ -1420,6 +1423,9 @@ class ExternalEditor:
             except Exception:
                 self.uncertain=True; raise
         if self.transaction is None: raise Rejected("external writes require an active transaction")
+        if name=="create_skin_weights":
+            from host.cinema4d.skin_weights import create
+            return create(self,args)
         if name=="create_linear_spline":
             return self._create_linear_spline(args)
         if name=="create_polygon_mesh":
@@ -1451,6 +1457,9 @@ class ExternalEditor:
         elif name=="append_resource_link":
             from host.cinema4d.sdk_links import prepare_append
             reader,base,before,desired,mutate=prepare_append(self,args)
+        elif name=="replace_skin_weights":
+            from host.cinema4d.skin_weights import prepare_replace
+            reader,base,before,desired,mutate=prepare_replace(self,args)
         else:reader,base,before,desired,mutate=self._prepare_write(name,args)
         edit_key=(reader,json.dumps(base,sort_keys=True))
         # Capture the original value from the snapshot, not the possibly

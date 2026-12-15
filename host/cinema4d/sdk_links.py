@@ -76,6 +76,8 @@ def guard_delete(editor,removed):
     """Do not remove an effector referenced by a surviving reviewed cloner."""
     from host.cinema4d.external_editor import Rejected
     from host.cinema4d.external_document import inventory
+    from host.cinema4d.skin_weights import guard_delete as guard_weights
+    guard_weights(editor,removed)
     c4d=editor.c4d
     if any(type(getattr(c4d,k,None)) is not int for k in ("Omgcloner","ID_MG_MOTIONGENERATOR_EFFECTORLIST","CUSTOMDATATYPE_INEXCLUDE_LIST")):
         return
