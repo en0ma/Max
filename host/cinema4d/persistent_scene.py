@@ -9,6 +9,17 @@ import runpy
 RPC=runpy.run_path(str(Path(__file__).with_name("rpc_lab.py")))
 PREVIEW=runpy.run_path(str(Path(__file__).with_name("preview.py")))
 
+def cube_dimension_components(c4d,obj):
+    """Independently read the actual nested SDK vector component IDs."""
+    values=[]
+    for axis in (c4d.VECTOR_X,c4d.VECTOR_Y,c4d.VECTOR_Z):
+        partial=c4d.DescID(c4d.DescLevel(c4d.PRIM_CUBE_LEN),c4d.DescLevel(axis))
+        value=obj[partial]
+        if type(value) not in (float,int) or not math.isfinite(value) or not 1<=value<=10000 or int(value)!=value:
+            raise RuntimeError("invalid nested cube dimension")
+        values.append(int(value))
+    return tuple(values)
+
 def discover_reviewed_parameters(c4d,obj,specs):
     """Independent Python description enumeration; never call unknown getters."""
     relevant=[(tuple((getattr(c4d,i),getattr(c4d,t),creator) for i,t,creator in RPC["_SCENE_CATALOG"]["parameter_path"](p)),p)
@@ -268,9 +279,13 @@ class LiveScene:
             elif op==5:
                 if result!=(x,y,z): raise RuntimeError("position response mismatch")
                 self.expected[ident]["position"]=tuple(v-10000 for v in result)
-            elif op==7:
-                if result!=(x,y,z): raise RuntimeError("size response mismatch")
-                self.expected[ident]["dimensions"]=result
+            elif op in (7,8):
+                obj=self.find_object(ident)
+                if obj is None or cube_dimension_components(self.c4d,obj)!=result:
+                    raise RuntimeError("independent nested cube dimension mismatch")
+                if op==7:
+                    if result!=(x,y,z): raise RuntimeError("size response mismatch")
+                    self.expected[ident]["dimensions"]=result
             elif op in (12,14):
                 key,bias=("rotation_mrad",1000) if op==12 else ("scale_permille",0)
                 if result!=(x,y,z): raise RuntimeError("transform response mismatch")

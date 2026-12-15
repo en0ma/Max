@@ -27,6 +27,10 @@ class TypedTests(unittest.TestCase):
         self.assertIn("DescID::Create(DescLevel(PRIM_SPHERE_RAD,DTYPE_REAL,0))",text)
         self.assertNotIn("const DescID parameter(DescLevel(",text)
         self.assertNotIn("ConstDescID(DescLevel(p.id))",text)
+        self.assertIn("reviewed_vector_components(object,parameter,components)",text)
+        adapter=source.with_name("omni_cinema_parameters.h").read_text(encoding="utf-8")
+        self.assertIn("CheckDescID(requested,objects,&complete)",adapter)
+        self.assertIn("complete.GetDepth()!=2",adapter)
     def test_transaction_policy_matches_genome(self):
         from capability_registry.scene_catalog import TRANSACTION_WRITES, TRANSACTION_READS
         header=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source/omni_generated_transaction_policy.h"

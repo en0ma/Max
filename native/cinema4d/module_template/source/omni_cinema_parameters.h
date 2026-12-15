@@ -84,6 +84,37 @@ inline ReviewedDescriptionStatus reviewed_description(BaseObject* object,const s
     return visible?ReviewedDescriptionStatus::found:ReviewedDescriptionStatus::missing;
 }
 
+// Reviewed built-in vector subchannels can be implicit rather than rows in
+// BrowseInit/GetNext. Complete each exact reviewed two-level path using the
+// SDK description and verify the returned levels before reading the value.
+// The parent must already have passed reviewed_description.
+inline bool reviewed_vector_components(BaseObject* object,const DescID& parent,
+                                        std::array<std::uint32_t,3>& out) {
+    if(!object || !GeIsMainThread() || parent.GetDepth()!=1 ||
+       parent[0].dtype!=DTYPE_VECTOR) return false;
+    DescriptionGuard guard;
+    if(!guard.desc || !object->GetDescription(guard.desc,DESCFLAGS_DESC::NONE)) return false;
+    AutoAlloc<AtomArray> objects;
+    if(objects==nullptr) return false;
+    const Int32 axes[]={VECTOR_X,VECTOR_Y,VECTOR_Z};
+    for(std::size_t i=0;i<3;++i) {
+        DescID requested=parent;
+        requested.PushId(DescLevel(axes[i]));
+        DescID complete;
+        if(!guard.desc->CheckDescID(requested,objects,&complete) ||
+           complete.GetDepth()!=2 ||
+           complete[0].id!=parent[0].id || complete[0].dtype!=parent[0].dtype ||
+           complete[0].creator!=parent[0].creator ||
+           complete[1].id!=axes[i] || complete[1].dtype!=DTYPE_REAL) return false;
+        GeData value;
+        if(!object->GetParameter(complete,value,DESCFLAGS_GET::NONE) || value.GetType()!=DA_REAL) return false;
+        const double v=value.GetFloat();
+        if(!std::isfinite(v) || v<1 || v>10000 || std::floor(v)!=v) return false;
+        out[i]=static_cast<std::uint32_t>(v);
+    }
+    return true;
+}
+
 // Command-local observation only. Unknown/custom getters can have effects;
 // this is a manually invoked research probe, not an agent invocation endpoint.
 // Enumerate metadata for every bounded row; only fetch visible, supported

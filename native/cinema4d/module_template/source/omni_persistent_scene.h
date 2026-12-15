@@ -553,6 +553,10 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
     GeData before;
     if(!object->GetParameter(parameter,before,DESCFLAGS_GET::NONE) || before.GetType()!=DA_VECTOR)
         return reply(Code::invalid);
+    std::array<std::uint32_t,3> before_vector{},before_components{};
+    if(!wire::dimensions(convert_value(before),before_vector) ||
+       !reviewed_vector_components(object,parameter,before_components) ||
+       before_components!=before_vector) return reply(Code::invalid);
     if(op==7) {
         if(x<1||x>10000||y<1||y>10000||z<1||z>10000) return reply(Code::invalid);
         if(!transaction.remember(doc,object,id)) return reply(Code::uncertain);
@@ -561,6 +565,9 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
     GeData value;
     std::array<std::uint32_t,3> actual{};
     if(!object->GetParameter(parameter,value,DESCFLAGS_GET::NONE) || !wire::dimensions(convert_value(value),actual)) return reply(Code::uncertain);
+    std::array<std::uint32_t,3> components{};
+    if(!reviewed_vector_components(object,parameter,components) || components!=actual)
+        return reply(Code::uncertain);
     if(op==7 && actual!=std::array<std::uint32_t,3>{x,y,z}) return reply(Code::uncertain);
     return reply(Code::ok,actual);
 }

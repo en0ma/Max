@@ -371,6 +371,17 @@ class SceneTests(unittest.TestCase):
         rows.append(rows[1])
         with self.assertRaises(RuntimeError): discover_reviewed_parameters(c4d,obj,specs)
 
+    def test_independent_nested_cube_components(self):
+        from types import SimpleNamespace
+        from host.cinema4d.persistent_scene import cube_dimension_components
+        api=SimpleNamespace(PRIM_CUBE_LEN=100,VECTOR_X=1,VECTOR_Y=2,VECTOR_Z=3,
+                            DescLevel=lambda x:x,DescID=lambda *args:args)
+        obj={(100,1):100.0,(100,2):200.0,(100,3):300.0}
+        self.assertEqual(cube_dimension_components(api,obj),(100,200,300))
+        for invalid in (float("nan"),-1,0,10001,10.5,True):
+            obj[(100,1)]=invalid
+            with self.assertRaises(RuntimeError): cube_dimension_components(api,obj)
+
     def test_boolean_parameter_wire_and_schema(self):
         from capability_registry.scene_catalog import contracts
         from capability_registry.scene_schema import compile_models

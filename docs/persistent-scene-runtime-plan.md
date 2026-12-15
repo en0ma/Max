@@ -207,3 +207,7 @@ Preserve Clang AST receiver/base declarations, public access, function types and
 ## General mutation signature candidate generation
 
 Extend the existing parameterized compiler to discover direct public mutable void Set* methods with supported value/const-reference argument codecs; emit exact mutable member-pointer wrappers for compile-only trials. Alternate reader and mutation trial budgets and retain canonical non-const signature identities in the registry. Mutations remain non-executable until reviewed effect/undo/readback contracts and live evidence are provided.
+
+## Reviewed real nested description conformance
+
+Use the 2027 SDK Description::CheckDescID completion API for the reviewed cube dimension vector's implicit XYZ subchannels. Validate complete level IDs, parent creator and value type, compare each component to whole-vector readback, and independently read nested Python DescIDs for cube get/set. No new opcodes or arbitrary parameter IDs. Existing conformance requests cover the native path on the next authorized licensed run.
