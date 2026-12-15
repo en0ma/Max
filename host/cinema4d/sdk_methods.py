@@ -5,7 +5,7 @@ metadata chooses the SDK method. Values and object references are copied
 or scoped; no raw SDK object or native pointer leaves the owner thread.
 """
 import math
-from capability_registry.sdk_readers import reader_contracts
+from capability_registry.sdk_readers import reader_contracts,writer_contracts
 from host.cinema4d.external_document import inventory,matrix
 from host.cinema4d.external_editor import Rejected,vec
 
@@ -24,7 +24,7 @@ def supports(editor,obj,material,row):
 def discover(editor,ident):
     editor.check()
     obj,material=receiver(editor,ident)
-    rows=[row for row in reader_contracts() if supports(editor,obj,material,row)
+    rows=[row for row in reader_contracts()+writer_contracts() if supports(editor,obj,material,row)
           and callable(getattr(obj,row["method"],None))]
     return {"methods":rows,"by_name":{row["method"]:row["id"] for row in rows}}
 
@@ -65,3 +65,43 @@ def invoke(editor,ident,method_id,args):
         if type(value) is not str or len(value)>4096 or "\0" in value:raise RuntimeError("SDK reader text result")
     else:raise RuntimeError("unsupported SDK reader result")
     return {"method_id":method_id,"value":value}
+
+
+def prepare_writer(editor,args):
+    """Compile a reviewed direct mutation into the shared edit journal."""
+    editor.check()
+    obj,material=receiver(editor,args["receiver_id"])
+    row=next((row for row in writer_contracts() if row["id"]==args["method_id"]),None)
+    if row is None or not supports(editor,obj,material,row):raise Rejected("unreviewed SDK writer")
+    if editor.transaction is None:raise Rejected("SDK writer requires transaction")
+    if obj.GetCTracks() and row["readback"]!="get_name":raise Rejected("animated resource requires animation edit")
+    values=args["arguments"]
+    if type(values) is not list or len(values)!=len(row["arguments"]):raise Rejected("SDK writer arity")
+    native=[];canonical=[]
+    for kind,value in zip(row["arguments"],values):
+        if kind=="integer":
+            if type(value) is not int or not 0<=value<=1_000_000:raise Rejected("SDK writer index")
+            native.append(value);canonical.append(value)
+        elif kind=="vector":
+            if (type(value) is not list or len(value)!=3 or any(type(v) not in (int,float) or
+                not math.isfinite(v) or not row["bounds"][0]<=v<=row["bounds"][1] for v in value)):
+                raise Rejected("SDK writer vector bounds")
+            native.append(editor.c4d.Vector(*value));canonical.append(value)
+        elif kind=="text":
+            if type(value) is not str or not 1<=len(value)<=256 or "\0" in value:raise Rejected("SDK writer text")
+            native.append(value);canonical.append(value)
+        else:raise Rejected("unsupported SDK writer argument")
+    base={"object_id":args["receiver_id"]}
+    if row["guard"]=="point_index":
+        count=obj.GetPointCount()
+        if type(count) is not int or not 0<=count<=1_000_000 or not 0<=values[0]<count:
+            raise Rejected("SDK writer point index")
+        base["index"]=values[0]
+    function=getattr(obj,row["method"],None)
+    if not callable(function):raise Rejected("SDK writer unavailable")
+    reader=row["readback"];before=editor._read(reader,base)
+    desired={**before,row["field"]:canonical[-1]}
+    def mutate():
+        function(*native)
+        if row["guard"]=="point_index":obj.Message(editor.c4d.MSG_UPDATE)
+    return reader,base,before,desired,mutate

@@ -165,6 +165,39 @@ def api():
         documents=SimpleNamespace(SaveDocument=save,LoadDocument=load))
 
 class ExternalEditorTests(unittest.TestCase):
+    def test_generic_direct_sdk_writers_share_transaction_readback(self):
+        from host.cinema4d.agent_jobs import ExternalCheckpoints
+        from host.cinema4d.external_owner import ExternalOwner
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"source.c4d";save(Doc(),source)
+            c4d=api();identity=("a"*64,"fixture","b"*64)
+            editor=ExternalEditor.open(c4d,source,root/"output",rules={})
+            owner=ExternalOwner(editor,identity)
+            def call(operation,**args):return owner.invoke(editor.by_name[operation],args)
+            mesh=call("inventory")["objects"][1]["object_id"]
+            methods=call("discover_sdk_methods",receiver_id=mesh)["by_name"]
+            def write(method,*args):
+                return call("invoke_sdk_writer",receiver_id=mesh,method_id=methods[method],arguments=list(args))
+            with self.assertRaises(Rejected):write("SetRelPos",[1,2,3])
+            call("begin_edit_transaction")
+            self.assertEqual(write("SetRelPos",[1,2,3])["position"],[1,2,3])
+            with self.assertRaises(Rejected):write("SetRelScale",[0,1,1])
+            with self.assertRaises(Rejected):write("SetPoint",9,[0,0,0])
+            with self.assertRaises(Rejected):call("invoke_sdk_writer",receiver_id=mesh,method_id=methods["GetName"],arguments=["bad"])
+            call("set_transform",object_id=mesh,position=[4,5,6],rotation=[0,0,0],scale=[1,1,1])
+            call("replace_mesh",object_id=mesh,points=[[0,0,0],[1,0,0],[1,1,0],[0,1,0]],polygons=[[0,1,2,3]])
+            write("SetPoint",2,[5,6,7])
+            write("SetName","Renamed")
+            call("commit_edit_transaction")
+            cp=ExternalCheckpoints(c4d,root/"cp",identity,policy_revision="fixture",editor_options={"rules":{}})
+            restored=cp.restore(cp.save(editor))
+            self.assertEqual(restored.invoke(restored.by_name["get_transform"],{"object_id":mesh})["position"],[4,5,6])
+            self.assertEqual(restored.invoke(restored.by_name["get_mesh"],{"object_id":mesh})["points"][2],[5,6,7])
+            call("begin_edit_transaction")
+            write("SetRelPos",[9,9,9]);call("rollback_edit_transaction")
+            self.assertEqual(call("get_transform",object_id=mesh)["position"],[4,5,6])
+            owner.close()
+
     def test_generic_direct_sdk_reader_signature_contract(self):
         from host.cinema4d.external_owner import ExternalOwner
         with tempfile.TemporaryDirectory() as tmp:

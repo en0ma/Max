@@ -46,6 +46,9 @@ class GenomeTests(unittest.TestCase):
         self.assertTrue(all(r["effect"]=="read" and not r["runtime_enabled"] for r in readers))
         self.assertEqual(next(r for r in readers if r["method"]=="GetUp")["ownership"],"borrowed_scoped_result")
         self.assertEqual(next(r for r in readers if r["method"]=="GetPoint")["guard"],"point_index")
+        writers=graph["operational_inventory"]["sdk_writer_contracts"]
+        self.assertTrue(all(r["effect"]=="write" and not r["runtime_enabled"] for r in writers))
+        self.assertEqual(next(r for r in writers if r["method"]=="SetRelPos")["readback"],"get_transform")
 
     def test_reject_mismatched_identity_and_write_alias(self):
         rows=contracts()

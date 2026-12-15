@@ -404,7 +404,9 @@ def verify_procedural_jobs(c4d,workspace,identity,*,editor_options=None):
          call("properties","discover_parameters",object_id=ref("extrude")),
          call("methods","discover_sdk_methods",receiver_id=ref("profile"))],
         [call("new_depth","set_parameter",object_id=ref("extrude"),
-              parameter={"$result":["properties","by_name","extrude.offset"]},value=80.0)],
+              parameter={"$result":["properties","by_name","extrude.offset"]},value=80.0),
+         call("profile_label","invoke_sdk_writer",receiver_id=ref("profile"),
+              method_id={"$result":["methods","by_name","SetName"]},arguments=["Editable profile"])],
         [call("geometry_after","evaluate_geometry",object_id=ref("extrude"),frame=0),
          call("offset_after","get_parameter",object_id=ref("extrude"),parameter={"$result":["properties","by_name","extrude.offset"]}),
          call("profile_parent","invoke_sdk_reader",receiver_id=ref("profile"),
@@ -424,7 +426,8 @@ def verify_procedural_jobs(c4d,workspace,identity,*,editor_options=None):
         not close(out["profile_read"]["points"],profile) or not out["profile_read"]["closed"] or
         not close(out["offset_read"]["value"],40.0) or not close(out["offset_after"]["value"],80.0) or
         not close(out["light_read"]["value"],[.8,.9,1.0]) or
-        out["profile_parent"]["value"]!=out["extrude"]["object_id"] or not close(out["profile_point"]["value"],profile[2])):
+        out["profile_parent"]["value"]!=out["extrude"]["object_id"] or not close(out["profile_point"]["value"],profile[2]) or
+        out["profile_label"]!={"name":"Editable profile"}):
         raise RuntimeError("procedural job readback mismatch")
     restored=checkpoints.restore(result["checkpoint"])
     rows=restored.describe()["objects"]

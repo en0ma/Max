@@ -1418,7 +1418,10 @@ class ExternalEditor:
                 if len(face)==3: faces.append(face)
                 else: faces.extend((face[:3],[face[0],face[2],face[3]]))
             return self.invoke(self.by_name["replace_mesh"],{**args,"points":mesh["points"],"polygons":faces})
-        reader,base,before,desired,mutate=self._prepare_write(name,args)
+        if name=="invoke_sdk_writer":
+            from host.cinema4d.sdk_methods import prepare_writer
+            reader,base,before,desired,mutate=prepare_writer(self,args)
+        else:reader,base,before,desired,mutate=self._prepare_write(name,args)
         edit_key=(reader,json.dumps(base,sort_keys=True))
         # Capture the original value from the snapshot, not the possibly
         # reparented or otherwise edited live resource.
@@ -1449,8 +1452,8 @@ class ExternalEditor:
             if name=="set_keyframe":
                 old=("get_keyframe_interpolation",json.dumps(base,sort_keys=True))
                 if old in self.edited: self.edited[old]=("get_keyframe_interpolation",base,self._read("get_keyframe_interpolation",base))
-            if name in ("set_point","set_polygon"):
-                mesh_args={"object_id":args["object_id"]}
+            if reader in ("get_point","get_polygon") and "object_id" in base:
+                mesh_args={"object_id":base["object_id"]}
                 full=("get_mesh",json.dumps(mesh_args,sort_keys=True))
                 if full in self.edited: self.edited[full]=("get_mesh",mesh_args,self._read("get_mesh",mesh_args))
                 spline=("get_linear_spline",json.dumps(mesh_args,sort_keys=True))

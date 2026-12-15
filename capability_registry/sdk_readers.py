@@ -34,3 +34,28 @@ def reader_contracts():
                      "ownership":"borrowed_scoped_result" if result=="object_ref" else "copied_value"})
     if len({r["id"] for r in rows})!=len(rows):raise ValueError("duplicate SDK reader contract")
     return rows
+
+
+# Each writer is paired with an independent canonical reader and a field
+# in its result. Bounds and ownership are reviewed semantics, not inferred
+# from a Set* prefix. Reuse the existing journal keys across invocation modes.
+WRITER_SPECS=(
+    ("object","SetRelPos",("vector",),"get_transform","position",(-1e9,1e9),None),
+    ("object","SetRelRot",("vector",),"get_transform","rotation",(-1e9,1e9),None),
+    ("object","SetRelScale",("vector",),"get_transform","scale",(1e-6,1e6),None),
+    ("object","SetName",("text",),"get_name","name",None,None),
+    ("point","SetPoint",("integer","vector"),"get_point","value",(-1e9,1e9),"point_index"),
+)
+
+def writer_contracts():
+    rows=[]
+    for receiver,method,args,readback,field,bounds,guard in WRITER_SPECS:
+        signature=receiver+"."+method+"("+",".join(args)+")->void"
+        rows.append({"id":key_for("sdk.python.writer.v1:"+signature),
+            "signature":signature,"receiver":receiver,"method":method,"arguments":list(args),
+            "effect":"write","result":"verified_readback","readback":readback,"field":field,
+            "bounds":list(bounds) if bounds else None,"guard":guard,"runtime_enabled":False,
+            "review_scope":"isolated_external_document","ownership":"existing_scoped_receiver",
+            "requires":["active_transaction","typed_arguments","independent_readback","save_reopen"]})
+    if len({r["id"] for r in rows})!=len(rows):raise ValueError("duplicate SDK writer contract")
+    return rows
