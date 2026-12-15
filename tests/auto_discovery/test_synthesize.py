@@ -11,6 +11,11 @@ class SynthesisTests(unittest.TestCase):
         rows=self.parse("class BaseObject { Int32 GetPrivate() const; public: Vector GetNewValue() const; Int32 GetArg(int x) const; static Int32 GetStatic() const; Int32 GetMutable(); Int32* GetPtr() const; };")
         self.assertEqual([r["method"] for r in rows],["GetNewValue"])
         self.assertIn("capacity < 3",generate(rows[0]))
+    def test_const_reference_copy(self):
+        rows=self.parse("struct BaseObject { const Matrix& GetLocal() const; Matrix& GetMutable() const; const Vector&& GetMove() const; };")
+        self.assertEqual([r["return"] for r in rows],["const Matrix&"])
+        self.assertIn("using Ret = const cinema::Matrix&",generate(rows[0]))
+        self.assertIn("Ret value = ",generate(rows[0]))
     def test_other_class(self):
         self.assertEqual(self.parse("struct Other { Int32 GetCount() const; };"),[])
     def test_conditional_access(self):

@@ -28,6 +28,29 @@ TYPES = {
     "Vector": ("double", tuple("value."+x for x in "xyz")),
     "Matrix": ("double", tuple("value."+v+"."+x for v in ("off","sqmat.v1","sqmat.v2","sqmat.v3") for x in "xyz")),
 }
+# Const references are copied immediately; no pointer or reference is exported.
+for _type in ("Vector","Matrix"):
+    TYPES["const "+_type+"&"]=TYPES[_type]
+
+def native_type(t):
+    if t=="bool": return t
+    if t.startswith("const "): return "const cinema::"+t[6:]
+    return "cinema::"+t
+
+def result_declarator(raw,child):
+    typ=child.child_by_field_name("type")
+    decl=child.child_by_field_name("declarator")
+    if typ is None or decl is None: return None,None
+    ret=spelling(raw,typ).strip().removeprefix("cinema::")
+    qualifiers=[spelling(raw,x).strip() for x in child.named_children if x.type=="type_qualifier"]
+    if decl.type=="reference_declarator":
+        nested=next((x for x in decl.named_children if x.type=="function_declarator"),None)
+        if qualifiers!=["const"] or nested is None or not spelling(raw,decl).strip().startswith("&") or spelling(raw,decl).strip().startswith("&&"):
+            return None,None
+        ret="const "+ret+"&"
+        decl=nested
+    elif qualifiers: return None,None
+    return (ret,decl) if decl.type=="function_declarator" and ret in TYPES else (None,None)
 NAME = re.compile(r"^(?:Get|Is|Has)[A-Za-z0-9_]+$")
 IDENT = re.compile(r"^[A-Za-z_][A-Za-z_0-9]*$")
 HEADER = '#include "c4d.h"\n#include <cstdint>\n#include <type_traits>\n#include <utility>\n'
@@ -61,16 +84,13 @@ def class_records(source,root,header):
                 continue
             if access!="public" or child.has_error:
                 continue
-            typ=child.child_by_field_name("type")
-            decl=child.child_by_field_name("declarator")
-            if not typ or not decl or decl.type!="function_declarator":
-                continue
+            ret,decl=result_declarator(source,child)
+            if decl is None: continue
             method=decl.child_by_field_name("declarator")
             params=decl.child_by_field_name("parameters")
             if not method or not params or method.type not in ("identifier","field_identifier"):
                 continue
             name=spelling(source,method)
-            ret=spelling(source,typ).strip().removeprefix("cinema::")
             if not NAME.fullmatch(name):
                 continue
             # Strictly zero parameters, const, no ref qualifier, no static,
@@ -80,7 +100,7 @@ def class_records(source,root,header):
             tail=source[params.end_byte:decl.end_byte].decode("utf-8","replace").strip()
             if tail not in ("const","const noexcept"):
                 continue
-            if any(x.type in ("storage_class_specifier","type_qualifier","attribute_declaration",
+            if any(x.type in ("storage_class_specifier","attribute_declaration",
                               "attribute_specifier","explicit_function_specifier") for x in child.named_children):
                 continue
             if ret not in TYPES:
@@ -111,7 +131,8 @@ def generate(row):
     if cls not in CLASSES or not NAME.fullmatch(method) or ret not in TYPES:
         raise ValueError("candidate outside supported grammar")
     ctype,fields=TYPES[ret]
-    native="bool" if ret=="bool" else "cinema::"+ret
+    native=native_type(ret)
+    value_type="Ret" if ret.endswith("&") else "const Ret"
     writes="\n".join(f"    out[{i}] = static_cast<{ctype}>({field});" for i,field in enumerate(fields))
     symbol=f"ob_auto_{cls}_{method}"
     return HEADER+f'''using Obj = cinema::{cls};
@@ -121,7 +142,7 @@ using Signature = Ret (Obj::*)() const;
 constexpr Signature method_ptr = static_cast<Signature>(&Obj::{method});
 extern "C" int {symbol}(const Obj* self, {ctype}* out, std::uint32_t capacity) {{
     if (!self || !out || capacity < {len(fields)}) return 0;
-    const Ret value = (self->*method_ptr)();
+    {value_type} value = (self->*method_ptr)();
 {writes}
     return 1;
 }}

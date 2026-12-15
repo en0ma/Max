@@ -16,6 +16,12 @@ class ParameterTests(unittest.TestCase):
         rows=self.parse("struct BaseObject { Vector GetTest(const Vector& pos) const; };")
         self.assertEqual(rows[0]["args"],["const Vector&"])
         self.assertIn("const cinema::Vector a0(",generate(rows[0]))
+    def test_matrix_argument_and_reference_return(self):
+        rows=self.parse("struct BaseObject { const Matrix& GetTest(const Matrix& m) const; };")
+        self.assertEqual(rows[0]["args"],["const Matrix&"])
+        self.assertEqual(rows[0]["return"],"const Matrix&")
+        self.assertIn("const cinema::Matrix a0(",generate(rows[0]))
+        self.assertEqual(schema(rows[0])["parameters"][0]["components"],12)
     def test_reject(self):
         self.assertEqual(self.parse("struct BaseObject { Int32 GetPtr(Int32* x) const; Int32 GetRef(Int32& x) const; Int32 GetMut(Int32 x); static Int32 GetStatic(Int32 x) const; };"),[])
     def test_overload_identity(self):

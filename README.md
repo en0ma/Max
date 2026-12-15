@@ -337,3 +337,7 @@ Cinema 4D and Houdini are products of their respective owners. Vendor SDKs and a
 ### Integrated Genome contracts
 
 The value binding compiler derives its reviewed getter signatures directly from the scene catalog, eliminating a duplicate signature list. The private Genome includes explicit parameter nodes, native-signature and composition-dependency edges, and scoped resource-lifetime policies. Dynamic discovery includes the reviewed cube vector and scalar fields. The composition engine supports typed forward dependencies on deterministic allocated object identities, with all native frames preflighted; create_positioned_object uses that mechanism. Material references may be detached with expected identity and transaction rollback. The 147-request acceptance fixture covers these paths; this is not SDK-wide arbitrary invocation or complete production runtime verification.
+
+### SDK lexical semantics and wider compiler candidates
+
+The SDK inventory now records qualified type declarations, declared inheritance/aliases, method return and parameter spelling, qualifiers and conservative ownership hints. The private Genome includes the lexical SDK graph; these observations are not resolved ABI declarations or ownership grants. Automatic compile-only candidates now include const Vector/Matrix reference returns copied immediately and parameterized Matrix value/const-reference arguments. Runtime authorization remains restricted to reviewed contracts. Use the registry CLI with the same-run syntax index (or --syntax-index) to include these observations.

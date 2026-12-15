@@ -135,6 +135,7 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("--run-dir",type=Path,required=True)
     p.add_argument("--out",type=Path,required=True)
+    p.add_argument("--syntax-index",type=Path,help="Private syntax index from the same SDK run")
     a=p.parse_args()
     from binding_codegen.typed import CONTRACTS
     registry,summary=build(a.run_dir,CONTRACTS)
@@ -143,7 +144,14 @@ def main():
     (a.out/"capability-summary.json").write_text(json.dumps(summary,indent=2),encoding="utf-8")
     from capability_registry.genome import build_genome
     from capability_registry.scene_catalog import contracts as scene_contracts
-    genome=build_genome(registry,scene_contracts())
+    index=a.syntax_index or a.run_dir/"syntax-report/syntax-index.private.json"
+    syntax=[]
+    if index.is_file():
+        raw=index.read_bytes()
+        syntax=json.loads(raw.decode("utf-8-sig"))
+        if not isinstance(syntax,list): raise ValueError("invalid syntax index")
+        registry["input_sha256"]["syntax-index.private.json"]=digest(raw)
+    genome=build_genome(registry,scene_contracts(),syntax)
     (a.out/"application-genome.private.json").write_text(json.dumps(genome,indent=2),encoding="utf-8")
     print(json.dumps(summary,indent=2))
 if __name__=="__main__":

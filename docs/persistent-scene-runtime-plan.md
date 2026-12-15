@@ -166,3 +166,8 @@ Replace leaf-only deletion with delete_object(expected_count), preflight all des
 ## Integrated Genome, binding, dynamic and composition contracts
 
 Derive reviewed value bindings from the catalog rather than maintaining a duplicate signature list. Genome v2 includes explicit reviewed parameter nodes, signature and composition dependency edges, and resource policies. Dynamic discovery covers cube dimensions alongside the six scalar fields. Compile typed forward edges for deterministic allocation results, preflight sequence-adjusted frames in batch, and exercise create_positioned_object. Add expected-material detach with rollback and fix the stale leaf-deletion regression test. The 147-request suite covers all 47 native primitives and three compositions. Native and licensed live verification remain separate; arbitrary SDK-wide generation, unreviewed parameter access and general ownership/undo are not claimed.
+
+
+## SDK lexical semantics and broader automatic candidates
+
+Extract scoped declarations, inheritance, alias targets, method spelling and ownership hypotheses across the SDK index. Preserve source provenance and unresolved types; never infer safe lifetime from naming alone. Build a private semantic graph with lexical edges and retain the reviewed runtime graph separately. Extend automatic candidate compilation to const Vector/Matrix reference returns and Matrix arguments. Compiler proof and runtime semantics remain separate. This is not a complete preprocessed C++ semantic model.

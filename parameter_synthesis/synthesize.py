@@ -13,20 +13,17 @@ import subprocess
 import tempfile
 import zipfile
 
-from auto_discovery.synthesize import CLASSES, TYPES, NAME, HEADER, spelling
+from auto_discovery.synthesize import CLASSES, TYPES, NAME, HEADER, spelling, result_declarator, native_type
 
 INPUTS = {
     "Bool": ("std::uint8_t",1), "bool": ("std::uint8_t",1),
     "Int32": ("std::int32_t",1), "Int64": ("std::int64_t",1),
     "Float": ("double",1), "Float64": ("double",1), "Float32": ("float",1),
     "Vector": ("double",3), "const Vector&": ("double",3),
+    "Matrix": ("double",12), "const Matrix&": ("double",12),
 }
 def native(t):
-    if t=="bool":
-        return "bool"
-    if t=="const Vector&":
-        return "const cinema::Vector&"
-    return "cinema::"+t
+    return native_type(t)
 
 def parse_arg(raw,node):
     if node.type not in ("parameter_declaration","optional_parameter_declaration") or node.has_error:
@@ -39,9 +36,9 @@ def parse_arg(raw,node):
     qualifiers=[spelling(raw,x).strip() for x in node.named_children if x.type=="type_qualifier"]
     if d and d.type in ("reference_declarator","abstract_reference_declarator"):
         text=spelling(raw,d).strip()
-        if name!="Vector" or qualifiers!=["const"] or not re.fullmatch(r"&\s*(?:[A-Za-z_]\w*)?",text):
+        if name not in ("Vector","Matrix") or qualifiers!=["const"] or not re.fullmatch(r"&\s*(?:[A-Za-z_]\w*)?",text):
             return None
-        name="const Vector&"
+        name="const "+name+"&"
     elif qualifiers or (d and d.type not in ("identifier","field_identifier")):
         return None
     return name if name in INPUTS else None
@@ -70,11 +67,9 @@ def records(raw,root,header):
                 continue
             if child.type not in ("field_declaration","declaration","function_definition") or access!="public" or child.has_error:
                 continue
-            t=child.child_by_field_name("type")
-            d=child.child_by_field_name("declarator")
-            if not t or not d or d.type!="function_declarator":
-                continue
-            if any(x.type in ("storage_class_specifier","type_qualifier","attribute_declaration",
+            ret,d=result_declarator(raw,child)
+            if d is None: continue
+            if any(x.type in ("storage_class_specifier","attribute_declaration",
                               "attribute_specifier","explicit_function_specifier") for x in child.named_children):
                 continue
             m=d.child_by_field_name("declarator")
@@ -82,7 +77,6 @@ def records(raw,root,header):
             if not m or not p or m.type not in ("identifier","field_identifier"):
                 continue
             method=spelling(raw,m)
-            ret=spelling(raw,t).strip().removeprefix("cinema::")
             if not NAME.fullmatch(method) or ret not in TYPES:
                 continue
             tail=raw[p.end_byte:d.end_byte].decode("utf-8","replace").strip()
@@ -141,6 +135,12 @@ def generate(row):
             params += [f"double {name}x",f"double {name}y",f"double {name}z"]
             locals_.append(f"    const cinema::Vector {name}({name}x, {name}y, {name}z);")
             calls.append(name)
+        elif size==12:
+            fields12=[v+x for v in ("off","v1","v2","v3") for x in "xyz"]
+            params.extend(f"double {name}{f}" for f in fields12)
+            vectors=[f"cinema::Vector({', '.join(name+v+x for x in 'xyz')})" for v in ("off","v1","v2","v3")]
+            locals_.append(f"    const cinema::Matrix {name}({', '.join(vectors)});")
+            calls.append(name)
         else:
             params.append(f"{wire} {name}")
             if a in ("Bool","bool"):
@@ -149,6 +149,7 @@ def generate(row):
     signature=", ".join(native(x) for x in args)
     writes="\n".join(f"    out[{i}] = static_cast<{ctype}>({f});" for i,f in enumerate(fields))
     body="\n".join(checks+locals_)
+    value_type="Ret" if ret.endswith("&") else "const Ret"
     return HEADER+f'''using Obj = cinema::{cls};
 using Ret = {native(ret)};
 using Signature = Ret (Obj::*)({signature}) const;
@@ -156,7 +157,7 @@ constexpr Signature method_ptr = static_cast<Signature>(&Obj::{m});
 extern "C" int {desc["id"]}(const Obj* self, {", ".join(params)}, {ctype}* out, std::uint32_t capacity) {{
     if (!self || !out || capacity < {len(fields)}) return 0;
 {body}
-    const Ret value = (self->*method_ptr)({", ".join(calls)});
+    {value_type} value = (self->*method_ptr)({", ".join(calls)});
 {writes}
     return 1;
 }}

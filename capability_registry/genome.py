@@ -36,7 +36,7 @@ def generated_routes(rows):
         raise ValueError("missing or duplicate generated capability")
     return result
 
-def build_genome(research,rows):
+def build_genome(research,rows,syntax_records=()):
     """Join exact signature identities, retaining unreviewed research as data."""
     nodes={}
     for item in research.get("capabilities",[]):
@@ -80,10 +80,12 @@ def build_genome(research,rows):
     for row in compositions:
         for step in row["steps"]:
             edges.append({"from":row["id"],"to":step["capability_id"],"kind":"composition_dependency"})
+    from capability_registry.sdk_graph import build_sdk_graph
+    sdk_graph=build_sdk_graph(syntax_records)
     # Retain reviewed operational resource policies with the capability rows;
     # research evidence never establishes ownership, permissions or readiness.
     return {"schema_version":2,"sdk_archive_sha256":research.get("sdk_archive_sha256"),
             "input_sha256":research.get("input_sha256",{}),"runtime_enabled":False,
             "signature_nodes":[nodes[k] for k in sorted(nodes)],"parameter_nodes":parameter_nodes,
             "relationships":sorted(edges,key=lambda r:(r["from"],r["to"],r["kind"])),
-            "semantic_contracts":rows,"compositions":compositions}
+            "semantic_contracts":rows,"compositions":compositions,"sdk_semantics":sdk_graph}

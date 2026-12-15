@@ -9,6 +9,10 @@ from pathlib import Path, PurePosixPath
 import zipfile
 from tree_sitter import Language, Parser
 import tree_sitter_cpp
+try:
+    from research_sdk.semantics import semantic_records
+except ModuleNotFoundError:  # direct CLI execution from research_sdk/
+    from semantics import semantic_records
 
 HEADER_EXT = {".h", ".hpp", ".hxx", ".inl"}
 KINDS = {"class_specifier", "struct_specifier", "union_specifier", "enum_specifier",
@@ -62,8 +66,12 @@ def inventory(archive):
                     for c in (totals,group):
                         c["error_or_missing_nodes"] += 1
                 stack.extend(reversed(node.children))
+            semantics=semantic_records(source,root)
+            for c in (totals,group):
+                c["semantic_type_observations"]+=len(semantics["types"])
+                c["semantic_method_observations"]+=len(semantics["methods"])
             records.append({"header":name,"sha256":hashlib.sha256(source).hexdigest(),
-                            "parse_has_error":root.has_error,"symbols":symbols,"includes":includes})
+                            "parse_has_error":root.has_error,"symbols":symbols,"includes":includes,"semantics":semantics})
     report={"evidence":"real_sdk_unpreprocessed_syntax_index","runtime_tested":False,
             "compiler_verified":False,"counts":dict(totals),
             "frameworks":{k:dict(v) for k,v in sorted(groups.items())}}

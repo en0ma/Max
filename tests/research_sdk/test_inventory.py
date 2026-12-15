@@ -20,6 +20,24 @@ class TestInventory(unittest.TestCase):
             self.assertEqual(report["frameworks"]["(outside frameworks)"]["headers"],1)
             self.assertFalse(report["compiler_verified"])
             self.assertEqual(len(records),3)
+    def test_semantic_inventory_and_graph(self):
+        from capability_registry.sdk_graph import build_sdk_graph
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"sdk.zip"
+            with zipfile.ZipFile(p,"w") as z:
+                z.writestr("cinema.framework/fixture.h","namespace cinema { struct Base {}; struct Child : public Base { const Matrix& GetMl() const; Child* GetChild() const; static Child* Alloc(); }; using Alias = Child; }")
+            report,records=inventory(p)
+            graph=build_sdk_graph(records)
+            types={t["name"]:t["id"] for t in graph["types"]}
+            self.assertIn("cinema::Child",types)
+            self.assertIn({"from":types["cinema::Child"],"to":types["cinema::Base"],"kind":"declared_base"},graph["relationships"])
+            self.assertIn({"from":types["cinema::Alias"],"to":types["cinema::Child"],"kind":"declared_alias"},graph["relationships"])
+            methods={r["name"]:r for r in graph["declarations"]}
+            self.assertEqual(methods["GetMl"]["ownership_hint"],"reference_lifetime_unknown")
+            self.assertEqual(methods["GetChild"]["ownership_hint"],"pointer_lifetime_unknown")
+            self.assertEqual(methods["Alloc"]["ownership_hint"],"allocation_candidate")
+            self.assertFalse(graph["runtime_enabled"])
+            self.assertGreater(report["counts"]["semantic_method_observations"],0)
     def test_scene_catalog_uses_actual_declaration_labels(self):
         from capability_registry.scene_catalog import contracts, build, lab_catalog
         names=sorted({s for r in contracts() for s in r["native_symbols"]})
