@@ -82,7 +82,7 @@ class ExternalCheckpoints:
         if source_path is not None and digest(Path(source_path))!=data["source_sha256"]:
             raise ValueError("original source changed")
         doc,_=load_external(self.c4d,path)
-        editor=ExternalEditor(self.c4d,doc,self.root,data["source_sha256"],source_path=source_path,**self.options)
+        editor=ExternalEditor(self.c4d,doc,self.root,data["source_sha256"],source_path=Path(source_path) if source_path is not None else None,**self.options)
         order=data["order"];next_id=data["next_id"]
         if (type(order) is not list or len(order)!=len(editor.object_order) or
             any(type(i) is not int or i<1 for i in order) or len(set(order))!=len(order) or
@@ -142,6 +142,9 @@ class AgentJobs:
                 if (type(ident) is not str or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",ident) or ident in ids or
                     row is None or row["name"] in FORBIDDEN or type(call["arguments"]) is not dict):raise ValueError("invalid stage call")
                 ids.add(ident)
+            names={self.rows[c["capability_id"]]["name"] for c in stage}
+            if "evaluate_geometry" in names and any(self.rows[c["capability_id"]]["effect"]=="write" for c in stage):
+                raise ValueError("evaluation requires a read-only stage")
         key=secrets.token_hex(16)
         data={"id":key,"identity":self.checkpoints.identity,"contract":self.checkpoints.contract,
               "policy":self.checkpoints.policy,"stages":canonical(stages),"plan_sha256":fingerprint(stages),
@@ -161,12 +164,13 @@ class AgentJobs:
             # The previous checkpoint remains authoritative until publication.
             data["status"]="running";atomic_json(self.path(key),data)
             results=dict(data["results"])
-            owner.invoke(editor.by_name["begin_edit_transaction"],{})
+            writes=any(self.rows[c["capability_id"]]["effect"]=="write" for c in stage)
+            if writes: owner.invoke(editor.by_name["begin_edit_transaction"],{})
             for call in stage:
                 args=resolve(call["arguments"],results)
                 results[call["id"]]=owner.invoke(call["capability_id"],args)
-            owner.invoke(editor.by_name["commit_edit_transaction"],{})
-            checkpoint=self.checkpoints.save(editor)
+            if writes: owner.invoke(editor.by_name["commit_edit_transaction"],{})
+            checkpoint=self.checkpoints.save(editor) if writes else data["checkpoint"]
             data["checkpoint"]=checkpoint;data["results"]=results;data["cursor"]+=1
             data["status"]="completed" if data["cursor"]==len(data["stages"]) else "ready"
             atomic_json(self.path(key),data)
@@ -190,3 +194,50 @@ class AgentJobs:
         self.check();data=self.load(key)
         if key in self.active or data["status"]!="ready":raise ValueError("cancel only at committed boundary")
         data["status"]="canceled";atomic_json(self.path(key),data)
+
+def primitive_factories(c4d):
+    """Reviewed acceptance-only allocations, using known SDK types.
+    Not an arbitrary plugin registry-to-factory promotion.
+    """
+    out={}
+    for name,symbol in (("null","Onull"),("cube","Ocube"),("sphere","Osphere"),("camera","Ocamera"),
+                        ("light","Olight"),("extrude","Oextrude"),("bend","Obend")):
+        kind=getattr(c4d,symbol,None)
+        if type(kind) is not int:continue
+        def verify(doc,obj,kind=kind):
+            return obj.GetType()==kind and obj.GetDocument()==doc
+        out[name]={"type":kind,"verify":verify}
+    return out
+
+def verify_agent_jobs(c4d,workspace,identity):
+    """Licensed initial agent-interface workflow from a blank document."""
+    root=Path(workspace)/"agent-job-conformance"
+    rules=primitive_factories(c4d)
+    checkpoints=ExternalCheckpoints(c4d,root,identity,policy_revision="primitive-benchmark-v1",
+        editor_options={"resource_rules":rules})
+    editor=ExternalEditor.new(c4d,root,resource_rules=rules)
+    def call(ident,name,**args):
+        return {"id":ident,"capability_id":editor.by_name[name],"arguments":args}
+    ref=lambda ident:{"$result":[ident,"object_id"]}
+    plan=[
+        [call("root","create_reviewed_object",factory="null",parent_id="",name="Product assembly"),
+         call("cube","create_reviewed_object",factory="cube",parent_id=ref("root"),name="Product body"),
+         call("camera","create_reviewed_object",factory="camera",parent_id="",name="Product camera"),
+         call("light","create_reviewed_object",factory="light",parent_id="",name="Studio light")],
+        [call("pose","set_transform",object_id=ref("cube"),position=[0,50,0],rotation=[0,0,0],scale=[1,1,1])],
+        [call("geometry","evaluate_geometry",object_id=ref("cube"),frame=0),
+         call("scene","search_scene",query="Product",offset=0,limit=16)]
+    ]
+    service=AgentJobs(checkpoints);job=service.create(editor,plan)
+    service.advance(job)
+    # Simulate a new service instance, with only persisted checkpoint state.
+    service=AgentJobs(checkpoints)
+    service.advance(job);service.advance(job)
+    result=service.load(job)
+    if result["status"]!="completed" or result["results"]["geometry"]["points"]<1 or result["results"]["scene"]["total"]!=3:
+        raise RuntimeError("agent job benchmark readback mismatch")
+    resumed=checkpoints.restore(result["checkpoint"])
+    rows=resumed.describe()["objects"]
+    if len(rows)!=4 or not any(r["object_id"]==result["results"]["cube"]["object_id"] for r in rows):
+        raise RuntimeError("agent job checkpoint identity mismatch")
+    return {"verified":True,"stages":3,"objects":4,"evaluated_geometry":True,"resumed":True}

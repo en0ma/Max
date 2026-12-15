@@ -150,9 +150,10 @@ class ExternalEditorTests(unittest.TestCase):
             checkpoints=ExternalCheckpoints(c4d,root/"jobs",identity,policy_revision="fixture",editor_options={"rules":{}})
             jobs=AgentJobs(checkpoints)
             obj=editor.describe()["objects"][0]["object_id"]
-            call=lambda ident,name,**args:{"id":ident,"capability_id":editor.by_name[name],"arguments":args}
+            call=lambda ident,operation,**args:{"id":ident,"capability_id":editor.by_name[operation],"arguments":args}
             plan=[[call("first","rename_object",object_id=obj,name="stage one")],
-                  [call("second","rename_object",object_id=obj,name={"$result":["first","name"]})]]
+                  [call("second","rename_object",object_id=obj,name={"$result":["first","name"]})],
+                  [call("observed","search_scene",query="stage one",offset=0,limit=1)]]
             job=jobs.create(editor,plan)
             self.assertEqual(jobs.advance(job)["status"],"ready")
             # Simulated process restart and an interrupted stage marker.
@@ -160,7 +161,9 @@ class ExternalEditorTests(unittest.TestCase):
             data["status"]="running";atomic_json(restarted.path(job),data)
             with self.assertRaises(ValueError):restarted.advance(job)
             restarted.recover(job)
+            self.assertEqual(restarted.advance(job)["status"],"ready")
             self.assertEqual(restarted.advance(job)["status"],"completed")
+            self.assertEqual(restarted.load(job)["results"]["observed"]["total"],1)
             saved=checkpoints.restore(restarted.load(job)["checkpoint"],source_path=source)
             self.assertEqual(saved.describe()["objects"][0]["object_id"],obj)
             self.assertEqual(saved.describe()["objects"][0]["name"],"stage one")

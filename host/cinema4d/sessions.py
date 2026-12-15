@@ -109,6 +109,18 @@ class SceneSessions:
         self.external_owners[editor.namespace]=ExternalOwner(editor,self.identity)
         self.external_editors[editor.namespace]=editor
         return editor.namespace
+    def new_external_editor(self,*,fps=24,rules=None,node_rules=None,assets=None,resource_rules=None):
+        self._check()
+        if len(self.sessions)+len(self.external_editors)>=self.capacity: raise ValueError("session capacity exhausted")
+        import c4d
+        from host.cinema4d.external_editor import ExternalEditor
+        from host.cinema4d.external_owner import ExternalOwner
+        from host.cinema4d.agent_jobs import primitive_factories
+        local_rules=primitive_factories(c4d) if resource_rules is None else resource_rules
+        editor=ExternalEditor.new(c4d,self.store.root,fps=fps,rules=rules,node_rules=node_rules,assets=assets,resource_rules=local_rules)
+        self.external_owners[editor.namespace]=ExternalOwner(editor,self.identity)
+        self.external_editors[editor.namespace]=editor
+        return editor.namespace
     def external_editor(self,key):
         self._check()
         return self.external_editors[key]
@@ -268,6 +280,8 @@ def verify_managed_sessions(workspace,manifest,identity,plugin_id):
     network=verify_network_sessions(sessions)
     from host.cinema4d.external_editor import verify_external_editor
     external_editor=verify_external_editor(c4d,workspace)
+    from host.cinema4d.agent_jobs import verify_agent_jobs
+    agent_jobs=verify_agent_jobs(c4d,workspace,identity)
     return {"verified":True,"interleaved_documents":2,"resumed":True,"monotonic_identity":True,
             "undo_isolated":True,"external_import":True,"external_source_preserved":True,"network":network,
-            "external_editor":external_editor}
+            "external_editor":external_editor,"agent_jobs":agent_jobs}

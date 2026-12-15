@@ -99,3 +99,7 @@ The trusted external editor has immutable, identity/policy/contract-bound checkp
 ### P3 integration increment
 
 The external catalog includes paginated scene search and evaluated geometry observation on a disposable SDK document clone. It follows generator and deformer caches, returns local mesh bounds, point/polygon counts and fingerprints, and never exposes cache pointers or claims simulation replay verification. The compile-only signature grammar now supports scalar const references and up to six parameters with wrapper-owned input temporaries. Licensed evaluated cache verification and generalized ownership-aware runtime binding generation remain pending.
+
+### Initial creation benchmark
+
+The same external editor can now create a blank document with a reviewed frame rate. Trusted local acceptance policies provide native primitive, camera, light and selected generator/deformer factories. The licensed agent-job conformance builds a four-object product-assembly skeleton from a blank document via capability IDs and prior-result handles, checkpoints/resumes, edits a transform and observes evaluated geometry. This is an initial architecture conformance workload, not a finished product-visualization benchmark. Read-only observation stages execute outside write transactions. Full creative benchmarks remain pending.

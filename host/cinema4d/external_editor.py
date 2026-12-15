@@ -154,6 +154,15 @@ class ExternalEditor:
         self.before_edits={}
 
     @classmethod
+    def new(cls,c4d,workspace,*,fps=24,**kwargs):
+        if type(fps) is not int or not 1<=fps<=120: raise Rejected("document FPS bounds")
+        doc=c4d.documents.BaseDocument()
+        if doc is None: raise RuntimeError("document allocation failed")
+        doc.SetFps(fps)
+        if doc.GetFps()!=fps: raise RuntimeError("document FPS readback failed")
+        return cls(c4d,doc,workspace,None,**kwargs)
+
+    @classmethod
     def open(cls,c4d,path,workspace,**kwargs):
         doc,sha=load_external(c4d,path)
         return cls(c4d,doc,workspace,sha,source_path=Path(path).resolve(),**kwargs)
