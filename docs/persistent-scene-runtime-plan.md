@@ -195,3 +195,7 @@ Remove the ten-class discovery limit for public const method candidates in Cinem
 ## Verified result-dependent conditions
 
 Boolean guards may depend on earlier verified results. Compile guard edges, reject unavailable conditional producers, reserve the worst-case native request budget, and skip guarded operations only on an exact false Boolean. The clear_fillet_if_enabled recipe exercises both paths in the 181-call fixture. Writes still require an active transaction.
+
+## Generated owned resource factory contracts
+
+Generate typed allocator wrappers and detached RAII guards from explicit reviewed lifetime contracts for primitive, mesh, spline, material and texture tag creation. The compiler checks concrete return and owner conversions. Scope ownership to detached allocations, release exactly at insertion, and preserve existing native undo/readback verification. Portable fixtures exercise destruction, move and ownership transfer. Runtime ownership is not inferred from arbitrary SDK method names.

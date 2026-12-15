@@ -75,6 +75,15 @@ RESOURCE_READS={
     46: ("get_first_child","GetDown"),
     47: ("get_next_sibling","GetNext"),
 }
+# Explicit reviewed lifetime contracts. Compiler checks types; document
+# membership and transfer/readback are independently checked by the owner.
+RESOURCE_FACTORIES={
+    4:{"name":"primitive","allocator":"BaseObject","owner_type":"BaseObject","arguments":("Int32",),"transfer":"InsertObject"},
+    19:{"name":"mesh","allocator":"PolygonObject","owner_type":"BaseObject","arguments":("Int32","Int32"),"transfer":"InsertObject"},
+    20:{"name":"spline","allocator":"SplineObject","owner_type":"BaseObject","arguments":("Int32","SPLINETYPE"),"transfer":"InsertObject"},
+    26:{"name":"material","allocator":"BaseMaterial","owner_type":"BaseMaterial","arguments":("Int32",),"transfer":"InsertMaterial"},
+    29:{"name":"texture_tag","allocator":"TextureTag","owner_type":"BaseTag","arguments":(),"transfer":"InsertTag"},
+}
 SCENE_LIMIT=181
 SPECS=tuple(sorted(SPECS+tuple((name,op,"read",(method,),f"Read reviewed {cls}::{method}.")
     for op,(name,cls,method,kinds,lo,hi,field) in SCALAR_READS.items())+
@@ -254,6 +263,8 @@ def contracts():
         if op in policy:
             resource,action=policy[op]
             row["resource_policy"]={"resource":resource,"action":action,"scope":"session","undoable":True}
+        if op in RESOURCE_FACTORIES:
+            row["ownership_contract"]=dict(RESOURCE_FACTORIES[op])
         if op in (33,34,35):
             row["transaction_write_opcodes"]=sorted(TRANSACTION_WRITES)
             row["transaction_read_opcodes"]=sorted(TRANSACTION_READS)

@@ -147,11 +147,13 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
     }
     if(op==26) {
         if(id || x>1000 || y>1000 || z>1000) return reply(Code::invalid);
-        auto* material=BaseMaterial::Alloc(Mmaterial);
+        auto owned=ob_owned::allocate_material(Mmaterial);
+        auto* material=owned.get();
         if(!material) return reply(Code::invalid);
-        if(!write_material_color(material,{x,y,z})) { BaseMaterial::Free(material); return reply(Code::invalid); }
+        if(!write_material_color(material,{x,y,z})) return reply(Code::invalid);
         material->SetName(maxon::String("Material ")+maxon::String::IntToString(static_cast<Int32>(seq)));
         doc->InsertMaterial(material);
+        owned.release();
         if(!transaction.added(doc,material,seq)) return reply(Code::uncertain);
         SceneMaterials after;
         if(!after.collect(doc,seq+1,tree) || after.find(seq)!=material) return reply(Code::uncertain);
@@ -203,27 +205,31 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         auto* parent=parent_id?tree.nodes[parent_id-1]:root;
         std::size_t depth=0;
         for(auto* p=parent;p && p!=root;p=p->GetUp()) if(++depth>=15) return reply(Code::invalid);
+        ob_owned::OwnedBaseObject owned;
         BaseObject* object=nullptr;
         if(op==4) {
             const Int32 types[]={Onull,Ocube,Osphere,Ocamera,Olight,Oextrude};
-            object=BaseObject::Alloc(kind==9?Obend:types[kind-1]);
+            owned=ob_owned::allocate_primitive(kind==9?Obend:types[kind-1]);
+            object=owned.get();
         } else {
             PointObject* points=nullptr;
             if(op==19) {
-                auto* mesh=PolygonObject::Alloc(static_cast<Int32>(x),static_cast<Int32>(y));
+                owned=ob_owned::allocate_mesh(static_cast<Int32>(x),static_cast<Int32>(y));
+                auto* mesh=static_cast<PolygonObject*>(owned.get());
                 if(!mesh) return reply(Code::invalid);
                 object=mesh;
                 auto* polygons=mesh->GetPolygonW();
-                if(!polygons) { BaseObject::Free(object); return reply(Code::invalid); }
+                if(!polygons) return reply(Code::invalid);
                 for(std::uint32_t j=0;j<y;++j) polygons[j]=CPolygon(0,static_cast<Int32>(j+1),static_cast<Int32>(j+2),static_cast<Int32>(j+2));
                 points=mesh;
             } else {
-                points=SplineObject::Alloc(static_cast<Int32>(x),SPLINETYPE::LINEAR);
+                owned=ob_owned::allocate_spline(static_cast<Int32>(x),SPLINETYPE::LINEAR);
+                points=static_cast<SplineObject*>(owned.get());
                 object=points;
             }
             if(!object) return reply(Code::invalid);
             auto* coordinates=points->GetPointW();
-            if(!coordinates) { BaseObject::Free(object); return reply(Code::invalid); }
+            if(!coordinates) return reply(Code::invalid);
             for(std::uint32_t j=0;j<x;++j) coordinates[j]=Vector(10*j,j*j,0);
             object->Message(MSG_UPDATE);
         }
@@ -233,6 +239,7 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         auto* last=parent->GetDown();
         while(last && last->GetNext()) last=last->GetNext();
         doc->InsertObject(object,parent,last);
+        owned.release();
         if(!transaction.added(doc,object,seq)) return reply(Code::uncertain);
         if(object->GetUp()!=parent || scene_kind(object)!=kind) return reply(Code::uncertain);
         return reply(Code::ok,{next,kind,parent_id});
@@ -362,10 +369,12 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
             if(!material) return reply(Code::stale);
             if(!transaction.remember(doc,object,id)) return reply(Code::uncertain);
             if(!tag) {
-                tag=TextureTag::Alloc();
+                auto owned=ob_owned::allocate_texture_tag();
+                tag=static_cast<TextureTag*>(owned.get());
                 if(!tag) return reply(Code::invalid);
                 tag->SetMaterial(material);
                 object->InsertTag(tag);
+                owned.release();
             } else tag->SetMaterial(material);
             if(tag->GetMaterial()!=material || object->GetTag(Ttexture)!=tag) return reply(Code::uncertain);
         } else if(x||y||z) return reply(Code::invalid);

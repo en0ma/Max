@@ -5,6 +5,42 @@
 #include "omni_scene_vector_codec.h"
 #include "omni_generated_scalar_parameters.h"
 #include <cmath>
+#include <type_traits>
+#include "omni_owned_resource.h"
+namespace ob_owned {
+using namespace cinema;
+inline void free_BaseMaterial(BaseMaterial*& p) { BaseMaterial::Free(p); }
+using OwnedBaseMaterial = omni::OwnedResource<BaseMaterial,free_BaseMaterial>;
+inline void free_BaseObject(BaseObject*& p) { BaseObject::Free(p); }
+using OwnedBaseObject = omni::OwnedResource<BaseObject,free_BaseObject>;
+inline void free_BaseTag(BaseTag*& p) { BaseTag::Free(p); }
+using OwnedBaseTag = omni::OwnedResource<BaseTag,free_BaseTag>;
+inline OwnedBaseObject allocate_primitive(Int32 a0) {
+    static_assert(std::is_same_v<decltype(BaseObject::Alloc(a0)),BaseObject*>);
+    static_assert(std::is_convertible_v<BaseObject*,BaseObject*>);
+    return OwnedBaseObject(BaseObject::Alloc(a0));
+}
+inline OwnedBaseObject allocate_mesh(Int32 a0, Int32 a1) {
+    static_assert(std::is_same_v<decltype(PolygonObject::Alloc(a0, a1)),PolygonObject*>);
+    static_assert(std::is_convertible_v<PolygonObject*,BaseObject*>);
+    return OwnedBaseObject(PolygonObject::Alloc(a0, a1));
+}
+inline OwnedBaseObject allocate_spline(Int32 a0, SPLINETYPE a1) {
+    static_assert(std::is_same_v<decltype(SplineObject::Alloc(a0, a1)),SplineObject*>);
+    static_assert(std::is_convertible_v<SplineObject*,BaseObject*>);
+    return OwnedBaseObject(SplineObject::Alloc(a0, a1));
+}
+inline OwnedBaseMaterial allocate_material(Int32 a0) {
+    static_assert(std::is_same_v<decltype(BaseMaterial::Alloc(a0)),BaseMaterial*>);
+    static_assert(std::is_convertible_v<BaseMaterial*,BaseMaterial*>);
+    return OwnedBaseMaterial(BaseMaterial::Alloc(a0));
+}
+inline OwnedBaseTag allocate_texture_tag() {
+    static_assert(std::is_same_v<decltype(TextureTag::Alloc()),TextureTag*>);
+    static_assert(std::is_convertible_v<TextureTag*,BaseTag*>);
+    return OwnedBaseTag(TextureTag::Alloc());
+}
+}
 namespace ob_scene_BaseObject_GetRelPos {
 using Obj = cinema::BaseObject;
 using Ret = cinema::Vector;

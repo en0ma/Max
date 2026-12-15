@@ -328,3 +328,5 @@ Cinema 4D and Houdini are products of their respective owners. Vendor SDKs and a
 
 </div>
 
+
+Reviewed object, mesh, spline, material and texture-tag factories now use generated compiler-checked ownership contracts and move-only detached-resource guards. They transfer ownership at SDK insertion, release detached allocations on early failures, and record lifetime policy in the Genome. Actual SDK insertion/undo behavior still requires licensed evidence.

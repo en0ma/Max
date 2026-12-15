@@ -6,6 +6,18 @@ class TypedTests(unittest.TestCase):
     def test_generated_scene_header_matches_compiler(self):
         header=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source/omni_generated_scene_bindings.h"
         self.assertEqual(header.read_text(encoding="utf-8"),scene_header())
+    def test_owned_factories_are_generated(self):
+        from binding_codegen.typed import ownership_bindings
+        from capability_registry.scene_catalog import RESOURCE_FACTORIES
+        source=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source/omni_persistent_scene.h"
+        text=source.read_text(encoding="utf-8")
+        generated=ownership_bindings()
+        for row in RESOURCE_FACTORIES.values():
+            self.assertIn("allocate_"+row["name"],generated)
+            self.assertIn("ob_owned::allocate_"+row["name"],text)
+        self.assertIn("std::is_same_v",generated)
+        self.assertIn("owned.release()",text)
+
     def test_runtime_parameter_selector_uses_dynamic_description(self):
         source=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source/omni_persistent_scene.h"
         text=source.read_text(encoding="utf-8")
