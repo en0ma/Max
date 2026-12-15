@@ -1,33 +1,44 @@
 name: Capability registry tests
 on:
+  workflow_dispatch:
   push:
     branches: [main]
-    paths:
-      - 'capability_registry/**'
-      - 'binding_codegen/**'
-      - 'parameter_synthesis/**'
-      - 'auto_discovery/**'
-      - 'native/cinema4d/module_template/source/**'
-      - 'native/tests/**'
-      - '.github/workflows/capability-registry.yml'
-  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 permissions:
   contents: read
 jobs:
   registry-fixtures:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Build private scratch process fixture
         run: g++ -std=c++20 -Wall -Wextra -Werror -pthread -I native/cinema4d/module_template/source native/tests/scratch_wire_host.cpp -o "$RUNNER_TEMP/omni-scratch-host"
-      - name: Verify owner-thread mailbox
+      - name: Compile and execute all native C++ regression fixtures
+        shell: bash
         run: |
-          g++ -std=c++20 -Wall -Wextra -Werror -pthread -I native/cinema4d/module_template/source native/tests/main_mailbox_test.cpp -o "$RUNNER_TEMP/main-mailbox-test"
-          "$RUNNER_TEMP/main-mailbox-test"
+          set -euo pipefail
+          shopt -s nullglob
+          tests=(native/tests/*_test.cpp)
+          if (( ${#tests[@]} == 0 )); then echo 'No native regression fixtures found'; exit 1; fi
+          for source in "${tests[@]}"; do
+            name="$(basename "$source" .cpp)"
+            g++ -std=c++20 -Wall -Wextra -Werror -pthread -I native/cinema4d/module_template/source "$source" -o "$RUNNER_TEMP/$name"
+            "$RUNNER_TEMP/$name"
+          done
+      - name: Install pinned SDK discovery dependencies
+        run: python3 -m pip install --disable-pip-version-check tree-sitter==0.25.2 tree-sitter-cpp==0.23.4
       - name: Test registry, dispatcher and native IPC roundtrip
         run: |
           export OMNI_SCRATCH_HOST="$RUNNER_TEMP/omni-scratch-host"
           python3 -m unittest discover -s capability_registry -v
+      - name: Test Application Genome discovery and binding pipeline
+        shell: bash
+        run: |
+          set -euo pipefail
+          for suite in research_sdk dependency_engine sdk_compiler binding_codegen auto_discovery parameter_synthesis; do
+            python3 -m unittest discover -s "$suite" -v
+          done

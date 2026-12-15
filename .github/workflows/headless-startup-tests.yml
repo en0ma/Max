@@ -3,69 +3,23 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths:
-      - 'host/cinema4d/trial_lab.py'
-      - 'host/cinema4d/trial_runtime.py'
-      - 'host/cinema4d/existing_host.py'
-      - 'host/cinema4d/integration_smoke.py'
-      - 'host/cinema4d/native_smoke.py'
-      - 'host/cinema4d/test_native_smoke.py'
-      - 'host/cinema4d/rpc_lab.py'
-      - 'host/cinema4d/test_rpc_lab.py'
-      - 'host/cinema4d/mcp_lab.py'
-      - 'host/cinema4d/test_mcp_lab.py'
-      - 'host/cinema4d/scene_mcp.py'
-      - 'host/cinema4d/persistent_scene.py'
-      - 'host/cinema4d/test_scene_mcp.py'
-      - 'capability_registry/scene_catalog.py'
-      - 'host/cinema4d/requirements-mcp.txt'
-      - 'host/cinema4d/test_existing_host.py'
-      - 'host/cinema4d/test_trial_runtime.py'
-      - 'host/cinema4d/license_lab.py'
-      - 'host/cinema4d/test_license_lab.py'
-      - 'host/cinema4d/direct_account.py'
-      - 'host/cinema4d/test_direct_account.py'
-      - 'host/cinema4d/test_trial_host.py'
-      - 'host/cinema4d/interactive_login.py'
-      - 'host/cinema4d/test_interactive_login.py'
-      - '.github/workflows/headless-startup-tests.yml'
   pull_request:
-    branches: [main]
-    paths:
-      - 'host/cinema4d/trial_lab.py'
-      - 'host/cinema4d/trial_runtime.py'
-      - 'host/cinema4d/existing_host.py'
-      - 'host/cinema4d/integration_smoke.py'
-      - 'host/cinema4d/native_smoke.py'
-      - 'host/cinema4d/test_native_smoke.py'
-      - 'host/cinema4d/rpc_lab.py'
-      - 'host/cinema4d/test_rpc_lab.py'
-      - 'host/cinema4d/mcp_lab.py'
-      - 'host/cinema4d/test_mcp_lab.py'
-      - 'host/cinema4d/scene_mcp.py'
-      - 'host/cinema4d/persistent_scene.py'
-      - 'host/cinema4d/test_scene_mcp.py'
-      - 'capability_registry/scene_catalog.py'
-      - 'host/cinema4d/requirements-mcp.txt'
-      - 'host/cinema4d/test_existing_host.py'
-      - 'host/cinema4d/test_trial_runtime.py'
-      - 'host/cinema4d/license_lab.py'
-      - 'host/cinema4d/test_license_lab.py'
-      - 'host/cinema4d/direct_account.py'
-      - 'host/cinema4d/test_direct_account.py'
-      - 'host/cinema4d/test_trial_host.py'
-      - 'host/cinema4d/interactive_login.py'
-      - 'host/cinema4d/test_interactive_login.py'
-      - '.github/workflows/headless-startup-tests.yml'
+    types: [opened, synchronize, reopened, ready_for_review]
 permissions:
   contents: read
 jobs:
   diagnostics:
     runs-on: windows-2022
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - run: python -m pip install --disable-pip-version-check -r host/cinema4d/requirements-mcp.txt
-      - run: python -m unittest host.cinema4d.test_trial_host host.cinema4d.test_license_lab host.cinema4d.test_direct_account host.cinema4d.test_interactive_login host.cinema4d.test_trial_runtime host.cinema4d.test_existing_host host.cinema4d.test_native_smoke host.cinema4d.test_rpc_lab host.cinema4d.test_mcp_lab host.cinema4d.test_scene_mcp -v
+      - name: Run all Cinema 4D license-free regression tests
+        shell: pwsh
+        run: |
+          $tests = @(Get-ChildItem host/cinema4d -Filter 'test_*.py' -File | Sort-Object Name | ForEach-Object { "host.cinema4d.$($_.BaseName)" })
+          if ($tests.Count -eq 0) { throw 'No regression modules discovered' }
+          python -m unittest @tests -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
