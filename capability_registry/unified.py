@@ -12,11 +12,11 @@ from capability_registry.scene_catalog import contracts as managed_contracts
 from capability_registry.external_catalog import contracts as external_contracts
 from capability_registry.composition import composition_catalog
 
-def catalog(native=None):
+def catalog(native=None,*,external=None):
     native=managed_contracts() if native is None else native
     out=[]
     seen=set()
-    for scope,rows in (("managed",native+composition_catalog(native)),("external",external_contracts())):
+    for scope,rows in (("managed",native+composition_catalog(native)),("external",external_contracts() if external is None else external)):
         for row in rows:
             if not ID.fullmatch(row["id"]) or row["id"] in seen or row.get("runtime_enabled") is not False:
                 raise ValueError("duplicate or enabled operational capability")

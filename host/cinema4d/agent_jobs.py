@@ -65,7 +65,12 @@ class ExternalCheckpoints:
         if not isinstance(policy_revision,str) or not policy_revision:raise ValueError("explicit local policy revision required")
         self.c4d=c4d;self.root=Path(workspace).resolve();self.root.mkdir(parents=True,exist_ok=True)
         self.identity=list(identity);self.policy=policy_revision;self.options=dict(editor_options or {})
-        self.contract=fingerprint(catalog())
+        from capability_registry.external_catalog import contracts
+        import copy
+        self.options["native_reader_policy"]=copy.deepcopy(self.options.get("native_reader_policy",()))
+        inventory=catalog(external=contracts(self.options["native_reader_policy"]))
+        self.contract=fingerprint(inventory)
+        self.rows={r["id"]:r for r in select(inventory,"external")}
     def usage(self):
         """Count only owned-format checkpoint artifacts in the trusted root.
 
@@ -79,6 +84,8 @@ class ExternalCheckpoints:
             count+=path.suffix==".c4d";total+=path.stat().st_size
         return count,total
     def save(self,editor):
+        if fingerprint(catalog(external=list(editor.rows.values())))!=self.contract:
+            raise ValueError("checkpoint native contract mismatch")
         editor.check()
         if editor.transaction is not None or editor.uncertain:raise ValueError("uncommitted or uncertain checkpoint")
         # A source-backed checkpoint must retain the trusted source path.
@@ -208,7 +215,7 @@ class AgentJobs:
         if type(principal) is not str or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}",principal):
             raise ValueError("invalid trusted job principal")
         self.principal=principal
-        self.rows={r["id"]:r for r in select(catalog(),"external")}
+        self.rows=dict(checkpoints.rows)
         permitted=frozenset({"capability:"+r["id"] for r in self.rows.values()}|{"effect:"+r["effect"] for r in self.rows.values()})
         self.permissions=permitted if permissions is None else frozenset(permissions)&permitted
         self.permission_sha256=fingerprint(sorted(self.permissions))

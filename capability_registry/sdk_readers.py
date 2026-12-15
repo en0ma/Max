@@ -5,6 +5,7 @@ discovered C++ declaration has the same ABI or ownership behavior.
 Adding a row uses the generic interpreter, not a new operation endpoint.
 """
 from capability_registry.registry import key_for
+import re
 
 SPECS=(
     ("node","GetName",(),"text",None),
@@ -22,16 +23,43 @@ SPECS=(
     ("spline","IsClosed",(),"boolean",None),
 )
 
-def reader_contracts():
+def reader_contracts(policy=()):
+    """Compile local semantic reviews, not agent-provided method names.
+
+    A local review ID records a decision, not licensed runtime evidence.
+    """
+    if type(policy) not in (list,tuple) or len(policy)>1024:
+        raise ValueError("invalid native reader policy")
+    specs=[(*spec,None) for spec in SPECS]
+    existing={(r,m) for r,m,_,_,_ in SPECS}
+    for item in policy:
+        if type(item) is not dict or set(item)!={"receiver","method","arguments","result","guard","review_id"}:
+            raise ValueError("invalid native reader policy entry")
+        receiver,method,args,result,guard,review=(item[k] for k in ("receiver","method","arguments","result","guard","review_id"))
+        if (receiver not in ("node","object","point","polygon","spline") or
+            type(method) is not str or not re.fullmatch(r"(Get|Is|Has)[A-Za-z0-9_]{1,100}",method) or
+            type(args) is not list or args not in ([],["integer"]) or
+            result not in ("text","integer","count","boolean","vector","matrix","object_ref") or
+            type(review) is not str or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}",review) or
+            (receiver,method) in existing):
+            raise ValueError("unsupported native reader policy")
+        if (args==[] and guard is not None) or (args==["integer"] and
+            not ((guard=="point_index" and receiver in ("point","polygon","spline")) or
+                 (guard=="polygon_index" and receiver=="polygon"))):
+            raise ValueError("unsupported native reader guard")
+        existing.add((receiver,method))
+        specs.append((receiver,method,args,result,guard,review))
     rows=[]
-    for receiver,method,args,result,guard in SPECS:
+    for receiver,method,args,result,guard,review in specs:
         signature=receiver+"."+method+"("+",".join(args)+")->"+result
-        rows.append({"id":key_for("sdk.python.reader.v1:"+signature),
-                     "signature":signature,"receiver":receiver,"method":method,
-                     "arguments":list(args),"result":result,"guard":guard,
-                     "effect":"read","runtime_enabled":False,
-                     "review_scope":"isolated_external_document",
-                     "ownership":"borrowed_scoped_result" if result=="object_ref" else "copied_value"})
+        row={"id":key_for("sdk.python.reader.v1:"+signature),
+             "signature":signature,"receiver":receiver,"method":method,
+             "arguments":list(args),"result":result,"guard":guard,
+             "effect":"read","runtime_enabled":False,
+             "review_scope":"isolated_external_document",
+             "ownership":"borrowed_scoped_result" if result=="object_ref" else "copied_value"}
+        if review is not None:row["local_review_id"]=review
+        rows.append(row)
     if len({r["id"] for r in rows})!=len(rows):raise ValueError("duplicate SDK reader contract")
     return rows
 
@@ -61,7 +89,7 @@ def writer_contracts():
     return rows
 
 
-def native_contracts():
+def native_contracts(reader_policy=()):
     """Each reviewed signature is itself an operational Genome identity.
 
     Inputs are generated from the signature's argument codecs. There is no
@@ -74,13 +102,13 @@ def native_contracts():
     codecs={"integer":{"type":"integer","minimum":-2147483648,"maximum":2147483647},
             "vector":VECTOR,"text":NAME}
     rows=[]
-    for row in reader_contracts()+writer_contracts():
+    for row in reader_contracts(reader_policy)+writer_contracts():
         fields={"receiver_id":copy.deepcopy(IDENT)}
         for i,kind in enumerate(row["arguments"]):
             field=copy.deepcopy(codecs[kind])
             if row["effect"]=="write" and kind=="vector":
                 field["items"]["minimum"],field["items"]["maximum"]=row["bounds"]
-            if kind=="integer" and row["guard"]=="point_index":
+            if kind=="integer" and row["guard"] in ("point_index","polygon_index"):
                 field.update(minimum=0,maximum=999999)
             fields["a"+str(i)]=field
         rows.append({**row,"name":"sdk."+row["receiver"]+"."+row["method"],

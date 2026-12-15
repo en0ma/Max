@@ -13,7 +13,7 @@ class ExternalOwner:
         self.session=secrets.token_hex(16)
         sdk,host,binary=identity
         scope=frozenset({"isolated_scene_lab","external_document"})
-        inventory=catalog()
+        inventory=catalog(external=list(editor.rows.values()))
         self.rows={r["id"]:r for r in select(inventory,"external")}
         if set(editor.rows)!=set(self.rows): raise ValueError("external contract mismatch")
         permitted=frozenset({"capability:"+r["id"] for r in self.rows.values()}|{"effect:"+r["effect"] for r in self.rows.values()})
@@ -39,7 +39,7 @@ class ExternalOwner:
                 return (result=={"status":"rejected"} and not editor.uncertain) or (
                     result.get("status")=="ok" and type(result.get("value")) is dict and not editor.uncertain)
             routes.append(Route(ident,route_id,"sdk_python",row["effect"],sdk,host,binary,"",
-                "external.lab.v1",scope,frozenset(),acceptance_only=True))
+                row.get("local_review_id","external.lab.v1"),scope,frozenset(),acceptance_only=True))
             handlers[route_id]=Handler(validate,execute,verify,recovery=recovery)
         self.dispatcher=Dispatcher(Linker(inventory,routes,acceptance_mode=True),handlers,
             session_budget=4096,max_bytes=2*1024*1024,max_array=16384)

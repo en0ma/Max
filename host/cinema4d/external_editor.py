@@ -195,7 +195,7 @@ def creative_parameter_rules(c4d):
     return rules
 
 class ExternalEditor:
-    def __init__(self,c4d,doc,workspace,source_hash,*,rules=None,node_rules=None,assets=None,resource_rules=None,source_path=None,description_read_types=()):
+    def __init__(self,c4d,doc,workspace,source_hash,*,rules=None,node_rules=None,assets=None,resource_rules=None,source_path=None,description_read_types=(),native_reader_policy=()):
         self.c4d=c4d; self.doc=doc; self.workspace=Path(workspace).resolve()
         self.workspace.mkdir(parents=True,exist_ok=True)
         self.source_hash=source_hash; self.source_path=source_path
@@ -215,7 +215,9 @@ class ExternalEditor:
             if not isinstance(token,str) or not token or not path.is_file() or path.is_symlink(): raise ValueError("invalid provisioned asset")
             path=path.resolve()
             self.assets[token]=(path,digest(path))
-        self.rows={r["id"]:r for r in contracts()}
+        import copy
+        self.native_reader_policy=copy.deepcopy(native_reader_policy)
+        self.rows={r["id"]:r for r in contracts(self.native_reader_policy)}
         self.by_name={r["name"]:r["id"] for r in self.rows.values()}
         self.initial_topology=topology(doc)
         self.object_order=list(range(1,len(inventory(doc)[0])+1))

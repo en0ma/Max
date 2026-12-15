@@ -5,7 +5,6 @@ metadata chooses the SDK method. Values and object references are copied
 or scoped; no raw SDK object or native pointer leaves the owner thread.
 """
 import math
-from capability_registry.sdk_readers import reader_contracts,writer_contracts,native_contracts
 from host.cinema4d.external_document import inventory,matrix
 from host.cinema4d.external_editor import Rejected,vec
 
@@ -24,23 +23,23 @@ def supports(editor,obj,material,row):
 def discover(editor,ident):
     editor.check()
     obj,material=receiver(editor,ident)
-    rows=[row for row in native_contracts() if supports(editor,obj,material,row)
-          and callable(getattr(obj,row["method"],None))]
+    rows=[row for row in editor.rows.values() if row.get("kind")=="native_signature"
+          and supports(editor,obj,material,row) and callable(getattr(obj,row["method"],None))]
     return {"methods":rows,"by_name":{row["method"]:row["id"] for row in rows}}
 
 def invoke(editor,ident,method_id,args):
     editor.check()
     obj,material=receiver(editor,ident)
-    row=next((row for row in reader_contracts() if row["id"]==method_id),None)
-    if row is None or not supports(editor,obj,material,row):raise Rejected("unreviewed SDK reader")
+    row=editor.rows.get(method_id)
+    if row is None or row.get("kind")!="native_signature" or row["effect"]!="read" or not supports(editor,obj,material,row):raise Rejected("unreviewed SDK reader")
     if type(args) is not list or len(args)!=len(row["arguments"]):raise Rejected("SDK reader arity")
     if any(kind!="integer" or type(value) is not int or not -2147483648<=value<=2147483647
            for kind,value in zip(row["arguments"],args)):
         raise Rejected("SDK reader argument type")
-    if row["guard"]=="point_index":
-        count=obj.GetPointCount()
+    if row["guard"] in ("point_index","polygon_index"):
+        count=obj.GetPointCount() if row["guard"]=="point_index" else obj.GetPolygonCount()
         if type(count) is not int or not 0<=count<=1_000_000 or not 0<=args[0]<count:
-            raise Rejected("SDK reader point index")
+            raise Rejected("SDK reader index")
     function=getattr(obj,row["method"],None)
     if not callable(function):raise Rejected("SDK reader unavailable")
     value=function(*args)
@@ -71,8 +70,8 @@ def prepare_writer(editor,args):
     """Compile a reviewed direct mutation into the shared edit journal."""
     editor.check()
     obj,material=receiver(editor,args["receiver_id"])
-    row=next((row for row in writer_contracts() if row["id"]==args["method_id"]),None)
-    if row is None or not supports(editor,obj,material,row):raise Rejected("unreviewed SDK writer")
+    row=editor.rows.get(args["method_id"])
+    if row is None or row.get("kind")!="native_signature" or row["effect"]!="write" or not supports(editor,obj,material,row):raise Rejected("unreviewed SDK writer")
     if editor.transaction is None:raise Rejected("SDK writer requires transaction")
     if obj.GetCTracks() and row["readback"]!="get_name":raise Rejected("animated resource requires animation edit")
     values=args["arguments"]

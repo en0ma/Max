@@ -374,6 +374,32 @@ class ExternalEditorTests(unittest.TestCase):
             self.assertEqual(call("get_transform",object_id=mesh)["position"],[4,5,6])
             owner.close()
 
+    def test_local_manifest_adds_native_reader_without_dispatch_changes(self):
+        from host.cinema4d.agent_jobs import ExternalCheckpoints,AgentJobs
+        from host.cinema4d.external_owner import ExternalOwner
+        from unittest.mock import patch
+        policy=[{"receiver":"point","method":"GetReviewedCount","arguments":[],
+                 "result":"count","guard":None,"review_id":"fixture-count"}]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(Point,"GetReviewedCount",lambda obj:obj.GetPointCount(),create=True):
+            root=Path(tmp);source=root/"source.c4d";save(Doc(),source)
+            c4d=api();identity=("a"*64,"fixture","b"*64)
+            editor=ExternalEditor.open(c4d,source,root/"output",rules={},native_reader_policy=policy)
+            mesh=editor.describe()["objects"][1]["object_id"]
+            owner=ExternalOwner(editor,identity)
+            ident=editor.by_name["sdk.point.GetReviewedCount"]
+            self.assertEqual(owner.invoke(ident,{"receiver_id":mesh}),{"value":4})
+            with self.assertRaises(Rejected):owner.invoke(ident,{"receiver_id":mesh,"a0":1})
+            options={"rules":{},"native_reader_policy":policy}
+            cp=ExternalCheckpoints(c4d,root/"cp",identity,policy_revision="fixture",editor_options=options)
+            jobs=AgentJobs(cp);job=jobs.create(editor,[[{"id":"count","capability_id":ident,"arguments":{"receiver_id":mesh}}]])
+            self.assertEqual(jobs.advance(job)["status"],"completed")
+            self.assertEqual(jobs.load(job)["results"]["count"],{"value":4})
+            other=ExternalCheckpoints(c4d,root/"cp",identity,policy_revision="fixture",editor_options={"rules":{}})
+            with self.assertRaises(ValueError):other.restore(jobs.load(job)["checkpoint"])
+            with self.assertRaises(ValueError):
+                ExternalEditor.open(c4d,source,root/"bad",rules={},native_reader_policy=[{**policy[0],"method":"SetName"}])
+            owner.close()
+
     def test_generic_direct_sdk_reader_signature_contract(self):
         from host.cinema4d.external_owner import ExternalOwner
         with tempfile.TemporaryDirectory() as tmp:
