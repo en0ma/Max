@@ -59,6 +59,8 @@ class TestInventory(unittest.TestCase):
             self.assertEqual(observed,set(names))
             manifest=build(records,"a"*64)
             self.assertEqual(len(lab_catalog(manifest)),len(contracts()))
+            import json
+            self.assertEqual(lab_catalog(json.loads(json.dumps(manifest))),lab_catalog(manifest))
             records[0]["symbols"]=[s for s in records[0]["symbols"] if s["label"]!="InsertObject"]
             with self.assertRaises(ValueError): lab_catalog(build(records,"a"*64))
 if __name__=="__main__":

@@ -78,11 +78,11 @@ RESOURCE_READS={
 # Explicit reviewed lifetime contracts. Compiler checks types; document
 # membership and transfer/readback are independently checked by the owner.
 RESOURCE_FACTORIES={
-    4:{"name":"primitive","allocator":"BaseObject","owner_type":"BaseObject","arguments":("Int32",),"transfer":"InsertObject"},
-    19:{"name":"mesh","allocator":"PolygonObject","owner_type":"BaseObject","arguments":("Int32","Int32"),"transfer":"InsertObject"},
-    20:{"name":"spline","allocator":"SplineObject","owner_type":"BaseObject","arguments":("Int32","SPLINETYPE"),"transfer":"InsertObject"},
-    26:{"name":"material","allocator":"BaseMaterial","owner_type":"BaseMaterial","arguments":("Int32",),"transfer":"InsertMaterial"},
-    29:{"name":"texture_tag","allocator":"TextureTag","owner_type":"BaseTag","arguments":(),"transfer":"InsertTag"},
+    4:{"name":"primitive","allocator":"BaseObject","owner_type":"BaseObject","arguments":["Int32"],"transfer":"InsertObject"},
+    19:{"name":"mesh","allocator":"PolygonObject","owner_type":"BaseObject","arguments":["Int32","Int32"],"transfer":"InsertObject"},
+    20:{"name":"spline","allocator":"SplineObject","owner_type":"BaseObject","arguments":["Int32","SPLINETYPE"],"transfer":"InsertObject"},
+    26:{"name":"material","allocator":"BaseMaterial","owner_type":"BaseMaterial","arguments":["Int32"],"transfer":"InsertMaterial"},
+    29:{"name":"texture_tag","allocator":"TextureTag","owner_type":"BaseTag","arguments":[],"transfer":"InsertTag"},
 }
 SCENE_LIMIT=181
 SPECS=tuple(sorted(SPECS+tuple((name,op,"read",(method,),f"Read reviewed {cls}::{method}.")
