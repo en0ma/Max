@@ -5,6 +5,8 @@ license untouched. The caller must authorize this host and its license.
 """
 import json
 import os
+import re
+import secrets
 from pathlib import Path
 import tempfile
 from host.cinema4d.trial_lab import run_host, MARKERS
@@ -21,6 +23,47 @@ def assess(ok,data,console,diagnostics):
             "native_sync_smoke_verified":bool(ok and baseline and plugin and command and all(markers.values())),
             "mailbox_event_verified":bool(evidence and mailbox),
             "diagnostics":diagnostics}
+
+def preflight_native(env):
+    module=Path(env["OMNI_MODULE_PATH"]).resolve(strict=True)
+    binaries=list(module.rglob("omnibridge_probe*.xdl64"))
+    plugin_id=int(env["OMNI_PLUGIN_ID"])
+    if not module.is_dir() or len(binaries)!=1 or not binaries[0].is_file() or not 0<plugin_id<=2147483647:
+        raise ValueError("invalid native module or lab plugin ID")
+    return module
+
+def run_native_app(exe,env,timeout,expected_version):
+    """Use the same authorized Maxon App session as stock runtime; no license operations."""
+    module=preflight_native(env)
+    nonce=secrets.token_hex(16)
+    result={"native_sync_smoke_verified":False,"mailbox_event_verified":False,"config_restored":False}
+    config=exe.parent/"resource"/"config.txt"
+    original=config.read_bytes()
+    updated=re.sub(rb"(?mi)^[ \t]*(?:g_licenseModel|g_disableConsoleOutput)[ \t]*=.*$",b"",original)
+    try:
+        config.write_bytes(updated+b"\r\ng_licenseModel=LICENSEMODEL::MAXONAPP\r\ng_disableConsoleOutput=false\r\n")
+        child={**env,"g_additionalModulePath":str(module),"OMNI_NATIVE_NONCE":nonce,
+               "OMNI_CAPTURE_STARTUP_LOG":"true"}
+        for key in ("MAXON_EMAIL","MAXON_PASSWORD","OMNI_START_TRIAL"):
+            child.pop(key,None)
+        script=Path(__file__).resolve().with_name("integration_smoke.py")
+        with tempfile.TemporaryDirectory(prefix="omni-native-") as tmp:
+            ok,data,console,diag=run_host(exe,str(script),child,Path(tmp)/"report.json",
+                                        existing_license=True,timeout=timeout)
+        result.update(assess(ok,data,console,diag))
+        fresh=(data.get("nonce")==nonce and type(data.get("pid")) is int and data["pid"]>0
+               and type(expected_version) is int and expected_version>0
+               and type(data.get("host_version")) is int and data["host_version"]==expected_version)
+        result["fresh_native_report"]=fresh
+        result["native_sync_smoke_verified"]=bool(fresh and result["native_sync_smoke_verified"])
+        result["mailbox_event_verified"]=bool(fresh and result["mailbox_event_verified"])
+        if fresh:
+            result["native_host_pid"]=data["pid"]
+            result["native_host_version"]=data["host_version"]
+    finally:
+        config.write_bytes(original)
+        result["config_restored"]=config.read_bytes()==original
+    return result
 
 def main():
     env=os.environ.copy()

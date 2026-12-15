@@ -10,13 +10,14 @@ from host.cinema4d import trial_runtime as lab
 from host.cinema4d.trial_lab import TRIAL_IDS
 
 class TrialRuntimeTests(unittest.TestCase):
-    def simulate(self,existing=True,start=False,fail=None,host_ok=True):
+    def simulate(self,existing=True,start=False,fail=None,host_ok=True,native=False,native_ok=True,build_ok=True):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d); exe=root/"c4dpy.exe"; mx=root/"mx1.exe"
             exe.touch(); mx.touch()
             env={"MAXON_EMAIL":"fixture@example.invalid","MAXON_PASSWORD":"fixture",
                  "OMNI_C4DPY":str(exe),"OMNI_CONFIRM_TRIAL":"true",
                  "OMNI_START_TRIAL":str(start).lower()}
+            env["OMNI_RUN_TRIAL_NATIVE"]=str(native).lower()
             commands=[]
             active=existing
             def call(args,child,timeout=90):
@@ -27,10 +28,13 @@ class TrialRuntimeTests(unittest.TestCase):
                 if op==fail: return False,b""
                 if op==("license","trial","start"): active=True
                 return True,TRIAL_IDS[0].encode() if active and op==("license","list") else b""
+            def fake_native(*args):
+                commands.append(("host","native"))
+                return {"native_sync_smoke_verified":native_ok,"mailbox_event_verified":False,"config_restored":True}
             old=Path.cwd()
             try:
                 os.chdir(root)
-                with patch.dict(os.environ,env,clear=True),patch.object(lab,"MX1",mx),patch.object(lab,"call",side_effect=call),patch.object(lab,"run_runtime",return_value={"runtime_verified":host_ok,"config_restored":True}) as runtime,contextlib.redirect_stdout(io.StringIO()):
+                with patch.dict(os.environ,env,clear=True),patch.object(lab,"MX1",mx),patch.object(lab,"call",side_effect=call),patch.object(lab,"preflight_native",side_effect=None if build_ok else ValueError("missing build")),patch.object(lab,"run_native_app",side_effect=fake_native),patch.object(lab,"run_runtime",return_value={"runtime_verified":host_ok,"config_restored":True,"host_version":2027101}) as runtime,contextlib.redirect_stdout(io.StringIO()):
                     code=lab.main()
                 report=json.loads((root/"maxon-trial-runtime-summary.json").read_text())
                 return code,report,commands,runtime.call_count
@@ -85,4 +89,25 @@ class TrialRuntimeTests(unittest.TestCase):
         self.assertEqual(code,1)
         self.assertFalse(r["runtime_verified"])
         self.assertEqual(c[-1],("user","logout"))
+    def test_native_requires_preflight_before_any_login(self):
+        code,r,c,n=self.simulate(native=True,build_ok=False)
+        self.assertEqual(code,1)
+        self.assertEqual(c,[])
+        self.assertEqual(n,0)
+    def test_native_success_before_cleanup(self):
+        code,r,c,n=self.simulate(existing=False,start=True,native=True)
+        self.assertEqual(code,0)
+        self.assertTrue(r["native_sync_smoke_verified"])
+        self.assertFalse(r["mailbox_event_verified"])
+        self.assertLess(c.index(("host","native")),c.index(("license","release")))
+    def test_native_failure_preserves_runtime_evidence(self):
+        code,r,c,n=self.simulate(native=True,native_ok=False)
+        self.assertEqual(code,1)
+        self.assertTrue(r["runtime_verified"])
+        self.assertFalse(r["native_sync_smoke_verified"])
+    def test_stock_failure_skips_native(self):
+        code,r,c,n=self.simulate(native=True,host_ok=False)
+        self.assertEqual(code,1)
+        self.assertFalse(r["native_attempted"])
+        self.assertNotIn(("host","native"),c)
 if __name__=="__main__": unittest.main()

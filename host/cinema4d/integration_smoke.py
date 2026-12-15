@@ -9,7 +9,8 @@ def main():
     destination=Path(os.environ["OMNIBRIDGE_REPORT"]).resolve()
     here=Path(__file__).resolve().parent
     report={"evidence":"single_process_native_integration",
-            "baseline_verified":False,"plugin_found":False,"command_returned":False}
+            "baseline_verified":False,"plugin_found":False,"command_returned":False,
+            "nonce":os.environ.get("OMNI_NATIVE_NONCE"),"pid":os.getpid()}
     try:
         with tempfile.TemporaryDirectory(prefix="omni-host-probes-") as d:
             root=Path(d)

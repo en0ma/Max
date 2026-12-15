@@ -6,9 +6,11 @@ An existing trial is never restarted; vendor licensing decides usability.
 """
 import json
 import os
+from time import monotonic
 from pathlib import Path
 from host.cinema4d.license_lab import MX1, call, listed_license, run_runtime
 from host.cinema4d.trial_lab import TRIAL_IDS
+from host.cinema4d.existing_host import preflight_native, run_native_app
 
 def main():
     env=os.environ.copy()
@@ -22,6 +24,8 @@ def main():
             "post_release_refresh_ok":None,"post_release_list_ok":None,
             "post_release_trial_identifier_listed":None,
             "release_verified":False,"logout_ok":None,"status":"preflight"}
+    native=env.get("OMNI_RUN_TRIAL_NATIVE")=="true"
+    report.update(native_requested=native,native_attempted=False,native_sync_smoke_verified=False,mailbox_event_verified=False)
     login_attempted=False
     success=False
     try:
@@ -30,6 +34,12 @@ def main():
         exe=Path(env["OMNI_C4DPY"]).resolve(strict=True)
         if not (MX1.is_file() and exe.is_file()):
             raise ValueError("installed tools required")
+        if native:
+            report["status"]="native_build_preflight"
+            preflight_native(env)
+            report["native_build_preflight_ok"]=True
+        timeout=int(env.get("OMNI_HOST_TIMEOUT_SECONDS","1800"))
+        if not 180<=timeout<=1800: raise ValueError("invalid timeout")
         login_attempted=True
         report["status"]="login"
         report["login_ok"],_=call([str(MX1),"user","login","-u",account[0],"-p",account[1]],env)
@@ -67,9 +77,24 @@ def main():
         report["service_info_ok"],_=call([str(MX1),"service","info"],env)
         print("Trial entitlement listed after refresh; launching stock host",flush=True)
         env["OMNI_LIVE_STARTUP_TRACE"]="true"
+        deadline=monotonic()+timeout
         report.update(run_runtime(exe,env))
         success=report["runtime_verified"] and report["config_restored"]
         report["status"]="runtime_verified" if success else "host_runtime_unverified"
+        if native and success:
+            success=False
+            remaining=int(deadline-monotonic())
+            if remaining<1:
+                report["status"]="native_budget_exhausted"
+            else:
+                report["status"]="native_runtime"
+                report["native_attempted"]=True
+                result=run_native_app(exe,env,remaining,report.get("host_version"))
+                report["native_result"]=result
+                report["native_sync_smoke_verified"]=result["native_sync_smoke_verified"]
+                report["mailbox_event_verified"]=result["mailbox_event_verified"]
+                success=result["native_sync_smoke_verified"] and result["config_restored"]
+                report["status"]="native_verified" if success else "native_unverified"
     except Exception:
         success=False
     finally:

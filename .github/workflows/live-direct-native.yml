@@ -3,13 +3,14 @@ on:
   workflow_dispatch:
     inputs:
       runtime_method:
-        description: Stock runtime using a trial or commercial seat, or previous interactive native experiment
+        description: Trial native integration, stock runtime, or previous interactive native experiment
         type: choice
         options:
+          - trial_native
           - trial_runtime
           - mx1_runtime
           - interactive_native
-        default: trial_runtime
+        default: trial_native
       start_trial:
         description: One-time first activation only; leave off if an existing trial is listed
         type: boolean
@@ -54,7 +55,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Select latest official Cinema 4D for trial runtime
-        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'trial_runtime'
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && (inputs.runtime_method == 'trial_runtime' || inputs.runtime_method == 'trial_native')
         shell: pwsh
         run: |
           "INSTALLER_URL=https://mx-app-blob-prod.maxon.net/mx-package-production/installer/windows/maxon/cinema4d/releases/2027.1.1/Cinema4D_2027_2027.1.1_Win.exe" >> $env:GITHUB_ENV
@@ -91,7 +92,7 @@ jobs:
           Write-Host "Installed c4dpy file version: $($hostExe.VersionInfo.FileVersion)"
           if ($sdk) { "C4D_SDK_ARCHIVE=$($sdk.FullName)" >> $env:GITHUB_ENV }
       - name: Select installed Windows SDK
-        if: github.ref == 'refs/heads/main' || inputs.runtime_method == 'interactive_native'
+        if: github.ref == 'refs/heads/main' || inputs.runtime_method == 'interactive_native' || inputs.runtime_method == 'trial_native'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -105,7 +106,7 @@ jobs:
           "OMNI_WINSDK=$chosen" >> $env:GITHUB_ENV
           @{ selected=$chosen; maxon_reference='10.0.20348.0'; reference_match=[bool]$exact } | ConvertTo-Json | Set-Content toolchain-report.json
       - name: Compile native module before consuming trial
-        if: github.ref == 'refs/heads/main' || inputs.runtime_method == 'interactive_native'
+        if: github.ref == 'refs/heads/main' || inputs.runtime_method == 'interactive_native' || inputs.runtime_method == 'trial_native'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -202,7 +203,7 @@ jobs:
           OMNI_RUN_NATIVE: 'true'
           OMNI_HOST_TIMEOUT_SECONDS: ${{ inputs.host_timeout_seconds || '1800' }}
         run: python -m host.cinema4d.interactive_login
-      - name: Verify actual Cinema 4D runtime in trial mode
+      - name: Verify stock runtime and optional native plugin on authorized trial device
         if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'trial_runtime'
         timeout-minutes: 45
         env:
@@ -210,6 +211,7 @@ jobs:
           MAXON_PASSWORD: ${{ secrets.MAXON_PASSWORD }}
           OMNI_CONFIRM_TRIAL: 'true'
           OMNI_START_TRIAL: ${{ inputs.start_trial }}
+          OMNI_RUN_TRIAL_NATIVE: ${{ inputs.runtime_method == 'trial_native' }}
           OMNI_HOST_TIMEOUT_SECONDS: ${{ inputs.host_timeout_seconds || '1800' }}
         run: python -m host.cinema4d.trial_runtime
       - name: Verify actual Cinema 4D runtime via assigned Maxon App license
@@ -233,5 +235,7 @@ jobs:
             maxon-license-summary.json
             maxon-trial-runtime-summary.json
             cinema4d-runtime-proof.c4d
+            install-report.json
+            toolchain-report.json
           if-no-files-found: ignore
           retention-days: 3

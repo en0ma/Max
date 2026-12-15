@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
-from host.cinema4d.existing_host import assess
+from host.cinema4d.existing_host import assess, run_native_app
 from host.cinema4d.trial_lab import MARKERS, run_host
 
 class ExistingHostTests(unittest.TestCase):
@@ -44,4 +44,29 @@ class ExistingHostTests(unittest.TestCase):
             self.assertFalse(r["mailbox_event_verified"])
         r=assess(True,data,raw+b"\nOmniBridge: worker-to-main-thread mailbox probe passed",{})
         self.assertTrue(r["mailbox_event_verified"])
+    def test_native_app_requires_fresh_report_and_restores_config(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            exe=root/"c4dpy.exe"; exe.touch()
+            module=root/"plugins"; module.mkdir()
+            (module/"omnibridge_probe.xdl64").touch()
+            resource=root/"resource"; resource.mkdir()
+            config=resource/"config.txt"; config.write_bytes(b"original=true")
+            env={"OMNI_MODULE_PATH":str(module),"OMNI_PLUGIN_ID":"1000001","MAXON_PASSWORD":"fixture"}
+            for matches in (True,False):
+                def fake(exe,script,child,path,**kwargs):
+                    self.assertNotIn("MAXON_PASSWORD",child)
+                    self.assertEqual(child["g_additionalModulePath"],str(module))
+                    self.assertIn(b"LICENSEMODEL::MAXONAPP",config.read_bytes())
+                    self.assertTrue(kwargs["existing_license"])
+                    self.assertEqual(kwargs["timeout"],45)
+                    data={"evidence":"single_process_native_integration","baseline_verified":True,
+                          "plugin_found":True,"command_returned":True,"host_version":2027101,
+                          "pid":42,"nonce":child["OMNI_NATIVE_NONCE"] if matches else "stale"}
+                    return True,data,"\n".join(MARKERS).encode(),{"status":"exited"}
+                with patch("host.cinema4d.existing_host.run_host",side_effect=fake):
+                    r=run_native_app(exe,env,45,2027101)
+                self.assertEqual(r["native_sync_smoke_verified"],matches)
+                self.assertTrue(r["config_restored"])
+                self.assertEqual(config.read_bytes(),b"original=true")
 if __name__=="__main__": unittest.main()
