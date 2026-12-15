@@ -135,7 +135,7 @@ def city_response(raw,response):
 
 # Session requests use the same fixed wire sizes, separate negotiated mode.
 # Payload: id/type, three unsigned values, two reserved zeros.
-SCENE_CALLS=181
+SCENE_CALLS=182
 SCENE_OBJECTS=10
 # Read the same reviewed catalog in the isolated c4dpy and client interpreters.
 import runpy as _runpy
@@ -167,7 +167,7 @@ def scene_request(seq,op,ident=0,x=0,y=0,z=0,index=0,reserved=0):
         if bool(ident)!=("object_id" in row["input_types"]) or x or y or z: raise ValueError("invalid native scalar read")
     elif op==4:
         if ident not in _SCENE_CATALOG["ALLOCATABLE_KINDS"].values() or x>SCENE_MAX or y or z: raise ValueError("invalid create")
-    elif op in (10,33,34,35):
+    elif op in (10,33,34,35,53):
         if ident or x or y or z: raise ValueError("invalid control")
     elif op in (31,32):
         p=_SCENE_CATALOG["scalar_parameter"](x)
@@ -254,7 +254,7 @@ def scene_response(raw,response):
         elif op in (31,32):
             p=_SCENE_CATALOG["scalar_parameter"](a)
             if x!=a or y!=b or p is None or not p["minimum"]<=z<=p["maximum"] or (op==31 and z!=c): raise ValueError("keyframe readback mismatch")
-        elif op in (33,34,35) and (x,y,z)!=(1,0,0): raise ValueError("transaction readback mismatch")
+        elif op in (33,34,35,53) and (x,y,z)!=(1,0,0): raise ValueError("verified control readback mismatch")
         elif op==36 and (x,y,z)!=(a,b,1): raise ValueError("preview readback mismatch")
         elif op==26 and (x,y,z)!=(seq,0,0): raise ValueError("material creation readback mismatch")
         elif op in (29,50) and (x,y,z)!=(a,0,0): raise ValueError("material reference readback mismatch")

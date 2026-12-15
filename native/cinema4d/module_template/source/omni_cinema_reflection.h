@@ -99,6 +99,32 @@ inline ReflectionInvokeStatus invoke_reviewed_int32(const maxon::Id& id,const ma
     return invoke_reviewed_static(id,enclosing,out,value);
 }
 
+// Concrete reviewed SDK reflection contract; the receiver is a borrowed
+// Function metadata object returned by the SDK, never a client pointer.
+inline ReflectionInvokeStatus verify_reflected_purity_member() {
+    using Function=maxon::reflection::Function;
+    using Kind=maxon::reflection::Member::KIND;
+    if(!cinema::GeIsMainThread()) return ReflectionInvokeStatus::unavailable;
+    const maxon::Id method("IsPure");
+    const maxon::Id enclosing("net.maxon.reflection.interface.function");
+    const Function* match=nullptr;
+    std::size_t count=0;
+    auto found=Function::FindAll(method,[&](const Function* f)->maxon::Result<maxon::Bool> {
+        if(!f || f->GetSimpleName()!=method || f->GetKind()!=Kind::CONST_INSTANCE_FUNCTION ||
+           !f->GetEnclosingContainer() || f->GetEnclosingContainer()->GetId()!=enclosing ||
+           f->GetParameterTypes().GetCount()!=0 ||
+           !reflection_exact_parameter<maxon::Bool>(f->GetReturnType())) return true;
+        match=f;
+        ++count;
+        return true;
+    });
+    if(found==maxon::FAILED || count!=1 || !match) return ReflectionInvokeStatus::unavailable;
+    const auto expected=match->IsPure();
+    auto observed=match->Invoke<maxon::Bool(const Function*)>(match);
+    if(observed==maxon::FAILED || observed.GetValue()!=expected) return ReflectionInvokeStatus::uncertain;
+    return ReflectionInvokeStatus::ok;
+}
+
 inline bool reflection_smoke() {
     const auto snapshot=observe_reflection();
     return snapshot.visited>0 && (snapshot.status==ReflectionStatus::complete ||

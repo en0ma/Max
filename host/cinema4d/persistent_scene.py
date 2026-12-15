@@ -263,6 +263,9 @@ class LiveScene:
                     expected=tuple(value for v in (matrix.off,matrix.v1,matrix.v2,matrix.v3) for value in (v.x,v.y,v.z))
                 if len(expected)!=len(result) or any(not math.isclose(a,b,rel_tol=1e-12,abs_tol=1e-12) for a,b in zip(expected,result)):
                     raise RuntimeError("independent native numeric readback mismatch")
+            elif op==53:
+                if result!=(1,0,0): raise RuntimeError("reflection conformance receipt mismatch")
+                self.verify(self.doc,name)
             elif op==48:
                 obj=self.find_object(ident)
                 if obj is None: raise RuntimeError("missing description receiver")

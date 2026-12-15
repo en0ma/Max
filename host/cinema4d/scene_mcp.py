@@ -90,7 +90,7 @@ def register(server,session,manifest=None,*,start_sequence=0,namespace=None):
             frame=(local(args["object_id"]) if "object_id" in args else 0,0,0,0)
         elif op==4:
             frame=(KINDS[args["kind"]],local(args["parent_id"]) if args["parent_id"] else 0,0,0)
-        elif op in (10,33,34,35): frame=(0,0,0,0)
+        elif op in (10,33,34,35,53): frame=(0,0,0,0)
         elif op==36: frame=(local(args["object_id"]),args["width"],args["height"],0)
         elif op in (31,32):
             p=SCALAR_PARAMETERS[args["parameter"]]
@@ -234,6 +234,8 @@ def register(server,session,manifest=None,*,start_sequence=0,namespace=None):
                 png_bytes_receipt(data,result[0],result[1])
                 image=ImageContent(type="image",mimeType="image/png",data=base64.b64encode(data).decode("ascii"))
                 out={"width":result[0],"height":result[1],"verified":True}
+            elif op==53:
+                out={"verified":True}
             elif op in (33,34,35):
                 transaction=next_transaction
                 out={"verified":True}
@@ -610,6 +612,7 @@ async def check(session,listed):
     if await call("render_preview",object_id=camera,width=96,height=64)!={"width":96,"height":64,"verified":True}: raise ValueError("first preview mismatch")
     if await call("render_preview",object_id=camera,width=128,height=96)!={"width":128,"height":96,"verified":True}: raise ValueError("second preview mismatch")
     print("OMNI_STAGE scene_save",flush=True)
+    if await call("verify_reflection_invocation")!={"verified":True}: raise ValueError("reflected invocation mismatch")
     if await call("save_scene")!={"objects":RPC["SCENE_OBJECTS"],"verified":True}: raise ValueError("save mismatch")
     bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["get_position"],"arguments":{"object_id":a}})
     if not bad.isError: raise ValueError("closed session accepted")

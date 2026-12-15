@@ -231,3 +231,7 @@ Use a bounded loopback broker with one-use session-scoped credentials, separate 
 ## Trusted external C4D inspection and editable adoption
 
 Add bounded local external-file inspection and explicit import of the reviewed static primitive subset into a new managed session. Preflight hierarchy, types, tracks, tags, numeric representation and resource budget before assigning managed identities; preserve source hash and original names and independently verify world transforms. Reject unsupported editable imports rather than silently drop resources. Add fixture tests and a real external-file conformance scenario. The source file is never overwritten; untrusted plugin-loaded files are not sandboxed.
+
+## Concrete reflection invocation contract
+
+Register Function::IsPure() const as the first reviewed reflected metadata capability. Match enclosing SDK interface ID, simple name, kind, exact return type and zero explicit arguments; pass only a borrowed SDK Function receiver and compare to direct SDK readback. Add native dispatch, MCP schema, fixture wire tests and 182-call licensed conformance coverage. No arbitrary reflection IDs or caller pointers are accepted.

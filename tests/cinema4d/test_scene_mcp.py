@@ -55,6 +55,7 @@ class SceneTests(unittest.TestCase):
                     result=(1,0,0)
             elif op==10: result=(len(objects),0,0)
             elif op==38: result=(24,0,0)
+            elif op==53: result=(1,0,0)
             elif op==42:
                 return rpc.RES.pack(rpc.MAGIC,seq,0,1,0,0)+struct.pack("<d",x/24)
             elif i not in objects: status=4
@@ -167,7 +168,7 @@ class SceneTests(unittest.TestCase):
         self.assertTrue(validate(report["capability_execution"],("a"*64,"fixture","b"*64),rpc.SCENE_CALLS,fixture=True))
         self.assertFalse(validate(report["capability_execution"],("a"*64,"fixture","b"*64),rpc.SCENE_CALLS))
         self.assertTrue(all(r["success"]>0 for r in report["capability_execution"]["capabilities"]))
-        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,12,14,9,6,11,8,13,15,9,7,4,16,4,9,16,16,17,18,17,18,17,19,21,22,23,24,25,22,4,20,21,22,25,4,4,9,22,17,18,17,18,17,18,26,27,28,29,30,29,4,17,18,31,32,31,32,32,33,5,7,35,6,8,33,5,34,6,33,4,26,29,21,23,27,31,16,35,9,28,32,9,22,37,38,39,40,41,42,43,44,45,46,47,47,48,48,48,51,52,33,51,35,52,51,33,51,52,51,52,52,52,35,33,5,12,14,34,6,13,15,4,4,33,5,16,35,33,16,9,35,9,16,26,33,49,35,28,49,49,33,50,49,35,28,30,33,4,5,12,14,51,6,5,34,16,33,4,5,12,14,35,33,4,16,26,49,35,5,36,36,10])
+        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,12,14,9,6,11,8,13,15,9,7,4,16,4,9,16,16,17,18,17,18,17,19,21,22,23,24,25,22,4,20,21,22,25,4,4,9,22,17,18,17,18,17,18,26,27,28,29,30,29,4,17,18,31,32,31,32,32,33,5,7,35,6,8,33,5,34,6,33,4,26,29,21,23,27,31,16,35,9,28,32,9,22,37,38,39,40,41,42,43,44,45,46,47,47,48,48,48,51,52,33,51,35,52,51,33,51,52,51,52,52,52,35,33,5,12,14,34,6,13,15,4,4,33,5,16,35,33,16,9,35,9,16,26,33,49,35,28,49,49,33,50,49,35,28,30,33,4,5,12,14,51,6,5,34,16,33,4,5,12,14,35,33,4,16,26,49,35,5,36,36,53,10])
         self.assertEqual(set(objects),{1,2,3,4,32,39,40,44,45,60})
         self.assertEqual(len(objects),rpc.SCENE_OBJECTS)
         self.assertEqual(objects[32]["faces"][1],(1,2,3))
@@ -214,6 +215,17 @@ class SceneTests(unittest.TestCase):
         self.assertFalse(transaction_after(False,36))
         for active,op in ((False,34),(False,35),(True,33),(True,36),(True,10)):
             with self.assertRaises(Rejected): transaction_after(active,op)
+
+    def test_reflection_wire_contract(self):
+        from capability_registry.scene_catalog import contracts
+        row=next(r for r in contracts() if r["opcode"]==53)
+        self.assertEqual(row["execution_strategy"],"reflection")
+        self.assertEqual(row["reflection_member"]["member"],"IsPure")
+        self.assertFalse(row["runtime_enabled"])
+        raw=rpc.scene_request(1,53)
+        self.assertEqual(rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,0,1,0,0)),(0,(1,0,0)))
+        with self.assertRaises(ValueError):rpc.scene_request(1,53,1)
+        with self.assertRaises(ValueError):rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,0,0,0,0))
 
     def test_sequence_and_bounds(self):
         raw=rpc.scene_request(1,4,2)
@@ -457,7 +469,7 @@ class SceneTests(unittest.TestCase):
         labels=[{"kind":"function_declarator","label":s if s=="InsertObject" else s+"()"} for row in contracts() for s in row["native_symbols"]]
         records=[{"header":"frameworks/cinema.framework/source/fixture.h","symbols":labels}]
         manifest=build(records,"a"*64)
-        self.assertEqual(len(lab_catalog(manifest)),49)
+        self.assertEqual(len(lab_catalog(manifest)),50)
         self.assertFalse(manifest["runtime_enabled"])
         save=next(row for row in manifest["capabilities"] if row["name"]=="save_scene")
         self.assertEqual(save["native_symbols"],[])

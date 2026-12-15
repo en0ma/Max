@@ -5,6 +5,7 @@
 #include "omni_generated_transaction_policy.h"
 #include "omni_undo_journal.h"
 #include "omni_scene_sessions.h"
+#include "omni_cinema_reflection.h"
 #include <string>
 #include <bit>
 #include <limits>
@@ -142,6 +143,13 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         return reply(Code::ok,{1,0,0});
     }
     if(transaction.active && !ob_scene::transaction_allows(op)) return reply(Code::invalid);
+    if(op==53) {
+        if(id||x||y||z||index) return reply(Code::invalid);
+        const auto status=verify_reflected_purity_member();
+        if(status==ReflectionInvokeStatus::unavailable) return reply(Code::invalid);
+        if(status!=ReflectionInvokeStatus::ok) return reply(Code::uncertain);
+        return reply(Code::ok,{1,0,0});
+    }
     if(op==10) {
         if(id||x||y||z) return reply(Code::invalid);
         return reply(Code::ok,{static_cast<std::uint32_t>(tree.count),0,0});

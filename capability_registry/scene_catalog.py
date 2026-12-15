@@ -51,6 +51,7 @@ SPECS=(
     ("detach_material",50,"write",("GetTag","GetMaterial","Remove","Free"),"Detach the expected managed material from a supported object; preserve the material resource."),
     ("set_boolean_parameter",51,"write",("GetParameter","SetParameter"),"Set a reviewed Boolean description parameter and verify readback."),
     ("get_boolean_parameter",52,"read",("GetParameter",),"Read a reviewed Boolean description parameter."),
+    ("verify_reflection_invocation",53,"read",("IsPure","FindAll","Invoke"),"Verify actual typed invocation of the reviewed SDK Function::IsPure metadata member against direct SDK readback."),
 )
 # Reviewed Int32 getter family. Receiver kinds are checked before native casts.
 # None denotes the trusted session document, never an arbitrary caller pointer.
@@ -132,6 +133,7 @@ WIRE_CONTRACTS={
     50: ({"object_id":"object_id","material_id":"material_id"},{"material_id":"material_id","verified":"verified_true"}),
     51: ({"object_id":"object_id","parameter":"boolean_parameter","value":"boolean"},{"parameter":"boolean_parameter","value":"boolean"}),
     52: ({"object_id":"object_id","parameter":"boolean_parameter"},{"parameter":"boolean_parameter","value":"boolean"}),
+    53: ({},{"verified":"verified_true"}),
 }
 # Native value = (wire integer - bias) / factor. Bounds are reviewed semantic
 # units, not limits of the native SDK. Rotation is intentionally limited to
@@ -170,7 +172,7 @@ def parameter_path(p):
     return p.get("path",[(p["sdk_symbol"],DESCRIPTION_DTYPES[p["native_type"]],-1)])
 ANIMATABLE_PARAMETERS=("sphere.radius",)
 TRANSACTION_WRITES=frozenset({4,5,7,12,14,16,17,19,20,21,23,26,27,29,31,49,50,51})
-TRANSACTION_READS=frozenset({6,8,9,11,13,15,18,22,24,28,30,32})|frozenset(SCALAR_READS)|frozenset(NUMERIC_READS)|frozenset(RESOURCE_READS)|{48,52}
+TRANSACTION_READS=frozenset({6,8,9,11,13,15,18,22,24,28,30,32})|frozenset(SCALAR_READS)|frozenset(NUMERIC_READS)|frozenset(RESOURCE_READS)|{48,52,53}
 
 def scalar_parameter(selector):
     return next((p for p in SCALAR_PARAMETERS.values() if p["selector"]==selector),None)
@@ -250,6 +252,11 @@ def contracts():
             inputs,outputs=WIRE_CONTRACTS[op]
         row["input_types"]=dict(inputs)
         row["output_types"]=dict(outputs)
+        if op==53:
+            row["execution_strategy"]="reflection"
+            row["reflection_member"]={"member":"IsPure","enclosing":"net.maxon.reflection.interface.function",
+                                      "kind":"const_instance_function","return_type":"Bool","arguments":[],
+                                      "receiver":"borrowed_sdk_function_metadata","verification":"direct_sdk_readback"}
         if op in (7,8,17,18,48,51,52):
             row["execution_strategy"]="dynamic_parameter"
             row["native_symbols"]=sorted(set(row["native_symbols"])|{"GetDescription","GetNext"})
