@@ -6,27 +6,35 @@ a route. The isolated native build/acceptance gates remain independent.
 """
 from capability_registry.registry import key_for, signature
 
-def generated_read_routes(rows):
-    """Return canonical read aliases for exact generated, reviewed bindings."""
-    from binding_codegen.typed import scene_bindings
-    compiled=dict(scene_bindings())
-    aliases={}
+def generated_routes(rows):
+    """Validate the sole canonical identity for every generated route."""
+    from binding_codegen.typed import scene_bindings, scene_scalar_bindings, scene_setters
+    reads={**dict(scene_bindings()),**dict(scene_scalar_bindings())}
+    setters=dict(scene_setters())
+    result={}
     for row in rows:
-        ident=row.get("invocable_signature_id")
-        if ident is None:
+        if row.get("execution_strategy")!="generated_cpp":
             continue
-        contract=compiled.get(row["opcode"])
-        if contract is None or row["effect"]!="read" or row.get("runtime_enabled") is not False:
-            raise ValueError("invalid generated read route")
-        sig=signature(contract[0],contract[1],contract[2],contract[4])
-        if (ident!=key_for(sig) or row.get("related_signature_id")!=ident or
-            row.get("native_readback_signature")!=sig or ident in aliases):
-            raise ValueError("generated signature identity mismatch")
-        aliases[ident]={**row,"id":ident,"semantic_capability_id":row["id"],
-                        "signature":sig,"execution_strategy":"generated_cpp"}
-    if set(aliases)&{row["id"] for row in rows}:
-        raise ValueError("canonical and semantic identity collision")
-    return aliases
+        op=row["opcode"]
+        if row["effect"]=="read" and op in reads:
+            c=reads[op]
+            sig=signature(c[0],c[1],c[2],c[4])
+            if row.get("native_readback_signature")!=sig or row.get("related_signature_id")!=key_for(sig):
+                raise ValueError("generated read signature mismatch")
+        elif row["effect"]=="write" and op in setters:
+            from capability_registry.scene_catalog import setter_signature
+            sig=setter_signature(setters[op])
+            if row.get("native_setter_signature")!=sig or row.get("native_setter_signature_id")!=key_for(sig):
+                raise ValueError("generated setter signature mismatch")
+        else:
+            raise ValueError("invalid generated route")
+        if row["id"]!=key_for(sig) or row["id"] in result or row.get("runtime_enabled") is not False:
+            raise ValueError("generated capability identity mismatch")
+        result[row["id"]]=row
+    expected={r["id"] for r in rows if r["opcode"] in reads or r["opcode"] in setters}
+    if set(result)!=expected or len({r["id"] for r in rows})!=len(rows):
+        raise ValueError("missing or duplicate generated capability")
+    return result
 
 def build_genome(research,rows):
     """Join exact signature identities, retaining unreviewed research as data."""
@@ -38,7 +46,7 @@ def build_genome(research,rows):
             raise ValueError("invalid research signature identity")
         nodes[ident]={"id":ident,"signature":sig,"research_observation":item,
                       "semantic_relationships":[],"runtime_enabled":False}
-    aliases=generated_read_routes(rows)
+    generated=generated_routes(rows)
     for row in rows:
         for role,id_key,sig_key in (
             ("readback","related_signature_id","native_readback_signature"),
@@ -54,8 +62,8 @@ def build_genome(research,rows):
                 raise ValueError("signature collision")
             node["semantic_relationships"].append({"capability_id":row["id"],"role":role})
     for node in nodes.values():
-        alias=aliases.get(node["id"])
-        node["acceptance_read_capability"]=alias["semantic_capability_id"] if alias else None
+        route=generated.get(node["id"])
+        node["acceptance_capability"]=route["id"] if route else None
     return {"schema_version":1,"sdk_archive_sha256":research.get("sdk_archive_sha256"),
             "runtime_enabled":False,"signature_nodes":[nodes[k] for k in sorted(nodes)],
             "semantic_contracts":rows}

@@ -134,12 +134,12 @@ def city_response(raw,response):
 
 # Session requests use the same fixed wire sizes, separate negotiated mode.
 # Payload: id/type, three unsigned values, two reserved zeros.
-SCENE_MAX=96
-SCENE_CALLS=96
+SCENE_CALLS=98
 SCENE_OBJECTS=10
 # Read the same reviewed catalog in the isolated c4dpy and client interpreters.
 import runpy as _runpy
 _SCENE_CATALOG=_runpy.run_path(str(Path(__file__).resolve().parents[2]/"capability_registry"/"scene_catalog.py"))
+SCENE_MAX=_SCENE_CATALOG["SCENE_LIMIT"]
 _SCENE_ROWS={r["opcode"]:r for r in _SCENE_CATALOG["contracts"]()}
 _vector_codec=_SCENE_CATALOG["vector_codec"]
 
@@ -155,7 +155,9 @@ def scene_request(seq,op,ident=0,x=0,y=0,z=0,index=0,reserved=0):
     if not 1<=seq<=SCENE_MAX or row is None or ident>SCENE_MAX:
         raise ValueError("invalid session operation")
     if reserved or (index and op not in (21,22,23,24)): raise ValueError("reserved scene fields")
-    if op==4:
+    if "native_scalar_read" in row:
+        if bool(ident)!=("object_id" in row["input_types"]) or x or y or z: raise ValueError("invalid native scalar read")
+    elif op==4:
         if ident not in _SCENE_CATALOG["ALLOCATABLE_KINDS"].values() or x>SCENE_MAX or y or z: raise ValueError("invalid create")
     elif op in (10,33,34,35):
         if ident or x or y or z: raise ValueError("invalid control")
@@ -221,7 +223,9 @@ def scene_response(raw,response):
         elif op==30 and (not 1<=x<=SCENE_MAX or y or z): raise ValueError("material assignment readback mismatch")
         elif op in (19,20) and (x,y,z)!=(seq,7 if op==19 else 8,ident): raise ValueError("geometry creation readback mismatch")
         elif op in (23,24) and (max(x,y,z)>=16 or len({x,y,z})!=3 or (op==23 and (x,y,z)!=(a,b,c))): raise ValueError("triangle readback mismatch")
-        elif op==25 and (not 2<=x<=16 or y>max(0,x-2) or z): raise ValueError("geometry count mismatch")
+        elif "native_scalar_read" in row:
+            scalar=row["native_scalar_read"]
+            if not scalar["minimum"]<=x<=scalar["maximum"] or y or z: raise ValueError("native scalar readback mismatch")
         elif op==16 and (x,y,z)!=(ident,0,0): raise ValueError("delete readback mismatch")
         elif op in (17,18):
             p=_SCENE_CATALOG["scalar_parameter"](a)

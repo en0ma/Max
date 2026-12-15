@@ -59,7 +59,44 @@ inline int omni_BaseObject_GetRelScale(const Obj* obj, double* out, std::uint32_
     return 1;
 }
 }
+namespace ob_scene_PointObject_GetPointCount {
+using Obj = cinema::PointObject;
+using Ret = cinema::Int32;
+using Signature = Ret (Obj::*)() const;
+constexpr Signature native_method = static_cast<Signature>(&Obj::GetPointCount);
+inline int omni_PointObject_GetPointCount(const Obj* obj, std::int32_t* out, std::uint32_t capacity) {
+    if (!obj || !out || capacity < 1) return 0;
+    const Ret value = (obj->*native_method)();
+    out[0] = static_cast<std::int32_t>(value);
+    return 1;
+}
+}
+namespace ob_scene_PolygonObject_GetPolygonCount {
+using Obj = cinema::PolygonObject;
+using Ret = cinema::Int32;
+using Signature = Ret (Obj::*)() const;
+constexpr Signature native_method = static_cast<Signature>(&Obj::GetPolygonCount);
+inline int omni_PolygonObject_GetPolygonCount(const Obj* obj, std::int32_t* out, std::uint32_t capacity) {
+    if (!obj || !out || capacity < 1) return 0;
+    const Ret value = (obj->*native_method)();
+    out[0] = static_cast<std::int32_t>(value);
+    return 1;
+}
+}
+namespace ob_scene_BaseDocument_GetFps {
+using Obj = cinema::BaseDocument;
+using Ret = cinema::Int32;
+using Signature = Ret (Obj::*)() const;
+constexpr Signature native_method = static_cast<Signature>(&Obj::GetFps);
+inline int omni_BaseDocument_GetFps(const Obj* obj, std::int32_t* out, std::uint32_t capacity) {
+    if (!obj || !out || capacity < 1) return 0;
+    const Ret value = (obj->*native_method)();
+    out[0] = static_cast<std::int32_t>(value);
+    return 1;
+}
+}
 namespace ob_scene {
+constexpr std::uint32_t scene_limit = 98;
 inline bool readback(std::uint32_t opcode,const cinema::BaseObject* object,double* out) {
     switch(opcode) {
     case 5: return ob_scene_BaseObject_GetRelPos::omni_BaseObject_GetRelPos(object,out,3)!=0;
@@ -92,5 +129,39 @@ inline bool codec(std::uint32_t opcode,omni::SceneVectorCodec& out) {
     case 15: out={100,10000,0,1000}; return true;
     default: return false;
     }
+}
+enum class ScalarReadStatus { ok, invalid, stale, uncertain };
+inline bool scalar_operation(std::uint32_t opcode) {
+    switch(opcode) {
+    case 25:
+    case 37:
+    case 38:
+        return true;
+    default: return false;
+    }
+}
+inline ScalarReadStatus scalar_read(std::uint32_t opcode,const cinema::BaseDocument* doc,const cinema::BaseObject* object,std::uint32_t kind,std::uint32_t id,std::uint32_t& out) {
+    std::int32_t value=0;
+    switch(opcode) {
+    case 25:
+        if(!id) return ScalarReadStatus::invalid;
+        if(!object) return ScalarReadStatus::stale;
+        if(kind!=7 && kind!=8) return ScalarReadStatus::invalid;
+        if(!ob_scene_PointObject_GetPointCount::omni_PointObject_GetPointCount(static_cast<const cinema::PointObject*>(object),&value,1) || value<2 || value>16) return ScalarReadStatus::uncertain;
+        break;
+    case 37:
+        if(!id) return ScalarReadStatus::invalid;
+        if(!object) return ScalarReadStatus::stale;
+        if(kind!=7) return ScalarReadStatus::invalid;
+        if(!ob_scene_PolygonObject_GetPolygonCount::omni_PolygonObject_GetPolygonCount(static_cast<const cinema::PolygonObject*>(object),&value,1) || value<0 || value>14) return ScalarReadStatus::uncertain;
+        break;
+    case 38:
+        if(id || !doc) return ScalarReadStatus::invalid;
+        if(!ob_scene_BaseDocument_GetFps::omni_BaseDocument_GetFps(doc,&value,1) || value<1 || value>240) return ScalarReadStatus::uncertain;
+        break;
+    default: return ScalarReadStatus::invalid;
+    }
+    out=static_cast<std::uint32_t>(value);
+    return ScalarReadStatus::ok;
 }
 }

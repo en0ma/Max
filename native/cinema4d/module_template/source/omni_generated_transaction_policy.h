@@ -32,6 +32,8 @@ inline bool transaction_allows(std::uint32_t opcode) {
     case 30:
     case 31:
     case 32:
+    case 37:
+    case 38:
         return true;
     default: return false;
     }

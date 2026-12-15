@@ -1,14 +1,13 @@
-import copy
 import unittest
-from capability_registry.genome import build_genome, generated_read_routes
+from capability_registry.genome import build_genome, generated_routes
 from capability_registry.registry import key_for, signature
 from capability_registry.scene_catalog import contracts
 
 class GenomeTests(unittest.TestCase):
     def test_join_preserves_research_and_review_boundaries(self):
         rows=contracts()
-        aliases=generated_read_routes(rows)
-        self.assertEqual({r["opcode"] for r in aliases.values()},{6,11,13,15})
+        generated=generated_routes(rows)
+        self.assertEqual({r["opcode"] for r in generated.values()},{5,6,11,12,13,14,15,25,37,38})
         sig=signature("BaseObject","GetRelPos","Vector",())
         unrelated=signature("BaseObject","GetMg","Matrix",())
         research={"sdk_archive_sha256":"a"*64,"capabilities":[
@@ -18,18 +17,20 @@ class GenomeTests(unittest.TestCase):
         nodes={n["id"]:n for n in graph["signature_nodes"]}
         self.assertEqual(nodes[key_for(sig)]["research_observation"],research["capabilities"][0])
         self.assertEqual(len(nodes[key_for(sig)]["semantic_relationships"]),2)
-        self.assertEqual(nodes[key_for(sig)]["acceptance_read_capability"],aliases[key_for(sig)]["semantic_capability_id"])
-        self.assertIsNone(nodes[key_for(unrelated)]["acceptance_read_capability"])
+        self.assertEqual(nodes[key_for(sig)]["acceptance_capability"],key_for(sig))
+        self.assertIsNone(nodes[key_for(unrelated)]["acceptance_capability"])
         self.assertTrue(all(n["runtime_enabled"] is False for n in nodes.values()))
         self.assertFalse(graph["runtime_enabled"])
+        for row in generated.values():
+            self.assertNotEqual(row["id"],key_for("scene.lab.v1:"+row["name"]))
     def test_reject_mismatched_identity_and_write_alias(self):
         rows=contracts()
         read=next(r for r in rows if r["opcode"]==6)
-        read["invocable_signature_id"]="ob:"+"0"*32
-        with self.assertRaises(ValueError): generated_read_routes(rows)
+        read["id"]="ob:"+"0"*32
+        with self.assertRaises(ValueError): generated_routes(rows)
         rows=contracts()
         write=next(r for r in rows if r["opcode"]==5)
-        write["invocable_signature_id"]=write["related_signature_id"]
-        with self.assertRaises(ValueError): generated_read_routes(rows)
+        write["id"]=write["related_signature_id"]
+        with self.assertRaises(ValueError): generated_routes(rows)
         with self.assertRaises(ValueError): build_genome({"capabilities":[{"id":"ob:"+"0"*32,"signature":"x"}]},contracts())
 if __name__=="__main__": unittest.main()

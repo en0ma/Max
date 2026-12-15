@@ -49,6 +49,7 @@ class SceneTests(unittest.TestCase):
                     snapshot=None
                     result=(1,0,0)
             elif op==10: result=(len(objects),0,0)
+            elif op==38: result=(24,0,0)
             elif i not in objects: status=4
             else:
                 obj=objects[i]
@@ -97,7 +98,7 @@ class SceneTests(unittest.TestCase):
                     else: result=(obj["material"],0,0)
                 if op in (21,22,23,24,25):
                     if obj["kind"] not in (7,8): status=3
-                    elif op==25: result=(len(obj["points"]),len(obj["faces"]),0)
+                    elif op==25: result=(len(obj["points"]),0,0)
                     elif op in (21,22):
                         if index>=len(obj["points"]): status=3
                         else:
@@ -107,6 +108,9 @@ class SceneTests(unittest.TestCase):
                     else:
                         if op==23: obj["faces"][index]=(x,y,z)
                         result=obj["faces"][index]
+                if op==37:
+                    if obj["kind"]!=7: status=3
+                    else: result=(len(obj["faces"]),0,0)
                 if op==16:
                     if any(o["parent"]==i for o in objects.values()): status=3
                     else:
@@ -122,7 +126,7 @@ class SceneTests(unittest.TestCase):
         self.assertTrue(validate(report["capability_execution"],("a"*64,"fixture","b"*64),rpc.SCENE_CALLS,fixture=True))
         self.assertFalse(validate(report["capability_execution"],("a"*64,"fixture","b"*64),rpc.SCENE_CALLS))
         self.assertTrue(all(r["success"]>0 for r in report["capability_execution"]["capabilities"]))
-        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,12,14,9,6,11,8,13,15,9,7,4,16,4,9,16,16,17,18,17,18,17,19,21,22,23,24,25,22,4,20,21,22,25,4,4,9,22,17,18,17,18,17,18,26,27,28,29,30,29,4,17,18,31,32,31,32,32,33,5,7,35,6,8,33,5,34,6,33,4,26,29,21,23,27,31,16,35,9,28,32,9,22,5,36,36,10])
+        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,12,14,9,6,11,8,13,15,9,7,4,16,4,9,16,16,17,18,17,18,17,19,21,22,23,24,25,22,4,20,21,22,25,4,4,9,22,17,18,17,18,17,18,26,27,28,29,30,29,4,17,18,31,32,31,32,32,33,5,7,35,6,8,33,5,34,6,33,4,26,29,21,23,27,31,16,35,9,28,32,9,22,37,38,5,36,36,10])
         self.assertEqual(set(objects),{1,2,3,4,32,39,40,44,45,60})
         self.assertEqual(len(objects),rpc.SCENE_OBJECTS)
         self.assertEqual(objects[32]["faces"][1],(1,2,3))
@@ -149,7 +153,7 @@ class SceneTests(unittest.TestCase):
             return rpc.RES.pack(rpc.MAGIC,seq,0,10000,10000,10000)
         owner=SceneOwner(execute,None,identity)
         row=next(r for r in contracts() if r["opcode"]==6)
-        ident=row["invocable_signature_id"]
+        ident=row["id"]
         ctx=Context(*identity,owner.session,frozenset({"isolated_scene_lab"}),
                     frozenset({"capability:"+ident,"effect:read"}),True)
         linker=owner.dispatcher.linker
@@ -174,7 +178,7 @@ class SceneTests(unittest.TestCase):
         raw=rpc.scene_request(1,4,2)
         self.assertEqual(rpc.scene_validate(raw,1),4)
         with self.assertRaises(ValueError): rpc.scene_validate(raw,2)
-        for args in ((97,4,2),(1,5,1,20001),(1,7,1,0,1,1),(1,4,7),(1,10,1)):
+        for args in ((99,4,2),(1,5,1,20001),(1,7,1,0,1,1),(1,4,7),(1,10,1)):
             with self.assertRaises(ValueError): rpc.scene_request(*args)
         with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,6,0,0,0))
     def test_preview_wire(self):
@@ -211,6 +215,19 @@ class SceneTests(unittest.TestCase):
         self.assertEqual(model.model_validate({"object_id":oid,"material_id":mid}).material_id,mid)
         with self.assertRaises(ValueError): model.model_validate({"object_id":oid,"material_id":oid})
         with self.assertRaises(ValueError): model.model_validate({"object_id":mid,"material_id":mid})
+    def test_generated_scalar_wire_and_schema(self):
+        from capability_registry.scene_catalog import contracts
+        from capability_registry.scene_schema import compile_models
+        for op,ident,value,field in ((25,1,4,"points"),(37,1,2,"faces"),(38,0,24,"fps")):
+            row=next(r for r in contracts() if r["opcode"]==op)
+            inputs,outputs=compile_models(row)
+            inputs.model_validate({"object_id":"a"*32+":1"} if ident else {})
+            self.assertEqual(outputs.model_validate({field:value}).model_dump(),{field:value})
+            raw=rpc.scene_request(1,op,ident)
+            self.assertEqual(rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,0,value,0,0)),(0,(value,0,0)))
+            with self.assertRaises(ValueError): rpc.scene_request(1,op,0 if ident else 1)
+            with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,0,999,0,0))
+
     def test_geometry_frame_bounds_and_readback(self):
         valid=rpc.scene_request(32,19,1,4,2)
         self.assertEqual(rpc.scene_response(valid,rpc.RES.pack(rpc.MAGIC,32,0,32,7,1)),(0,(32,7,1)))
@@ -273,7 +290,7 @@ class SceneTests(unittest.TestCase):
         labels=[{"kind":"function_declarator","label":s if s=="InsertObject" else s+"()"} for row in contracts() for s in row["native_symbols"]]
         records=[{"header":"frameworks/cinema.framework/source/fixture.h","symbols":labels}]
         manifest=build(records,"a"*64)
-        self.assertEqual(len(lab_catalog(manifest)),33)
+        self.assertEqual(len(lab_catalog(manifest)),35)
         self.assertFalse(manifest["runtime_enabled"])
         save=next(row for row in manifest["capabilities"] if row["name"]=="save_scene")
         self.assertEqual(save["native_symbols"],[])

@@ -6,7 +6,7 @@ The transport authenticates and validates frames before this adapter is called.
 import json
 import secrets
 from capability_registry.scene_catalog import lab_catalog
-from capability_registry.genome import generated_read_routes
+from capability_registry.genome import generated_routes
 from capability_registry.linker import Context, Linker, Route
 from capability_registry.dispatcher import Dispatcher, Handler
 from capability_registry.scene_evidence import report
@@ -19,28 +19,24 @@ class SceneOwner:
         if manifest is not None and manifest["sdk_archive_sha256"]!=sdk:
             raise ValueError("SDK identity mismatch")
         self.rows={r["opcode"]:r for r in rows}
-        aliases=generated_read_routes(rows)
-        # The wire carries an opcode, so both semantic and signature requests
-        # resolve to the same reviewed generated read route on the owner.
-        self.dispatch_rows={**self.rows,**{r["opcode"]:r for r in aliases.values()}}
-        dispatch_rows=list(self.dispatch_rows.values())
+        generated_routes(rows)
         self.session=secrets.token_hex(16)
         self.identity=identity
         self.fixture=manifest is None
         self.counts={}
         self.count=0
         self.closed=False
-        permissions=frozenset({"capability:"+r["id"] for r in dispatch_rows}|{"effect:"+r["effect"] for r in dispatch_rows})
+        permissions=frozenset({"capability:"+r["id"] for r in rows}|{"effect:"+r["effect"] for r in rows})
         scope=frozenset({"isolated_scene_lab"})
         routes=[]
         handlers={}
-        for row in dispatch_rows:
+        for row in rows:
             strategy=row.get("execution_strategy","registered_command")
             route_id="scene.acceptance:"+strategy+":"+row["id"]
             routes.append(Route(row["id"],route_id,strategy,row["effect"],sdk,host,binary,
                 "","scene.lab.v1",scope,frozenset(),acceptance_only=True))
             handlers[route_id]=self.handler(executor,row)
-        self.dispatcher=Dispatcher(Linker({"capabilities":dispatch_rows},routes,acceptance_mode=True),handlers,session_budget=rpc.SCENE_MAX)
+        self.dispatcher=Dispatcher(Linker({"capabilities":rows},routes,acceptance_mode=True),handlers,session_budget=rpc.SCENE_MAX)
         self.dispatcher.open_session(self.session,lambda: Context(sdk,host,binary,self.session,scope,permissions,True))
 
     def handler(self,executor,row):
@@ -61,7 +57,7 @@ class SceneOwner:
     def execute(self,raw):
         if self.closed: raise ValueError("scene closed")
         op=rpc.scene_validate(raw,self.count+1)
-        row=self.dispatch_rows[op]
+        row=self.rows[op]
         request={"id":"scene-"+str(self.count+1),"capability":row["id"],
                  "effect":row["effect"],"arguments":{"frame":list(raw)}}
         f=self.dispatcher.submit(self.session,json.dumps(request).encode("utf-8"))

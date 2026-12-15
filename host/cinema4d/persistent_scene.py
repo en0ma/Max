@@ -130,7 +130,22 @@ class LiveScene:
         response=bytes.fromhex(name[len(prefix):])
         status,result=RPC["scene_response"](raw,response)
         if not status:
-            if op==36:
+            if op in RPC["_SCENE_CATALOG"]["SCALAR_READS"]:
+                _,cls,method,kinds,_,_,_=RPC["_SCENE_CATALOG"]["SCALAR_READS"][op]
+                if kinds is None:
+                    receiver=self.doc
+                else:
+                    def find(node):
+                        while node is not None:
+                            if node.GetName()=="Object "+str(ident): return node
+                            child=find(node.GetDown())
+                            if child is not None: return child
+                            node=node.GetNext()
+                        return None
+                    receiver=find(self.root.GetDown())
+                if receiver is None or result!=(getattr(receiver,method)(),0,0):
+                    raise RuntimeError("independent native scalar readback mismatch")
+            elif op==36:
                 def find(obj):
                     while obj is not None:
                         if obj.GetName()=="Object "+str(ident): return obj

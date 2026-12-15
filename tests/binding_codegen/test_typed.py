@@ -33,6 +33,18 @@ class TypedTests(unittest.TestCase):
             sig=signature(c[0],c[1],c[2],c[4])
             self.assertEqual(rows[op]["native_readback_signature"],sig)
             self.assertEqual(rows[op]["related_signature_id"],key_for(sig))
+    def test_scene_scalar_bindings_are_canonical(self):
+        from binding_codegen.typed import scene_scalar_bindings
+        from capability_registry.scene_catalog import contracts
+        from capability_registry.registry import signature, key_for
+        rows={r["opcode"]:r for r in contracts()}
+        compiled=dict(scene_scalar_bindings())
+        self.assertEqual(set(compiled),{25,37,38})
+        for op,c in compiled.items():
+            self.assertEqual(c[2:4],("Int32","i32"))
+            self.assertEqual(rows[op]["id"],key_for(signature(c[0],c[1],c[2],c[4])))
+            self.assertIn("omni_"+c[0]+"_"+c[1],scene_header())
+
     def test_scene_setters_are_exact_reviewed_signatures(self):
         from capability_registry.scene_catalog import contracts, setter_signature
         from capability_registry.registry import key_for

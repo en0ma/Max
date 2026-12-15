@@ -15,7 +15,7 @@ ROOT=str(Path(__file__).resolve().parents[2])
 if ROOT not in sys.path: sys.path.insert(0,ROOT)
 from capability_registry.scene_catalog import lab_catalog, contracts, vector_codec, SCALAR_PARAMETERS, OBJECT_KINDS, TRANSACTION_WRITES, TRANSACTION_READS
 from capability_registry.scene_schema import compile_models
-from capability_registry.genome import generated_read_routes
+from capability_registry.genome import generated_routes
 from host.cinema4d.preview import MAX_PNG_BYTES, png_bytes_receipt
 
 TOOLS={row["name"] for row in contracts()}
@@ -50,9 +50,8 @@ def transaction_after(active,op):
 
 def register(server,session,manifest=None):
     rows=lab_catalog(manifest)
-    aliases=generated_read_routes(rows)
+    generated_routes(rows)
     by_id={row["id"]:row for row in rows}
-    by_id.update(aliases)
     models={ident:compile_models(row) for ident,row in by_id.items()}
     namespace=secrets.token_hex(16)
     sequence=0
@@ -77,7 +76,9 @@ def register(server,session,manifest=None):
         args=models[capability_id][0].model_validate(arguments,strict=True).model_dump()
         op=row["opcode"]
         # Encode the reviewed field types into the existing native fixed frame.
-        if op==4:
+        if "native_scalar_read" in row:
+            frame=(local(args["object_id"]) if "object_id" in args else 0,0,0,0)
+        elif op==4:
             frame=(KINDS[args["kind"]],local(args["parent_id"]) if args["parent_id"] else 0,0,0)
         elif op in (10,33,34,35): frame=(0,0,0,0)
         elif op==36: frame=(local(args["object_id"]),args["width"],args["height"],0)
@@ -146,8 +147,8 @@ def register(server,session,manifest=None):
                 out={"material_id":material_id(result[0])}
             elif op in (23,24):
                 out={"vertices":list(result)}
-            elif op==25:
-                out={"points":result[0],"faces":result[1]}
+            elif "native_scalar_read" in row:
+                out={row["native_scalar_read"]["field"]:result[0]}
             elif op in (17,18):
                 out={"parameter":next(k for k,p in SCALAR_PARAMETERS.items() if p["selector"]==result[0]),"value":result[1]}
             elif op==16:
@@ -177,8 +178,8 @@ def register(server,session,manifest=None):
     def search_capabilities(query:str="")->CatalogResult:
         """Search reviewed capabilities by name, description or SDK symbol."""
         if len(query)>128: raise ValueError("query too long")
-        if query in aliases:
-            return CatalogResult(capabilities=[aliases[query]])
+        if query in by_id:
+            return CatalogResult(capabilities=[by_id[query]])
         words=query.casefold().split()
         return CatalogResult(capabilities=[r for r in rows if all(w in " ".join([r["name"],r["description"],*r["native_symbols"],*r.get("host_api_symbols",[])]).casefold() for w in words)])
     @server.tool()
@@ -228,7 +229,6 @@ def register(server,session,manifest=None):
 async def check(session,listed):
     if {tool.name for tool in listed.tools}!=GENERIC: raise ValueError("unexpected scene tool surface")
     ids={}
-    canonical={}
     async def call(name,**args):
         r=await session.call_tool("invoke_capability",arguments={"capability_id":ids[name],"arguments":args})
         if r.isError:
@@ -257,21 +257,18 @@ async def check(session,listed):
     if search.isError or {r["name"] for r in search.structuredContent["capabilities"]}!={"get_position","set_position"}: raise ValueError("capability search mismatch")
     for row in observed:
         ids[row["name"]]=row["id"]
-        if "invocable_signature_id" in row:
-            ident=row["invocable_signature_id"]
-            native=await session.call_tool("describe_capability",arguments={"capability_id":ident})
-            if native.isError or native.structuredContent["capability"]["semantic_capability_id"]!=row["id"] or native.structuredContent["capability"]["id"]!=ident:
-                raise ValueError("canonical signature description mismatch")
-            exact=await session.call_tool("search_capabilities",arguments={"query":ident})
-            if exact.isError or exact.structuredContent["capabilities"]!=[native.structuredContent["capability"]]:
-                raise ValueError("canonical signature discovery mismatch")
-            canonical[row["name"]]=ident
+        exact=await session.call_tool("search_capabilities",arguments={"query":row["id"]})
+        if exact.isError or exact.structuredContent["capabilities"]!=[row]:
+            raise ValueError("exact identity discovery mismatch")
+        if row.get("execution_strategy")=="generated_cpp":
+            from capability_registry.registry import key_for
+            sig=row.get("native_setter_signature",row["native_readback_signature"])
+            if row["id"]!=key_for(sig): raise ValueError("noncanonical generated identity")
+            old_id=key_for("scene.lab.v1:"+row["name"])
+            old=await session.call_tool("describe_capability",arguments={"capability_id":old_id})
+            if not old.isError: raise ValueError("obsolete semantic alias accepted")
         desc=await session.call_tool("describe_capability",arguments={"capability_id":row["id"]})
         if desc.isError or desc.structuredContent.get("capability")!=row or desc.structuredContent["input_schema"].get("type")!="object" or desc.structuredContent["output_schema"].get("type")!="object": raise ValueError("capability schema mismatch")
-    if set(canonical)!={"get_position","get_world_position","get_rotation","get_scale"}:
-        raise ValueError("unexpected canonical read surface")
-    # Use canonical IDs for the existing getter calls; no extra native budget.
-    ids.update(canonical)
     bad=await session.call_tool("invoke_capability",arguments={"capability_id":"ob:"+"0"*32,"arguments":{}})
     if not bad.isError: raise ValueError("unknown capability accepted")
     bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["create_object"],"arguments":{"kind":"cube","unexpected":1}})
@@ -338,14 +335,14 @@ async def check(session,listed):
     if await call("get_point",object_id=mesh,index=3)!={"position":[30,100,20]}: raise ValueError("mesh point read")
     if await call("set_triangle",object_id=mesh,index=1,vertices=[1,2,3])!={"vertices":[1,2,3]}: raise ValueError("triangle write")
     if await call("get_triangle",object_id=mesh,index=1)!={"vertices":[1,2,3]}: raise ValueError("triangle read")
-    if await call("geometry_counts",object_id=mesh)!={"points":4,"faces":2}: raise ValueError("mesh counts")
+    if await call("get_point_count",object_id=mesh)!={"points":4}: raise ValueError("mesh counts")
     bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["get_point"],"arguments":{"object_id":mesh,"index":4}})
     if not bad.isError: raise ValueError("out of range point")
     extrude=(await call("create_object",kind="extrude",parent_id=group))["object_id"]
     spline=(await call("create_spline",parent_id=extrude,points=3))["object_id"]
     if await call("set_point",object_id=spline,index=2,position=[80,30,0])!={"position":[80,30,0]}: raise ValueError("spline point write")
     if await call("get_point",object_id=spline,index=2)!={"position":[80,30,0]}: raise ValueError("spline point read")
-    if await call("geometry_counts",object_id=spline)!={"points":3,"faces":0}: raise ValueError("spline counts")
+    if await call("get_point_count",object_id=spline)!={"points":3}: raise ValueError("spline counts")
     camera=(await call("create_object",kind="camera",parent_id=group))["object_id"]
     light=(await call("create_object",kind="light",parent_id=group))["object_id"]
     if await call("inspect_object",object_id=spline)!={"object_id":spline,"kind":"spline","parent_id":extrude}: raise ValueError("spline parent")
@@ -400,6 +397,8 @@ async def check(session,listed):
         if not bad.isError: raise ValueError("rolled back resource remained")
     if (await call("inspect_object",object_id=a))["object_id"]!=a: raise ValueError("rollback did not restore original leaf")
     if await call("get_point",object_id=mesh,index=3)!={"position":[30,100,20]}: raise ValueError("geometry rollback mismatch")
+    if await call("get_polygon_count",object_id=mesh)!={"faces":2}: raise ValueError("polygon count mismatch")
+    if await call("get_document_fps")!={"fps":24}: raise ValueError("document fps mismatch")
     await call("set_position",object_id=camera,position=[0,180,-950])
     if await call("render_preview",object_id=camera,width=96,height=64)!={"width":96,"height":64,"verified":True}: raise ValueError("first preview mismatch")
     if await call("render_preview",object_id=camera,width=128,height=96)!={"width":128,"height":96,"verified":True}: raise ValueError("second preview mismatch")

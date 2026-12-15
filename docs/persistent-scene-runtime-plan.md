@@ -129,3 +129,8 @@ Allow repeated bounded preview calls within the existing 96-request scene budget
 ## Canonical Genome signature bridge
 
 Join the research registry to the semantic scene catalog by exact canonical signature IDs and explicit readback/setter relationships. The registry CLI emits a private graph retaining research evidence separately from reviewed contracts. Four existing generated vector getters expose canonical read identities through the generic MCP interface and route through the owner-thread linker as acceptance-only generated C++ operations. Semantic IDs remain supported, with identical bounded codecs and native opcodes. Unknown research IDs, mismatched signatures and write-readback aliasing fail closed. The cumulative 96-call MCP composition uses the canonical getter IDs; no new native operation or license policy change. General SDK-wide generation, runtime adapters for other signature families and production authorization remain pending.
+
+
+## Single canonical identity and generated Int32 reads
+
+Remove compatibility aliases for generated operations. Transform getters and setters use their exact canonical signature IDs. Replace the redundant combined geometry count with canonical PointObject::GetPointCount and PolygonObject::GetPolygonCount, and add BaseDocument::GetFps. The reviewed scalar family generates typed receiver dispatch and output bounds, rejects wrong receivers and validates native results independently using the trusted Python host. The scene request limit is generated from the catalog and the cumulative conformance suite grows to 98 calls. No production routes or license changes. Fresh native SDK and licensed evidence are pending.

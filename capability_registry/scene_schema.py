@@ -1,7 +1,7 @@
 """Compile JSON schemas and strict models from reviewed Genome wire types."""
 from typing import Annotated, Literal
 from pydantic import Field, ConfigDict, create_model
-from capability_registry.scene_catalog import VECTOR_CODECS, SCALAR_PARAMETERS, OBJECT_KINDS, ALLOCATABLE_KINDS, GEOMETRY_MAX, ANIMATABLE_PARAMETERS
+from capability_registry.scene_catalog import VECTOR_CODECS, SCALAR_PARAMETERS, OBJECT_KINDS, ALLOCATABLE_KINDS, GEOMETRY_MAX, ANIMATABLE_PARAMETERS, SCENE_LIMIT
 
 TYPES={
     "primitive_kind":Literal[tuple(ALLOCATABLE_KINDS)],
@@ -14,7 +14,7 @@ TYPES={
     "material_id":Annotated[str,Field(pattern=r"^[a-f0-9]{32}:m[1-9][0-9]?$",max_length=36)],
     "object_id":Annotated[str,Field(pattern=r"^[a-f0-9]{32}:[1-9][0-9]?$",max_length=35)],
     "root_or_object_id":Annotated[str,Field(pattern=r"^(?:[a-f0-9]{32}:[1-9][0-9]?)?$",max_length=35)],
-    "object_count":Annotated[int,Field(strict=True,ge=0,le=96)],
+    "object_count":Annotated[int,Field(strict=True,ge=0,le=SCENE_LIMIT)],
     "verified_true":Literal[True],
     "animatable_parameter":Literal[ANIMATABLE_PARAMETERS],
     "preview_dimension":Annotated[int,Field(strict=True,ge=64,le=256)],
@@ -29,6 +29,14 @@ def compile_models(row):
     config=ConfigDict(extra="forbid",strict=True)
     inputs={name:(TYPES[kind],"" if kind=="root_or_object_id" else ...) for name,kind in row["input_types"].items()}
     output_types=dict(row["output_types"])
+    scalar=row.get("native_scalar_read")
+    if scalar is not None:
+        from binding_codegen.typed import scene_scalar_bindings
+        if row["opcode"] not in dict(scene_scalar_bindings()) or output_types!={scalar["field"]:"native_i32"}:
+            raise ValueError("unsupported scalar signature codec")
+        outputs={scalar["field"]:(Annotated[int,Field(strict=True,ge=scalar["minimum"],le=scalar["maximum"])],...)}
+        return (create_model(row["name"]+"_input",__config__=config,**inputs),
+                create_model(row["name"]+"_output",__config__=config,**outputs))
     if "native_readback_signature" in row:
         from binding_codegen.typed import scene_bindings
         native=dict(scene_bindings()).get(row["opcode"])

@@ -9,8 +9,8 @@ namespace omni {
 // Owner-thread-only traversal; no persistent raw pointers or name supplied by
 // a client. IDs are monotonically allocated within a new isolated document.
 struct SceneNodes {
-    std::array<BaseObject*,96> nodes{};
-    std::array<std::uint32_t,96> parents{};
+    std::array<BaseObject*,ob_scene::scene_limit> nodes{};
+    std::array<std::uint32_t,ob_scene::scene_limit> parents{};
     std::size_t count=0;
     bool visit(BaseObject* first,std::uint32_t parent,std::size_t depth) {
         if(depth>16) return false;
@@ -46,7 +46,7 @@ inline std::uint32_t scene_kind(BaseObject* p) {
     return 0;
 }
 struct SceneMaterials {
-    std::array<BaseMaterial*,96> nodes{};
+    std::array<BaseMaterial*,ob_scene::scene_limit> nodes{};
     bool collect(BaseDocument* doc,std::uint32_t seq,const SceneNodes& objects) {
         for(auto* p=doc->GetFirstMaterial();p;p=p->GetNext()) {
             std::uint32_t id=0;
@@ -79,7 +79,7 @@ inline bool write_material_color(BaseMaterial* material,const std::array<std::ui
 }
 struct SceneTransaction {
     bool active=false;
-    std::array<bool,96> recorded{};
+    std::array<bool,ob_scene::scene_limit> recorded{};
     bool remember(BaseDocument* doc,BaseList2D* object,std::uint32_t id) {
         if(!active || recorded[id-1]) return true;
         if(!doc->AddUndo(UNDOTYPE::CHANGE_NOCHILDREN,object)) return false;
@@ -107,7 +107,7 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
     const auto index=wire::read_u32(f,28);
     auto reply=[&](Code code,std::array<std::uint32_t,3> v={}) {return wire::response(seq,code,v);};
     if(!GeIsMainThread() || !doc || !root) return reply(Code::wrong_thread);
-    if(wire::read_u32(f,0)!=0x3130424f || !seq || seq>96 || (index && (op<21 || op>24)) || wire::read_u32(f,32)) return reply(Code::malformed);
+    if(wire::read_u32(f,0)!=0x3130424f || !seq || seq>ob_scene::scene_limit || (index && (op<21 || op>24)) || wire::read_u32(f,32)) return reply(Code::malformed);
     SceneNodes tree;
     if(!tree.visit(root->GetDown(),0,0) || !tree.precedes(seq)) return reply(Code::uncertain);
     SceneMaterials materials;
@@ -202,9 +202,20 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         if(object->GetUp()!=parent || scene_kind(object)!=kind) return reply(Code::uncertain);
         return reply(Code::ok,{next,kind,parent_id});
     }
+    if(ob_scene::scalar_operation(op)) {
+        if(x||y||z||index) return reply(Code::invalid);
+        const auto* object=tree.contains(id)?tree.nodes[id-1]:nullptr;
+        std::uint32_t value=0;
+        switch(ob_scene::scalar_read(op,doc,object,object?scene_kind(tree.nodes[id-1]):0,id,value)) {
+        case ob_scene::ScalarReadStatus::ok: return reply(Code::ok,{value,0,0});
+        case ob_scene::ScalarReadStatus::stale: return reply(Code::stale);
+        case ob_scene::ScalarReadStatus::invalid: return reply(Code::invalid);
+        default: return reply(Code::uncertain);
+        }
+    }
     SceneVectorCodec codec{};
     const bool vector_operation=ob_scene::codec(op,codec);
-    if(!vector_operation && op!=7 && op!=8 && op!=9 && op!=16 && op!=17 && op!=18 && (op<21 || op>25) && op!=29 && op!=30 && op!=31 && op!=32 && op!=36) return reply(Code::invalid);
+    if(!vector_operation && op!=7 && op!=8 && op!=9 && op!=16 && op!=17 && op!=18 && (op<21 || op>24) && op!=29 && op!=30 && op!=31 && op!=32 && op!=36) return reply(Code::invalid);
     if(!tree.contains(id)) return reply(Code::stale);
     auto* object=tree.nodes[id-1];
     if(op==36) {
@@ -261,7 +272,7 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         if(!actual || (op==29 && actual!=x)) return reply(Code::uncertain);
         return reply(Code::ok,{actual,0,0});
     }
-    if(op>=21 && op<=25) {
+    if(op>=21 && op<=24) {
         const auto kind=scene_kind(object);
         if(kind!=7 && kind!=8) return reply(Code::invalid);
         auto* points=static_cast<PointObject*>(object);
@@ -270,10 +281,6 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         auto* mesh=kind==7?static_cast<PolygonObject*>(object):nullptr;
         const auto faces=mesh?mesh->GetPolygonCount():0;
         if(faces<0 || faces>count-2) return reply(Code::uncertain);
-        if(op==25) {
-            if(x||y||z||index) return reply(Code::invalid);
-            return reply(Code::ok,{static_cast<std::uint32_t>(count),static_cast<std::uint32_t>(faces),0});
-        }
         if(op==21 || op==22) {
             if(index>=static_cast<std::uint32_t>(count)) return reply(Code::invalid);
             const SceneVectorCodec position_codec{0,20000,10000,1};

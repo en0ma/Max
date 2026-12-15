@@ -35,7 +35,6 @@ SPECS=(
     ("get_point",22,"read",("GetPointR","GetPointCount"),"Read a mesh or spline point by zero-based index."),
     ("set_triangle",23,"write",("GetPolygonW","GetPolygonR","GetPolygonCount","GetPointCount","Message"),"Set three distinct point indices of a mesh triangle."),
     ("get_triangle",24,"read",("GetPolygonR","GetPolygonCount"),"Read the three indices of a mesh triangle."),
-    ("geometry_counts",25,"read",("GetPointCount","GetPolygonCount"),"Read editable point and triangle counts."),
     ("create_material",26,"write",("Alloc","InsertMaterial","SetParameter","GetParameter"),"Create a managed standard material with RGB color in thousandths."),
     ("set_material_color",27,"write",("SetParameter","GetParameter"),"Set and verify a managed standard material RGB color in thousandths."),
     ("get_material_color",28,"read",("GetParameter",),"Read a managed standard material RGB color in thousandths."),
@@ -48,6 +47,16 @@ SPECS=(
     ("rollback_edit_transaction",35,"write",("EndUndo","DoUndo"),"Undo the active reversible edit transaction and independently verify its original state."),
     ("render_preview",36,"read",("GetType",),"Render a bounded PNG preview using a managed camera; return verified image dimensions."),
 )
+# Reviewed Int32 getter family. Receiver kinds are checked before native casts.
+# None denotes the trusted session document, never an arbitrary caller pointer.
+SCALAR_READS={
+    25: ("get_point_count","PointObject","GetPointCount",(7,8),2,16,"points"),
+    37: ("get_polygon_count","PolygonObject","GetPolygonCount",(7,),0,14,"faces"),
+    38: ("get_document_fps","BaseDocument","GetFps",None,1,240,"fps"),
+}
+SCENE_LIMIT=98
+SPECS=tuple(sorted(SPECS+tuple((name,op,"read",(method,),f"Read reviewed {cls}::{method}.")
+    for op,(name,cls,method,kinds,lo,hi,field) in SCALAR_READS.items()),key=lambda r:r[1]))
 # The reviewed wire contract is the single source of MCP schemas and codecs.
 # Field types encode the semantic boundary, not arbitrary SDK types.
 WIRE_CONTRACTS={
@@ -72,7 +81,6 @@ WIRE_CONTRACTS={
     22: ({"object_id":"object_id","index":"geometry_index"},{"position":"position3"}),
     23: ({"object_id":"object_id","index":"geometry_index","vertices":"triangle3"},{"vertices":"triangle3"}),
     24: ({"object_id":"object_id","index":"geometry_index"},{"vertices":"triangle3"}),
-    25: ({"object_id":"object_id"},{"points":"spline_point_count","faces":"face_count"}),
     26: ({"rgb_permille":"color3"},{"material_id":"material_id"}),
     27: ({"material_id":"material_id","rgb_permille":"color3"},{"rgb_permille":"color3"}),
     28: ({"material_id":"material_id"},{"rgb_permille":"color3"}),
@@ -111,7 +119,7 @@ SCALAR_PARAMETERS={
 
 ANIMATABLE_PARAMETERS=("sphere.radius",)
 TRANSACTION_WRITES=frozenset({4,5,7,12,14,16,17,19,20,21,23,26,27,29,31})
-TRANSACTION_READS=frozenset({6,8,9,11,13,15,18,22,24,25,28,30,32})
+TRANSACTION_READS=frozenset({6,8,9,11,13,15,18,22,24,28,30,32})|frozenset(SCALAR_READS)
 
 def scalar_parameter(selector):
     return next((p for p in SCALAR_PARAMETERS.values() if p["selector"]==selector),None)
@@ -138,7 +146,18 @@ def contracts():
         row={"id":REGISTRY["key_for"]("scene.lab.v1:"+name),"name":name,"opcode":op,
              "effect":effect,"native_symbols":list(methods),"description":description,
              "review_scope":"isolated_scene_lab","runtime_enabled":False}
-        inputs,outputs=WIRE_CONTRACTS[op]
+        if op in SCALAR_READS:
+            _,cls,method,kinds,lo,hi,field=SCALAR_READS[op]
+            sig=REGISTRY["signature"](cls,method,"Int32",())
+            ident=REGISTRY["key_for"](sig)
+            row.update(id=ident,execution_strategy="generated_cpp",
+                       related_signature_id=ident,native_readback_signature=sig,
+                       native_scalar_read={"receiver":cls,"kinds":kinds,"minimum":lo,"maximum":hi,"field":field})
+            # JSON manifests must roundtrip without tuple/list drift.
+            if kinds is not None: row["native_scalar_read"]["kinds"]=list(kinds)
+            inputs,outputs=({"object_id":"object_id"} if kinds is not None else {}),{field:"native_i32"}
+        else:
+            inputs,outputs=WIRE_CONTRACTS[op]
         row["input_types"]=dict(inputs)
         row["output_types"]=dict(outputs)
         if op in (17,18,31,32):
@@ -157,14 +176,13 @@ def contracts():
             sig=REGISTRY["signature"]("BaseObject",NATIVE_READBACKS[op],"Vector",())
             row["related_signature_id"]=REGISTRY["key_for"](sig)
             row["native_readback_signature"]=sig
-            # A getter can be invoked by canonical identity only through this
-            # reviewed semantic codec; a write's readback is not a write alias.
             if effect=="read":
-                row["invocable_signature_id"]=row["related_signature_id"]
+                row.update(id=row["related_signature_id"],execution_strategy="generated_cpp")
         if op in NATIVE_SETTERS:
             sig=setter_signature(NATIVE_SETTERS[op])
             row["native_setter_signature"]=sig
             row["native_setter_signature_id"]=REGISTRY["key_for"](sig)
+            row.update(id=row["native_setter_signature_id"],execution_strategy="generated_cpp")
         out.append(row)
     return out
 
