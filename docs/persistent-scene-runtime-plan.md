@@ -115,3 +115,7 @@ The previously passing 80-call scene regression now adds a 15-call mixed-resourc
 ## Build-stage binding generation
 
 `python -m binding_codegen.scene_headers` deterministically emits all three generated native headers and reports their hashes. The actual SDK build checks the staged template for drift, then regenerates the headers before compilation. The plugin cache key includes the scene catalog and canonical registry, preventing reuse of a stale plugin after contract changes. Tests exercise deterministic generation, absent destination, and rejection without overwriting a modified header. This is generation for the reviewed binding families, not unrestricted SDK signature exposure.
+
+## Per-capability execution evidence
+
+The owner records successful vs explicitly rejected native responses for each reviewed capability. A completed official MCP composition now requires at least one successful call per capability and exact cumulative request count. Execution observations include SDK/plugin/host identity and canonical contract digest; fixture evidence is explicitly marked and cannot satisfy the live runner. The independent runner matches the evidence against the installed SDK manifest and actual plugin hash before publishing the composed scene and preview. No automatic route enabling or production authorization. Added tampering and rejected-only coverage tests. Real authorized live verification is still pending.

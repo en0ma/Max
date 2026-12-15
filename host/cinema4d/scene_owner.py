@@ -8,6 +8,7 @@ import secrets
 from capability_registry.scene_catalog import lab_catalog
 from capability_registry.linker import Context, Linker, Route
 from capability_registry.dispatcher import Dispatcher, Handler
+from capability_registry.scene_evidence import report
 from host.cinema4d import rpc_lab as rpc
 
 class SceneOwner:
@@ -18,6 +19,9 @@ class SceneOwner:
             raise ValueError("SDK identity mismatch")
         self.rows={r["opcode"]:r for r in rows}
         self.session=secrets.token_hex(16)
+        self.identity=identity
+        self.fixture=manifest is None
+        self.counts={}
         self.count=0
         self.closed=False
         permissions=frozenset({"capability:"+r["id"] for r in rows}|{"effect:"+r["effect"] for r in rows})
@@ -60,8 +64,16 @@ class SceneOwner:
             self.closed=True
             self.dispatcher.close_session(self.session)
             raise RuntimeError("scene dispatch rejected: "+result["status"])
+        response=bytes(result["result"]["frame"])
+        status,_=rpc.scene_response(raw,response)
+        a,b=self.counts.get(op,(0,0))
+        self.counts[op]=(a+int(status==0),b+int(status!=0))
         self.count+=1
         if op==10:
             self.closed=True
             self.dispatcher.close_session(self.session)
-        return bytes(result["result"]["frame"])
+        return response
+
+    def execution_evidence(self):
+        if not self.closed: raise ValueError("scene not closed")
+        return report(self.identity,self.counts,fixture=self.fixture)

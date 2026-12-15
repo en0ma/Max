@@ -337,6 +337,11 @@ def run_exchange(executor,python,*,mcp_info=None,city=False,scene=False,scene_ca
             worker.join(timeout=2)
             code=proc.wait(timeout=max(.1,deadline-time.monotonic()))
             report["verified"]=code==0 and not worker.is_alive() and report["auth_rejected"] and ((report.get("session_closed") is True and report["routed_batches"]==report["batches"]) if scene else report["batches"]==batch_count)
+            if scene and report["verified"]:
+                from capability_registry.scene_evidence import validate
+                observed=owner.execution_evidence()
+                report["verified"]=validate(observed,scene_identity,SCENE_CALLS,fixture=scene_catalog is None)
+                if report["verified"]: report["capability_execution"]=observed
         except Exception as exc:
             report["client_error_type"]=error_type(exc)
         finally:

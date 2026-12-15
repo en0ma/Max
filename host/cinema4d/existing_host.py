@@ -142,9 +142,17 @@ def run_native_app(exe,env,timeout,expected_version):
             from host.cinema4d.preview import png_receipt
             try: preview_info=png_receipt(preview,128,96)
             except (OSError,ValueError): preview_info=None
-            composed_ok=(preview_info is not None and city_file_ok and result["composed_mcp_verified"] and type(data.get("pid")) is int and data["pid"]>0 and receipt=={"nonce":nonce,"objects":SCENE_OBJECTS,"materials":1,"calls":SCENE_CALLS,"saved":True,"reopened":True,"preview":preview_info} and composed_scene.is_file() and composed_scene.stat().st_size>0)
+            from capability_registry.scene_catalog import load_manifest
+            from capability_registry.scene_evidence import validate
+            manifest=load_manifest(env.get("OMNI_SCENE_CATALOG"),env.get("C4D_SDK_ARCHIVE"))
+            binaries=list(module.rglob("omnibridge_probe*.xdl64"))
+            identity=(manifest["sdk_archive_sha256"],str(expected_version),hashlib.sha256(binaries[0].read_bytes()).hexdigest()) if len(binaries)==1 else None
+            observed=data.get("composed_result",{}).get("capability_execution") if isinstance(data.get("composed_result"),dict) else None
+            execution_ok=identity is not None and validate(observed,identity,SCENE_CALLS)
+            composed_ok=(execution_ok and preview_info is not None and city_file_ok and result["composed_mcp_verified"] and type(data.get("pid")) is int and data["pid"]>0 and receipt=={"nonce":nonce,"objects":SCENE_OBJECTS,"materials":1,"calls":SCENE_CALLS,"saved":True,"reopened":True,"preview":preview_info} and composed_scene.is_file() and composed_scene.stat().st_size>0)
             result["composed_mcp_verified"]=bool(composed_ok)
             if composed_ok:
+                result["capability_execution"]=observed
                 output=Path("omnibridge-composed.c4d")
                 shutil.copyfile(composed_scene,output)
                 shutil.copyfile(preview,Path("omnibridge-preview.png"))
