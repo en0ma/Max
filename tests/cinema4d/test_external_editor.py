@@ -19,7 +19,17 @@ class Node:
     def GetDown(self):return self.child
     def GetUp(self):return self.parent
     def SetMg(self,m):self.pos=m.off
-    def GetClone(self,flags):
+    def GetClone(self,flags,translator=None):
+        if translator is not None:
+            def clone_branch(node,parent=None):
+                result=copy.copy(node); result.parent=parent; result.doc=None; result.next=None
+                if node.child is not None:
+                    result.child=clone_branch(node.child,result)
+                    old=node.child.next; last=result.child
+                    while old is not None:
+                        last.next=clone_branch(old,result); last=last.next; old=old.next
+                return result
+            return clone_branch(self)
         clone=copy.copy(self)
         clone.child=None;clone.next=None;clone.parent=None;clone.doc=None
         clone.pos=copy.deepcopy(self.pos)
@@ -107,6 +117,25 @@ class ExternalEditorTests(unittest.TestCase):
         self.assertIs(type(validate_value(True,VALUE)),bool)
         with self.assertRaises(Rejected):validate_value(float("nan"),VALUE)
 
+    def test_reviewed_subtree_contract_and_rollback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"source.c4d";save(Doc(),path)
+            c4d=api()
+            c4d.AliasTrans=lambda:SimpleNamespace(Init=lambda doc:True,Translate=lambda flag:None)
+            policy={"preflight":lambda doc,branch,op:len(branch),
+                    "verify":lambda doc,before,branch,copies,op: before==len(branch) and (len(copies)==before if op=="duplicate_subtree" else not copies)}
+            editor=ExternalEditor.open(c4d,path,Path(tmp)/"output",rules={},resource_rules={"subtree":policy})
+            call=lambda operation,**args:editor.invoke(editor.by_name[operation],args)
+            root,mesh,animated=[r["object_id"] for r in call("inventory")["objects"]]
+            call("begin_edit_transaction")
+            with self.assertRaises(Rejected):call("delete_subtree",object_id=root,expected_count=1)
+            clone=call("duplicate_subtree",object_id=root,name="copy")
+            self.assertEqual(len(clone["object_ids"]),2)
+            self.assertEqual(call("delete_subtree",object_id=clone["object_id"],expected_count=2),{"deleted_count":2})
+            call("delete_subtree",object_id=root,expected_count=2)
+            self.assertEqual([r["object_id"] for r in call("inventory")["objects"]],[animated])
+            call("rollback_edit_transaction")
+            self.assertEqual([r["object_id"] for r in call("inventory")["objects"]],[root,mesh,animated])
     def test_structural_identity_resize_and_render_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/"source.c4d";save(Doc(),path)

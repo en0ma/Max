@@ -267,3 +267,7 @@ Resolve exact reviewed relative-position XYZ component paths using SDK descripti
 ## External modeling and expanded licensed conformance
 
 Add deterministic quad splitting on the reviewed tagless non-n-gon mesh subset, with whole-mesh readback. Expand the real-host mixed-document scenario with hierarchy edits, triangulation, UVW updates, scalar key insertion, render size edits and rollback. Bound asset-package artifact hashing. Keep unsupported modeling and node graph topology changes outside the verified scope.
+
+## Reviewed subtree and resource policies, UV remap and transform curves
+
+Add trusted reference-policy hooks for subtree clone/delete, SDK alias translation, explicit reviewed plugin object allocation and stable IDs. Add UVW-only triangulation remap, synchronized transform XYZ keys and reviewed manual spline tangent offsets. Reject missing reference policy and unsupported tags; preserve snapshot recovery. Tests cover subtree clone/delete and restored identities.

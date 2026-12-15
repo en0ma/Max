@@ -33,6 +33,9 @@ SCHEMAS={
     "reparent_object":("write",{"object_id":IDENT,"parent_id":{"type":"string","maxLength":80}},"Move a static object hierarchy while retaining world transform; empty parent means document root."),
     "duplicate_object":("write",{"object_id":IDENT,"name":NAME},"Clone a static leaf object and allocate a new stable identity."),
     "delete_object":("write",{"object_id":IDENT},"Delete an explicitly selected static leaf; other document links are not certified."),
+    "duplicate_subtree":("write",{"object_id":IDENT,"name":NAME},"Clone a reviewed subtree using the SDK alias translator."),
+    "delete_subtree":("write",{"object_id":IDENT,"expected_count":{"type":"integer","minimum":1,"maximum":4096}},"Delete a subtree only under a locally reviewed reference-integrity contract."),
+    "create_reviewed_object":("write",{"factory":IDENT,"parent_id":{"type":"string","maxLength":80},"name":NAME},"Allocate and insert an object through a locally reviewed factory."),
     "get_geometry":("read",{"object_id":IDENT},"Read editable point and polygon counts."),
     "get_point":("read",{"object_id":IDENT,"index":INDEX},"Read one mesh or spline point."),
     "set_point":("write",{"object_id":IDENT,"index":INDEX,"value":VECTOR},"Edit one point without changing geometry topology."),
@@ -41,6 +44,7 @@ SCHEMAS={
     "get_mesh":("read",{"object_id":IDENT},"Read bounded mesh point and triangle/quad arrays."),
     "replace_mesh":("write",{"object_id":IDENT,"points":{"type":"array","minItems":3,"maxItems":4096,"items":VECTOR},"polygons":{"type":"array","minItems":1,"maxItems":4096,"items":{"type":"array","minItems":3,"maxItems":4,"items":INDEX}}},"Resize and replace a tagless non-n-gon polygon mesh."),
     "triangulate_mesh":("write",{"object_id":IDENT},"Split quads into triangles using a deterministic diagonal on a tagless non-n-gon mesh."),
+    "triangulate_uv_mesh":("write",{"object_id":IDENT},"Triangulate a non-n-gon mesh and remap its sole UVW tag."),
     "get_ngons":("read",{"object_id":IDENT},"Inspect SDK polygon-to-n-gon grouping."),
     "get_uv":("read",{"object_id":IDENT,"index":INDEX},"Read four corners of an existing unambiguous UVW tag."),
     "set_uv":("write",{"object_id":IDENT,"index":INDEX,"corners":{"type":"array","minItems":4,"maxItems":4,"items":VECTOR}},"Edit existing UVW polygon corners."),
@@ -65,6 +69,9 @@ SCHEMAS={
     "set_keyframe":("write",{"object_id":IDENT,"parameter":IDENT,"frame":{"type":"integer","minimum":-100000,"maximum":100000},"value":{"type":"number"}},"Edit an existing reviewed scalar key without creating or replacing animation tracks."),
     "upsert_keyframe":("write",{"object_id":IDENT,"parameter":IDENT,"frame":{"type":"integer","minimum":-100000,"maximum":100000},"value":{"type":"number"},"interpolation":{"type":"string","enum":["linear","step","spline"]}},"Create or update a reviewed scalar value track/key with explicit interpolation."),
     "get_keyframe_interpolation":("read",{"object_id":IDENT,"parameter":IDENT,"frame":{"type":"integer","minimum":-100000,"maximum":100000}},"Read existing reviewed scalar key value and interpolation."),
+    "upsert_vector_keyframe":("write",{"object_id":IDENT,"channel":{"type":"string","enum":["position","rotation","scale"]},"frame":{"type":"integer","minimum":-100000,"maximum":100000},"value":VECTOR,"interpolation":{"type":"string","enum":["linear","step","spline"]}},"Insert synchronized XYZ value keys for a reviewed transform channel."),
+    "get_keyframe_tangents":("read",{"object_id":IDENT,"parameter":IDENT,"frame":{"type":"integer","minimum":-100000,"maximum":100000}},"Read exact scalar key tangent times and values."),
+    "set_keyframe_tangents":("write",{"object_id":IDENT,"parameter":IDENT,"frame":{"type":"integer","minimum":-100000,"maximum":100000},"left_time":{"type":"number","minimum":-1000,"maximum":0},"right_time":{"type":"number","minimum":0,"maximum":1000},"left_value":{"type":"number"},"right_value":{"type":"number"}},"Set manual spline tangent offsets in seconds and native value units."),
     "begin_edit_transaction":("write",{},"Create a verified whole-document rollback snapshot."),
     "commit_edit_transaction":("write",{},"Commit the active edit transaction."),
     "rollback_edit_transaction":("write",{},"Restore the entire loaded document from its verified snapshot."),
@@ -142,13 +149,16 @@ def parameter_rules(c4d):
             for name,p in PARAMETERS.items()}
 
 class ExternalEditor:
-    def __init__(self,c4d,doc,workspace,source_hash,*,rules=None,node_rules=None,assets=None,source_path=None):
+    def __init__(self,c4d,doc,workspace,source_hash,*,rules=None,node_rules=None,assets=None,resource_rules=None,source_path=None):
         self.c4d=c4d; self.doc=doc; self.workspace=Path(workspace).resolve()
         self.workspace.mkdir(parents=True,exist_ok=True)
         self.source_hash=source_hash; self.source_path=source_path
         self.namespace=secrets.token_hex(16); self.owner=get_ident()
         self.rules=parameter_rules(c4d) if rules is None else dict(rules)
         self.node_rules=dict(node_rules or {})
+        # Trusted embedding installs reviewed resource and reference policy.
+        # The caller never provides a plugin ID or a Python callback.
+        self.resource_rules=dict(resource_rules or {})
         # Local embedding provisions explicit paths. Remote input is a token.
         self.assets={}
         for token,path in (assets or {}).items():
@@ -204,6 +214,73 @@ class ExternalEditor:
         if len(order)!=len(previous): raise RuntimeError("object identity lost")
         self.object_order=order
         self.initial_topology=topology(self.doc)
+
+    def _branch(self,obj):
+        nodes=[obj]
+        child=obj.GetDown()
+        while child is not None:
+            nodes.extend(self._branch(child))
+            child=child.GetNext()
+        return nodes
+
+    def _reviewed_structure(self,name,args):
+        previous=list(zip(self.object_order,[o for o,_ in inventory(self.doc)[0]]))
+        if name=="create_reviewed_object":
+            rule=self.resource_rules.get(args["factory"])
+            if rule is None or not callable(rule.get("verify")) or type(rule.get("type")) is not int:
+                raise Rejected("unreviewed object factory")
+            parent=self.locate(args["parent_id"]) if args["parent_id"] else None
+            if len(previous)>=4096: raise Rejected("object limit")
+            obj=self.c4d.BaseObject(rule["type"])
+            if obj is None or obj.GetType()!=rule["type"] or obj.GetDown() is not None:
+                raise Rejected("factory did not allocate a detached leaf")
+            try:
+                obj.SetName(args["name"]); self.doc.InsertObject(obj,parent=parent)
+                new=self.next_object_id; self.next_object_id+=1
+                self._refresh_order([*previous,(new,obj)])
+                if obj.GetUp()!=parent or not rule["verify"](self.doc,obj): raise RuntimeError("factory postcondition failed")
+                return {"object_id":self.oid(new)}
+            except Exception:
+                self.uncertain=True; raise
+        obj=self.locate(args["object_id"])
+        branch=self._branch(obj)
+        ids=[i for i,o in previous if any(o==n for n in branch)]
+        if len(ids)!=len(branch): raise RuntimeError("subtree identity mismatch")
+        policy=self.resource_rules.get("subtree")
+        if not policy or not callable(policy.get("preflight")) or not callable(policy.get("verify")):
+            raise Rejected("reviewed subtree reference policy required")
+        # Policy must inventory links, including plugin-owned links it claims
+        # to understand. Absence of such policy never authorizes deletion.
+        before=policy["preflight"](self.doc,branch,name)
+        if before is None: raise Rejected("subtree reference policy rejected operation")
+        if name=="delete_subtree" and len(branch)!=args["expected_count"]: raise Rejected("subtree count mismatch")
+        if name=="duplicate_subtree" and len(previous)+len(branch)>4096: raise Rejected("object limit")
+        try:
+            if name=="duplicate_subtree":
+                translator=self.c4d.AliasTrans()
+                if not translator.Init(self.doc): raise RuntimeError("alias translator initialization failed")
+                clone=obj.GetClone(self.c4d.COPYFLAGS_NONE,translator)
+                if clone is None: raise RuntimeError("subtree clone failed")
+                translator.Translate(True)
+                copies=self._branch(clone)
+                if len(copies)!=len(branch) or any(a.GetType()!=b.GetType() for a,b in zip(branch,copies)):
+                    raise RuntimeError("cloned branch shape mismatch")
+                clone.SetName(args["name"])
+                self.doc.InsertObject(clone,parent=obj.GetUp(),pred=obj)
+                new=list(range(self.next_object_id,self.next_object_id+len(copies)))
+                self.next_object_id+=len(copies)
+                self._refresh_order([*previous,*zip(new,copies)])
+                if not policy["verify"](self.doc,before,branch,copies,name): raise RuntimeError("clone reference verification failed")
+                return {"object_id":self.oid(new[0]),"object_ids":[self.oid(i) for i in new]}
+            obj.Remove()
+            self._refresh_order([(i,o) for i,o in previous if i not in ids])
+            if not policy["verify"](self.doc,before,branch,[],name): raise RuntimeError("deletion reference verification failed")
+            removed={self.oid(i) for i in ids}
+            for key,record in list(self.edited.items()):
+                if record[1].get("object_id") in removed: del self.edited[key]
+            return {"deleted_count":len(ids)}
+        except Exception:
+            self.uncertain=True; raise
 
     def _structure(self,name,args):
         obj=self.locate(args["object_id"])
@@ -316,16 +393,19 @@ class ExternalEditor:
         c4d=self.c4d
         # The built-in relative-position vector channels are the initial
         # reviewed vector animation family. Rotation needs synchronized keys.
-        if name in ("position.x","position.y","position.z"):
-            axis={"position.x":c4d.VECTOR_X,"position.y":c4d.VECTOR_Y,"position.z":c4d.VECTOR_Z}[name]
+        channel,_,axis_name=name.partition(".")
+        if channel in ("position","rotation","scale") and axis_name in ("x","y","z"):
+            axis={"x":c4d.VECTOR_X,"y":c4d.VECTOR_Y,"z":c4d.VECTOR_Z}[axis_name]
+            symbol={"position":"ID_BASEOBJECT_REL_POSITION","rotation":"ID_BASEOBJECT_REL_ROTATION","scale":"ID_BASEOBJECT_REL_SCALE"}[channel]
+            parameter=getattr(c4d,symbol)
             description=obj.GetDescription(c4d.DESCFLAGS_DESC_NONE)
-            partial=c4d.DescID(c4d.DescLevel(c4d.ID_BASEOBJECT_REL_POSITION,c4d.DTYPE_VECTOR,0),
+            partial=c4d.DescID(c4d.DescLevel(parameter,c4d.DTYPE_VECTOR,0),
                                c4d.DescLevel(axis,c4d.DTYPE_REAL,0))
             descid=description.CheckDescID(partial,[obj])
-            if descid is None or descid.GetDepth()!=2 or descid[0].id!=c4d.ID_BASEOBJECT_REL_POSITION or descid[0].dtype!=c4d.DTYPE_VECTOR or descid[1].id!=axis or descid[1].dtype!=c4d.DTYPE_REAL:
+            if descid is None or descid.GetDepth()!=2 or descid[0].id!=parameter or descid[0].dtype!=c4d.DTYPE_VECTOR or descid[1].id!=axis or descid[1].dtype!=c4d.DTYPE_REAL:
                 raise Rejected("position component unavailable")
             if write and not obj.GetEnabling(descid): raise Rejected("position component not editable")
-            return {"codec":"Float","minimum":-1e9,"maximum":1e9},descid
+            return {"codec":"Float","minimum":1e-6 if channel=="scale" else -1e9,"maximum":1e6 if channel=="scale" else 1e9},descid
         return self._parameter(obj,name,write)
     def _key(self,obj,args,doc,write):
         c4d=self.c4d
@@ -430,6 +510,10 @@ class ExternalEditor:
         if name=="get_parameter":
             rule,descid=self._parameter(obj,args["parameter"],False)
             return {"value":self._param_value(rule,obj.GetParameter(descid,c4d.DESCFLAGS_GET_NONE))}
+        if name=="get_keyframe_tangents":
+            rule,curve,key=self._key(obj,args,doc,False)
+            return {"left_time":key.GetTimeLeft().Get(),"right_time":key.GetTimeRight().Get(),
+                    "left_value":key.GetValueLeft(),"right_value":key.GetValueRight()}
         if name in ("get_keyframe","get_keyframe_interpolation"):
             rule,curve,key=self._key(obj,args,doc,False)
             result={"value":self._param_value(rule,key.GetValue())}
@@ -498,11 +582,11 @@ class ExternalEditor:
             return "get_render_settings",{},before,desired,mutate
         material="material_id" in args
         obj=self.locate(args["material_id"] if material else args["object_id"],material)
-        if name not in ("rename_object","set_keyframe") and obj.GetCTracks(): raise Rejected("animated resource requires a reviewed animation edit")
+        if name not in ("rename_object","set_keyframe","set_keyframe_tangents") and obj.GetCTracks(): raise Rejected("animated resource requires a reviewed animation edit")
         c4d=self.c4d
         base={k:v for k,v in args.items() if k in ("object_id","material_id","index","parameter","frame","shader","port")}
         reader={"set_transform":"get_transform","rename_object":"get_name","set_point":"get_point",
-                "set_polygon":"get_polygon","replace_mesh":"get_mesh","set_uv":"get_uv","set_node_port":"get_node_port","set_bitmap_asset":"get_bitmap_asset","set_material_color":"get_material_color","set_parameter":"get_parameter","set_keyframe":"get_keyframe"}[name]
+                "set_polygon":"get_polygon","replace_mesh":"get_mesh","set_uv":"get_uv","set_node_port":"get_node_port","set_bitmap_asset":"get_bitmap_asset","set_material_color":"get_material_color","set_parameter":"get_parameter","set_keyframe":"get_keyframe","set_keyframe_tangents":"get_keyframe_tangents"}[name]
         before=self._read(reader,base)
         desired={k:v for k,v in args.items() if k not in base}
         if name=="set_transform":
@@ -553,6 +637,14 @@ class ExternalEditor:
         elif name=="set_material_color":
             if any(not 0<=x<=1 for x in args["value"]): raise Rejected("color bounds")
             def mutate(): obj[c4d.MATERIAL_COLOR_COLOR]=c4d.Vector(*args["value"])
+        elif name=="set_keyframe_tangents":
+            _,curve,key=self._key(obj,args,self.doc,True)
+            if key.GetInterpolation()!=c4d.CINTERPOLATION_SPLINE: raise Rejected("spline key required")
+            def mutate():
+                key.SetTimeLeft(curve,c4d.BaseTime(args["left_time"]))
+                key.SetTimeRight(curve,c4d.BaseTime(args["right_time"]))
+                key.SetValueLeft(curve,args["left_value"])
+                key.SetValueRight(curve,args["right_value"])
         elif name=="set_keyframe":
             rule,curve,key=self._key(obj,args,self.doc,True)
             value=self._param_value(rule,args["value"],write=True)
@@ -597,6 +689,64 @@ class ExternalEditor:
             old=("get_keyframe",json.dumps(base,sort_keys=True))
             self.edited.pop(old,None)
             return actual
+        except Exception:
+            self.uncertain=True; raise
+
+    def _triangulate_uv(self,args):
+        obj=self.locate(args["object_id"])
+        c4d=self.c4d
+        mesh=self._read("get_mesh",args)
+        if obj.GetCTracks() or obj.GetNgonCount() or len(obj.GetTags())!=1: raise Rejected("single UVW tag, static non-n-gon mesh required")
+        tag=self._uv(obj,0)
+        faces=[]; uvs=[]
+        for i,face in enumerate(mesh["polygons"]):
+            old=self._read("get_uv",{**args,"index":i})["corners"]
+            if len(face)==3: faces.append(face); uvs.append(old)
+            else:
+                faces.extend((face[:3],[face[0],face[2],face[3]]))
+                uvs.extend(([old[0],old[1],old[2],old[2]],[old[0],old[2],old[3],old[3]]))
+        if len(faces)>4096: raise Rejected("triangulation budget")
+        if not callable(getattr(c4d,"UVWTag",None)): raise Rejected("UVW allocation unavailable")
+        new_tag=c4d.UVWTag(len(faces))
+        if new_tag is None: raise Rejected("UVW allocation failed")
+        new_tag.SetName(tag.GetName())
+        try:
+            tag.Remove()
+            if not obj.ResizeObject(len(mesh["points"]),len(faces)): raise RuntimeError("resize failed")
+            obj.SetAllPoints([c4d.Vector(*v) for v in mesh["points"]])
+            for i,face in enumerate(faces):
+                obj.SetPolygon(i,c4d.CPolygon(*face,face[-1]))
+                new_tag.SetSlow(i,*(c4d.Vector(*v) for v in uvs[i]))
+            obj.InsertTag(new_tag); obj.Message(c4d.MSG_UPDATE)
+            self.initial_topology=topology(self.doc)
+            for key,record in list(self.edited.items()):
+                if record[1].get("object_id")==args["object_id"] and record[0] in ("get_mesh","get_point","get_polygon","get_uv"): del self.edited[key]
+            actual=self._read("get_mesh",args)
+            if not close(actual["polygons"],faces) or not close(actual["points"],mesh["points"]): raise RuntimeError("mesh readback mismatch")
+            self.edited[("get_mesh",json.dumps(args,sort_keys=True))]=("get_mesh",args,actual)
+            for i,wanted in enumerate(uvs):
+                base={**args,"index":i}
+                result=self._read("get_uv",base)
+                if not close(result["corners"],wanted): raise RuntimeError("UVW remap mismatch")
+                self.edited[("get_uv",json.dumps(base,sort_keys=True))]=("get_uv",base,result)
+            return actual
+        except Exception:
+            self.uncertain=True; raise
+
+    def _vector_key(self,args):
+        obj=self.locate(args["object_id"])
+        members=[{"object_id":args["object_id"],"parameter":args["channel"]+"."+axis,
+                  "frame":args["frame"],"value":value,"interpolation":args["interpolation"]}
+                 for axis,value in zip("xyz",args["value"])]
+        # Preflight all three channels before the first key mutation.
+        for member in members:
+            rule,descid=self._animation_parameter(obj,member["parameter"],True)
+            self._param_value(rule,member["value"],write=True)
+            track=obj.FindCTrack(descid)
+            if track is not None and track.GetTrackCategory()!=self.c4d.CTRACK_CATEGORY_VALUE: raise Rejected("not a value track")
+        try:
+            result=[self._upsert_key(member) for member in members]
+            return {"value":[r["value"] for r in result],"interpolation":args["interpolation"]}
         except Exception:
             self.uncertain=True; raise
 
@@ -701,6 +851,10 @@ class ExternalEditor:
         if self.transaction is None: raise Rejected("external writes require an active transaction")
         if name in ("reparent_object","duplicate_object","delete_object"):
             return self._structure(name,args)
+        if name in ("duplicate_subtree","delete_subtree","create_reviewed_object"):
+            return self._reviewed_structure(name,args)
+        if name=="triangulate_uv_mesh": return self._triangulate_uv(args)
+        if name=="upsert_vector_keyframe": return self._vector_key(args)
         if name=="upsert_keyframe":
             return self._upsert_key(args)
         if name=="triangulate_mesh":
