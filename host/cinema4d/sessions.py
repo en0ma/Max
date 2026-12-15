@@ -80,6 +80,7 @@ class SceneSessions:
         self.owner=get_ident(); self.store=Checkpoints(workspace,identity)
         self.manifest=manifest; self.identity=identity; self.plugin_id=plugin_id
         self.capacity=capacity; self.scene_type=scene_type; self.sessions={}
+        self.bound=set()
     def _check(self):
         if get_ident()!=self.owner: raise RuntimeError("wrong owner thread")
     def open(self,checkpoint=None):
@@ -94,15 +95,57 @@ class SceneSessions:
         owner=SceneOwner(scene.execute,self.manifest,self.identity,start_sequence=scene.seq)
         self.sessions[key]=(scene,owner)
         return key
-    def execute(self,key,raw):
+    def describe(self,key):
         self._check()
         scene,owner=self.sessions[key]
+        opaque=lambda i:key+":"+str(i) if i else ""
+        return {"session_id":key,"sequence":scene.seq,"closed":owner.closed,
+                "objects":[{"object_id":opaque(i),"parent_id":opaque(row["parent"]),
+                            "kind":row["kind"]} for i,row in sorted(scene.expected.items())],
+                "materials":[key+":m"+str(i) for i in sorted(scene.materials)]}
+    def execute(self,key,raw):
+        self._check()
+        if key in self.bound: raise ValueError("session bound to MCP")
+        return self._execute(key,raw)
+    def _execute(self,key,raw):
+        scene,owner=self.sessions[key]
         return owner.execute(raw)
+    def bind_mcp(self,key,server):
+        """One local trusted MCP binding; use only on the document owner thread."""
+        self._check()
+        if key in self.bound: raise ValueError("session already bound")
+        scene,owner=self.sessions[key]
+        if owner.closed or scene.transaction is not None: raise ValueError("invalid binding context")
+        from host.cinema4d.scene_mcp import register
+        from threading import RLock
+        manager=self
+        class Transport:
+            lock=RLock()
+            def exchange(self,raw):
+                manager._check()
+                response=manager._execute(key,raw)
+                op=rpc.scene_validate(raw,scene.seq)
+                status,result=rpc.scene_response(raw,response)
+                image=None
+                if op==36 and status==0:
+                    from host.cinema4d.preview import read_png,png_bytes_receipt
+                    image=read_png(scene.preview_path)
+                    if png_bytes_receipt(image,result[0],result[1])!=scene.preview: raise RuntimeError("preview changed")
+                return response,image
+            def close(self): pass
+        register(server,Transport(),self.manifest,start_sequence=scene.seq,namespace=key)
+        self.bound.add(key)
     def checkpoint(self,key):
         self._check()
         scene,owner=self.sessions[key]
         if scene.transaction is not None or owner.closed: raise ValueError("scene not checkpointable")
         self.execute(key,rpc.scene_request(scene.seq+1,10))
+        return self.store.publish(key,scene)
+    def publish_closed(self,key):
+        """Publish a checkpoint after the MCP save operation has closed it."""
+        self._check()
+        scene,owner=self.sessions[key]
+        if not owner.closed: raise ValueError("session not closed")
         return self.store.publish(key,scene)
     def retire(self,key):
         self._check()
@@ -110,3 +153,37 @@ class SceneSessions:
         if not scene.closed or scene.transaction is not None: raise ValueError("scene must be saved before retirement")
         scene.c4d.documents.KillDocument(scene.doc)
         del self.sessions[key]
+        self.bound.discard(key)
+
+def verify_managed_sessions(workspace,manifest,identity,plugin_id):
+    """Independent licensed conformance, separate from the 181-call fixture."""
+    sessions=SceneSessions(workspace,manifest,identity,plugin_id)
+    a,b=sessions.open(),sessions.open()
+    def invoke(key,op,*args):
+        seq=sessions.describe(key)["sequence"]+1
+        raw=rpc.scene_request(seq,op,*args)
+        status,result=rpc.scene_response(raw,sessions.execute(key,raw))
+        if status: raise RuntimeError("managed session operation rejected")
+        return result
+    if invoke(a,4,2)!=(1,2,0) or invoke(b,4,3)!=(1,3,0):
+        raise RuntimeError("independent allocation failed")
+    invoke(a,33)
+    invoke(a,5,1,10010,10020,10030)
+    if invoke(b,6,1)!=(10000,10000,10000): raise RuntimeError("cross-session mutation")
+    invoke(a,35)
+    if invoke(a,6,1)!=(10000,10000,10000): raise RuntimeError("session undo failed")
+    invoke(a,5,1,10011,10022,10033)
+    checkpoint=sessions.checkpoint(a)
+    before=sessions.describe(a)["sequence"]
+    sessions.retire(a)
+    resumed=sessions.open(checkpoint)
+    if resumed==a or sessions.describe(resumed)["sequence"]!=before:
+        raise RuntimeError("resumption sequence failed")
+    if invoke(resumed,6,1)!=(10011,10022,10033): raise RuntimeError("resumed transform mismatch")
+    next_id=sessions.describe(resumed)["sequence"]+1
+    if invoke(resumed,4,2)!=(next_id,2,0): raise RuntimeError("resumed allocation identity mismatch")
+    if invoke(b,9,1)!=(1,3,0): raise RuntimeError("other scene changed")
+    for key in (resumed,b):
+        sessions.checkpoint(key)
+        sessions.retire(key)
+    return {"verified":True,"interleaved_documents":2,"resumed":True,"monotonic_identity":True,"undo_isolated":True}

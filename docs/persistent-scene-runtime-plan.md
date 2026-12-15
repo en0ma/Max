@@ -219,3 +219,7 @@ Replace the singleton native state with per-document owner-thread session slots,
 ## General reviewed adapters and production approval
 
 Add owner-thread command contracts with independently verified postconditions; compile a typed static scalar reflection adapter that rejects unknown/ambiguous ABI metadata. Add a trusted embedding production authorization gate binding signed time-limited reviews to installed route identities, contract hashes and licensed evidence. Preserve linker context/permission checks and dispatcher quarantine. Concrete reflected SDK member reviews, production transport and actual signed approvals require separate live evidence.
+
+## Session integration and licensed conformance
+
+Bind the same MCP schemas to a trusted selected owner-thread session, expose remapped scoped IDs in session descriptions, and exercise interleaved documents, independent undo, checkpoint/reload and monotonic allocation in the authorized live workflow. Fixture coverage verifies resumed dispatch and independent sequences. Production approval signatures cover exact permission and context requirements. The socket harness remains a single acceptance connection; no multi-client public service is enabled.

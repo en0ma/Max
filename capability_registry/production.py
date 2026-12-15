@@ -62,7 +62,8 @@ def approved_routes(installed,approval,evidence,identity,key,*,now=None):
         if spec is None or observed is None or not isinstance(spec.handler,Handler):
             raise ValueError("uninstalled or unverified route")
         required={"route_id":rid,"capability":spec.capability,"strategy":spec.strategy,
-                  "effect":spec.effect,"contract_sha256":spec.contract_sha256}
+                  "effect":spec.effect,"contract_sha256":spec.contract_sha256,
+                  "required_context":sorted(spec.required_context),"required_permissions":sorted(spec.required_permissions)}
         if not HASH.fullmatch(spec.contract_sha256) or any(a.get(k)!=v or observed.get(k)!=v for k,v in required.items()):
             raise ValueError("reviewed route identity mismatch")
         if (set(a)!=set(required)|{"review_id","verification_id","equivalence_review"} or

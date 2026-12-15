@@ -93,6 +93,12 @@ inline ReflectionInvokeStatus invoke_reviewed_static(const maxon::Id& id,const m
     return ReflectionInvokeStatus::ok;
 }
 
+// Compile a concrete scalar ABI specialization against the actual SDK.
+inline ReflectionInvokeStatus invoke_reviewed_int32(const maxon::Id& id,const maxon::Id& enclosing,
+                                                      maxon::Int32& out,maxon::Int32 value) {
+    return invoke_reviewed_static(id,enclosing,out,value);
+}
+
 inline bool reflection_smoke() {
     const auto snapshot=observe_reflection();
     return snapshot.visited>0 && (snapshot.status==ReflectionStatus::complete ||

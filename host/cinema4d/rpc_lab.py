@@ -422,6 +422,11 @@ def run_live(*,mcp=False,city=False,scene=False):
         if len(binaries)!=1: raise ValueError("ambiguous module identity")
         with binaries[0].open("rb") as f: binary_hash=hashlib.file_digest(f,"sha256").hexdigest()
         identity=(manifest["sdk_archive_sha256"],str(c4d.GetC4DVersion()),binary_hash)
+        # Exercise real concurrent document and checkpoint resumption before
+        # the independent full-scene acceptance sequence.
+        from host.cinema4d.sessions import verify_managed_sessions
+        with tempfile.TemporaryDirectory(prefix="omni-managed-scenes-") as workspace:
+            managed=verify_managed_sessions(workspace,manifest,identity,plugin_id)
         executor=runpy.run_path(str(Path(__file__).with_name("persistent_scene.py")))["LiveScene"](nonce,plugin_id)
         from host.cinema4d.preview import read_png, png_bytes_receipt
         def preview_bytes():
@@ -429,7 +434,9 @@ def run_live(*,mcp=False,city=False,scene=False):
             receipt=executor.preview
             if receipt is None or png_bytes_receipt(raw,receipt["width"],receipt["height"])!=receipt: raise ValueError("preview changed")
             return raw
-        return run_exchange(executor.execute,os.environ["OMNI_RPC_CLIENT_PYTHON"],mcp_info={"host":"Cinema 4D","version":c4d.GetC4DVersion(),"pid":os.getpid()},scene=True,scene_catalog=manifest,scene_identity=identity,preview_bytes=preview_bytes)
+        report=run_exchange(executor.execute,os.environ["OMNI_RPC_CLIENT_PYTHON"],mcp_info={"host":"Cinema 4D","version":c4d.GetC4DVersion(),"pid":os.getpid()},scene=True,scene_catalog=manifest,scene_identity=identity,preview_bytes=preview_bytes)
+        report["managed_sessions"]=managed
+        return report
     def execute(raw):
         if city:
             import runpy

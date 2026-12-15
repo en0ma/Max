@@ -49,14 +49,18 @@ def transaction_after(active,op):
         raise Rejected("invalid transaction operation")
     return True if op==33 else False if op in (34,35) else active
 
-def register(server,session,manifest=None):
+def register(server,session,manifest=None,*,start_sequence=0,namespace=None):
+    if type(start_sequence) is not int or not 0<=start_sequence<RPC["SCENE_MAX"]:
+        raise ValueError("invalid starting sequence")
     rows=lab_catalog(manifest)
     generated_routes(rows)
     rows=rows+composition_catalog(rows)
     by_id={row["id"]:row for row in rows}
     models={ident:compile_models(row) for ident,row in by_id.items()}
-    namespace=secrets.token_hex(16)
-    sequence=0
+    namespace=namespace or secrets.token_hex(16)
+    if len(namespace)!=32 or any(c not in "0123456789abcdef" for c in namespace):
+        raise ValueError("invalid session namespace")
+    sequence=start_sequence
     closed=False
     transaction=False
     # Batch and single invocations share the same serialized transport.
@@ -199,12 +203,18 @@ def register(server,session,manifest=None):
         raw=RPC["scene_request"](sequence+1,op,*frame)
         sequence+=1
         try:
-            if session.sock is None: session.connect()
-            session.sock.sendall(raw)
-            header=RPC["recv_exact"](session.sock,RPC["RES"].size)
-            size=RPC["scene_payload_size"](raw,header)
-            payload=RPC["recv_exact"](session.sock,size) if size else b""
-            status,result=RPC["scene_response"](raw,header+payload)
+            local=callable(getattr(session,"exchange",None))
+            data=None
+            if local:
+                response,data=session.exchange(raw)
+            else:
+                if session.sock is None: session.connect()
+                session.sock.sendall(raw)
+                header=RPC["recv_exact"](session.sock,RPC["RES"].size)
+                size=RPC["scene_payload_size"](raw,header)
+                payload=RPC["recv_exact"](session.sock,size) if size else b""
+                response=header+payload
+            status,result=RPC["scene_response"](raw,response)
             if status: raise Rejected("object missing or operation unsupported")
             image=None
             if op in (4,9,19,20):
@@ -216,9 +226,11 @@ def register(server,session,manifest=None):
             elif op in (31,32):
                 out={"parameter":next(k for k,p in SCALAR_PARAMETERS.items() if p["selector"]==result[0]),"frame":result[1],"value":result[2]}
             elif op==36:
-                size=struct.unpack("<I",RPC["recv_exact"](session.sock,4))[0]
-                if not 1<=size<=MAX_PNG_BYTES: raise ValueError("preview payload bounds")
-                data=RPC["recv_exact"](session.sock,size)
+                if not local:
+                    size=struct.unpack("<I",RPC["recv_exact"](session.sock,4))[0]
+                    if not 1<=size<=MAX_PNG_BYTES: raise ValueError("preview payload bounds")
+                    data=RPC["recv_exact"](session.sock,size)
+                if not isinstance(data,bytes) or not 1<=len(data)<=MAX_PNG_BYTES: raise ValueError("preview payload bounds")
                 png_bytes_receipt(data,result[0],result[1])
                 image=ImageContent(type="image",mimeType="image/png",data=base64.b64encode(data).decode("ascii"))
                 out={"width":result[0],"height":result[1],"verified":True}
