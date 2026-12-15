@@ -215,3 +215,7 @@ Use the 2027 SDK Description::CheckDescID completion API for the reviewed cube d
 ## Managed multi-session lifecycle and checkpoint resumption
 
 Replace the singleton native state with per-document owner-thread session slots, retaining retired nonces. Separate the identity budget from the conformance count. Add trusted local session lifecycle APIs, verified managed checkpoint publication, fresh nonce resumption and independent state verification. Network multiplexing, arbitrary foreign document import and licensed multi-document acceptance remain separate gates.
+
+## General reviewed adapters and production approval
+
+Add owner-thread command contracts with independently verified postconditions; compile a typed static scalar reflection adapter that rejects unknown/ambiguous ABI metadata. Add a trusted embedding production authorization gate binding signed time-limited reviews to installed route identities, contract hashes and licensed evidence. Preserve linker context/permission checks and dispatcher quarantine. Concrete reflected SDK member reviews, production transport and actual signed approvals require separate live evidence.

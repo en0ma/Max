@@ -2,6 +2,8 @@
 #include "omni_cinema_parameters.h"
 #include "omni_reflection_snapshot.h"
 #include "maxon/reflectionbase.h"
+#include <type_traits>
+#include <utility>
 
 namespace omni {
 inline ReflectionKind reflection_kind(maxon::reflection::Member::KIND k) {
@@ -51,6 +53,46 @@ inline ReflectionSnapshot observe_reflection(std::size_t limit=4096) {
     if(result==maxon::FAILED) return collector.finish(true,false);
     return collector.finish(false,result.GetValue());
 }
+// Native reflection invocation for reviewed package/static scalar functions.
+// The embedding supplies a compiled contract, never a member ID from a
+// request. Match the actual SDK data types, flags and passing convention;
+// reject ambiguous overloads. No instance pointers or reference results.
+template<class T> inline constexpr bool reflection_scalar =
+    std::is_same_v<T,maxon::Bool> || std::is_same_v<T,maxon::Int32> ||
+    std::is_same_v<T,maxon::Int64> || std::is_same_v<T,maxon::Float64>;
+template<class T>
+inline bool reflection_exact_parameter(const maxon::reflection::ParameterType& actual) {
+    const auto expected=maxon::reflection::ParameterType::Get<T>();
+    return actual.GetType()==expected.GetType() && actual.GetFlags()==expected.GetFlags() &&
+           actual.UsesByReferenceArgument()==expected.UsesByReferenceArgument() &&
+           !actual.UsesByReferenceArgument();
+}
+enum class ReflectionInvokeStatus { ok, unavailable, uncertain };
+template<class R,class... A>
+inline ReflectionInvokeStatus invoke_reviewed_static(const maxon::Id& id,const maxon::Id& enclosing,
+                                                       R& out,A... args) {
+    static_assert(reflection_scalar<R> && (reflection_scalar<A> && ...));
+    if(!cinema::GeIsMainThread()) return ReflectionInvokeStatus::unavailable;
+    const maxon::reflection::Function* match=nullptr;
+    std::size_t matches=0;
+    auto found=maxon::reflection::Function::FindAll(id,[&](const maxon::reflection::Function* f)->maxon::Result<maxon::Bool> {
+        if(!f || f->GetKind()!=maxon::reflection::Member::KIND::FUNCTION || !f->IsPure() ||
+           !f->GetEnclosingContainer() || f->GetEnclosingContainer()->GetId()!=enclosing ||
+           !reflection_exact_parameter<R>(f->GetReturnType())) return true;
+        const auto types=f->GetParameterTypes();
+        if(types.GetCount()!=static_cast<maxon::Int>(sizeof...(A))) return true;
+        std::size_t i=0;
+        if(!(reflection_exact_parameter<A>(types[static_cast<maxon::Int>(i++)]) && ...)) return true;
+        ++matches; match=f;
+        return true;
+    });
+    if(found==maxon::FAILED || matches!=1 || !match) return ReflectionInvokeStatus::unavailable;
+    auto result=match->template Invoke<R(A...)>(std::move(args)...);
+    if(result==maxon::FAILED) return ReflectionInvokeStatus::uncertain;
+    out=result.GetValue();
+    return ReflectionInvokeStatus::ok;
+}
+
 inline bool reflection_smoke() {
     const auto snapshot=observe_reflection();
     return snapshot.visited>0 && (snapshot.status==ReflectionStatus::complete ||

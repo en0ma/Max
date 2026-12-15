@@ -27,7 +27,8 @@ public:
     Bool Execute(BaseDocument* doc, GeDialog* parentManager) override
     {
         if (!doc || !GeIsMainThread()) return false;
-        if (doc->GetFirstObject() && doc->GetFirstObject()->GetName().StartsWith(maxon::String("OmniBridge Session Challenge ")))
+        if (doc->GetFirstObject() && (doc->GetFirstObject()->GetName().StartsWith(maxon::String("OmniBridge Session Challenge ")) ||
+                                      doc->GetFirstObject()->GetName().StartsWith(maxon::String("OmniBridge Resume Challenge "))))
             return omni::persistent_scene_command(doc);
         if (doc->GetFirstObject() && doc->GetFirstObject()->GetName().StartsWith(maxon::String("OmniBridge City Challenge ")))
             return omni::city_command(doc);
