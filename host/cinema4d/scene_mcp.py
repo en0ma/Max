@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, ConfigDict, create_model
 RPC=runpy.run_path(str(Path(__file__).with_name("rpc_lab.py")))
 ROOT=str(Path(__file__).resolve().parents[2])
 if ROOT not in sys.path: sys.path.insert(0,ROOT)
-from capability_registry.scene_catalog import lab_catalog, contracts, vector_codec
+from capability_registry.scene_catalog import lab_catalog, contracts, vector_codec, SCALAR_PARAMETERS
 from capability_registry.scene_schema import compile_models
 
 TOOLS={row["name"] for row in contracts()}
@@ -61,6 +61,10 @@ def register(server,session,manifest=None):
         if op==4:
             frame=(KINDS[args["kind"]],local(args["parent_id"]) if args["parent_id"] else 0,0,0)
         elif op==10: frame=(0,0,0,0)
+        elif op in (17,18):
+            p=SCALAR_PARAMETERS[args["parameter"]]
+            if op==17 and not p["minimum"]<=args["value"]<=p["maximum"]: raise ValueError("parameter value out of bounds")
+            frame=(local(args["object_id"]),p["selector"],args.get("value",0),0)
         else:
             ident=local(args["object_id"])
             codec=vector_codec(row)
@@ -85,6 +89,8 @@ def register(server,session,manifest=None):
                 if op==4 and (k,p)!=(frame[0],frame[1]): raise RuntimeError("create readback mismatch")
                 if op==9 and i!=frame[0]: raise RuntimeError("inspect readback mismatch")
                 out={"object_id":opaque(i),"kind":next(name for name,v in KINDS.items() if v==k),"parent_id":opaque(p)}
+            elif op in (17,18):
+                out={"parameter":next(k for k,p in SCALAR_PARAMETERS.items() if p["selector"]==result[0]),"value":result[1]}
             elif op==16:
                 out={"object_id":opaque(result[0]),"verified":True}
             elif vector_codec(row):
@@ -230,6 +236,13 @@ async def check(session,listed):
         bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids[name],"arguments":{"object_id":target}})
         if not bad.isError: raise ValueError("stale identity or non-leaf deletion accepted")
     if await call("delete_leaf_object",object_id=replacement)!={"object_id":replacement,"verified":True}: raise ValueError("replacement deletion mismatch")
+    for parameter,value in (("sphere.radius",75),("sphere.segments",24)):
+        args={"object_id":s,"parameter":parameter,"value":value}
+        if await call("set_scalar_parameter",**args)!={"parameter":parameter,"value":value}: raise ValueError("scalar write mismatch")
+        if await call("get_scalar_parameter",object_id=s,parameter=parameter)!={"parameter":parameter,"value":value}: raise ValueError("scalar read mismatch")
+    for target,parameter,value in ((s,"sphere.segments",129),(s,"unknown",1),(b,"sphere.radius",75)):
+        bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["set_scalar_parameter"],"arguments":{"object_id":target,"parameter":parameter,"value":value}})
+        if not bad.isError: raise ValueError("invalid scalar parameter accepted")
     print("OMNI_STAGE scene_save",flush=True)
     if await call("save_scene")!={"objects":4,"verified":True}: raise ValueError("save mismatch")
     bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["get_position"],"arguments":{"object_id":a}})

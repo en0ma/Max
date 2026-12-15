@@ -1,11 +1,14 @@
 import unittest
 from pathlib import Path
-from binding_codegen.typed import CONTRACTS, generate, proposed, scene_header, scene_bindings, scene_setters
+from binding_codegen.typed import CONTRACTS, generate, proposed, scene_header, scene_bindings, scene_setters, scalar_parameter_header
 
 class TypedTests(unittest.TestCase):
     def test_generated_scene_header_matches_compiler(self):
         header=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source/omni_generated_scene_bindings.h"
         self.assertEqual(header.read_text(encoding="utf-8"),scene_header())
+    def test_scalar_parameter_header_matches_genome(self):
+        header=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source/omni_generated_scalar_parameters.h"
+        self.assertEqual(header.read_text(encoding="utf-8"),scalar_parameter_header())
     def test_scene_bindings_are_canonical_reviewed_signatures(self):
         from capability_registry.scene_catalog import contracts
         from capability_registry.registry import signature, key_for

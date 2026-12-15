@@ -27,6 +27,8 @@ SPECS=(
     ("set_scale",14,"write",("SetRelScale","GetRelScale"),"Set positive local scale in thousandths (1000 is 1.0) and read back."),
     ("get_scale",15,"read",("GetRelScale",),"Read positive local scale in thousandths (1000 is 1.0)."),
     ("delete_leaf_object",16,"write",("GetDown","Remove","Free"),"Delete an isolated leaf object; its identity is never reused."),
+    ("set_scalar_parameter",17,"write",("SetParameter","GetParameter"),"Set a reviewed scalar parameter and verify readback."),
+    ("get_scalar_parameter",18,"read",("GetParameter",),"Read a reviewed scalar parameter."),
 )
 # The reviewed wire contract is the single source of MCP schemas and codecs.
 # Field types encode the semantic boundary, not arbitrary SDK types.
@@ -44,6 +46,8 @@ WIRE_CONTRACTS={
     14: ({"object_id":"object_id","scale_permille":"scale3"},{"scale_permille":"scale3"}),
     15: ({"object_id":"object_id"},{"scale_permille":"scale3"}),
     16: ({"object_id":"object_id"},{"object_id":"object_id","verified":"verified_true"}),
+    17: ({"object_id":"object_id","parameter":"scalar_parameter","value":"scalar_value"},{"parameter":"scalar_parameter","value":"scalar_value"}),
+    18: ({"object_id":"object_id","parameter":"scalar_parameter"},{"parameter":"scalar_parameter","value":"scalar_value"}),
 }
 # Native value = (wire integer - bias) / factor. Bounds are reviewed semantic
 # units, not limits of the native SDK. Rotation is intentionally limited to
@@ -56,6 +60,16 @@ VECTOR_CODECS={
 }
 NATIVE_READBACKS={5:"GetRelPos",6:"GetRelPos",11:"GetAbsPos",12:"GetRelRot",13:"GetRelRot",14:"GetRelScale",15:"GetRelScale"}
 NATIVE_SETTERS={5:"SetRelPos",12:"SetRelRot",14:"SetRelScale"}
+
+# Reviewed selectors, not arbitrary resource IDs. The code generator emits
+# actual SDK identifiers into the native parameter table.
+SCALAR_PARAMETERS={
+    "sphere.radius":{"selector":1,"object_kind":"sphere","object_symbol":"Osphere","sdk_symbol":"PRIM_SPHERE_RAD","native_type":"Float","minimum":1,"maximum":10000},
+    "sphere.segments":{"selector":2,"object_kind":"sphere","object_symbol":"Osphere","sdk_symbol":"PRIM_SPHERE_SUB","native_type":"Int32","minimum":4,"maximum":128},
+}
+
+def scalar_parameter(selector):
+    return next((p for p in SCALAR_PARAMETERS.values() if p["selector"]==selector),None)
 
 def vector_codec(row):
     fields=[(name,kind) for name,kind in row["output_types"].items() if kind in VECTOR_CODECS]
@@ -78,6 +92,8 @@ def contracts():
         inputs,outputs=WIRE_CONTRACTS[op]
         row["input_types"]=dict(inputs)
         row["output_types"]=dict(outputs)
+        if op in (17,18):
+            row["scalar_parameters"]={k:dict(v) for k,v in SCALAR_PARAMETERS.items()}
         if name=="save_scene":
             # Persistence is performed by the trusted Python host adapter, not a native C++ call.
             row["host_api_symbols"]=["c4d.documents.SaveDocument","c4d.documents.LoadDocument"]

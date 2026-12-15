@@ -135,7 +135,7 @@ def city_response(raw,response):
 # Session requests use the same fixed wire sizes, separate negotiated mode.
 # Payload: id/type, three unsigned values, two reserved zeros.
 SCENE_MAX=32
-SCENE_CALLS=27
+SCENE_CALLS=32
 # Read the same reviewed catalog in the isolated c4dpy and client interpreters.
 import runpy as _runpy
 _SCENE_CATALOG=_runpy.run_path(str(Path(__file__).resolve().parents[2]/"capability_registry"/"scene_catalog.py"))
@@ -157,6 +157,9 @@ def scene_request(seq,op,ident=0,x=0,y=0,z=0):
         if ident not in (1,2,3) or x>64 or y or z: raise ValueError("invalid create")
     elif op==10:
         if ident or x or y or z: raise ValueError("invalid close")
+    elif op in (17,18):
+        p=_SCENE_CATALOG["scalar_parameter"](x)
+        if not ident or p is None or z or (op==17 and not p["minimum"]<=y<=p["maximum"]) or (op==18 and y): raise ValueError("invalid scalar parameter")
     else:
         if not ident: raise ValueError("missing object")
         codec=_vector_codec(row)
@@ -189,6 +192,9 @@ def scene_response(raw,response):
         elif op==4 and (x!=seq or (y,z)!=(ident,a)): raise ValueError("create readback mismatch")
         elif op==9 and (x!=ident or y not in (1,2,3) or z>64): raise ValueError("inspect readback mismatch")
         elif op==16 and (x,y,z)!=(ident,0,0): raise ValueError("delete readback mismatch")
+        elif op in (17,18):
+            p=_SCENE_CATALOG["scalar_parameter"](a)
+            if x!=a or z or p is None or not p["minimum"]<=y<=p["maximum"] or (op==17 and y!=b): raise ValueError("scalar readback mismatch")
     return status,(x,y,z)
 
 def run_exchange(executor,python,*,mcp_info=None,city=False,scene=False,scene_catalog=None,scene_identity=None):

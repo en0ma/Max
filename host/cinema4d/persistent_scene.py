@@ -48,6 +48,9 @@ class LiveScene:
                         v=getter()
                         if not all(math.isclose(actual,expected/1000,rel_tol=0,abs_tol=1e-8) for actual,expected in zip((v.x,v.y,v.z),item[key])):
                             raise RuntimeError("scene rotation or scale mismatch")
+                for parameter,value in item.get("scalar_parameters",{}).items():
+                    symbol=RPC["_SCENE_CATALOG"]["SCALAR_PARAMETERS"][parameter]["sdk_symbol"]
+                    if obj[getattr(c4d,symbol)]!=value: raise RuntimeError("scalar parameter persistence mismatch")
                 visit(obj.GetDown(),ident)
                 obj=obj.GetNext()
         visit(root.GetDown(),0)
@@ -79,6 +82,10 @@ class LiveScene:
                 key,bias=("rotation_mrad",1000) if op==12 else ("scale_permille",0)
                 if result!=(x,y,z): raise RuntimeError("transform response mismatch")
                 self.expected[ident][key]=tuple(v-bias for v in result)
+            elif op==17:
+                if result!=(x,y,0): raise RuntimeError("scalar response mismatch")
+                name=next(k for k,p in RPC["_SCENE_CATALOG"]["SCALAR_PARAMETERS"].items() if p["selector"]==x)
+                self.expected[ident].setdefault("scalar_parameters",{})[name]=y
             elif op==16:
                 if result!=(ident,0,0) or any(item["parent"]==ident for item in self.expected.values()): raise RuntimeError("delete response mismatch")
                 del self.expected[ident]

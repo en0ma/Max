@@ -17,7 +17,7 @@ class SceneTests(unittest.TestCase):
             result=(0,0,0)
             if op==4:
                 n=seq
-                objects[n]={"kind":i,"parent":x,"pos":(10000,)*3,"size":(200,)*3,"rot":(1000,)*3,"scale":(1000,)*3}
+                objects[n]={"kind":i,"parent":x,"pos":(10000,)*3,"size":(200,)*3,"rot":(1000,)*3,"scale":(1000,)*3,"params":{1:100,2:16}}
                 result=(n,i,x)
             elif op==10: result=(len(objects),0,0)
             elif i not in objects: status=4
@@ -43,6 +43,11 @@ class SceneTests(unittest.TestCase):
                 if op==14: obj["scale"]=(x,y,z)
                 if op in (14,15): result=obj["scale"]
                 if op==9: result=(i,obj["kind"],obj["parent"])
+                if op in (17,18):
+                    if obj["kind"]!=3: status=3
+                    else:
+                        if op==17: obj["params"][x]=y
+                        result=(x,obj["params"][x],0)
                 if op==16:
                     if any(o["parent"]==i for o in objects.values()): status=3
                     else:
@@ -54,7 +59,7 @@ class SceneTests(unittest.TestCase):
         self.assertTrue(report["session_closed"])
         self.assertEqual(report["batches"],rpc.SCENE_CALLS)
         self.assertEqual(report["routed_batches"],rpc.SCENE_CALLS)
-        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,12,14,9,6,11,8,13,15,9,7,4,16,4,9,16,16,10])
+        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,12,14,9,6,11,8,13,15,9,7,4,16,4,9,16,16,17,18,17,18,17,10])
         self.assertEqual(set(objects),{1,2,3,4})
     def test_sequence_and_bounds(self):
         raw=rpc.scene_request(1,4,2)
@@ -63,6 +68,17 @@ class SceneTests(unittest.TestCase):
         for args in ((33,4,2),(1,5,1,20001),(1,7,1,0,1,1),(1,4,4),(1,10,1)):
             with self.assertRaises(ValueError): rpc.scene_request(*args)
         with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,6,0,0,0))
+    def test_scalar_parameter_wire_contract(self):
+        from capability_registry.scene_catalog import SCALAR_PARAMETERS
+        for p in SCALAR_PARAMETERS.values():
+            selector=p["selector"]
+            for value in (p["minimum"],p["maximum"]):
+                raw=rpc.scene_request(1,17,3,selector,value)
+                self.assertEqual(rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,0,selector,value,0)),(0,(selector,value,0)))
+            with self.assertRaises(ValueError): rpc.scene_request(1,17,3,selector,p["maximum"]+1)
+            with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,0,selector,p["minimum"]-1,0))
+        with self.assertRaises(ValueError): rpc.scene_request(1,18,3,99)
+        with self.assertRaises(ValueError): rpc.scene_request(1,18,3,1,100)
     def test_identity_response_cannot_recycle_deleted_id(self):
         raw=rpc.scene_request(24,4,1,1)
         with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,24,0,21,1,1))
@@ -103,7 +119,7 @@ class SceneTests(unittest.TestCase):
         labels=[{"kind":"function_declarator","label":s if s=="InsertObject" else s+"()"} for row in contracts() for s in row["native_symbols"]]
         records=[{"header":"frameworks/cinema.framework/source/fixture.h","symbols":labels}]
         manifest=build(records,"a"*64)
-        self.assertEqual(len(lab_catalog(manifest)),13)
+        self.assertEqual(len(lab_catalog(manifest)),15)
         self.assertFalse(manifest["runtime_enabled"])
         save=next(row for row in manifest["capabilities"] if row["name"]=="save_scene")
         self.assertEqual(save["native_symbols"],[])

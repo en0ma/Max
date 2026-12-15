@@ -1,6 +1,7 @@
 #pragma once
 #include "omni_cinema_mailbox.h"
 #include "omni_generated_scene_bindings.h"
+#include "omni_generated_scalar_parameters.h"
 #include <string>
 
 namespace omni {
@@ -69,9 +70,27 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
     }
     SceneVectorCodec codec{};
     const bool vector_operation=ob_scene::codec(op,codec);
-    if(!vector_operation && op!=7 && op!=8 && op!=9 && op!=16) return reply(Code::invalid);
+    if(!vector_operation && op!=7 && op!=8 && op!=9 && op!=16 && op!=17 && op!=18) return reply(Code::invalid);
     if(!tree.contains(id)) return reply(Code::stale);
     auto* object=tree.nodes[id-1];
+    if(op==17 || op==18) {
+        ob_scene::ScalarParameter p{};
+        if(!ob_scene::scalar_parameter(x,p) || object->GetType()!=p.kind || z ||
+           (op==17 && (y<p.minimum || y>p.maximum)) || (op==18 && y)) return reply(Code::invalid);
+        const DescID parameter=ConstDescID(DescLevel(p.id));
+        if(op==17) {
+            const GeData desired=p.real?GeData(static_cast<Float>(y)):GeData(static_cast<Int32>(y));
+            if(!object->SetParameter(parameter,desired,DESCFLAGS_SET::NONE)) return reply(Code::uncertain);
+        }
+        GeData value;
+        if(!object->GetParameter(parameter,value,DESCFLAGS_GET::NONE) ||
+           value.GetType()!=(p.real?DA_REAL:DA_LONG)) return reply(Code::uncertain);
+        const double actual=p.real?static_cast<double>(value.GetFloat()):static_cast<double>(value.GetInt32());
+        if(!std::isfinite(actual) || actual<p.minimum || actual>p.maximum || std::floor(actual)!=actual) return reply(Code::uncertain);
+        const auto encoded=static_cast<std::uint32_t>(actual);
+        if(op==17 && encoded!=y) return reply(Code::uncertain);
+        return reply(Code::ok,{x,encoded,0});
+    }
     if(op==16) {
         if(x||y||z||object->GetDown()) return reply(Code::invalid);
         object->Remove();
