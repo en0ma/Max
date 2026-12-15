@@ -64,6 +64,7 @@ def build_genome(research,rows):
     for node in nodes.values():
         route=generated.get(node["id"])
         node["acceptance_capability"]=route["id"] if route else None
+    from capability_registry.composition import composition_catalog
     return {"schema_version":1,"sdk_archive_sha256":research.get("sdk_archive_sha256"),
             "runtime_enabled":False,"signature_nodes":[nodes[k] for k in sorted(nodes)],
-            "semantic_contracts":rows}
+            "semantic_contracts":rows,"compositions":composition_catalog(rows)}

@@ -16,9 +16,10 @@ if ROOT not in sys.path: sys.path.insert(0,ROOT)
 from capability_registry.scene_catalog import lab_catalog, contracts, vector_codec, SCALAR_PARAMETERS, OBJECT_KINDS, TRANSACTION_WRITES, TRANSACTION_READS, parameter_names
 from capability_registry.scene_schema import compile_models
 from capability_registry.genome import generated_routes
+from capability_registry.composition import composition_catalog, expand, collect
 from host.cinema4d.preview import MAX_PNG_BYTES, png_bytes_receipt
 
-TOOLS={row["name"] for row in contracts()}
+TOOLS={row["name"] for row in contracts()+composition_catalog(contracts())}
 GENERIC={"search_capabilities","describe_capability","invoke_capability","invoke_batch"}
 KINDS=OBJECT_KINDS
 
@@ -51,6 +52,7 @@ def transaction_after(active,op):
 def register(server,session,manifest=None):
     rows=lab_catalog(manifest)
     generated_routes(rows)
+    rows=rows+composition_catalog(rows)
     by_id={row["id"]:row for row in rows}
     models={ident:compile_models(row) for ident,row in by_id.items()}
     namespace=secrets.token_hex(16)
@@ -70,10 +72,11 @@ def register(server,session,manifest=None):
     def local_material(value):
         if not isinstance(value,str) or not value.startswith(namespace+":m"): raise ValueError("foreign material identity")
         return local(namespace+":"+value[len(namespace)+2:])
-    def prepare(capability_id,arguments):
+    def prepare_native(capability_id,arguments):
         row=by_id.get(capability_id)
         if row is None: raise ValueError("unknown capability")
         args=models[capability_id][0].model_validate(arguments,strict=True).model_dump()
+        if "opcode" not in row: raise ValueError("nested composition forbidden")
         op=row["opcode"]
         # Encode the reviewed field types into the existing native fixed frame.
         if "native_numeric_read" in row:
@@ -111,6 +114,50 @@ def register(server,session,manifest=None):
             values=tuple(v+codec[1]["bias"] for v in args[codec[0]]) if codec and codec[0] in args else (0,0,0)
             frame=(ident,*values)
         return row,frame
+
+    def prepare(capability_id,arguments):
+        row=by_id.get(capability_id)
+        if row is None: raise ValueError("unknown capability")
+        if row.get("execution_strategy")=="composition":
+            args=models[capability_id][0].model_validate(arguments,strict=True).model_dump()
+            return row,[prepare_native(ident,values) for ident,values in expand(row,args)]
+        return row,[prepare_native(capability_id,arguments)]
+
+    def preflight(prepared):
+        """Validate all expanded frames and transitions before any native call."""
+        if closed: raise ValueError("scene closed")
+        predicted=transaction
+        next_seq=sequence
+        flattened=[(row,frame) for _,steps in prepared for row,frame in steps]
+        if any(row["opcode"]==10 for row,_ in flattened[:-1]): raise ValueError("save must be last")
+        for outer,steps in prepared:
+            if outer.get("requires_transaction") and not predicted:
+                raise Rejected("write composition requires active transaction")
+            for row,frame in steps:
+                op=row["opcode"]
+                predicted=transaction_after(predicted,op)
+                next_seq+=1
+                RPC["scene_request"](next_seq,op,*frame)
+                # Leave enough requests for rollback/commit and a final save,
+                # even if a later native semantic rejection stops the batch.
+                reserve=0 if op==10 else 2 if predicted else 1
+                if next_seq+reserve>RPC["SCENE_MAX"]:
+                    raise ValueError("scene request budget reserved for cleanup")
+
+    def execute_prepared(prepared):
+        row,steps=prepared
+        results=[]
+        images=[]
+        for step in steps:
+            result,image=execute(step)
+            results.append(result)
+            if image is not None: images.append(image)
+        if row.get("execution_strategy")=="composition":
+            result=collect(row,results)
+            result=models[row["id"]][1].model_validate(result,strict=True).model_dump()
+            return result,images
+        return results[0],images
+
     def tool_result(model,images):
         data=model.model_dump()
         return CallToolResult(structuredContent=data,content=[TextContent(type="text",text=json.dumps(data)),*images])
@@ -186,8 +233,6 @@ def register(server,session,manifest=None):
             closed=True
             session.close()
             raise
-    def budget(count):
-        if closed or sequence+count>RPC["SCENE_MAX"]: raise ValueError("scene closed or request budget exhausted")
 
     @server.tool()
     def search_capabilities(query:str="")->CatalogResult:
@@ -208,30 +253,27 @@ def register(server,session,manifest=None):
     def invoke_capability(capability_id:str,arguments:dict)->Annotated[CallToolResult,InvocationResult]:
         """Invoke a reviewed capability by its ID; render results include image content."""
         with session.lock:
-            budget(1)
-            result,image=execute(prepare(capability_id,arguments))
-            return tool_result(InvocationResult(capability_id=capability_id,result=result),[image] if image else [])
+            prepared=prepare(capability_id,arguments)
+            preflight([prepared])
+            result,images=execute_prepared(prepared)
+            return tool_result(InvocationResult(capability_id=capability_id,result=result),images)
     @server.tool()
     def invoke_batch(calls:Annotated[list[BatchItem],Field(min_length=1,max_length=8)])->Annotated[CallToolResult,BatchResult]:
-        """Prevalidate all calls, then execute in order. Stop on first failure; no rollback or retry."""
+        """Prevalidate expanded calls, then execute in order. Stop on failure; a write composition can be partially applied until the caller rolls back its active transaction."""
         with session.lock:
             if not 1<=len(calls)<=8: raise ValueError("batch size")
-            budget(len(calls))
             prepared=[prepare(c.capability_id,c.arguments) for c in calls]
-            if any(row["opcode"]==10 for row,_ in prepared[:-1]): raise ValueError("save must be last")
-            predicted=transaction
-            for row,_ in prepared:
-                predicted=transaction_after(predicted,row["opcode"])
+            preflight(prepared)
             outcomes=[]
             images=[]
             failed=False
-            for row,frame in prepared:
+            for row,steps in prepared:
                 if failed:
                     outcomes.append({"capability_id":row["id"],"status":"not_executed"})
                     continue
                 try:
-                    result,image=execute((row,frame))
-                    if image is not None: images.append(image)
+                    result,step_images=execute_prepared((row,steps))
+                    images.extend(step_images)
                     outcomes.append({"capability_id":row["id"],"status":"verified","result":result})
                 except Rejected:
                     failed=True
@@ -434,6 +476,20 @@ async def check(session,listed):
         raise ValueError("dynamic sphere discovery mismatch")
     if await call("discover_scalar_parameters",object_id=group)!={"kind":"null","parameters":[],"writable_parameters":[]}:
         raise ValueError("dynamic null discovery mismatch")
+    target={"position":[0,350,0],"rotation_mrad":[0,0,0],"scale_permille":[1200,1500,800]}
+    write={"capability_id":ids["set_transform"],"arguments":{"object_id":s,**target}}
+    bad=await session.call_tool("invoke_capability",arguments=write)
+    if not bad.isError: raise ValueError("write composition without transaction accepted")
+    invalid=await session.call_tool("invoke_batch",arguments={"calls":[
+        {"capability_id":ids["begin_edit_transaction"],"arguments":{}},
+        {"capability_id":ids["set_transform"],"arguments":{"object_id":s,**target,"scale_permille":[0,1000,1000]}}]})
+    if not invalid.isError: raise ValueError("invalid composition batch accepted")
+    await call("begin_edit_transaction")
+    if await call("set_transform",object_id=s,**target)!=target: raise ValueError("composed transform write mismatch")
+    await call("commit_edit_transaction")
+    composed=await session.call_tool("invoke_batch",arguments={"calls":[{"capability_id":ids["inspect_transform"],"arguments":{"object_id":s}}]})
+    if composed.isError or composed.structuredContent!={"completed":True,"outcomes":[{"capability_id":ids["inspect_transform"],"status":"verified","result":target}]}:
+        raise ValueError("composed transform read mismatch")
     await call("set_position",object_id=camera,position=[0,180,-950])
     if await call("render_preview",object_id=camera,width=96,height=64)!={"width":96,"height":64,"verified":True}: raise ValueError("first preview mismatch")
     if await call("render_preview",object_id=camera,width=128,height=96)!={"width":128,"height":96,"verified":True}: raise ValueError("second preview mismatch")

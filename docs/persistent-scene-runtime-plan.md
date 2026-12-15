@@ -151,3 +151,8 @@ The real SDK compile of 8559ace rejected the by-value GetMl signature. Corrected
 ## Dynamic parameter adapter
 
 Route reviewed cube and scalar GetParameter/SetParameter operations through dynamic_parameter; resolve exact single-level DescID from the live bounded description on every call. Reject hidden, missing, ambiguous or wrong-type metadata and explicit edit denials before mutation. Discovery advertises reviewed scalar names and editable subset, with masks bounded by object kind; independent Python metadata traversal verifies the result. Existing scalar codecs and transaction policy are reused. No unrestricted SDK IDs, unknown getters or authorization from metadata. The cumulative fixture now has 110 requests and 45 reviewed contracts. SDK compilation and licensed execution remain pending.
+
+
+## Reviewed composition engine
+
+Compile bounded reusable recipes from existing native identities and typed input/output mappings. Publish inspect_transform and set_transform through the four generic MCP endpoints and the private Genome. Reject unknown or unsupported dependencies, collisions, incompatible field types and incomplete results. Expand all recipes and validate every native frame, predicted transaction transition and cleanup budget before execution. Require an active transaction for writes and stop without implicit rollback on rejection. The 118-request conformance suite exercises both recipes with no new native opcodes; native execution evidence stays per primitive. Reflected invocation remains gated on verified exact reflected member identities and ABI contracts.
