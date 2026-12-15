@@ -77,6 +77,8 @@ class SceneTests(unittest.TestCase):
             def close(self): self.sock=None
         server=Server()
         scene_mcp.register(server,Session())
+        for bad in (None,"unreviewed",True):
+            with self.assertRaises(ValueError): server.handlers["create_object"](kind=bad,parent_id="")
         result=server.handlers["create_object"](kind="null",parent_id="")
         self.assertEqual(result.kind,"null")
         self.assertEqual(result.parent_id,"")

@@ -70,10 +70,14 @@ def register(server,session,manifest=None):
     def info(result):
         i,k,p=result
         return ObjectInfo(object_id=opaque(i),kind=next(name for name,value in KINDS.items() if value==k),parent_id=opaque(p))
-    def create_object(kind:Kind,parent_id:str="")->ObjectInfo:
-        """Create a native object, optionally parented to an existing object in this scene."""
+    def create_object(kind:str,parent_id:str="")->ObjectInfo:
+        """Create a reviewed null, cube or sphere; optionally parent it in this scene."""
         trace("handler_enter")
         try:
+            # FastMCP may JSON-decode string-valued Literal arguments (notably "null").
+            # Plain str preserves the wire value; keep the reviewed allowlist explicit.
+            if type(kind) is not str or kind not in KINDS:
+                raise ValueError("unsupported primitive kind")
             result=info(exchange(operations["create_object"],KINDS[kind],local(parent_id) if parent_id else 0))
             trace("handler_return")
             return result
@@ -126,6 +130,9 @@ async def check(session,listed):
     observed=result.structuredContent.get("capabilities",[])
     if {row["name"] for row in observed}!=TOOLS or any(row["runtime_enabled"] is not False for row in observed): raise ValueError("unexpected catalog")
     print("OMNI_STAGE scene_create",flush=True)
+    for bad_kind in ("unreviewed",None):
+        bad=await session.call_tool("create_object",arguments={"kind":bad_kind,"parent_id":""})
+        if not bad.isError: raise ValueError("unsupported primitive accepted")
     group=(await call("create_object",kind="null",parent_id=""))["object_id"]
     a=(await call("create_object",kind="cube",parent_id=group))["object_id"]
     b=(await call("create_object",kind="cube",parent_id=group))["object_id"]

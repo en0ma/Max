@@ -35,3 +35,7 @@ The initial seven hardcoded MCP adapters are now registered from `capability_reg
 ## Scene tool boundary diagnostics
 
 License-free run 49550272308 reached catalog discovery and failed at first create_object before any broker authentication. Add a direct adapter contract test, safe server-side stage markers and allowlisted SDK error categories in the subprocess report. No raw SDK errors, credentials or tokens are logged. This is diagnostic work; exact cause and live behavior remain unverified.
+
+## Primitive kind validation repair
+
+Run 49551022920 passed the direct create adapter but the real MCP client failed at scene_create with the validation error category, zero broker batches, and no server handler entry. FastMCP string pre-parsing can coerce JSON-looking strings for non-plain-string annotations (upstream python-sdk issue #3055). The first requested kind is the literal string `null`, not JSON null. Accept a plain string on the MCP input and enforce the exact reviewed null/cube/sphere allowlist explicitly before native dispatch; retain typed output. The real MCP fixture rejects unknown kinds and JSON null, then creates the null object. No production promotion, native or licensing changes. Regression verification pending.
