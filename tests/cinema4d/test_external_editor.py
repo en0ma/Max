@@ -192,6 +192,70 @@ class ExternalEditorTests(unittest.TestCase):
             self.assertEqual(saved.describe()["objects"][0]["name"],"stage one")
             self.assertEqual(load(source).root.GetName(),"unknown plugin")
 
+    def test_job_source_provenance_survives_restart(self):
+        from host.cinema4d.agent_jobs import ExternalCheckpoints,AgentJobs,atomic_json,read_json
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"source.c4d";save(Doc(),source)
+            c4d=api();identity=("a"*64,"fixture","b"*64)
+            editor=ExternalEditor.open(c4d,source,root/"output",rules={})
+            checkpoints=ExternalCheckpoints(c4d,root/"jobs",identity,policy_revision="fixture",editor_options={"rules":{}})
+            jobs=AgentJobs(checkpoints)
+            obj=editor.describe()["objects"][0]["object_id"]
+            call={"id":"edit","capability_id":editor.by_name["rename_object"],"arguments":{"object_id":obj,"name":"edited"}}
+            job=jobs.create(editor,[[call]])
+            key=jobs.load(job)["checkpoint"]
+            self.assertEqual(checkpoints.restore(key).source_path,source.resolve())
+            other=root/"copy.c4d";other.write_bytes(source.read_bytes())
+            with self.assertRaisesRegex(ValueError,"path mismatch"):
+                checkpoints.restore(key,source_path=other)
+            # Legacy source-backed manifests need an explicit trusted path.
+            manifest=checkpoints.root/(key+".json")
+            data=read_json(manifest);legacy=dict(data);legacy["schema"]=1;legacy.pop("source_path")
+            atomic_json(manifest,legacy)
+            with self.assertRaisesRegex(ValueError,"legacy checkpoint"):
+                checkpoints.restore(key)
+            self.assertEqual(checkpoints.restore(key,source_path=source).source_path,source.resolve())
+            atomic_json(manifest,data)
+            source.write_bytes(b"changed")
+            restarted=AgentJobs(checkpoints)
+            with self.assertRaisesRegex(ValueError,"original source changed"):
+                restarted.advance(job)
+            self.assertEqual(restarted.load(job)["cursor"],0)
+            self.assertEqual(restarted.load(job)["status"],"ready")
+            self.assertEqual(source.read_bytes(),b"changed")
+
+    def test_job_static_validation_precedes_checkpoint(self):
+        from host.cinema4d.agent_jobs import ExternalCheckpoints,AgentJobs
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"source.c4d";save(Doc(),source)
+            editor=ExternalEditor.open(api(),source,root/"output",rules={})
+            checkpoints=ExternalCheckpoints(editor.c4d,root/"jobs",("a"*64,"fixture","b"*64),
+                policy_revision="fixture",editor_options={"rules":{}})
+            jobs=AgentJobs(checkpoints)
+            obj=editor.describe()["objects"][0]["object_id"]
+            def call(ident,operation,**args):
+                return {"id":ident,"capability_id":editor.by_name[operation],"arguments":args}
+            first=call("first","get_transform",object_id=obj)
+            for args in (
+                {"object_id":obj},
+                {"object_id":obj,"name":False},
+                {"object_id":obj,"name":"valid","extra":0},
+                {"object_id":obj,"name":{"$result":["first","position",-1]}},
+                {"object_id":obj,"name":{"$result":["first","position"],"extra":0}},
+            ):
+                with self.assertRaises(ValueError):
+                    jobs.create(editor,[[first,call("bad","rename_object",**args)]])
+            bad=call("bad","set_transform",object_id=obj,position=[{"$result":["first","position",0]},False,0],
+                rotation=[0,0,0],scale=[1,1,1])
+            with self.assertRaises(ValueError):jobs.create(editor,[[first,bad]])
+            self.assertEqual(list(checkpoints.root.glob("*.c4d")),[])
+            self.assertEqual(list(jobs.root.glob("*.json")),[])
+            valid=call("valid","set_transform",object_id=obj,position=[{"$result":["first","position",0]},3,0],
+                rotation=[0,0,0],scale=[1,1,1])
+            job=jobs.create(editor,[[first],[valid]])
+            self.assertEqual(jobs.advance(job)["status"],"ready")
+            self.assertEqual(jobs.advance(job)["status"],"completed")
+
     def test_external_owner_dispatch_and_permission_boundary(self):
         from host.cinema4d.external_owner import ExternalOwner
         with tempfile.TemporaryDirectory() as tmp:

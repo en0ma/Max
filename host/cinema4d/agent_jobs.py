@@ -14,9 +14,10 @@ import secrets
 from pathlib import Path
 from threading import get_ident
 from capability_registry.unified import catalog,select
+from capability_registry.external_catalog import SCHEMAS
 from host.cinema4d.sessions import digest,canonical
 from host.cinema4d.external_document import load_external
-from host.cinema4d.external_editor import ExternalEditor,observed_state,topology,close
+from host.cinema4d.external_editor import ExternalEditor,observed_state,topology,close,validate_value
 from host.cinema4d.external_owner import ExternalOwner
 
 TOKEN=re.compile(r"^[a-f0-9]{32}$")
@@ -66,23 +67,54 @@ class ExternalCheckpoints:
     def save(self,editor):
         editor.check()
         if editor.transaction is not None or editor.uncertain:raise ValueError("uncommitted or uncertain checkpoint")
+        # A source-backed checkpoint must retain the trusted source path.
+        # Otherwise a resumed job can silently stop checking source integrity.
+        source_path=editor.source_path
+        if (source_path is None)!=(editor.source_hash is None):
+            raise ValueError("checkpoint source provenance missing")
+        if source_path is not None:
+            source_path=Path(source_path).resolve(strict=True)
+            if digest(source_path)!=editor.source_hash:raise ValueError("original source changed")
         key=secrets.token_hex(16);path=self.root/(key+".c4d")
         editor._save_verified(path)
-        data={"schema":1,"identity":self.identity,"policy":self.policy,"contract":self.contract,
+        data={"schema":2,"identity":self.identity,"policy":self.policy,"contract":self.contract,
               "sha256":digest(path),"namespace":editor.namespace,"order":editor.object_order,
               "next_id":editor.next_object_id,"state_sha256":fingerprint(observed_state(editor.doc,self.c4d)),
-              "edits":list(editor.edited.values()),"source_sha256":editor.source_hash}
+              "edits":list(editor.edited.values()),"source_sha256":editor.source_hash,
+              "source_path":str(source_path) if source_path is not None else None}
         atomic_json(self.root/(key+".json"),data)
         return key
     def restore(self,key,*,source_path=None):
         key=local_id(key); data=read_json(self.root/(key+".json"));path=self.root/(key+".c4d")
-        if (data.get("schema")!=1 or data.get("identity")!=self.identity or data.get("policy")!=self.policy or
+        if (data.get("schema") not in (1,2) or data.get("identity")!=self.identity or data.get("policy")!=self.policy or
             data.get("contract")!=self.contract or path.is_symlink() or digest(path)!=data.get("sha256")):
             raise ValueError("checkpoint identity or integrity mismatch")
-        if source_path is not None and digest(Path(source_path))!=data["source_sha256"]:
-            raise ValueError("original source changed")
+        # Schema 1 did not retain a path: require an explicit trusted path
+        # for legacy source-backed checkpoints. Never guess a source.
+        source_hash=data["source_sha256"]
+        pinned=data.get("source_path")
+        if source_hash is None:
+            if source_path is not None or pinned is not None:
+                raise ValueError("blank checkpoint has no original source")
+            source_path=None
+        else:
+            if data["schema"]==2:
+                if type(pinned) is not str or not Path(pinned).is_absolute():
+                    raise ValueError("checkpoint source provenance missing")
+                if source_path is not None and Path(source_path).resolve()!=Path(pinned):
+                    raise ValueError("checkpoint source path mismatch")
+                source_path=Path(pinned)
+            elif source_path is None:
+                raise ValueError("legacy checkpoint requires original source path")
+            try:
+                source_path=Path(source_path)
+                if source_path.is_symlink() or digest(source_path)!=source_hash:
+                    raise ValueError("original source changed")
+                source_path=source_path.resolve(strict=True)
+            except OSError as exc:
+                raise ValueError("original source unavailable") from exc
         doc,_=load_external(self.c4d,path)
-        editor=ExternalEditor(self.c4d,doc,self.root,data["source_sha256"],source_path=Path(source_path) if source_path is not None else None,**self.options)
+        editor=ExternalEditor(self.c4d,doc,self.root,source_hash,source_path=source_path,**self.options)
         order=data["order"];next_id=data["next_id"]
         if (type(order) is not list or len(order)!=len(editor.object_order) or
             any(type(i) is not int or i<1 for i in order) or len(set(order))!=len(order) or
@@ -111,6 +143,27 @@ def resolve(value,results):
         return {k:resolve(v,results) for k,v in value.items()}
     if type(value) is list:return [resolve(v,results) for v in value]
     return value
+
+def preflight_value(value,schema,prior_ids):
+    if type(value) is dict and "$result" in value:
+        path=value["$result"]
+        if (set(value)!={"$result"} or type(path) is not list or not 2<=len(path)<=12 or
+            type(path[0]) is not str or path[0] not in prior_ids or
+            any(type(p) not in (str,int) or (type(p) is int and p<0) for p in path[1:])):
+            raise ValueError("invalid or forward result reference")
+        return
+    if "anyOf" in schema:
+        for sub in schema["anyOf"]:
+            try:preflight_value(value,sub,prior_ids);return
+            except ValueError:pass
+        raise ValueError("invalid parameter value")
+    if schema["type"]=="array":
+        if type(value) is not list or not schema["minItems"]<=len(value)<=schema["maxItems"]:
+            raise ValueError("invalid array")
+        for item in value:preflight_value(item,schema["items"],prior_ids)
+        return
+    validate_value(value,schema)
+
 
 class AgentJobs:
     """Single owner process per trusted workspace. Never share writers."""
@@ -141,19 +194,13 @@ class AgentJobs:
                 ident=call["id"]; row=self.rows.get(call["capability_id"])
                 if (type(ident) is not str or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",ident) or ident in ids or
                     row is None or row["name"] in FORBIDDEN or type(call["arguments"]) is not dict):raise ValueError("invalid stage call")
-                # Result references must point to earlier calls. Validate
-                # reference syntax before creating any checkpoint or scene.
-                def references(value):
-                    if type(value) is dict:
-                        if "$result" in value:
-                            path=value["$result"]
-                            if set(value)!={"$result"} or type(path) is not list or not 2<=len(path)<=12 or type(path[0]) is not str or path[0] not in ids or any(type(p) not in (str,int) for p in path[1:]):
-                                raise ValueError("invalid or forward result reference")
-                        else:
-                            for item in value.values(): references(item)
-                    elif type(value) is list:
-                        for item in value: references(item)
-                references(call["arguments"])
+                # Check the complete static argument shape and every
+                # literal before checkpointing. Only values depending on
+                # earlier results are deferred to the real owner dispatcher.
+                fields=SCHEMAS[row["name"]][1]
+                if set(call["arguments"])!=set(fields):raise ValueError("invalid argument fields")
+                for field,schema in fields.items():
+                    preflight_value(call["arguments"][field],schema,ids)
                 ids.add(ident)
             names={self.rows[c["capability_id"]]["name"] for c in stage}
             if "evaluate_geometry" in names and any(self.rows[c["capability_id"]]["effect"]=="write" for c in stage):
@@ -197,8 +244,10 @@ class AgentJobs:
                 persisted["status"]="interrupted";atomic_json(self.path(key),persisted)
             raise
         finally:
-            if owner is not None:owner.close()
-            self.active.discard(key)
+            try:
+                if owner is not None:owner.close()
+            finally:
+                self.active.discard(key)
     def recover(self,key,*,source_path=None):
         self.check();data=self.load(key)
         if key in self.active or data["status"] not in ("running","interrupted"):raise ValueError("job not interrupted")
