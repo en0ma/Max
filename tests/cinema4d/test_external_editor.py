@@ -318,7 +318,7 @@ class ExternalEditorTests(unittest.TestCase):
             root=Path(tmp);source=root/"source.c4d";save(Doc(),source)
             editor=ExternalEditor.open(api(),source,root/"output",rules={})
             owner=ExternalOwner(editor,("a"*64,"fixture","b"*64))
-            def call(name,**args):return owner.invoke(editor.by_name[name],args)
+            def call(operation,**args):return owner.invoke(editor.by_name[operation],args)
             parent=call("inventory")["objects"][0]["object_id"]
             args={"name":"Panel","parent_id":parent,"points":[[0,0,0],[1,0,0],[0,1,0]],"polygons":[[0,1,2]]}
             with self.assertRaises(Rejected):call("create_polygon_mesh",**args)
@@ -344,7 +344,7 @@ class ExternalEditorTests(unittest.TestCase):
             c4d=api();identity=("a"*64,"fixture","b"*64)
             editor=ExternalEditor.open(c4d,source,root/"output",rules={})
             owner=ExternalOwner(editor,identity)
-            def call(name,**args):return owner.invoke(editor.by_name[name],args)
+            def call(operation,**args):return owner.invoke(editor.by_name[operation],args)
             info=call("inventory");mesh=info["objects"][1]["object_id"];old=info["materials"][0]["material_id"]
             with self.assertRaises(Rejected):call("create_standard_material",name="outside",color=[0,0,0])
             call("begin_edit_transaction")
