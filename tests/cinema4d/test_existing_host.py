@@ -9,7 +9,9 @@ from capability_registry.scene_catalog import build, contracts
 
 def fixture_catalog(path):
     labels=[{"kind":"function_declarator","label":s} for r in contracts() for s in r["native_symbols"]]
-    manifest=build([{"header":"cinema.framework/fixture.h","symbols":labels}],"a"*64)
+    reflection={"IsPure","GetMembers","Invoke"}
+    manifest=build([{"header":"cinema.framework/fixture.h","symbols":[s for s in labels if s["label"] not in reflection]},
+                    {"header":"core.framework/source/maxon/reflectionbase.h","symbols":[s for s in labels if s["label"] in reflection]}],"a"*64)
     path.write_text(json.dumps(manifest),encoding="utf-8")
     return manifest
 from host.cinema4d.trial_lab import MARKERS, run_host

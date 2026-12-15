@@ -75,7 +75,7 @@ class ExternalEditorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/"source.c4d";save(Doc(),path);original=path.read_bytes()
             editor=ExternalEditor.open(api(),path,Path(tmp)/"output",rules={})
-            call=lambda name,**args:editor.invoke(editor.by_name[name],args)
+            call=lambda operation,**args:editor.invoke(editor.by_name[operation],args)
             info=call("inventory")
             self.assertEqual(info["fps"],30)
             unknown,mesh,animated=[r["object_id"] for r in info["objects"]]
