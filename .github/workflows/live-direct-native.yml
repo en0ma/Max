@@ -62,7 +62,7 @@ jobs:
           persist-credentials: false
       - name: Verify trial and native launcher regressions before installation
         if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'trial_native'
-        run: python -m unittest host.cinema4d.test_existing_host host.cinema4d.test_trial_runtime host.cinema4d.test_trial_host host.cinema4d.test_native_smoke -v
+        run: python -m unittest host.cinema4d.test_existing_host host.cinema4d.test_trial_runtime host.cinema4d.test_trial_host host.cinema4d.test_native_smoke host.cinema4d.test_rpc_lab -v
       - name: Select latest official Cinema 4D for trial runtime
         if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && (inputs.runtime_method == 'trial_runtime' || inputs.runtime_method == 'trial_native')
         shell: pwsh
@@ -246,6 +246,12 @@ jobs:
         run: |
           $report = Get-Content maxon-trial-runtime-summary.json -Raw -ErrorAction Stop | ConvertFrom-Json
           if (-not $report.headless_mailbox_roundtrip_verified) { throw 'Headless worker-owner mailbox roundtrip not verified; synchronous evidence retained.' }
+      - name: Require authenticated cross-process native RPC
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'trial_native'
+        shell: pwsh
+        run: |
+          $report = Get-Content maxon-trial-runtime-summary.json -Raw -ErrorAction Stop | ConvertFrom-Json
+          if (-not $report.external_rpc_verified) { throw 'Cross-process native RPC was not verified; native and mailbox evidence retained.' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

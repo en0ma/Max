@@ -3,6 +3,7 @@
 #include "omni_main_mailbox.h"
 #include <condition_variable>
 #include <chrono>
+#include <string>
 
 namespace omni {
 inline wire::BatchResult execute_scratch_batch(const wire::Batch& batch) {
@@ -24,12 +25,10 @@ inline wire::BatchResult execute_scratch_batch(const wire::Batch& batch) {
 // Headless c4dpy does not guarantee delivery of GUI events while a script
 // runs. Exercise the same bounded mailbox and real scratch endpoint with an
 // explicit owner-thread drain instead. This does NOT prove CoreMessage delivery.
-inline bool headless_mailbox_roundtrip() {
+inline bool headless_mailbox_exchange(const wire::Batch& batch,wire::BatchResult& observed) {
     if(!GeIsMainThread()) return false;
     wire::Mailbox mailbox;
-    wire::Batch batch;
-    batch.count=1;
-    batch.frames[0]=wire::request(1,1);
+    if(!batch.count || batch.count>batch.frames.size()) return false;
     std::mutex gate;
     std::condition_variable signal;
     bool submitted=false, owner_done=false, owner_ok=false, worker_ok=false;
@@ -53,14 +52,14 @@ inline bool headless_mailbox_roundtrip() {
                 return;
         }
         if(mailbox.collect(local,response)!=wire::MailStatus::ok ||
-           !response.completed || response.count!=1) return;
-        const auto& frame=response.frames[0];
-        if(wire::read_u32(frame,0)!=0x3130424f || wire::read_u32(frame,4)!=1 ||
-           wire::read_u32(frame,8)!=static_cast<std::uint32_t>(wire::Code::ok)) return;
-        for(std::size_t i=0;i<3;++i) {
-            const auto n=wire::read_u32(frame,12+4*i);
-            if(n<1 || n>10000) return;
+            !response.completed || response.count!=batch.count) return;
+        for(std::size_t i=0;i<batch.count;++i) {
+            const auto& frame=response.frames[i];
+            if(wire::read_u32(frame,0)!=0x3130424f ||
+               wire::read_u32(frame,4)!=wire::read_u32(batch.frames[i],4) ||
+               wire::read_u32(frame,8)>static_cast<std::uint32_t>(wire::Code::wrong_thread)) return;
         }
+        observed=response;
         worker_ok=mailbox.collect(local,response)==wire::MailStatus::stale;
     });
     std::uint64_t expected=0;
@@ -75,7 +74,7 @@ inline bool headless_mailbox_roundtrip() {
         wire::Batch input;
         if(mailbox.submit(batch,extra)==wire::MailStatus::busy &&
            mailbox.take(received,input)==wire::MailStatus::ok &&
-           received==expected && input.count==1 && input.frames[0]==batch.frames[0]) {
+           received==expected && input.count==batch.count && input.frames==batch.frames) {
             const auto result=execute_scratch_batch(input);
             drained=mailbox.complete(received,result)==wire::MailStatus::ok;
         }
@@ -88,6 +87,76 @@ inline bool headless_mailbox_roundtrip() {
     signal.notify_one();
     producer.join();
     return drained && worker_ok && mailbox.close()==wire::MailStatus::ok;
+}
+inline bool headless_mailbox_roundtrip() {
+    wire::Batch batch;
+    batch.count=1;
+    batch.frames[0]=wire::request(1,1);
+    wire::BatchResult result;
+    if(!headless_mailbox_exchange(batch,result)) return false;
+    const auto& frame=result.frames[0];
+    if(wire::read_u32(frame,8)!=static_cast<std::uint32_t>(wire::Code::ok)) return false;
+    for(std::size_t i=0;i<3;++i) {
+        const auto n=wire::read_u32(frame,12+4*i);
+        if(n<1 || n>10000) return false;
+    }
+    return true;
+}
+// Dedicated, disposable command carrier: ASCII nonce + at most two OB01 frames.
+// Authentication belongs to the loopback broker, not to this local lab command.
+inline int rpc_hex(char c) {
+    if(c>='0' && c<='9') return c-'0';
+    if(c>='a' && c<='f') return c-'a'+10;
+    return -1;
+}
+inline bool rpc_scratch_command(BaseDocument* doc) {
+    if(!doc || !GeIsMainThread()) return false;
+    auto* object=doc->GetFirstObject();
+    if(!object || object->GetType()!=Ocube || object->GetNext() || object->GetDown()) return false;
+    const auto name=object->GetName();
+    const std::string prefix="OmniBridge RPC Challenge ";
+    std::array<maxon::Char,256> bytes{};
+    auto converted=name.GetCStringBlock(maxon::Block<maxon::Char>(bytes.data(),static_cast<maxon::Int>(bytes.size())));
+    if(converted==maxon::FAILED || converted.GetValue()<0 ||
+       converted.GetValue()>=static_cast<maxon::Int>(bytes.size())) return false;
+    const std::string input(bytes.data(),static_cast<std::size_t>(converted.GetValue()));
+    const auto offset=prefix.size()+33;
+    if(input.compare(0,prefix.size(),prefix)!=0 || input.size()<offset ||
+       input[prefix.size()+32]!=' ') return false;
+    const auto nonce=input.substr(prefix.size(),32);
+    for(char ch:nonce) if(rpc_hex(ch)<0) return false;
+    const auto length=input.size()-offset;
+    if(length!=2*wire::Request{}.size() && length!=4*wire::Request{}.size()) return false;
+    wire::Batch batch;
+    batch.count=length/(2*wire::Request{}.size());
+    for(std::size_t i=0;i<batch.count;++i) {
+        for(std::size_t j=0;j<batch.frames[i].size();++j) {
+            const auto pos=offset+2*(i*batch.frames[i].size()+j);
+            const int hi=rpc_hex(input[pos]),lo=rpc_hex(input[pos+1]);
+            if(hi<0 || lo<0) return false;
+            batch.frames[i][j]=static_cast<std::uint8_t>(16*hi+lo);
+        }
+        const auto& f=batch.frames[i];
+        const std::uint32_t op=(batch.count==2 && i==0)?2:1;
+        if(wire::read_u32(f,0)!=0x3130424f || wire::read_u32(f,4)!=i+1 ||
+           wire::read_u32(f,8)!=op) return false;
+    }
+    wire::BatchResult observed;
+    if(!headless_mailbox_exchange(batch,observed)) return false;
+    std::string reply="OmniBridge RPC Response "+nonce+" ";
+    const char hex[]="0123456789abcdef";
+    for(std::size_t i=0;i<observed.count;++i) {
+        for(auto b:observed.frames[i]) {
+            reply+=hex[b>>4];
+            reply+=hex[b&15];
+        }
+    }
+    maxon::String receipt;
+    if(receipt.SetCString(reply.c_str())==maxon::FAILED) return false;
+    object->SetName(receipt);
+    if(object->GetName()!=receipt) return false;
+    GePrint(maxon::String("OmniBridge: external RPC native mailbox batch completed"));
+    return true;
 }
 // Created only by main-thread plugin code. Each batch owns a new disposable
 // document; no scene pointers survive the core message callback.

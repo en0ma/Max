@@ -80,4 +80,15 @@ class ExistingHostTests(unittest.TestCase):
             result=assess(ok,data,raw,{"status":"exited"})
             self.assertEqual(result["headless_mailbox_roundtrip_verified"],expected)
             self.assertFalse(result["mailbox_event_verified"])
+    def test_rpc_evidence_requires_two_native_batches_and_distinct_client(self):
+        data={"evidence":"single_process_native_integration","baseline_verified":True,
+              "plugin_found":True,"nonce":"a"*32,"native_completion_verified":True,"harness_result":0,"pid":9,
+              "rpc_result":{"verified":True,"auth_rejected":True,"batches":2,"client_pid":10}}
+        raw=("".join(MARKERS)+"OmniBridge: native challenge completion passed").encode()
+        marker=b"OmniBridge: external RPC native mailbox batch completed"
+        self.assertTrue(assess(True,data,raw+marker*2,{})["external_rpc_verified"])
+        self.assertFalse(assess(True,data,raw+marker,{})["external_rpc_verified"])
+        self.assertFalse(assess(False,data,raw+marker*2,{})["external_rpc_verified"])
+        self.assertFalse(assess(True,{**data,"rpc_result":{**data["rpc_result"],"client_pid":9}},raw+marker*2,{})["external_rpc_verified"])
+        self.assertFalse(assess(True,{**data,"rpc_result":{**data["rpc_result"],"auth_rejected":False}},raw+marker*2,{})["external_rpc_verified"])
 if __name__=="__main__": unittest.main()

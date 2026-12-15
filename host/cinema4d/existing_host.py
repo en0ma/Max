@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import sys
 from pathlib import Path
 import tempfile
 from host.cinema4d.trial_lab import run_host, MARKERS
@@ -27,7 +28,17 @@ def assess(ok,data,console,diagnostics):
     mailbox=b"OmniBridge: worker-to-main-thread mailbox probe passed" in console
     headless_mailbox=(b"OmniBridge: headless worker owner mailbox roundtrip passed" in console
                       and b"OmniBridge: headless worker owner mailbox roundtrip failed" not in console)
-    return {"baseline_verified":baseline,"native_plugin_found":plugin,
+    rpc=data.get("rpc_result") if isinstance(data.get("rpc_result"),dict) else {}
+    rpc_pid=rpc.get("client_pid")
+    rpc_verified=(ok and evidence and completed and rpc.get("verified") is True and
+                  rpc.get("auth_rejected") is True and rpc.get("batches")==2 and
+                  type(rpc_pid) is int and rpc_pid>0 and rpc_pid!=data.get("pid") and
+                  console.count(b"OmniBridge: external RPC native mailbox batch completed")>=2)
+    return {"external_rpc_verified":bool(rpc_verified),
+            "rpc_client_pid":rpc_pid if type(rpc_pid) is int and rpc_pid>0 else None,
+            "rpc_auth_rejected":rpc.get("auth_rejected") is True,
+            "rpc_native_batches":rpc.get("batches") if type(rpc.get("batches")) is int and 0<=rpc["batches"]<=2 else None,
+            "baseline_verified":baseline,"native_plugin_found":plugin,
             "native_command_returned":command,"native_completion_verified":bool(completion),
             "dispatcher_result_type":data.get("dispatcher_result_type") if data.get("dispatcher_result_type") in ("bool","NoneType","int","other") else None,
             "native_markers":markers,
@@ -60,7 +71,7 @@ def run_native_app(exe,env,timeout,expected_version):
     try:
         config.write_bytes(updated+b"\r\ng_licenseModel=LICENSEMODEL::MAXONAPP\r\ng_disableConsoleOutput=false\r\n")
         child={**env,"g_additionalModulePath":str(module),"OMNI_NATIVE_NONCE":nonce,
-               "OMNI_CAPTURE_STARTUP_LOG":"true"}
+               "OMNI_CAPTURE_STARTUP_LOG":"true","OMNI_RPC_CLIENT_PYTHON":sys.executable}
         for key in ("MAXON_EMAIL","MAXON_PASSWORD","OMNI_START_TRIAL"):
             child.pop(key,None)
         script=Path(__file__).resolve().with_name("integration_smoke.py")
@@ -75,6 +86,7 @@ def run_native_app(exe,env,timeout,expected_version):
         result["native_sync_smoke_verified"]=bool(fresh and result["native_completion_verified"] and result["native_sync_smoke_verified"])
         result["mailbox_event_verified"]=bool(fresh and result["mailbox_event_verified"])
         result["headless_mailbox_roundtrip_verified"]=bool(fresh and result["native_sync_smoke_verified"] and result["headless_mailbox_roundtrip_verified"])
+        result["external_rpc_verified"]=bool(fresh and result["native_sync_smoke_verified"] and result["headless_mailbox_roundtrip_verified"] and result["external_rpc_verified"])
         if fresh:
             result["native_host_pid"]=data["pid"]
             result["native_host_version"]=data["host_version"]

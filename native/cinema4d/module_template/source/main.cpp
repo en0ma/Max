@@ -26,6 +26,9 @@ public:
     Bool Execute(BaseDocument* doc, GeDialog* parentManager) override
     {
         if (!doc || !GeIsMainThread()) return false;
+        // The RPC lab carrier is separate from the original one-shot smoke.
+        if (doc->GetFirstObject() && doc->GetFirstObject()->GetName().StartsWith(maxon::String("OmniBridge RPC Challenge ")))
+            return omni::rpc_scratch_command(doc);
         if (!omni::enqueue_mailbox_smoke(@MESSAGE_ID@)) return false;
         GePrint(maxon::String("OmniBridge: main-thread mailbox probe queued"));
         if (!omni::reflection_smoke()) {
