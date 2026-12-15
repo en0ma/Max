@@ -53,7 +53,9 @@ class TestInventory(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/"sdk.zip"
             with zipfile.ZipFile(p,"w") as z:
-                z.writestr("cinema.framework/fixture.h","struct Fixture { "+" ".join("void "+n+"();" for n in names)+" };")
+                reflection={"IsPure","GetMembers","Invoke"}
+                z.writestr("cinema.framework/fixture.h","struct Fixture { "+" ".join("void "+n+"();" for n in names if n not in reflection)+" };")
+                z.writestr("core.framework/source/maxon/reflectionbase.h","struct Reflection { "+" ".join("void "+n+"();" for n in sorted(reflection))+" };")
             _,records=inventory(p)
             observed={s["label"] for r in records for s in r["symbols"] if s["kind"]=="function_declarator"}
             self.assertEqual(observed,set(names))
@@ -61,7 +63,8 @@ class TestInventory(unittest.TestCase):
             self.assertEqual(len(lab_catalog(manifest)),len(contracts()))
             import json
             self.assertEqual(lab_catalog(json.loads(json.dumps(manifest))),lab_catalog(manifest))
-            records[0]["symbols"]=[s for s in records[0]["symbols"] if s["label"]!="InsertObject"]
+            for record in records:
+                record["symbols"]=[s for s in record["symbols"] if s["label"]!="InsertObject"]
             with self.assertRaises(ValueError): lab_catalog(build(records,"a"*64))
 if __name__=="__main__":
     unittest.main()

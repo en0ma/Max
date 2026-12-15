@@ -467,7 +467,9 @@ class SceneTests(unittest.TestCase):
         from capability_registry.scene_catalog import build, contracts, lab_catalog
         # Inventory may emit a bare identifier or a full declarator.
         labels=[{"kind":"function_declarator","label":s if s=="InsertObject" else s+"()"} for row in contracts() for s in row["native_symbols"]]
-        records=[{"header":"frameworks/cinema.framework/source/fixture.h","symbols":labels}]
+        reflection={"IsPure()","GetMembers()","Invoke()"}
+        records=[{"header":"frameworks/cinema.framework/source/fixture.h","symbols":[s for s in labels if s["label"] not in reflection]},
+                 {"header":"frameworks/core.framework/source/maxon/reflectionbase.h","symbols":[s for s in labels if s["label"] in reflection]}]
         manifest=build(records,"a"*64)
         self.assertEqual(len(lab_catalog(manifest)),50)
         self.assertFalse(manifest["runtime_enabled"])
@@ -476,8 +478,9 @@ class SceneTests(unittest.TestCase):
         self.assertIsNone(save["syntax_symbols_observed"])
         self.assertEqual(save["host_api_symbols"],["c4d.documents.SaveDocument","c4d.documents.LoadDocument"])
         self.assertEqual(save["host_api_verification"],"live_save_reopen_required")
-        without_insert=[item for item in labels if item["label"]!="InsertObject"]
-        with self.assertRaises(ValueError): lab_catalog(build([{**records[0],"symbols":without_insert}],"a"*64))
+        without_insert=[item for item in records[0]["symbols"] if item["label"]!="InsertObject"]
+        with self.assertRaises(ValueError): lab_catalog(build([{**records[0],"symbols":without_insert},records[1]],"a"*64))
+        with self.assertRaises(ValueError): lab_catalog(build([records[0]],"a"*64))
         self.assertTrue(all(not row["runtime_enabled"] for row in manifest["capabilities"]))
         with self.assertRaises(ValueError): lab_catalog(build([],"a"*64))
         manifest["capabilities"][0]["opcode"]=99

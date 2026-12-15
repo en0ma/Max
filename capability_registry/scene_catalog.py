@@ -51,7 +51,7 @@ SPECS=(
     ("detach_material",50,"write",("GetTag","GetMaterial","Remove","Free"),"Detach the expected managed material from a supported object; preserve the material resource."),
     ("set_boolean_parameter",51,"write",("GetParameter","SetParameter"),"Set a reviewed Boolean description parameter and verify readback."),
     ("get_boolean_parameter",52,"read",("GetParameter",),"Read a reviewed Boolean description parameter."),
-    ("verify_reflection_invocation",53,"read",("IsPure","FindAll","Invoke"),"Verify actual typed invocation of the reviewed SDK Function::IsPure metadata member against direct SDK readback."),
+    ("verify_reflection_invocation",53,"read",("IsPure","GetMembers","Invoke"),"Verify actual typed invocation of the reviewed SDK Function::IsPure metadata member against direct SDK readback."),
 )
 # Reviewed Int32 getter family. Receiver kinds are checked before native casts.
 # None denotes the trusted session document, never an arbitrary caller pointer.
@@ -302,13 +302,20 @@ def discovered_symbols(records):
     seen=set()
     pattern=re.compile(r"(?:[A-Za-z_][A-Za-z0-9_]*::)*("+"|".join(sorted(wanted))+r")(?:\s*\(.*)?",re.DOTALL)
     for record in records:
-        if "cinema.framework" not in record["header"].split("/"): continue
+        header=record["header"]
+        cinema="cinema.framework" in header.split("/")
+        reflection="core.framework" in header.split("/") and header.endswith("/reflectionbase.h")
+        if not cinema and not reflection: continue
         for symbol in record["symbols"]:
             if symbol["kind"] not in ("function_declarator","function_definition"): continue
             # The inventory stores the named declarator child: often a bare
             # identifier, not a complete signature with parentheses.
             match=pattern.fullmatch(symbol["label"].strip())
-            if match: seen.add(match.group(1))
+            if match:
+                name=match.group(1)
+                if name in {"IsPure","GetMembers","Invoke"}:
+                    if reflection: seen.add(name)
+                elif cinema: seen.add(name)
     return seen
 
 def build(records,sdk_hash):

@@ -61,7 +61,7 @@ def validate_value(value,schema):
     t=schema["type"]
     if t=="number":
         if type(value) not in (int,float) or not math.isfinite(value) or not schema.get("minimum",-1e9)<=value<=schema.get("maximum",1e9): raise Rejected("invalid numeric value")
-        return float(value)
+        return value
     if t=="integer":
         if type(value) is not int or not schema["minimum"]<=value<=schema["maximum"]: raise Rejected("invalid integer")
     elif t=="boolean":
@@ -87,8 +87,26 @@ def topology(doc):
 
 def observed_state(doc):
     rows,_,materials=inventory(doc)
-    return canonical({"fps":doc.GetFps(),"objects":[{**r,"matrix":matrix(obj.GetMg())} for obj,r in rows],
-                      "materials":materials})
+    objects=[]
+    total=0
+    for obj,r in rows:
+        state={**r,"matrix":matrix(obj.GetMg())}
+        if callable(getattr(obj,"GetAllPoints",None)):
+            count=obj.GetPointCount()
+            total+=count
+            if count<0 or total>MAX_GEOMETRY: raise Rejected("observed geometry budget")
+            points=obj.GetAllPoints()
+            if len(points)!=count: raise RuntimeError("point count changed")
+            state["point_sha256"]=hashlib.sha256(json.dumps([vec(v) for v in points],allow_nan=False,separators=(",",":")).encode()).hexdigest()
+        if callable(getattr(obj,"GetAllPolygons",None)):
+            count=obj.GetPolygonCount()
+            total+=count
+            if count<0 or total>MAX_GEOMETRY: raise Rejected("observed geometry budget")
+            polygons=obj.GetAllPolygons()
+            if len(polygons)!=count: raise RuntimeError("polygon count changed")
+            state["polygon_sha256"]=hashlib.sha256(json.dumps([(p.a,p.b,p.c,p.d) for p in polygons],separators=(",",":")).encode()).hexdigest()
+        objects.append(state)
+    return canonical({"fps":doc.GetFps(),"objects":objects,"materials":materials})
 
 def parameter_rules(c4d):
     """Default explicit reviewed fields, in native units rather than wire quantization."""
@@ -108,6 +126,7 @@ class ExternalEditor:
         self.by_name={r["name"]:r["id"] for r in self.rows.values()}
         self.initial_topology=topology(doc)
         self.edited={}; self.transaction=None; self.uncertain=False; self.closed=False
+        self.before_edits={}
 
     @classmethod
     def open(cls,c4d,path,workspace,**kwargs):
@@ -142,7 +161,8 @@ class ExternalEditor:
         path=rule["path"]
         if not 1<=len(path)<=16: raise Rejected("invalid reviewed path")
         matches=[]
-        for bc,descid,_ in obj.GetDescription(self.c4d.DESCFLAGS_DESC_NONE):
+        for index,(bc,descid,_) in enumerate(obj.GetDescription(self.c4d.DESCFLAGS_DESC_NONE)):
+            if index>=4096: raise Rejected("description limit")
             if descid.GetDepth()!=len(path): continue
             if all(descid[i].id==n and descid[i].dtype==t and (creator==-1 or descid[i].creator==creator)
                    for i,(n,t,creator) in enumerate(path)):
@@ -218,7 +238,7 @@ class ExternalEditor:
         base={k:v for k,v in args.items() if k in ("object_id","material_id","index","parameter")}
         reader={"set_transform":"get_transform","rename_object":"get_name","set_point":"get_point",
                 "set_polygon":"get_polygon","set_material_color":"get_material_color","set_parameter":"get_parameter"}[name]
-        self._read(reader,base)
+        before=self._read(reader,base)
         desired={k:v for k,v in args.items() if k not in base}
         if name=="set_transform":
             if any(not 1e-6<=v<=1e6 for v in args["scale"]): raise Rejected("unsupported scale")
@@ -245,7 +265,7 @@ class ExternalEditor:
             native=c4d.Vector(*value) if rule["codec"]=="Vector" else value
             def mutate():
                 if not obj.SetParameter(descid,native,c4d.DESCFLAGS_SET_NONE): raise RuntimeError("SDK parameter write failed")
-        return reader,base,desired,mutate
+        return reader,base,before,desired,mutate
 
     def _save_verified(self,path):
         c4d=self.c4d
@@ -270,6 +290,7 @@ class ExternalEditor:
             try:
                 self._save_verified(path)
                 self.transaction=(temp,path,digest(path),dict(self.edited),observed_state(self.doc))
+                self.before_edits={}
             except Exception:
                 temp.cleanup(); raise
             return {"active":True}
@@ -281,12 +302,12 @@ class ExternalEditor:
                 restored,_=load_external(self.c4d,path)
                 if observed_state(restored)!=state or topology(restored)!=self.initial_topology:
                     raise RuntimeError("rollback state mismatch")
-                for reader,args,expected in edits.values():
+                for reader,args,expected in [*edits.values(),*self.before_edits.values()]:
                     actual=self._read(reader,args,restored)
                     if any(not close(actual[k],v) for k,v in expected.items()): raise RuntimeError("rollback edit mismatch")
                 self.doc=restored; self.edited=edits; self.uncertain=False
             elif self.uncertain: raise Rejected("uncertain transaction must roll back")
-            self.transaction=None; temp.cleanup()
+            self.transaction=None; self.before_edits={}; temp.cleanup()
             return {"active":False}
         if self.transaction is not None: raise Rejected("commit or roll back before saving")
         key=secrets.token_hex(16)
@@ -313,13 +334,15 @@ class ExternalEditor:
             except Exception:
                 self.uncertain=True; raise
         if self.transaction is None: raise Rejected("external writes require an active transaction")
-        reader,base,desired,mutate=self._prepare_write(name,args)
+        reader,base,before,desired,mutate=self._prepare_write(name,args)
+        edit_key=(reader,json.dumps(base,sort_keys=True))
+        self.before_edits.setdefault(edit_key,(reader,base,before))
         try:
             mutate()
             actual=self._read(reader,base)
             if actual.keys()!=desired.keys() or any(not close(actual[k],v) for k,v in desired.items()):
                 raise RuntimeError("external edit readback mismatch")
-            self.edited[(reader,json.dumps(base,sort_keys=True))]=(reader,base,actual)
+            self.edited[edit_key]=(reader,base,actual)
             return actual
         except Exception:
             self.uncertain=True; raise

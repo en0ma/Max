@@ -109,12 +109,13 @@ inline ReflectionInvokeStatus verify_reflected_purity_member() {
     const maxon::Id enclosing("net.maxon.reflection.interface.function");
     const Function* match=nullptr;
     std::size_t count=0;
-    auto found=Function::FindAll(method,[&](const Function* f)->maxon::Result<maxon::Bool> {
-        if(!f || f->GetSimpleName()!=method || f->GetKind()!=Kind::CONST_INSTANCE_FUNCTION ||
-           !f->GetEnclosingContainer() || f->GetEnclosingContainer()->GetId()!=enclosing ||
-           f->GetParameterTypes().GetCount()!=0 ||
-           !reflection_exact_parameter<maxon::Bool>(f->GetReturnType())) return true;
-        match=f;
+    auto found=maxon::reflection::Member::GetMembers([&](const maxon::reflection::Member& member)->maxon::Result<maxon::Bool> {
+        if(member.GetKind()!=Kind::CONST_INSTANCE_FUNCTION || member.GetSimpleName()!=method ||
+           !member.GetEnclosingContainer() || member.GetEnclosingContainer()->GetId()!=enclosing) return true;
+        const auto& f=static_cast<const Function&>(member);
+        if(f.GetParameterTypes().GetCount()!=0 ||
+           !reflection_exact_parameter<maxon::Bool>(f.GetReturnType())) return true;
+        match=&f;
         ++count;
         return true;
     });
