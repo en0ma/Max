@@ -11,7 +11,6 @@ from capability_registry.linker import ID
 from capability_registry.scene_catalog import contracts as managed_contracts
 from capability_registry.external_catalog import contracts as external_contracts
 from capability_registry.composition import composition_catalog
-from capability_registry.sdk_readers import reader_contracts,writer_contracts
 
 def catalog(native=None):
     native=managed_contracts() if native is None else native
@@ -29,8 +28,7 @@ def catalog(native=None):
             out.append({**copy.deepcopy(row),"document_mode":scope,"contract_sha256":digest,
                         "execution_strategy":row.get("execution_strategy","sdk_python" if scope=="external" else "registered_command"),
                         "runtime_enabled":False})
-    return {"schema_version":1,"runtime_enabled":False,"capabilities":sorted(out,key=lambda r:r["id"]),
-            "sdk_reader_contracts":reader_contracts(),"sdk_writer_contracts":writer_contracts()}
+    return {"schema_version":2,"runtime_enabled":False,"capabilities":sorted(out,key=lambda r:r["id"])}
 
 def select(inventory,mode):
     if mode not in ("managed","external"): raise ValueError("unknown document mode")

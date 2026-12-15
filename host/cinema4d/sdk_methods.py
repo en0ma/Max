@@ -5,7 +5,7 @@ metadata chooses the SDK method. Values and object references are copied
 or scoped; no raw SDK object or native pointer leaves the owner thread.
 """
 import math
-from capability_registry.sdk_readers import reader_contracts,writer_contracts
+from capability_registry.sdk_readers import reader_contracts,writer_contracts,native_contracts
 from host.cinema4d.external_document import inventory,matrix
 from host.cinema4d.external_editor import Rejected,vec
 
@@ -24,7 +24,7 @@ def supports(editor,obj,material,row):
 def discover(editor,ident):
     editor.check()
     obj,material=receiver(editor,ident)
-    rows=[row for row in reader_contracts()+writer_contracts() if supports(editor,obj,material,row)
+    rows=[row for row in native_contracts() if supports(editor,obj,material,row)
           and callable(getattr(obj,row["method"],None))]
     return {"methods":rows,"by_name":{row["method"]:row["id"] for row in rows}}
 

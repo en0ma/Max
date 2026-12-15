@@ -14,7 +14,6 @@ import secrets
 from pathlib import Path
 from threading import get_ident
 from capability_registry.unified import catalog,select
-from capability_registry.external_catalog import SCHEMAS
 from host.cinema4d.sessions import digest,canonical
 from host.cinema4d.external_document import load_external
 from host.cinema4d.external_editor import ExternalEditor,observed_state,topology,close,validate_value
@@ -242,7 +241,7 @@ class AgentJobs:
                 # earlier results are deferred to the real owner dispatcher.
                 if not {"capability:"+row["id"],"effect:"+row["effect"]}<=self.permissions:
                     raise ValueError("job capability not permitted")
-                fields=SCHEMAS[row["name"]][1]
+                fields=row["input_schema"]["properties"]
                 if set(call["arguments"])!=set(fields):raise ValueError("invalid argument fields")
                 for field,schema in fields.items():
                     preflight_value(call["arguments"][field],schema,ids)
@@ -435,14 +434,11 @@ def verify_procedural_jobs(c4d,workspace,identity,*,editor_options=None):
          call("methods","discover_sdk_methods",receiver_id=ref("profile"))],
         [call("new_depth","set_parameter",object_id=ref("extrude"),
               parameter={"$result":["properties","by_name","extrude.offset"]},value=80.0),
-         call("profile_label","invoke_sdk_writer",receiver_id=ref("profile"),
-              method_id={"$result":["methods","by_name","SetName"]},arguments=["Editable profile"])],
+         call("profile_label","sdk.object.SetName",receiver_id=ref("profile"),a0="Editable profile")],
         [call("geometry_after","evaluate_geometry",object_id=ref("extrude"),frame=0),
          call("offset_after","get_parameter",object_id=ref("extrude"),parameter={"$result":["properties","by_name","extrude.offset"]}),
-         call("profile_parent","invoke_sdk_reader",receiver_id=ref("profile"),
-              method_id={"$result":["methods","by_name","GetUp"]},arguments=[]),
-         call("profile_point","invoke_sdk_reader",receiver_id=ref("profile"),
-              method_id={"$result":["methods","by_name","GetPoint"]},arguments=[2])]
+         call("profile_parent","sdk.object.GetUp",receiver_id=ref("profile")),
+         call("profile_point","sdk.point.GetPoint",receiver_id=ref("profile"),a0=2)]
     ]
     service=AgentJobs(checkpoints);job=service.create(editor,plan)
     service.advance(job)
@@ -457,7 +453,9 @@ def verify_procedural_jobs(c4d,workspace,identity,*,editor_options=None):
         not close(out["offset_read"]["value"],40.0) or not close(out["offset_after"]["value"],80.0) or
         not close(out["light_read"]["value"],[.8,.9,1.0]) or
         out["profile_parent"]["value"]!=out["extrude"]["object_id"] or not close(out["profile_point"]["value"],profile[2]) or
-        out["profile_label"]!={"name":"Editable profile"}):
+        out["profile_label"]!={"name":"Editable profile"} or
+        out["methods"]["by_name"]["SetName"]!=editor.by_name["sdk.object.SetName"] or
+        out["methods"]["by_name"]["GetPoint"]!=editor.by_name["sdk.point.GetPoint"]):
         raise RuntimeError("procedural job readback mismatch")
     restored=checkpoints.restore(result["checkpoint"])
     rows=restored.describe()["objects"]

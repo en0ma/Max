@@ -353,13 +353,13 @@ class ExternalEditorTests(unittest.TestCase):
             mesh=call("inventory")["objects"][1]["object_id"]
             methods=call("discover_sdk_methods",receiver_id=mesh)["by_name"]
             def write(method,*args):
-                return call("invoke_sdk_writer",receiver_id=mesh,method_id=methods[method],arguments=list(args))
+                return owner.invoke(methods[method],{"receiver_id":mesh,**{"a"+str(i):v for i,v in enumerate(args)}})
             with self.assertRaises(Rejected):write("SetRelPos",[1,2,3])
             call("begin_edit_transaction")
             self.assertEqual(write("SetRelPos",[1,2,3])["position"],[1,2,3])
             with self.assertRaises(Rejected):write("SetRelScale",[0,1,1])
             with self.assertRaises(Rejected):write("SetPoint",9,[0,0,0])
-            with self.assertRaises(Rejected):call("invoke_sdk_writer",receiver_id=mesh,method_id=methods["GetName"],arguments=["bad"])
+            with self.assertRaises(Rejected):owner.invoke(methods["GetName"],{"receiver_id":mesh,"a0":"bad"})
             call("set_transform",object_id=mesh,position=[4,5,6],rotation=[0,0,0],scale=[1,1,1])
             call("replace_mesh",object_id=mesh,points=[[0,0,0],[1,0,0],[1,1,0],[0,1,0]],polygons=[[0,1,2,3]])
             write("SetPoint",2,[5,6,7])
@@ -385,7 +385,7 @@ class ExternalEditorTests(unittest.TestCase):
             material=info["materials"][0]["material_id"]
             methods=call("discover_sdk_methods",receiver_id=mesh)["by_name"]
             def invoke(method,*args,receiver=mesh):
-                return call("invoke_sdk_reader",receiver_id=receiver,method_id=methods[method],arguments=list(args))["value"]
+                return owner.invoke(methods[method],{"receiver_id":receiver,**{"a"+str(i):v for i,v in enumerate(args)}})["value"]
             self.assertEqual(invoke("GetUp"),parent)
             self.assertEqual(invoke("GetPoint",2),[1.,1.,0.])
             self.assertEqual(invoke("GetPolygonCount"),1)
@@ -394,7 +394,14 @@ class ExternalEditorTests(unittest.TestCase):
             for arguments in ((True,),(-1,),(4,),()):
                 with self.assertRaises(Rejected):invoke("GetPoint",*arguments)
             with self.assertRaises(Rejected):invoke("GetPoint",0,receiver=material)
-            with self.assertRaises(Rejected):call("invoke_sdk_reader",receiver_id=mesh,method_id="SetRelPos",arguments=[])
+            with self.assertRaises(Rejected):owner.invoke("SetRelPos",{"receiver_id":mesh})
+            self.assertNotIn("invoke_sdk_reader",editor.by_name)
+            self.assertNotIn("invoke_sdk_writer",editor.by_name)
+            allowed={"effect:read","capability:"+methods["GetPoint"]}
+            restricted=ExternalOwner(editor,("a"*64,"fixture","b"*64),permissions=allowed)
+            self.assertEqual(restricted.invoke(methods["GetPoint"],{"receiver_id":mesh,"a0":0})["value"],[0.,0.,0.])
+            with self.assertRaises(Rejected):restricted.invoke(methods["GetName"],{"receiver_id":mesh})
+            restricted.close()
             owner.close()
 
     def test_direct_discovered_sdk_properties_and_policy_checkpoint(self):

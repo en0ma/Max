@@ -9,8 +9,6 @@ INDEX={"type":"integer","minimum":0,"maximum":MAX_GEOMETRY-1}
 VALUE={"anyOf":[{"type":"number"},{"type":"boolean"},{"type":"string"},VECTOR]}
 SCHEMAS={
     "discover_sdk_methods":("read",{"receiver_id":IDENT},"Discover installed reviewed native SDK reader and writer signatures supported by a scoped object or material."),
-    "invoke_sdk_reader":("read",{"receiver_id":IDENT,"method_id":IDENT,"arguments":{"type":"array","minItems":0,"maxItems":6,"items":VALUE}},"Invoke a reviewed SDK reader signature directly with typed values and scoped results."),
-    "invoke_sdk_writer":("write",{"receiver_id":IDENT,"method_id":IDENT,"arguments":{"type":"array","minItems":1,"maxItems":6,"items":VALUE}},"Invoke a reviewed SDK writer signature directly inside a snapshot transaction with canonical independent readback."),
     "inventory":("read",{}, "Inspect complete loaded object and material inventory with scoped IDs."),
     "search_scene":("read",{"query":{"type":"string","maxLength":128},"offset":{"type":"integer","minimum":0,"maximum":4096},"limit":{"type":"integer","minimum":1,"maximum":128}},"Search objects by name or type with stable handles, hierarchy and a bounded page."),
     "evaluate_geometry":("read",{"object_id":IDENT,"frame":{"type":"integer","minimum":-100000,"maximum":100000}},"Evaluate a disposable document clone at a frame and inspect actual generator/deformer point geometry, local bounds and topology counts."),
@@ -91,8 +89,10 @@ SCHEMAS={
 }
 
 def contracts():
-    return [{"id":key_for("external.document.v1:"+name),"name":name,"effect":effect,"description":description,
+    from capability_registry.sdk_readers import native_contracts
+    legacy=[{"id":key_for("external.document.v1:"+name),"name":name,"effect":effect,"description":description,
              "review_scope":"isolated_external_document","runtime_enabled":False,"adapter":"cinema_python_sdk",
              "input_schema":{"type":"object","properties":fields,"required":list(fields),"additionalProperties":False},
-             "output_schema":{"type":"object"}} for name,(effect,fields,description) in SCHEMAS.items()]
+             "output_schema":{"type":"object"},"kind":"runtime_operation"} for name,(effect,fields,description) in SCHEMAS.items()]
+    return legacy+native_contracts()
 

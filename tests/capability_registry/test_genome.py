@@ -41,14 +41,20 @@ class GenomeTests(unittest.TestCase):
 
     def test_direct_reader_manifest_is_descriptive(self):
         graph=build_genome({"capabilities":[]},contracts())
-        readers=graph["operational_inventory"]["sdk_reader_contracts"]
+        rows=graph["operational_inventory"]["capabilities"]
+        readers=[r for r in rows if r.get("kind")=="native_signature" and r["effect"]=="read"]
         self.assertEqual(len(readers),len({r["id"] for r in readers}))
         self.assertTrue(all(r["effect"]=="read" and not r["runtime_enabled"] for r in readers))
         self.assertEqual(next(r for r in readers if r["method"]=="GetUp")["ownership"],"borrowed_scoped_result")
         self.assertEqual(next(r for r in readers if r["method"]=="GetPoint")["guard"],"point_index")
-        writers=graph["operational_inventory"]["sdk_writer_contracts"]
+        writers=[r for r in rows if r.get("kind")=="native_signature" and r["effect"]=="write"]
         self.assertTrue(all(r["effect"]=="write" and not r["runtime_enabled"] for r in writers))
         self.assertEqual(next(r for r in writers if r["method"]=="SetRelPos")["readback"],"get_transform")
+        self.assertEqual(len(readers),13);self.assertEqual(len(writers),5)
+        self.assertFalse({"invoke_sdk_reader","invoke_sdk_writer"} & {r["name"] for r in rows})
+        point=next(r for r in readers if r["method"]=="GetPoint")
+        self.assertEqual(point["input_schema"]["required"],["receiver_id","a0"])
+        self.assertEqual(point["input_schema"]["properties"]["a0"]["minimum"],0)
 
     def test_reject_mismatched_identity_and_write_alias(self):
         rows=contracts()

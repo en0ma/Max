@@ -663,9 +663,6 @@ class ExternalEditor:
         if name=="discover_sdk_methods":
             from host.cinema4d.sdk_methods import discover
             return discover(self,args["receiver_id"])
-        if name=="invoke_sdk_reader":
-            from host.cinema4d.sdk_methods import invoke
-            return invoke(self,args["receiver_id"],args["method_id"],args["arguments"])
         if name=="inventory": return self.describe()
         if name=="search_scene":
             rows=self.describe()["objects"]
@@ -1400,7 +1397,7 @@ class ExternalEditor:
         self.check()
         row=self.rows.get(capability_id)
         if row is None or type(arguments) is not dict: raise Rejected("unknown capability or invalid arguments")
-        fields=SCHEMAS[row["name"]][1]
+        fields=row["input_schema"]["properties"]
         if set(fields)!=set(arguments): raise Rejected("invalid argument fields")
         return row,{key:validate_value(arguments[key],schema) for key,schema in fields.items()}
 
@@ -1417,6 +1414,9 @@ class ExternalEditor:
             material="material_id" in args
             canonical_name,_,_=self._property_token(self.locate(args["material_id"] if material else args["object_id"],material),args["parameter"],name=="set_parameter")
             if canonical_name is not None:args={**args,"parameter":canonical_name}
+        if row.get("kind")=="native_signature" and row["effect"]=="read":
+            from host.cinema4d.sdk_methods import invoke
+            return invoke(self,args["receiver_id"],row["id"],[args["a"+str(i)] for i in range(len(row["arguments"]))])
         if row["effect"]=="read": return self._read(name,args)
         if name in ("begin_edit_transaction","commit_edit_transaction","rollback_edit_transaction","save_scene","package_scene"):
             try: return self._control(name)
@@ -1452,9 +1452,10 @@ class ExternalEditor:
                 if len(face)==3: faces.append(face)
                 else: faces.extend((face[:3],[face[0],face[2],face[3]]))
             return self.invoke(self.by_name["replace_mesh"],{**args,"points":mesh["points"],"polygons":faces})
-        if name=="invoke_sdk_writer":
+        if row.get("kind")=="native_signature":
             from host.cinema4d.sdk_methods import prepare_writer
-            reader,base,before,desired,mutate=prepare_writer(self,args)
+            reader,base,before,desired,mutate=prepare_writer(self,{"receiver_id":args["receiver_id"],
+                "method_id":row["id"],"arguments":[args["a"+str(i)] for i in range(len(row["arguments"]))]})
         elif name=="append_resource_link":
             from host.cinema4d.sdk_links import prepare_append
             reader,base,before,desired,mutate=prepare_append(self,args)

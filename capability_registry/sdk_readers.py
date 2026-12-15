@@ -59,3 +59,33 @@ def writer_contracts():
             "requires":["active_transaction","typed_arguments","independent_readback","save_reopen"]})
     if len({r["id"] for r in rows})!=len(rows):raise ValueError("duplicate SDK writer contract")
     return rows
+
+
+def native_contracts():
+    """Each reviewed signature is itself an operational Genome identity.
+
+    Inputs are generated from the signature's argument codecs. There is no
+    nested method selector and no broad permission covering every setter.
+    Python and C++ signature identities remain distinct until an explicit
+    equivalence review proves their semantics and units coincide.
+    """
+    import copy
+    from capability_registry.external_catalog import IDENT,NAME,VECTOR
+    codecs={"integer":{"type":"integer","minimum":-2147483648,"maximum":2147483647},
+            "vector":VECTOR,"text":NAME}
+    rows=[]
+    for row in reader_contracts()+writer_contracts():
+        fields={"receiver_id":copy.deepcopy(IDENT)}
+        for i,kind in enumerate(row["arguments"]):
+            field=copy.deepcopy(codecs[kind])
+            if row["effect"]=="write" and kind=="vector":
+                field["items"]["minimum"],field["items"]["maximum"]=row["bounds"]
+            if kind=="integer" and row["guard"]=="point_index":
+                field.update(minimum=0,maximum=999999)
+            fields["a"+str(i)]=field
+        rows.append({**row,"name":"sdk."+row["receiver"]+"."+row["method"],
+            "description":"Native Cinema 4D Python SDK "+row["signature"],
+            "kind":"native_signature","execution_strategy":"sdk_python",
+            "input_schema":{"type":"object","properties":fields,"required":list(fields),"additionalProperties":False},
+            "output_schema":{"type":"object"}})
+    return rows
