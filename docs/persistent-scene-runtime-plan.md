@@ -161,3 +161,8 @@ Compile bounded reusable recipes from existing native identities and typed input
 ## Managed resource lifetime and subtree deletion
 
 Replace leaf-only deletion with delete_object(expected_count), preflight all descendants and undo conflicts, delete leaves child-first, and independently verify remaining scene and rollback. Add unassigned material deletion with native reference checks and conservative transaction overlap rejection. The 137-request fixture covers stale descendants, subtree rollback, conflicting undo records, material rollback and assigned-material rejection. Existing resource identities remain stable; no new compatibility aliases. General owned-resource compiler and arbitrary document ownership remain pending.
+
+
+## Integrated Genome, binding, dynamic and composition contracts
+
+Derive reviewed value bindings from the catalog rather than maintaining a duplicate signature list. Genome v2 includes explicit reviewed parameter nodes, signature and composition dependency edges, and resource policies. Dynamic discovery covers cube dimensions alongside the six scalar fields. Compile typed forward edges for deterministic allocation results, preflight sequence-adjusted frames in batch, and exercise create_positioned_object. Add expected-material detach with rollback and fix the stale leaf-deletion regression test. The 147-request suite covers all 47 native primitives and three compositions. Native and licensed live verification remain separate; arbitrary SDK-wide generation, unreviewed parameter access and general ownership/undo are not claimed.

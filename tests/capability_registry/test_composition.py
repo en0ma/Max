@@ -8,7 +8,7 @@ class CompositionTests(unittest.TestCase):
     def test_recipes_compile_to_canonical_dependencies(self):
         rows=contracts()
         by_name={r["name"]:r for r in rows}
-        read,write=composition_catalog(rows)
+        read,write,create=composition_catalog(rows)
         self.assertFalse(read["requires_transaction"])
         self.assertTrue(write["requires_transaction"])
         self.assertEqual([s["capability_id"] for s in read["steps"]],
@@ -17,7 +17,11 @@ class CompositionTests(unittest.TestCase):
         expanded=expand(write,args)
         self.assertEqual([a for _,a in expanded],[{"object_id":args["object_id"],key:args[key]} for key in ("position","rotation_mrad","scale_permille")])
         self.assertEqual(collect(write,[{"position":[1,2,3]},{"rotation_mrad":[0,0,0]},{"scale_permille":[1000]*3}]),{k:v for k,v in args.items() if k!="object_id"})
-        self.assertEqual(build_genome({},rows)["compositions"],[read,write])
+        self.assertEqual(build_genome({},rows)["compositions"],[read,write,create])
+        flow=expand(create,{"kind":"cube","parent_id":"","position":[1,2,3]},start_sequence=17,object_identity=lambda i:"a"*32+":"+str(i))
+        self.assertEqual(flow[1][1],{"object_id":"a"*32+":18","position":[1,2,3]})
+        with self.assertRaises(ValueError): expand(create,{"kind":"cube","parent_id":"","position":[1,2,3]})
+        with self.assertRaises(ValueError): compile_recipe(rows,("bad","write","bad",("set_position","create_object"),{"set_position":{"object_id":("create_object","object_id")}}))
         self.assertTrue(all(r["runtime_enabled"] is False for r in (read,write)))
     def test_reject_invalid_recipes(self):
         rows=contracts()

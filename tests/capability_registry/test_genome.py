@@ -21,6 +21,12 @@ class GenomeTests(unittest.TestCase):
         self.assertIsNone(nodes[key_for(unrelated)]["acceptance_capability"])
         self.assertTrue(all(n["runtime_enabled"] is False for n in nodes.values()))
         self.assertFalse(graph["runtime_enabled"])
+        self.assertEqual(graph["schema_version"],2)
+        self.assertEqual({p["name"] for p in graph["parameter_nodes"]},
+                         {"cube.dimensions","sphere.radius","sphere.segments","camera.focal_length","light.intensity_permille","bend.strength_mrad","extrude.offset"})
+        known={n["id"] for n in graph["signature_nodes"]+graph["parameter_nodes"]+graph["semantic_contracts"]+graph["compositions"]}
+        self.assertTrue(all(e["from"] in known and e["to"] in known for e in graph["relationships"]))
+        self.assertEqual(next(r for r in rows if r["name"]=="create_object")["resource_policy"]["action"],"allocate_insert")
         for row in generated.values():
             self.assertNotEqual(row["id"],key_for("scene.lab.v1:"+row["name"]))
     def test_reject_mismatched_identity_and_write_alias(self):

@@ -46,8 +46,9 @@ SPECS=(
     ("commit_edit_transaction",34,"write",("EndUndo",),"Commit the active native scene edit transaction."),
     ("rollback_edit_transaction",35,"write",("EndUndo","DoUndo"),"Undo the active reversible edit transaction and independently verify its original state."),
     ("render_preview",36,"read",("GetType",),"Render a bounded PNG preview using a managed camera; return verified image dimensions."),
-    ("discover_scalar_parameters",48,"read",("GetDescription","GetNext"),"Discover visible reviewed scalar parameters and editing metadata on this object. Unreviewed parameters are not exposed."),
+    ("discover_parameters",48,"read",("GetDescription","GetNext"),"Discover visible reviewed scalar and vector parameters and editing metadata on this object."),
     ("delete_material",49,"write",("GetTag","GetMaterial","Remove","Free"),"Delete a managed unassigned material; reject references and conflicting transaction edits."),
+    ("detach_material",50,"write",("GetTag","GetMaterial","Remove","Free"),"Detach the expected managed material from a supported object; preserve the material resource."),
 )
 # Reviewed Int32 getter family. Receiver kinds are checked before native casts.
 # None denotes the trusted session document, never an arbitrary caller pointer.
@@ -72,7 +73,7 @@ RESOURCE_READS={
     46: ("get_first_child","GetDown"),
     47: ("get_next_sibling","GetNext"),
 }
-SCENE_LIMIT=137
+SCENE_LIMIT=147
 SPECS=tuple(sorted(SPECS+tuple((name,op,"read",(method,),f"Read reviewed {cls}::{method}.")
     for op,(name,cls,method,kinds,lo,hi,field) in SCALAR_READS.items())+
     tuple((name,op,"read",(method,),f"Read reviewed {cls}::{method}; complete native numeric result.")
@@ -114,8 +115,9 @@ WIRE_CONTRACTS={
     34: ({},{"verified":"verified_true"}),
     35: ({},{"verified":"verified_true"}),
     36: ({"object_id":"object_id","width":"preview_dimension","height":"preview_dimension"},{"width":"preview_dimension","height":"preview_dimension","verified":"verified_true"}),
-    48: ({"object_id":"object_id"},{"kind":"object_kind","parameters":"scalar_parameter_list","writable_parameters":"scalar_parameter_list"}),
+    48: ({"object_id":"object_id"},{"kind":"object_kind","parameters":"parameter_list","writable_parameters":"parameter_list"}),
     49: ({"material_id":"material_id"},{"material_id":"material_id","verified":"verified_true"}),
+    50: ({"object_id":"object_id","material_id":"material_id"},{"material_id":"material_id","verified":"verified_true"}),
 }
 # Native value = (wire integer - bias) / factor. Bounds are reviewed semantic
 # units, not limits of the native SDK. Rotation is intentionally limited to
@@ -141,8 +143,12 @@ SCALAR_PARAMETERS={
     "extrude.offset":{"selector":5,"object_kind":"extrude","object_symbol":"Oextrude","sdk_symbol":"EXTRUDEOBJECT_EXTRUSIONOFFSET","native_type":"Float","minimum":1,"maximum":10000,"factor":1},
 }
 
+# A single reviewed description catalog includes the vector parameter as well.
+PARAMETERS={**SCALAR_PARAMETERS,
+    "cube.dimensions":{"selector":7,"object_kind":"cube","object_symbol":"Ocube",
+                       "sdk_symbol":"PRIM_CUBE_LEN","native_type":"Vector","minimum":1,"maximum":10000,"factor":1}}
 ANIMATABLE_PARAMETERS=("sphere.radius",)
-TRANSACTION_WRITES=frozenset({4,5,7,12,14,16,17,19,20,21,23,26,27,29,31,49})
+TRANSACTION_WRITES=frozenset({4,5,7,12,14,16,17,19,20,21,23,26,27,29,31,49,50})
 TRANSACTION_READS=frozenset({6,8,9,11,13,15,18,22,24,28,30,32})|frozenset(SCALAR_READS)|frozenset(NUMERIC_READS)|frozenset(RESOURCE_READS)|{48}
 
 def scalar_parameter(selector):
@@ -150,10 +156,10 @@ def scalar_parameter(selector):
 
 def parameter_mask(kind):
     """Only reviewed selectors for the given object kind can be advertised."""
-    return sum(1<<(p["selector"]-1) for p in SCALAR_PARAMETERS.values() if p["object_kind"]==kind)
+    return sum(1<<(p["selector"]-1) for p in PARAMETERS.values() if p["object_kind"]==kind)
 
 def parameter_names(mask):
-    return [name for name,p in sorted(SCALAR_PARAMETERS.items(),key=lambda item:item[1]["selector"])
+    return [name for name,p in sorted(PARAMETERS.items(),key=lambda item:item[1]["selector"])
             if mask & (1<<(p["selector"]-1))]
 
 # Stable object-kind codes; geometry kinds require the sized allocation contract.
@@ -167,6 +173,14 @@ def vector_codec(row):
     name,kind=fields[0]
     return name,VECTOR_CODECS[kind]
 
+def reviewed_getter_contracts():
+    """Derive the binding compiler's complete reviewed value surface from the Genome."""
+    vector=[("BaseObject",method,"Vector","vec3",()) for method in dict.fromkeys(NATIVE_READBACKS.values())]
+    scalar=[(cls,method,"Int32","i32",()) for _,cls,method,*_ in SCALAR_READS.values()]
+    numeric=[(cls,method,ret,wire,("Int32",ret) if receiver=="container" else ())
+             for _,cls,method,ret,wire,field,count,lo,hi,receiver in NUMERIC_READS.values()]
+    return tuple(vector+scalar+numeric)
+
 def setter_signature(method):
     # Documented 2027 BaseObject API: void SetRel*(const Vector&).
     if method not in NATIVE_SETTERS.values(): raise ValueError("unreviewed setter")
@@ -177,7 +191,7 @@ def contracts():
     for name,op,effect,methods,description in SPECS:
         row={"id":REGISTRY["key_for"]("scene.lab.v1:"+name),"name":name,"opcode":op,
              "effect":effect,"native_symbols":list(methods),"description":description,
-             "review_scope":"isolated_scene_lab","runtime_enabled":False}
+             "review_scope":"isolated_scene_lab","runtime_enabled":False,"execution_strategy":"registered_command"}
         if op in SCALAR_READS:
             _,cls,method,kinds,lo,hi,field=SCALAR_READS[op]
             sig=REGISTRY["signature"](cls,method,"Int32",())
@@ -218,8 +232,17 @@ def contracts():
         if op in (7,8,17,18,48):
             row["execution_strategy"]="dynamic_parameter"
             row["native_symbols"]=sorted(set(row["native_symbols"])|{"GetDescription","GetNext"})
-        if op in (17,18,31,32,48):
-            row["scalar_parameters"]={k:dict(v) for k,v in SCALAR_PARAMETERS.items() if op in (17,18,48) or k in ANIMATABLE_PARAMETERS}
+        if op in (17,18,31,32):
+            row["scalar_parameters"]={k:dict(v) for k,v in SCALAR_PARAMETERS.items() if op in (17,18) or k in ANIMATABLE_PARAMETERS}
+        if op in (7,8,17,18,31,32,48):
+            names=("cube.dimensions",) if op in (7,8) else tuple(PARAMETERS) if op==48 else tuple(row["scalar_parameters"])
+            row["parameter_names"]=list(names)
+        policy={4:("object","allocate_insert"),19:("object","allocate_insert"),20:("object","allocate_insert"),
+                26:("material","allocate_insert"),16:("object","delete_subtree"),49:("material","delete_unassigned"),
+                29:("material","attach_reference"),50:("material","detach_reference")}
+        if op in policy:
+            resource,action=policy[op]
+            row["resource_policy"]={"resource":resource,"action":action,"scope":"session","undoable":True}
         if op in (33,34,35):
             row["transaction_write_opcodes"]=sorted(TRANSACTION_WRITES)
             row["transaction_read_opcodes"]=sorted(TRANSACTION_READS)

@@ -243,13 +243,13 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         const auto kind=scene_kind(object);
         if(!kind) return reply(Code::uncertain);
         std::uint32_t available=0,writable=0;
-        static_assert(ob_scene::scalar_selector_limit<=32);
-        for(std::uint32_t selector=1;selector<=ob_scene::scalar_selector_limit;++selector) {
-            ob_scene::ScalarParameter p{};
-            if(!ob_scene::scalar_parameter(selector,p) || object->GetType()!=p.kind) continue;
+        static_assert(ob_scene::description_selector_limit<=32);
+        for(std::uint32_t selector=1;selector<=ob_scene::description_selector_limit;++selector) {
+            ob_scene::DescriptionParameter p{};
+            if(!ob_scene::description_parameter(selector,p) || object->GetType()!=p.kind) continue;
             DescID parameter;
             bool editable=false;
-            const auto status=reviewed_description(object,p.id,p.real?DTYPE_REAL:DTYPE_LONG,parameter,editable);
+            const auto status=reviewed_description(object,p.id,p.dtype,parameter,editable);
             if(status==ReviewedDescriptionStatus::uncertain) return reply(Code::uncertain);
             if(status!=ReviewedDescriptionStatus::found) continue;
             const auto bit=std::uint32_t{1}<<(selector-1);
@@ -303,7 +303,7 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
     }
     SceneVectorCodec codec{};
     const bool vector_operation=ob_scene::codec(op,codec);
-    if(!vector_operation && op!=7 && op!=8 && op!=9 && op!=16 && op!=17 && op!=18 && (op<21 || op>24) && op!=29 && op!=30 && op!=31 && op!=32 && op!=36) return reply(Code::invalid);
+    if(!vector_operation && op!=7 && op!=8 && op!=9 && op!=16 && op!=17 && op!=18 && (op<21 || op>24) && op!=29 && op!=30 && op!=31 && op!=32 && op!=36 && op!=50) return reply(Code::invalid);
     if(!tree.contains(id)) return reply(Code::stale);
     auto* object=tree.nodes[id-1];
     if(op==36) {
@@ -338,10 +338,23 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         if(!std::isfinite(actual) || actual<1 || actual>10000 || std::floor(actual)!=actual || (op==31 && actual!=z)) return reply(Code::uncertain);
         return reply(Code::ok,{x,y,static_cast<std::uint32_t>(actual)});
     }
-    if(op==29 || op==30) {
+    if(op==29 || op==30 || op==50) {
         const auto kind=scene_kind(object);
         if(kind!=2 && kind!=3 && kind!=7) return reply(Code::invalid);
         auto* tag=static_cast<TextureTag*>(object->GetTag(Ttexture));
+        if(op==50) {
+            if(!x || y || z) return reply(Code::invalid);
+            auto* expected=materials.find(x);
+            if(!expected) return reply(Code::stale);
+            if(!tag || tag->GetMaterial()!=expected) return reply(Code::invalid);
+            // Undo the tag deletion via the existing object change record.
+            if(!transaction.remember(doc,object,id)) return reply(Code::uncertain);
+            tag->Remove();
+            BaseTag* removed_tag=tag;
+            BaseTag::Free(removed_tag);
+            if(object->GetTag(Ttexture)) return reply(Code::uncertain);
+            return reply(Code::ok,{x,0,0});
+        }
         if(op==29) {
             if(y||z) return reply(Code::invalid);
             auto* material=materials.find(x);

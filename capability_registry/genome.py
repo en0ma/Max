@@ -65,6 +65,25 @@ def build_genome(research,rows):
         route=generated.get(node["id"])
         node["acceptance_capability"]=route["id"] if route else None
     from capability_registry.composition import composition_catalog
-    return {"schema_version":1,"sdk_archive_sha256":research.get("sdk_archive_sha256"),
-            "runtime_enabled":False,"signature_nodes":[nodes[k] for k in sorted(nodes)],
-            "semantic_contracts":rows,"compositions":composition_catalog(rows)}
+    from capability_registry.scene_catalog import PARAMETERS
+    compositions=composition_catalog(rows)
+    parameter_nodes=[{"id":key_for("scene.parameter:"+name),"name":name,**p,"runtime_enabled":False}
+                     for name,p in sorted(PARAMETERS.items())]
+    parameter_ids={p["name"]:p["id"] for p in parameter_nodes}
+    edges=[]
+    for node in nodes.values():
+        for relation in node["semantic_relationships"]:
+            edges.append({"from":relation["capability_id"],"to":node["id"],"kind":relation["role"]})
+    for row in rows:
+        for name in row.get("parameter_names",[]):
+            edges.append({"from":row["id"],"to":parameter_ids[name],"kind":"reviewed_parameter"})
+    for row in compositions:
+        for step in row["steps"]:
+            edges.append({"from":row["id"],"to":step["capability_id"],"kind":"composition_dependency"})
+    # Retain reviewed operational resource policies with the capability rows;
+    # research evidence never establishes ownership, permissions or readiness.
+    return {"schema_version":2,"sdk_archive_sha256":research.get("sdk_archive_sha256"),
+            "input_sha256":research.get("input_sha256",{}),"runtime_enabled":False,
+            "signature_nodes":[nodes[k] for k in sorted(nodes)],"parameter_nodes":parameter_nodes,
+            "relationships":sorted(edges,key=lambda r:(r["from"],r["to"],r["kind"])),
+            "semantic_contracts":rows,"compositions":compositions}

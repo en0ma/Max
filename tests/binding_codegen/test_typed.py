@@ -19,12 +19,19 @@ class TypedTests(unittest.TestCase):
         from capability_registry.scene_catalog import TRANSACTION_WRITES, TRANSACTION_READS
         header=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source/omni_generated_transaction_policy.h"
         self.assertEqual(header.read_text(encoding="utf-8"),transaction_policy_header())
-        self.assertEqual(TRANSACTION_WRITES,{4,5,7,12,14,16,17,19,20,21,23,26,27,29,31,49})
+        self.assertEqual(TRANSACTION_WRITES,{4,5,7,12,14,16,17,19,20,21,23,26,27,29,31,49,50})
         self.assertFalse(TRANSACTION_WRITES&TRANSACTION_READS)
         self.assertFalse({10,36}&(TRANSACTION_WRITES|TRANSACTION_READS))
     def test_scalar_parameter_header_matches_genome(self):
         header=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source/omni_generated_scalar_parameters.h"
         self.assertEqual(header.read_text(encoding="utf-8"),scalar_parameter_header())
+    def test_compiler_contracts_derive_from_genome(self):
+        from capability_registry.scene_catalog import reviewed_getter_contracts
+        self.assertEqual(CONTRACTS,reviewed_getter_contracts())
+        self.assertEqual(set(CONTRACTS),set(c for _,c in scene_bindings())|
+                         set(c for _,c in __import__("binding_codegen.typed",fromlist=["scene_scalar_bindings"]).scene_scalar_bindings())|
+                         set(c for _,c in __import__("binding_codegen.typed",fromlist=["scene_numeric_bindings"]).scene_numeric_bindings()))
+
     def test_scene_bindings_are_canonical_reviewed_signatures(self):
         from capability_registry.scene_catalog import contracts
         from capability_registry.registry import signature, key_for

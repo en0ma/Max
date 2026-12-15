@@ -17,4 +17,18 @@ inline bool scalar_parameter(std::uint32_t selector,ScalarParameter& out) {
     default: return false;
     }
 }
+struct DescriptionParameter { Int32 kind, id, dtype; };
+constexpr std::uint32_t description_selector_limit = 7;
+inline bool description_parameter(std::uint32_t selector,DescriptionParameter& out) {
+    switch(selector) {
+    case 1: out={Osphere,PRIM_SPHERE_RAD,DTYPE_REAL}; return true;
+    case 2: out={Osphere,PRIM_SPHERE_SUB,DTYPE_LONG}; return true;
+    case 3: out={Ocamera,CAMERA_FOCUS,DTYPE_REAL}; return true;
+    case 4: out={Olight,LIGHT_BRIGHTNESS,DTYPE_REAL}; return true;
+    case 6: out={Obend,BENDOBJECT_STRENGTH,DTYPE_REAL}; return true;
+    case 5: out={Oextrude,EXTRUDEOBJECT_EXTRUSIONOFFSET,DTYPE_REAL}; return true;
+    case 7: out={Ocube,PRIM_CUBE_LEN,DTYPE_VECTOR}; return true;
+    default: return false;
+    }
+}
 }

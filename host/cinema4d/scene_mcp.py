@@ -94,7 +94,7 @@ def register(server,session,manifest=None):
             frame=(local(args["object_id"]),p["selector"],args["frame"],args.get("value",0))
         elif op==26: frame=(0,*args["rgb_permille"])
         elif op in (27,28): frame=(local_material(args["material_id"]),*args.get("rgb_permille",[0,0,0]))
-        elif op==29: frame=(local(args["object_id"]),local_material(args["material_id"]),0,0)
+        elif op in (29,50): frame=(local(args["object_id"]),local_material(args["material_id"]),0,0)
         elif op==49: frame=(local_material(args["material_id"]),0,0,0)
         elif op==16: frame=(local(args["object_id"]),args["expected_count"],0,0)
         elif op in (19,20):
@@ -117,12 +117,12 @@ def register(server,session,manifest=None):
             frame=(ident,*values)
         return row,frame
 
-    def prepare(capability_id,arguments):
+    def prepare(capability_id,arguments,start_sequence):
         row=by_id.get(capability_id)
         if row is None: raise ValueError("unknown capability")
         if row.get("execution_strategy")=="composition":
             args=models[capability_id][0].model_validate(arguments,strict=True).model_dump()
-            return row,[prepare_native(ident,values) for ident,values in expand(row,args)]
+            return row,[prepare_native(ident,values) for ident,values in expand(row,args,start_sequence=start_sequence,object_identity=opaque)]
         return row,[prepare_native(capability_id,arguments)]
 
     def preflight(prepared):
@@ -217,7 +217,7 @@ def register(server,session,manifest=None):
                 out={"parameter":next(k for k,p in SCALAR_PARAMETERS.items() if p["selector"]==result[0]),"value":result[1]}
             elif op==16:
                 out={"object_id":opaque(result[0]),"deleted_count":result[1],"verified":True}
-            elif op==49:
+            elif op in (49,50):
                 out={"material_id":material_id(result[0]),"verified":True}
             elif vector_codec(row):
                 field,codec=vector_codec(row)
@@ -257,7 +257,7 @@ def register(server,session,manifest=None):
     def invoke_capability(capability_id:str,arguments:dict)->Annotated[CallToolResult,InvocationResult]:
         """Invoke a reviewed capability by its ID; render results include image content."""
         with session.lock:
-            prepared=prepare(capability_id,arguments)
+            prepared=prepare(capability_id,arguments,sequence)
             preflight([prepared])
             result,images=execute_prepared(prepared)
             return tool_result(InvocationResult(capability_id=capability_id,result=result),images)
@@ -266,7 +266,12 @@ def register(server,session,manifest=None):
         """Prevalidate expanded calls, then execute in order. Stop on failure; a write composition can be partially applied until the caller rolls back its active transaction."""
         with session.lock:
             if not 1<=len(calls)<=8: raise ValueError("batch size")
-            prepared=[prepare(c.capability_id,c.arguments) for c in calls]
+            prepared=[]
+            next_sequence=sequence
+            for c in calls:
+                item=prepare(c.capability_id,c.arguments,next_sequence)
+                prepared.append(item)
+                next_sequence+=len(item[1])
             preflight(prepared)
             outcomes=[]
             images=[]
@@ -475,11 +480,13 @@ async def check(session,listed):
     if await call("get_first_child",object_id=extrude)!={"object_id":spline}: raise ValueError("managed child mismatch")
     if await call("get_next_sibling",object_id=camera)!={"object_id":light}: raise ValueError("managed sibling mismatch")
     if await call("get_next_sibling",object_id=spline)!={"object_id":""}: raise ValueError("absent sibling mismatch")
-    discovered=await call("discover_scalar_parameters",object_id=s)
+    discovered=await call("discover_parameters",object_id=s)
     if discovered!={"kind":"sphere","parameters":["sphere.radius","sphere.segments"],"writable_parameters":["sphere.radius","sphere.segments"]}:
         raise ValueError("dynamic sphere discovery mismatch")
-    if await call("discover_scalar_parameters",object_id=group)!={"kind":"null","parameters":[],"writable_parameters":[]}:
+    if await call("discover_parameters",object_id=group)!={"kind":"null","parameters":[],"writable_parameters":[]}:
         raise ValueError("dynamic null discovery mismatch")
+    if await call("discover_parameters",object_id=a)!={"kind":"cube","parameters":["cube.dimensions"],"writable_parameters":["cube.dimensions"]}:
+        raise ValueError("dynamic vector discovery mismatch")
     target={"position":[0,350,0],"rotation_mrad":[0,0,0],"scale_permille":[1200,1500,800]}
     write={"capability_id":ids["set_transform"],"arguments":{"object_id":s,**target}}
     bad=await session.call_tool("invoke_capability",arguments=write)
@@ -519,6 +526,22 @@ async def check(session,listed):
     await call("delete_material",material_id=orphan)
     bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["delete_material"],"arguments":{"material_id":material}})
     if not bad.isError: raise ValueError("assigned material deletion accepted")
+    await call("begin_edit_transaction")
+    if await call("detach_material",object_id=mesh,material_id=material)!={"material_id":material,"verified":True}:
+        raise ValueError("material detach mismatch")
+    await call("rollback_edit_transaction")
+    if await call("get_material_assignment",object_id=mesh)!={"material_id":material}:
+        raise ValueError("material detach undo mismatch")
+    # Allocation dataflow uses the sequence after the preceding batch member.
+    recipe=await session.call_tool("invoke_batch",arguments={"calls":[
+        {"capability_id":ids["begin_edit_transaction"],"arguments":{}},
+        {"capability_id":ids["create_positioned_object"],"arguments":{"kind":"cube","parent_id":group,"position":[7,8,9]}}]})
+    if recipe.isError or not recipe.structuredContent["completed"]: raise ValueError("allocation composition failed")
+    created=recipe.structuredContent["outcomes"][1]["result"]
+    if created["position"]!=[7,8,9] or created["parent_id"]!=group or created["kind"]!="cube":
+        raise ValueError("allocation composition result mismatch")
+    await call("commit_edit_transaction")
+    await call("delete_object",object_id=created["object_id"],expected_count=1)
     await call("set_position",object_id=camera,position=[0,180,-950])
     if await call("render_preview",object_id=camera,width=96,height=64)!={"width":96,"height":64,"verified":True}: raise ValueError("first preview mismatch")
     if await call("render_preview",object_id=camera,width=128,height=96)!={"width":128,"height":96,"verified":True}: raise ValueError("second preview mismatch")
