@@ -271,13 +271,24 @@ class ExternalEditor:
         path=rule["path"]
         if not 1<=len(path)<=16: raise Rejected("invalid reviewed path")
         matches=[]
-        for index,(bc,descid,_) in enumerate(obj.GetDescription(self.c4d.DESCFLAGS_DESC_NONE)):
+        description=obj.GetDescription(self.c4d.DESCFLAGS_DESC_NONE)
+        for index,(bc,descid,_) in enumerate(description):
             if index>=4096: raise Rejected("description limit")
             if descid.GetDepth()!=len(path): continue
             if all(descid[i].id==n and descid[i].dtype==t and (creator==-1 or descid[i].creator==creator)
                    for i,(n,t,creator) in enumerate(path)):
                 if bc is not None and not bc.GetBool(self.c4d.DESC_HIDE):
                     matches.append((bc,descid))
+        # Implicit vector components may not have a standalone browse row.
+        # Only complete a locally reviewed exact path; never accept caller IDs.
+        if not matches and len(path)>1:
+            requested=self.c4d.DescID(*(self.c4d.DescLevel(n,t,0 if creator==-1 else creator) for n,t,creator in path))
+            complete=description.CheckDescID(requested,[obj])
+            if complete is not None and complete.GetDepth()==len(path) and all(
+                complete[i].id==n and complete[i].dtype==t and (creator==-1 or complete[i].creator==creator)
+                for i,(n,t,creator) in enumerate(path)):
+                bc=description.GetParameter(complete)
+                if bc is not None and not bc.GetBool(self.c4d.DESC_HIDE): matches.append((bc,complete))
         if len(matches)!=1: raise Rejected("missing or ambiguous reviewed parameter")
         bc,descid=matches[0]
         if write and (bc.GetBool(self.c4d.DESC_READONLY) or not obj.GetEnabling(descid)):
@@ -300,9 +311,24 @@ class ExternalEditor:
         if codec=="String": return validate_value(value,{"type":"string","maxLength":4096})
         raise Rejected("unsupported parameter codec")
 
+    def _animation_parameter(self,obj,name,write):
+        c4d=self.c4d
+        # The built-in relative-position vector channels are the initial
+        # reviewed vector animation family. Rotation needs synchronized keys.
+        if name in ("position.x","position.y","position.z"):
+            axis={"position.x":c4d.VECTOR_X,"position.y":c4d.VECTOR_Y,"position.z":c4d.VECTOR_Z}[name]
+            description=obj.GetDescription(c4d.DESCFLAGS_DESC_NONE)
+            partial=c4d.DescID(c4d.DescLevel(c4d.ID_BASEOBJECT_REL_POSITION,c4d.DTYPE_VECTOR,0),
+                               c4d.DescLevel(axis,c4d.DTYPE_REAL,0))
+            descid=description.CheckDescID(partial,[obj])
+            if descid is None or descid.GetDepth()!=2 or descid[0].id!=c4d.ID_BASEOBJECT_REL_POSITION or descid[0].dtype!=c4d.DTYPE_VECTOR or descid[1].id!=axis or descid[1].dtype!=c4d.DTYPE_REAL:
+                raise Rejected("position component unavailable")
+            if write and not obj.GetEnabling(descid): raise Rejected("position component not editable")
+            return {"codec":"Float","minimum":-1e9,"maximum":1e9},descid
+        return self._parameter(obj,name,write)
     def _key(self,obj,args,doc,write):
         c4d=self.c4d
-        rule,descid=self._parameter(obj,args["parameter"],write)
+        rule,descid=self._animation_parameter(obj,args["parameter"],write)
         if rule["codec"]!="Float": raise Rejected("only reviewed floating-point value tracks")
         track=obj.FindCTrack(descid)
         if track is None or track.GetTrackCategory()!=c4d.CTRACK_CATEGORY_VALUE: raise Rejected("no reviewed value track")
@@ -311,7 +337,7 @@ class ExternalEditor:
         fps=doc.GetFps()
         if not 1<=fps<=1000: raise Rejected("unsupported document FPS")
         found=curve.FindKey(c4d.BaseTime(args["frame"],fps))
-        if not found or found["key"].GetTime().GetFrame(fps)!=args["frame"]: raise Rejected("exact existing key required")
+        if not found or found["key"].GetTime()!=c4d.BaseTime(args["frame"],fps): raise Rejected("exact existing key required")
         return rule,curve,found["key"]
 
     def _read(self,name,args,doc=None):
@@ -543,7 +569,7 @@ class ExternalEditor:
     def _upsert_key(self,args):
         obj=self.locate(args["object_id"])
         c4d=self.c4d
-        rule,descid=self._parameter(obj,args["parameter"],True)
+        rule,descid=self._animation_parameter(obj,args["parameter"],True)
         if rule["codec"]!="Float": raise Rejected("only reviewed scalar value tracks")
         value=self._param_value(rule,args["value"],write=True)
         inter=self._interpolations()[args["interpolation"]]
@@ -696,6 +722,9 @@ class ExternalEditor:
                 raise RuntimeError("external edit readback mismatch")
             self.edited[edit_key]=(reader,base,actual)
             # Refresh a previously recorded whole mesh after individual edits.
+            if name=="set_keyframe":
+                old=("get_keyframe_interpolation",json.dumps(base,sort_keys=True))
+                if old in self.edited: self.edited[old]=("get_keyframe_interpolation",base,self._read("get_keyframe_interpolation",base))
             if name in ("set_point","set_polygon"):
                 mesh_args={"object_id":args["object_id"]}
                 full=("get_mesh",json.dumps(mesh_args,sort_keys=True))

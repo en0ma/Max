@@ -12,10 +12,27 @@ class Node:
     def __init__(self,kind,name):
         self.kind=kind;self.name=name;self.pos=Vec(0,0,0);self.rot=Vec(0,0,0);self.scale=Vec(1,1,1)
         self.child=None;self.next=None;self.tags=[];self.tracks=[]
+        self.parent=None;self.doc=None
     def GetName(self):return self.name
     def SetName(self,x):self.name=x
     def GetType(self):return self.kind
     def GetDown(self):return self.child
+    def GetUp(self):return self.parent
+    def SetMg(self,m):self.pos=m.off
+    def GetClone(self,flags):
+        clone=copy.copy(self)
+        clone.child=None;clone.next=None;clone.parent=None;clone.doc=None
+        clone.pos=copy.deepcopy(self.pos)
+        return clone
+    def Remove(self):
+        owner=self.parent if self.parent is not None else self.doc
+        field="child" if self.parent is not None else "root"
+        first=getattr(owner,field)
+        if first is self:setattr(owner,field,self.next)
+        else:
+            while first.next is not self:first=first.next
+            first.next=self.next
+        self.parent=None;self.next=None;self.doc=None
     def GetNext(self):return self.next
     def GetTags(self):return self.tags
     def GetCTracks(self):return self.tracks
@@ -42,6 +59,13 @@ class Mesh(Point):
     def GetPolygon(self,i):return self.faces[i]
     def GetAllPolygons(self):return self.faces
     def SetPolygon(self,i,p):self.faces[i]=p
+    def SetAllPoints(self,p):self.points=list(p)
+    def ResizeObject(self,p,f):
+        self.points=[Vec(0,0,0) for _ in range(p)]
+        self.faces=[Polygon(0,1,2,2) for _ in range(f)]
+        return True
+    def GetNgonCount(self):return 0
+    def GetPolygonTranslationMap(self):return len(self.faces),list(range(len(self.faces)))
 class Material(Node):
     def __init__(self):super().__init__(4,"material");self.color=Vec(.1,.2,.3)
     def __getitem__(self,key):return self.color
@@ -53,6 +77,17 @@ class Doc:
         self.root.next=Node(555,"animated")
         self.root.next.tracks=[1]
         self.materials=[Material()]
+        self.root.doc=self;self.root.child.doc=self;self.root.child.parent=self.root;self.root.next.doc=self
+        self.render={10:1920.0,11:1080.0,12:0}
+    def InsertObject(self,obj,parent=None,pred=None):
+        obj.parent=parent;obj.doc=self
+        if pred is not None:
+            obj.next=pred.next;pred.next=obj
+        elif parent is None:
+            obj.next=self.root;self.root=obj
+        else:
+            obj.next=parent.child;parent.child=obj
+    def GetActiveRenderData(self):return self.render
     def GetFirstObject(self):return self.root
     def GetMaterials(self):return self.materials
     def GetFps(self):return 30
@@ -63,6 +98,7 @@ def api():
     return SimpleNamespace(Vector=Vec,PointObject=Point,PolygonObject=Mesh,CPolygon=Polygon,
         Mmaterial=4,MATERIAL_COLOR_COLOR=1,MSG_UPDATE=1,SAVEDOCUMENTFLAGS_DONTADDTORECENTLIST=0,
         FORMAT_C4DEXPORT=0,SCENEFILTER_OBJECTS=1,SCENEFILTER_MATERIALS=2,
+        COPYFLAGS_NONE=0,RDATA_XRES=10,RDATA_YRES=11,RDATA_RENDERENGINE=12,
         documents=SimpleNamespace(SaveDocument=save,LoadDocument=load))
 
 class ExternalEditorTests(unittest.TestCase):
@@ -70,6 +106,34 @@ class ExternalEditorTests(unittest.TestCase):
         self.assertIs(type(validate_value(12,VALUE)),int)
         self.assertIs(type(validate_value(True,VALUE)),bool)
         with self.assertRaises(Rejected):validate_value(float("nan"),VALUE)
+
+    def test_structural_identity_resize_and_render_rollback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"source.c4d";save(Doc(),path)
+            editor=ExternalEditor.open(api(),path,Path(tmp)/"output",rules={})
+            call=lambda operation,**args:editor.invoke(editor.by_name[operation],args)
+            root,mesh,animated=[r["object_id"] for r in call("inventory")["objects"]]
+            call("begin_edit_transaction")
+            with self.assertRaises(Rejected):call("reparent_object",object_id=root,parent_id=mesh)
+            call("reparent_object",object_id=mesh,parent_id="")
+            self.assertEqual(call("inventory")["objects"][0]["object_id"],mesh)
+            clone=call("duplicate_object",object_id=mesh,name="clone")["object_id"]
+            self.assertNotEqual(clone,mesh)
+            call("delete_object",object_id=clone)
+            with self.assertRaises(Rejected):call("get_transform",object_id=clone)
+            call("replace_mesh",object_id=mesh,points=[[0,0,0],[1,0,0],[0,1,0]],polygons=[[0,1,2]])
+            self.assertEqual(call("get_geometry",object_id=mesh),{"points":3,"polygons":1})
+            self.assertEqual(call("get_ngons",object_id=mesh)["polygon_groups"],[0])
+            call("set_render_size",width=640,height=480)
+            call("rollback_edit_transaction")
+            self.assertEqual(call("get_geometry",object_id=mesh),{"points":4,"polygons":1})
+            self.assertEqual(call("get_render_settings")["width"],1920)
+            self.assertEqual([r["object_id"] for r in call("inventory")["objects"]],[root,mesh,animated])
+            call("begin_edit_transaction")
+            second=call("duplicate_object",object_id=mesh,name="second")["object_id"]
+            self.assertNotEqual(second,clone)
+            call("commit_edit_transaction")
+            self.assertTrue(call("save_scene")["verified"])
 
     def test_preserving_complex_file_and_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:

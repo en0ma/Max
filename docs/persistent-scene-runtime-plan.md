@@ -259,3 +259,7 @@ Add bounded mesh replacement and resize (reject tags and existing n-gons), nativ
 ## External shader, node, plugin and asset adapters
 
 Inspect classic shader hierarchies and known node spaces, assign existing bitmap shaders to locally provisioned immutable assets, and edit numeric defaults only on reviewed node paths/ports under SDK graph transactions. Enumerate plugin description metadata without arbitrary getters. Use the SDK no-dialog asset inventory and separate project packaging with file hashes, source integrity and reopened resolution checks. Node topology changes, arbitrary plugin-specific ownership and full package isolation remain separate verification tasks.
+
+## Vector-channel animation and structural regression
+
+Resolve exact reviewed relative-position XYZ component paths using SDK description completion, with value-track creation and interpolation through the shared key adapter. Add fixture coverage for cycle rejection, reparenting, clone/delete, stale handles, monotonic allocation after rollback, mesh resizing and render settings rollback.
