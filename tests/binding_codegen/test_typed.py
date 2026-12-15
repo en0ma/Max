@@ -9,7 +9,9 @@ class TypedTests(unittest.TestCase):
     def test_runtime_parameter_selector_uses_dynamic_description(self):
         source=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source/omni_persistent_scene.h"
         text=source.read_text(encoding="utf-8")
-        self.assertIn("const DescID parameter(DescLevel(p.id));",text)
+        self.assertIn("DescID::Create(DescLevel(p.id))",text)
+        self.assertIn("DescID::Create(DescLevel(PRIM_SPHERE_RAD,DTYPE_REAL,0))",text)
+        self.assertNotIn("const DescID parameter(DescLevel(",text)
         self.assertNotIn("ConstDescID(DescLevel(p.id))",text)
     def test_scalar_parameter_header_matches_genome(self):
         header=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source/omni_generated_scalar_parameters.h"

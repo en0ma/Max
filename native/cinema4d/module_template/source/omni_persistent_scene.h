@@ -198,7 +198,7 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
     }
     if(op==31 || op==32) {
         if(x!=1 || object->GetType()!=Osphere || y>240 || (op==31 && (z<1 || z>10000)) || (op==32 && z)) return reply(Code::invalid);
-        const DescID parameter(DescLevel(PRIM_SPHERE_RAD,DTYPE_REAL,0));
+        const DescID parameter=DescID::Create(DescLevel(PRIM_SPHERE_RAD,DTYPE_REAL,0));
         const BaseTime time(static_cast<Int32>(y),24);
         auto* track=object->FindCTrack(parameter);
         if(!track) {
@@ -298,7 +298,7 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         ob_scene::ScalarParameter p{};
         if(!ob_scene::scalar_parameter(x,p) || object->GetType()!=p.kind || z ||
            (op==17 && (y<p.minimum || y>p.maximum)) || (op==18 && y)) return reply(Code::invalid);
-        const DescID parameter(DescLevel(p.id));
+        const DescID parameter=DescID::Create(DescLevel(p.id));
         if(op==17) {
             if(!transaction.remember(doc,object,id)) return reply(Code::uncertain);
             const GeData desired=p.real?GeData(static_cast<Float>(y)/static_cast<Float>(p.factor)):GeData(static_cast<Int32>(y));
