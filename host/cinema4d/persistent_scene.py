@@ -11,8 +11,8 @@ PREVIEW=runpy.run_path(str(Path(__file__).with_name("preview.py")))
 
 def discover_reviewed_parameters(c4d,obj,specs):
     """Independent Python description enumeration; never call unknown getters."""
-    relevant={getattr(c4d,p["sdk_symbol"]):p for p in specs.values()
-              if obj.GetType()==getattr(c4d,p["object_symbol"])}
+    relevant=[(tuple((getattr(c4d,i),getattr(c4d,t),creator) for i,t,creator in RPC["_SCENE_CATALOG"]["parameter_path"](p)),p)
+              for p in specs.values() if obj.GetType()==getattr(c4d,p["object_symbol"])]
     if not relevant: return 0,0
     available=writable=0
     seen=set()
@@ -20,12 +20,16 @@ def discover_reviewed_parameters(c4d,obj,specs):
     if description is None: raise RuntimeError("description unavailable")
     for index,(metadata,descid,groupid) in enumerate(description):
         if index>=512: raise RuntimeError("description limit exceeded")
-        if descid.GetDepth()!=1: continue
-        level=descid[0]
-        p=relevant.get(level.id)
-        if p is None or level.dtype!=getattr(c4d,{"Float":"DTYPE_REAL","Int32":"DTYPE_LONG","Vector":"DTYPE_VECTOR"}[p["native_type"]]): continue
-        if level.id in seen or metadata is None: raise RuntimeError("ambiguous description")
-        seen.add(level.id)
+        depth=descid.GetDepth()
+        if not 1<=depth<=16: continue
+        actual=[descid[i] for i in range(depth)]
+        matched=[p for path,p in relevant if len(path)==depth and all(
+            level.id==ident and level.dtype==dtype and (creator==-1 or level.creator==creator)
+            for level,(ident,dtype,creator) in zip(actual,path))]
+        if not matched: continue
+        if len(matched)!=1 or matched[0]["selector"] in seen or metadata is None: raise RuntimeError("ambiguous description")
+        p=matched[0]
+        seen.add(p["selector"])
         if metadata.GetBool(c4d.DESC_HIDE): continue
         bit=1<<(p["selector"]-1)
         available|=bit
@@ -92,6 +96,9 @@ class LiveScene:
                 for parameter,value in item.get("scalar_parameters",{}).items():
                     spec=RPC["_SCENE_CATALOG"]["SCALAR_PARAMETERS"][parameter]
                     if not math.isclose(obj[getattr(c4d,spec["sdk_symbol"])]*spec["factor"],value,rel_tol=0,abs_tol=1e-5): raise RuntimeError("scalar parameter persistence mismatch")
+                for parameter,value in item.get("boolean_parameters",{}).items():
+                    spec=RPC["_SCENE_CATALOG"]["BOOLEAN_PARAMETERS"][parameter]
+                    if bool(obj[getattr(c4d,spec["sdk_symbol"])])!=value: raise RuntimeError("boolean persistence mismatch")
                 if "keys" in item:
                     for frame,value in item["keys"].items():
                         track=obj.FindCTrack(c4d.DescID(c4d.DescLevel(c4d.PRIM_SPHERE_RAD,c4d.DTYPE_REAL,0)))
@@ -125,6 +132,9 @@ class LiveScene:
                 for name,spec in RPC["_SCENE_CATALOG"]["SCALAR_PARAMETERS"].items():
                     if obj.GetType()==getattr(c4d,spec["object_symbol"]):
                         data[name]=obj[getattr(c4d,spec["sdk_symbol"])]
+                for name,spec in RPC["_SCENE_CATALOG"]["BOOLEAN_PARAMETERS"].items():
+                    if obj.GetType()==getattr(c4d,spec["object_symbol"]):
+                        data[name]=bool(obj[getattr(c4d,spec["sdk_symbol"])])
                 data["kind"]=obj.GetType()
                 data["parent"]=obj.GetUp().GetName() if obj.GetUp()!=self.root else "root"
                 if row["kind"] in (7,8): data["points"]=[vector(v) for v in obj.GetAllPoints()]
@@ -265,6 +275,13 @@ class LiveScene:
                 key,bias=("rotation_mrad",1000) if op==12 else ("scale_permille",0)
                 if result!=(x,y,z): raise RuntimeError("transform response mismatch")
                 self.expected[ident][key]=tuple(v-bias for v in result)
+            elif op in (51,52):
+                parameter=next(k for k,p in RPC["_SCENE_CATALOG"]["BOOLEAN_PARAMETERS"].items() if p["selector"]==x)
+                p=RPC["_SCENE_CATALOG"]["BOOLEAN_PARAMETERS"][parameter]
+                obj=self.find_object(ident)
+                if obj is None or bool(obj[getattr(self.c4d,p["sdk_symbol"])])!=bool(result[1]):
+                    raise RuntimeError("independent Boolean readback mismatch")
+                if op==51: self.expected[ident].setdefault("boolean_parameters",{})[parameter]=bool(y)
             elif op in (17,18):
                 parameter=next(k for k,p in RPC["_SCENE_CATALOG"]["SCALAR_PARAMETERS"].items() if p["selector"]==x)
                 p=RPC["_SCENE_CATALOG"]["SCALAR_PARAMETERS"][parameter]

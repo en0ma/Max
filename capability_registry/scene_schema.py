@@ -1,7 +1,7 @@
 """Compile JSON schemas and strict models from reviewed Genome wire types."""
 from typing import Annotated, Literal
 from pydantic import Field, ConfigDict, create_model
-from capability_registry.scene_catalog import VECTOR_CODECS, SCALAR_PARAMETERS, OBJECT_KINDS, ALLOCATABLE_KINDS, GEOMETRY_MAX, ANIMATABLE_PARAMETERS, SCENE_LIMIT, PARAMETERS
+from capability_registry.scene_catalog import VECTOR_CODECS, SCALAR_PARAMETERS, OBJECT_KINDS, ALLOCATABLE_KINDS, GEOMETRY_MAX, ANIMATABLE_PARAMETERS, SCENE_LIMIT, PARAMETERS, BOOLEAN_PARAMETERS
 
 TYPES={
     "primitive_kind":Literal[tuple(ALLOCATABLE_KINDS)],
@@ -21,6 +21,8 @@ TYPES={
     "preview_dimension":Annotated[int,Field(strict=True,ge=64,le=256)],
     "animation_frame":Annotated[int,Field(strict=True,ge=0,le=240)],
     "scalar_parameter":Literal[tuple(SCALAR_PARAMETERS)],
+    "boolean_parameter":Literal[tuple(BOOLEAN_PARAMETERS)],
+    "boolean":Annotated[bool,Field(strict=True)],
     "parameter_list":Annotated[list[Literal[tuple(PARAMETERS)]],Field(max_length=len(PARAMETERS))],
     "scalar_value":Annotated[int,Field(strict=True,ge=1,le=10000)],
 }

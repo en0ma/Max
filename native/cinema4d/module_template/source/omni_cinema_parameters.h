@@ -48,12 +48,12 @@ struct DescriptionGuard {
         }
     }
 };
-// Resolve a reviewed single-level parameter against the current description.
+// Resolve a reviewed complete parameter path against the current description.
 // Metadata never authorizes a new selector. Duplicate matching paths, incomplete
 // enumeration and description failures are distinct from a missing parameter.
 enum class ReviewedDescriptionStatus { found, missing, uncertain };
-inline ReviewedDescriptionStatus reviewed_description(BaseObject* object,Int32 sdk_id,Int32 dtype,
-                                                      DescID& resolved,bool& writable) {
+inline ReviewedDescriptionStatus reviewed_description(BaseObject* object,const std::array<ParameterLevel,16>& path,
+                                                      std::size_t depth,DescID& resolved,bool& writable) {
     writable=false;
     if(!object || !GeIsMainThread()) return ReviewedDescriptionStatus::uncertain;
     DescriptionGuard guard;
@@ -67,13 +67,16 @@ inline ReviewedDescriptionStatus reviewed_description(BaseObject* object,Int32 s
     std::size_t visited=0;
     while(guard.desc->GetNext(guard.cursor,&metadata,id,group)) {
         if(visited++>=512) return ReviewedDescriptionStatus::uncertain;
-        if(id.GetDepth()!=1 || id[0].id!=sdk_id || id[0].dtype!=dtype) continue;
+        const auto actual_depth=id.GetDepth();
+        if(actual_depth<=0 || actual_depth>16 || static_cast<std::size_t>(actual_depth)!=depth) continue;
+        std::array<ParameterLevel,16> actual{};
+        for(Int32 i=0;i<actual_depth;++i) actual[static_cast<std::size_t>(i)]={id[i].id,id[i].dtype,id[i].creator};
+        if(!parameter_path_matches(path,depth,actual,static_cast<std::size_t>(actual_depth))) continue;
         if(matched || !metadata) return ReviewedDescriptionStatus::uncertain;
         matched=true;
         if(metadata->GetBool(DESC_HIDE)) continue;
         visible=true;
-        const auto level=id[0];
-        resolved=DescID::Create(DescLevel(level.id,level.dtype,level.creator));
+        resolved=id;
         // An explicitly disabled edit is a denial, absent metadata is not a grant.
         const auto* editable=metadata->GetDataPointer(DESC_EDITABLE);
         writable=!editable || (editable->GetType()==DA_LONG && editable->GetInt32()!=0);

@@ -23,7 +23,7 @@ class GenomeTests(unittest.TestCase):
         self.assertFalse(graph["runtime_enabled"])
         self.assertEqual(graph["schema_version"],2)
         self.assertEqual({p["name"] for p in graph["parameter_nodes"]},
-                         {"cube.dimensions","sphere.radius","sphere.segments","camera.focal_length","light.intensity_permille","bend.strength_mrad","extrude.offset"})
+                         {"cube.dimensions","cube.fillet","sphere.radius","sphere.segments","camera.focal_length","light.intensity_permille","bend.strength_mrad","extrude.offset"})
         known={n["id"] for n in graph["signature_nodes"]+graph["parameter_nodes"]+graph["semantic_contracts"]+graph["compositions"]}
         self.assertTrue(all(e["from"] in known and e["to"] in known for e in graph["relationships"]))
         self.assertEqual(next(r for r in rows if r["name"]=="create_object")["resource_policy"]["action"],"allocate_insert")

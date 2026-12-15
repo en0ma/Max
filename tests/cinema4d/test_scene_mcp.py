@@ -100,6 +100,11 @@ class SceneTests(unittest.TestCase):
                 if op==14: obj["scale"]=(x,y,z)
                 if op in (14,15): result=obj["scale"]
                 if op==9: result=(i,obj["kind"],obj["parent"])
+                if op in (51,52):
+                    if obj["kind"]!=2 or x!=8: status=3
+                    else:
+                        if op==51: obj["fillet"]=y
+                        result=(x,obj.get("fillet",0),0)
                 if op in (17,18):
                     if obj["kind"]!={1:3,2:3,3:4,4:5,5:6,6:9}[x]: status=3
                     else:
@@ -162,7 +167,7 @@ class SceneTests(unittest.TestCase):
         self.assertTrue(validate(report["capability_execution"],("a"*64,"fixture","b"*64),rpc.SCENE_CALLS,fixture=True))
         self.assertFalse(validate(report["capability_execution"],("a"*64,"fixture","b"*64),rpc.SCENE_CALLS))
         self.assertTrue(all(r["success"]>0 for r in report["capability_execution"]["capabilities"]))
-        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,12,14,9,6,11,8,13,15,9,7,4,16,4,9,16,16,17,18,17,18,17,19,21,22,23,24,25,22,4,20,21,22,25,4,4,9,22,17,18,17,18,17,18,26,27,28,29,30,29,4,17,18,31,32,31,32,32,33,5,7,35,6,8,33,5,34,6,33,4,26,29,21,23,27,31,16,35,9,28,32,9,22,37,38,39,40,41,42,43,44,45,46,47,47,48,48,48,33,5,12,14,34,6,13,15,4,4,33,5,16,35,33,16,9,35,9,16,26,33,49,35,28,49,49,33,50,35,30,33,4,5,34,16,5,36,36,10])
+        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,12,14,9,6,11,8,13,15,9,7,4,16,4,9,16,16,17,18,17,18,17,19,21,22,23,24,25,22,4,20,21,22,25,4,4,9,22,17,18,17,18,17,18,26,27,28,29,30,29,4,17,18,31,32,31,32,32,33,5,7,35,6,8,33,5,34,6,33,4,26,29,21,23,27,31,16,35,9,28,32,9,22,37,38,39,40,41,42,43,44,45,46,47,47,48,48,48,51,52,33,51,35,52,51,33,5,12,14,34,6,13,15,4,4,33,5,16,35,33,16,9,35,9,16,26,33,49,35,28,49,49,33,50,35,30,33,4,5,34,16,5,36,36,10])
         self.assertEqual(set(objects),{1,2,3,4,32,39,40,44,45,60})
         self.assertEqual(len(objects),rpc.SCENE_OBJECTS)
         self.assertEqual(objects[32]["faces"][1],(1,2,3))
@@ -214,7 +219,7 @@ class SceneTests(unittest.TestCase):
         raw=rpc.scene_request(1,4,2)
         self.assertEqual(rpc.scene_validate(raw,1),4)
         with self.assertRaises(ValueError): rpc.scene_validate(raw,2)
-        for args in ((148,4,2),(1,5,1,20001),(1,7,1,0,1,1),(1,4,7),(1,10,1)):
+        for args in ((155,4,2),(1,5,1,20001),(1,7,1,0,1,1),(1,4,7),(1,10,1)):
             with self.assertRaises(ValueError): rpc.scene_request(*args)
         with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,6,0,0,0))
     def test_preview_wire(self):
@@ -366,6 +371,20 @@ class SceneTests(unittest.TestCase):
         rows.append(rows[1])
         with self.assertRaises(RuntimeError): discover_reviewed_parameters(c4d,obj,specs)
 
+    def test_boolean_parameter_wire_and_schema(self):
+        from capability_registry.scene_catalog import contracts
+        from capability_registry.scene_schema import compile_models
+        row=next(r for r in contracts() if r["opcode"]==51)
+        inputs,outputs=compile_models(row)
+        args={"object_id":"a"*32+":1","parameter":"cube.fillet","value":True}
+        self.assertTrue(inputs.model_validate(args).value)
+        with self.assertRaises(ValueError): inputs.model_validate({**args,"value":1})
+        raw=rpc.scene_request(3,51,1,8,1)
+        self.assertEqual(rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,3,0,8,1,0)),(0,(8,1,0)))
+        self.assertFalse(outputs.model_validate({"parameter":"cube.fillet","value":False}).value)
+        for invalid in ((3,51,1,8,2),(3,51,1,7,1),(3,52,1,8,1)):
+            with self.assertRaises(ValueError): rpc.scene_request(*invalid)
+
     def test_scalar_parameter_wire_contract(self):
         from capability_registry.scene_catalog import SCALAR_PARAMETERS
         for p in SCALAR_PARAMETERS.values():
@@ -427,7 +446,7 @@ class SceneTests(unittest.TestCase):
         labels=[{"kind":"function_declarator","label":s if s=="InsertObject" else s+"()"} for row in contracts() for s in row["native_symbols"]]
         records=[{"header":"frameworks/cinema.framework/source/fixture.h","symbols":labels}]
         manifest=build(records,"a"*64)
-        self.assertEqual(len(lab_catalog(manifest)),47)
+        self.assertEqual(len(lab_catalog(manifest)),49)
         self.assertFalse(manifest["runtime_enabled"])
         save=next(row for row in manifest["capabilities"] if row["name"]=="save_scene")
         self.assertEqual(save["native_symbols"],[])

@@ -341,3 +341,7 @@ The value binding compiler derives its reviewed getter signatures directly from 
 ### SDK lexical semantics and wider compiler candidates
 
 The SDK inventory now records qualified type declarations, declared inheritance/aliases, method return and parameter spelling, qualifiers and conservative ownership hints. The private Genome includes the lexical SDK graph; these observations are not resolved ABI declarations or ownership grants. Automatic compile-only candidates now include const Vector/Matrix reference returns copied immediately and parameterized Matrix value/const-reference arguments. Runtime authorization remains restricted to reviewed contracts. Use the registry CLI with the same-run syntax index (or --syntax-index) to include these observations.
+
+### Complete reviewed description paths
+
+Dynamic description matching compares all levels (up to sixteen) of a reviewed path, including data types and explicit creator constraints, and copies the actual resolved SDK DescID. Strict Boolean set/get operations are available for cube fillet, with independent host readback and rollback checks. The 154-request fixture now covers 49 native contracts and three compositions. Nested path matching is tested in a portable native fixture; new nested SDK parameters still need reviewed selectors and licensed evidence.

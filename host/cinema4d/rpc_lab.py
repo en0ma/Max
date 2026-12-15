@@ -135,7 +135,7 @@ def city_response(raw,response):
 
 # Session requests use the same fixed wire sizes, separate negotiated mode.
 # Payload: id/type, three unsigned values, two reserved zeros.
-SCENE_CALLS=147
+SCENE_CALLS=154
 SCENE_OBJECTS=10
 # Read the same reviewed catalog in the isolated c4dpy and client interpreters.
 import runpy as _runpy
@@ -189,6 +189,8 @@ def scene_request(seq,op,ident=0,x=0,y=0,z=0,index=0,reserved=0):
         if op==21 and not _vector_bounds(row,(x,y,z)): raise ValueError("invalid point")
         if op==23 and (max(x,y,z)>=16 or len({x,y,z})!=3): raise ValueError("invalid triangle")
         if op in (22,24) and (x or y or z): raise ValueError("invalid geometry read")
+    elif op in (51,52):
+        if not ident or x not in {p["selector"] for p in _SCENE_CATALOG["BOOLEAN_PARAMETERS"].values()} or y>1 or z or (op==52 and y): raise ValueError("invalid boolean parameter")
     elif op in (17,18):
         p=_SCENE_CATALOG["scalar_parameter"](x)
         if not ident or p is None or z or (op==17 and not p["minimum"]<=y<=p["maximum"]) or (op==18 and y): raise ValueError("invalid scalar parameter")
@@ -270,6 +272,8 @@ def scene_response(raw,response):
             if x>=seq or x==ident or y or z: raise ValueError("invalid resource identity result")
         elif op==16 and (x,y,z)!=(ident,a,0): raise ValueError("subtree deletion readback mismatch")
         elif op==49 and (x,y,z)!=(ident,0,0): raise ValueError("material deletion readback mismatch")
+        elif op in (51,52):
+            if x!=a or y>1 or z or (op==51 and y!=b): raise ValueError("boolean readback mismatch")
         elif op in (17,18):
             p=_SCENE_CATALOG["scalar_parameter"](a)
             if x!=a or z or p is None or not p["minimum"]<=y<=p["maximum"] or (op==17 and y!=b): raise ValueError("scalar readback mismatch")

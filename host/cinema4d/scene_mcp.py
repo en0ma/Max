@@ -13,7 +13,7 @@ from mcp.types import CallToolResult, TextContent, ImageContent
 RPC=runpy.run_path(str(Path(__file__).with_name("rpc_lab.py")))
 ROOT=str(Path(__file__).resolve().parents[2])
 if ROOT not in sys.path: sys.path.insert(0,ROOT)
-from capability_registry.scene_catalog import lab_catalog, contracts, vector_codec, SCALAR_PARAMETERS, OBJECT_KINDS, TRANSACTION_WRITES, TRANSACTION_READS, parameter_names
+from capability_registry.scene_catalog import lab_catalog, contracts, vector_codec, SCALAR_PARAMETERS, OBJECT_KINDS, TRANSACTION_WRITES, TRANSACTION_READS, parameter_names, BOOLEAN_PARAMETERS
 from capability_registry.scene_schema import compile_models
 from capability_registry.genome import generated_routes
 from capability_registry.composition import composition_catalog, expand, collect
@@ -106,6 +106,9 @@ def register(server,session,manifest=None):
             values=tuple(v+10000 for v in args["position"]) if op==21 else tuple(args["vertices"]) if op==23 else (0,0,0)
             if op==23 and len(set(values))!=3: raise ValueError("duplicate triangle index")
             frame=(local(args["object_id"]),*values,args["index"])
+        elif op in (51,52):
+            p=BOOLEAN_PARAMETERS[args["parameter"]]
+            frame=(local(args["object_id"]),p["selector"],int(args.get("value",False)),0)
         elif op in (17,18):
             p=SCALAR_PARAMETERS[args["parameter"]]
             if op==17 and not p["minimum"]<=args["value"]<=p["maximum"]: raise ValueError("parameter value out of bounds")
@@ -213,6 +216,8 @@ def register(server,session,manifest=None):
                 out={"object_id":opaque(result[0])}
             elif "native_scalar_read" in row:
                 out={row["native_scalar_read"]["field"]:result[0]}
+            elif op in (51,52):
+                out={"parameter":next(k for k,p in BOOLEAN_PARAMETERS.items() if p["selector"]==result[0]),"value":bool(result[1])}
             elif op in (17,18):
                 out={"parameter":next(k for k,p in SCALAR_PARAMETERS.items() if p["selector"]==result[0]),"value":result[1]}
             elif op==16:
@@ -485,8 +490,16 @@ async def check(session,listed):
         raise ValueError("dynamic sphere discovery mismatch")
     if await call("discover_parameters",object_id=group)!={"kind":"null","parameters":[],"writable_parameters":[]}:
         raise ValueError("dynamic null discovery mismatch")
-    if await call("discover_parameters",object_id=a)!={"kind":"cube","parameters":["cube.dimensions"],"writable_parameters":["cube.dimensions"]}:
+    if await call("discover_parameters",object_id=a)!={"kind":"cube","parameters":["cube.dimensions","cube.fillet"],"writable_parameters":["cube.dimensions","cube.fillet"]}:
         raise ValueError("dynamic vector discovery mismatch")
+    fillet={"object_id":a,"parameter":"cube.fillet"}
+    if await call("set_boolean_parameter",**fillet,value=True)!={"parameter":"cube.fillet","value":True}: raise ValueError("boolean write mismatch")
+    if await call("get_boolean_parameter",**fillet)!={"parameter":"cube.fillet","value":True}: raise ValueError("boolean read mismatch")
+    await call("begin_edit_transaction")
+    await call("set_boolean_parameter",**fillet,value=False)
+    await call("rollback_edit_transaction")
+    if await call("get_boolean_parameter",**fillet)!={"parameter":"cube.fillet","value":True}: raise ValueError("boolean rollback mismatch")
+    await call("set_boolean_parameter",**fillet,value=False)
     target={"position":[0,350,0],"rotation_mrad":[0,0,0],"scale_permille":[1200,1500,800]}
     write={"capability_id":ids["set_transform"],"arguments":{"object_id":s,**target}}
     bad=await session.call_tool("invoke_capability",arguments=write)

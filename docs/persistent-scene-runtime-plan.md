@@ -171,3 +171,8 @@ Derive reviewed value bindings from the catalog rather than maintaining a duplic
 ## SDK lexical semantics and broader automatic candidates
 
 Extract scoped declarations, inheritance, alias targets, method spelling and ownership hypotheses across the SDK index. Preserve source provenance and unresolved types; never infer safe lifetime from naming alone. Build a private semantic graph with lexical edges and retain the reviewed runtime graph separately. Extend automatic candidate compilation to const Vector/Matrix reference returns and Matrix arguments. Compiler proof and runtime semantics remain separate. This is not a complete preprocessed C++ semantic model.
+
+
+## Full reviewed description path matching and Boolean codec
+
+Generate bounded complete description paths from the parameter catalog and compare every level against live metadata; reject wrong depth, type, creator and ambiguous matches. Add strict JSON Boolean invocation for the reviewed cube fillet parameter (SDK 2027 PRIM_CUBE_DOFILLET), including discovery, independent host verification and rollback. Native path matcher tests cover nested paths; no unrestricted dynamic mutation is authorized. The cumulative fixture increases to 154 calls.
