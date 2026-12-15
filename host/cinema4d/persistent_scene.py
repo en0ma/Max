@@ -7,6 +7,7 @@ from pathlib import Path
 import runpy
 
 RPC=runpy.run_path(str(Path(__file__).with_name("rpc_lab.py")))
+PREVIEW=runpy.run_path(str(Path(__file__).with_name("preview.py")))
 
 class LiveScene:
     def __init__(self,nonce,plugin_id):
@@ -23,6 +24,7 @@ class LiveScene:
         self.expected={}
         self.materials={}
         self.transaction=None
+        self.preview=None
         self.doc.SetFps(24)
         self.closed=False
         self.seq=0
@@ -118,7 +120,21 @@ class LiveScene:
         response=bytes.fromhex(name[len(prefix):])
         status,result=RPC["scene_response"](raw,response)
         if not status:
-            if op==33:
+            if op==36:
+                if self.preview is not None: raise RuntimeError("preview already generated")
+                def find(obj):
+                    while obj is not None:
+                        if obj.GetName()=="Object "+str(ident): return obj
+                        child=find(obj.GetDown())
+                        if child is not None: return child
+                        obj=obj.GetNext()
+                    return None
+                camera=find(self.root.GetDown())
+                if camera is None: raise RuntimeError("missing preview camera")
+                self.preview=PREVIEW["render"](self.doc,camera,os.environ["OMNI_PREVIEW_PNG"],x,y)
+                self.verify(self.doc,name)
+                print("OmniBridge: preview rendered and decoded",flush=True)
+            elif op==33:
                 if self.transaction is not None: raise RuntimeError("nested transaction")
                 self.transaction=(copy.deepcopy(self.expected),self.edit_state())
             elif op==34:
@@ -183,6 +199,6 @@ class LiveScene:
                 loaded=c4d.documents.LoadDocument(str(scene),c4d.SCENEFILTER_OBJECTS|c4d.SCENEFILTER_MATERIALS,None)
                 if loaded is None: raise RuntimeError("scene reopen failed")
                 self.verify(loaded,"OmniBridge Composed Scene")
-                Path(os.environ["OMNI_COMPOSED_RECEIPT"]).write_text(json.dumps({"nonce":self.nonce,"objects":len(self.expected),"materials":len(self.materials),"calls":self.seq,"saved":True,"reopened":True}),encoding="utf-8")
+                Path(os.environ["OMNI_COMPOSED_RECEIPT"]).write_text(json.dumps({"nonce":self.nonce,"objects":len(self.expected),"materials":len(self.materials),"calls":self.seq,"saved":True,"reopened":True,"preview":self.preview}),encoding="utf-8")
                 print("OmniBridge: composed scene saved and reopened",flush=True)
         return response

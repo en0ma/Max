@@ -294,6 +294,8 @@ jobs:
           if (-not $report.composed_mcp_verified) { throw 'Composed scene MCP acceptance failed.' }
           $scene = Get-Item omnibridge-composed.c4d -ErrorAction Stop
           if ($scene.Length -ne $report.native_result.composed_scene_bytes -or (Get-FileHash $scene.FullName -Algorithm SHA256).Hash.ToLower() -ne $report.native_result.composed_scene_sha256) { throw 'Composed scene fingerprint mismatch.' }
+          $preview = Get-Item omnibridge-preview.png -ErrorAction Stop
+          if (-not $report.native_result.preview_verified -or $preview.Length -ne $report.native_result.preview_bytes -or (Get-FileHash $preview.FullName -Algorithm SHA256).Hash.ToLower() -ne $report.native_result.preview_sha256) { throw 'Preview artifact fingerprint mismatch.' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -306,6 +308,7 @@ jobs:
             cinema4d-runtime-proof.c4d
             omnibridge-city.c4d
             omnibridge-composed.c4d
+            omnibridge-preview.png
             install-report.json
             toolchain-report.json
           if-no-files-found: ignore

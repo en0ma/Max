@@ -17,6 +17,7 @@ TYPES={
     "object_count":Annotated[int,Field(strict=True,ge=0,le=96)],
     "verified_true":Literal[True],
     "animatable_parameter":Literal[ANIMATABLE_PARAMETERS],
+    "preview_dimension":Annotated[int,Field(strict=True,ge=64,le=256)],
     "animation_frame":Annotated[int,Field(strict=True,ge=0,le=240)],
     "scalar_parameter":Literal[tuple(SCALAR_PARAMETERS)],
     "scalar_value":Annotated[int,Field(strict=True,ge=1,le=10000)],

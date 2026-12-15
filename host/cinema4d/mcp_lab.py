@@ -49,7 +49,8 @@ NAMES={"get_host_info","list_capabilities","read_cube_dimensions","set_cube_dime
 
 class ScratchSession:
     """One read and one compare-and-set plus readback. Never auto-retry."""
-    def __init__(self,port,token):
+    def __init__(self,port,token,timeout=12):
+        self.timeout=timeout
         self.port=port
         self.token=token
         self.sock=None
@@ -57,10 +58,10 @@ class ScratchSession:
         self.phase=0
         self.lock=threading.Lock()
     def connect(self):
-        with socket.create_connection(("127.0.0.1",self.port),timeout=12) as sock:
+        with socket.create_connection(("127.0.0.1",self.port),timeout=self.timeout) as sock:
             sock.sendall(bytes([self.token[0]^1])+self.token[1:])
             if RPC["recv_exact"](sock,1)!=b"\0": raise RuntimeError("authentication rejection failed")
-        self.sock=socket.create_connection(("127.0.0.1",self.port),timeout=12)
+        self.sock=socket.create_connection(("127.0.0.1",self.port),timeout=self.timeout)
         self.sock.sendall(self.token)
         if RPC["recv_exact"](self.sock,1)!=b"\1": raise RuntimeError("authentication failed")
     def close(self):
@@ -113,7 +114,7 @@ def run_server():
     token=bytes.fromhex(config["token"])
     if len(token)!=32 or type(config["port"]) is not int or not 1<=config["port"]<=65535:
         raise ValueError("invalid session")
-    session=ScratchSession(config["port"],token)
+    session=ScratchSession(config["port"],token,timeout=100 if config.get("scene") is True else 12)
     server=FastMCP("OmniBridge Scratch Lab")
     if config.get("scene") is True:
         scene_module().register(server,session,config.get("scene_catalog"))
@@ -230,7 +231,7 @@ def run_client(config):
         return
     with tempfile.TemporaryFile(mode="w+",encoding="utf-8",errors="replace") as errlog:
         try:
-            asyncio.run(asyncio.wait_for(check_session(config,errlog),timeout=35))
+            asyncio.run(asyncio.wait_for(check_session(config,errlog),timeout=100))
         finally:
             errlog.seek(0)
             # Never forward raw SDK log lines, only exact allowlisted markers.

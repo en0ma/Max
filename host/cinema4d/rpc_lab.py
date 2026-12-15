@@ -135,7 +135,7 @@ def city_response(raw,response):
 # Session requests use the same fixed wire sizes, separate negotiated mode.
 # Payload: id/type, three unsigned values, two reserved zeros.
 SCENE_MAX=96
-SCENE_CALLS=78
+SCENE_CALLS=80
 SCENE_OBJECTS=10
 # Read the same reviewed catalog in the isolated c4dpy and client interpreters.
 import runpy as _runpy
@@ -162,6 +162,8 @@ def scene_request(seq,op,ident=0,x=0,y=0,z=0,index=0,reserved=0):
     elif op in (31,32):
         p=_SCENE_CATALOG["scalar_parameter"](x)
         if not ident or x!=1 or p is None or y>240 or (op==31 and not p["minimum"]<=z<=p["maximum"]) or (op==32 and z): raise ValueError("invalid keyframe")
+    elif op==36:
+        if not ident or not 64<=x<=256 or not 64<=y<=256 or z: raise ValueError("invalid preview")
     elif op==26:
         if ident or max(x,y,z)>1000: raise ValueError("invalid material color")
     elif op==29:
@@ -213,6 +215,7 @@ def scene_response(raw,response):
             p=_SCENE_CATALOG["scalar_parameter"](a)
             if x!=a or y!=b or p is None or not p["minimum"]<=z<=p["maximum"] or (op==31 and z!=c): raise ValueError("keyframe readback mismatch")
         elif op in (33,34,35) and (x,y,z)!=(1,0,0): raise ValueError("transaction readback mismatch")
+        elif op==36 and (x,y,z)!=(a,b,1): raise ValueError("preview readback mismatch")
         elif op==26 and (x,y,z)!=(seq,0,0): raise ValueError("material creation readback mismatch")
         elif op==29 and (x,y,z)!=(a,0,0): raise ValueError("material assignment mismatch")
         elif op==30 and (not 1<=x<=SCENE_MAX or y or z): raise ValueError("material assignment readback mismatch")

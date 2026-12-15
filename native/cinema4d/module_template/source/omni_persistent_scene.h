@@ -188,9 +188,14 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
     }
     SceneVectorCodec codec{};
     const bool vector_operation=ob_scene::codec(op,codec);
-    if(!vector_operation && op!=7 && op!=8 && op!=9 && op!=16 && op!=17 && op!=18 && (op<21 || op>25) && op!=29 && op!=30 && op!=31 && op!=32) return reply(Code::invalid);
+    if(!vector_operation && op!=7 && op!=8 && op!=9 && op!=16 && op!=17 && op!=18 && (op<21 || op>25) && op!=29 && op!=30 && op!=31 && op!=32 && op!=36) return reply(Code::invalid);
     if(!tree.contains(id)) return reply(Code::stale);
     auto* object=tree.nodes[id-1];
+    if(op==36) {
+        if(object->GetType()!=Ocamera || x<64 || x>256 || y<64 || y>256 || z) return reply(Code::invalid);
+        // Host owner renders only after this native camera and bounds check.
+        return reply(Code::ok,{x,y,1});
+    }
     if(op==31 || op==32) {
         if(x!=1 || object->GetType()!=Osphere || y>240 || (op==31 && (z<1 || z>10000)) || (op==32 && z)) return reply(Code::invalid);
         const DescID parameter(DescLevel(PRIM_SPHERE_RAD,DTYPE_REAL,0));

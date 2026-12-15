@@ -46,6 +46,7 @@ SPECS=(
     ("begin_edit_transaction",33,"write",("StartUndo","AddUndo"),"Begin an isolated reversible transform/parameter edit transaction."),
     ("commit_edit_transaction",34,"write",("EndUndo",),"Commit the active reversible edit transaction."),
     ("rollback_edit_transaction",35,"write",("EndUndo","DoUndo"),"Undo the active reversible edit transaction and independently verify its original state."),
+    ("render_preview",36,"read",("GetType",),"Render a bounded PNG preview using a managed camera; return verified image dimensions."),
 )
 # The reviewed wire contract is the single source of MCP schemas and codecs.
 # Field types encode the semantic boundary, not arbitrary SDK types.
@@ -82,6 +83,7 @@ WIRE_CONTRACTS={
     33: ({},{"verified":"verified_true"}),
     34: ({},{"verified":"verified_true"}),
     35: ({},{"verified":"verified_true"}),
+    36: ({"object_id":"object_id","width":"preview_dimension","height":"preview_dimension"},{"width":"preview_dimension","height":"preview_dimension","verified":"verified_true"}),
 }
 # Native value = (wire integer - bias) / factor. Bounds are reviewed semantic
 # units, not limits of the native SDK. Rotation is intentionally limited to
@@ -144,6 +146,9 @@ def contracts():
         if op in (33,34,35):
             row["transaction_write_opcodes"]=sorted(TRANSACTION_WRITES)
             row["transaction_read_opcodes"]=sorted(TRANSACTION_READS)
+        if op==36:
+            row["host_api_symbols"]=["c4d.documents.RenderDocument","c4d.bitmaps.AllocateRenderBitmap","c4d.bitmaps.BaseBitmap.Save"]
+            row["host_api_verification"]="live_nonuniform_png_required"
         if name=="save_scene":
             # Persistence is performed by the trusted Python host adapter, not a native C++ call.
             row["host_api_symbols"]=["c4d.documents.SaveDocument","c4d.documents.LoadDocument"]

@@ -50,7 +50,7 @@ def assess(ok,data,console,diagnostics):
                    b"OmniBridge: native city generated and verified" in console and b"OmniBridge: city scene saved and reopened" in console)
     composed=data.get("composed_result") if isinstance(data.get("composed_result"),dict) else {}
     composed_pid=composed.get("client_pid")
-    composed_verified=(city_verified and composed.get("verified") is True and composed.get("session_closed") is True and composed.get("auth_rejected") is True and composed.get("batches")==SCENE_CALLS and composed.get("routed_batches")==SCENE_CALLS and type(composed_pid) is int and composed_pid>0 and composed_pid not in (data.get("pid"),rpc_pid,mcp_pid,city_pid) and console.count(b"OmniBridge: persistent native operation completed")>=SCENE_CALLS and b"OmniBridge: composed scene saved and reopened" in console)
+    composed_verified=(city_verified and composed.get("verified") is True and composed.get("session_closed") is True and composed.get("auth_rejected") is True and composed.get("batches")==SCENE_CALLS and composed.get("routed_batches")==SCENE_CALLS and type(composed_pid) is int and composed_pid>0 and composed_pid not in (data.get("pid"),rpc_pid,mcp_pid,city_pid) and console.count(b"OmniBridge: persistent native operation completed")>=SCENE_CALLS and b"OmniBridge: composed scene saved and reopened" in console and b"OmniBridge: preview rendered and decoded" in console)
     return {"composed_mcp_verified":bool(composed_verified),
             "composed_client_stage":composed.get("client_stage") if composed.get("client_stage") in STAGES else None,
             "composed_client_error_type":composed.get("client_error_type") if composed.get("client_error_type") in ERROR_TYPES else None,
@@ -119,7 +119,8 @@ def run_native_app(exe,env,timeout,expected_version):
             child.update(OMNI_CITY_SCENE=str(city_scene),OMNI_CITY_RECEIPT=str(city_receipt))
             composed_scene=Path(tmp)/"composed.c4d"
             composed_receipt=Path(tmp)/"composed.json"
-            child.update(OMNI_COMPOSED_SCENE=str(composed_scene),OMNI_COMPOSED_RECEIPT=str(composed_receipt))
+            preview=Path(tmp)/"preview.png"
+            child.update(OMNI_COMPOSED_SCENE=str(composed_scene),OMNI_COMPOSED_RECEIPT=str(composed_receipt),OMNI_PREVIEW_PNG=str(preview))
             ok,data,console,diag=run_host(exe,str(script),child,Path(tmp)/"report.json",
                                         existing_license=True,timeout=timeout)
             result.update(assess(ok,data,console,diag))
@@ -138,11 +139,16 @@ def run_native_app(exe,env,timeout,expected_version):
             if composed_receipt.is_file():
                 try: receipt=json.loads(composed_receipt.read_text(encoding="utf-8"))
                 except (ValueError,OSError): pass
-            composed_ok=(city_file_ok and result["composed_mcp_verified"] and type(data.get("pid")) is int and data["pid"]>0 and receipt=={"nonce":nonce,"objects":SCENE_OBJECTS,"materials":1,"calls":SCENE_CALLS,"saved":True,"reopened":True} and composed_scene.is_file() and composed_scene.stat().st_size>0)
+            from host.cinema4d.preview import png_receipt
+            try: preview_info=png_receipt(preview,128,96)
+            except (OSError,ValueError): preview_info=None
+            composed_ok=(preview_info is not None and city_file_ok and result["composed_mcp_verified"] and type(data.get("pid")) is int and data["pid"]>0 and receipt=={"nonce":nonce,"objects":SCENE_OBJECTS,"materials":1,"calls":SCENE_CALLS,"saved":True,"reopened":True,"preview":preview_info} and composed_scene.is_file() and composed_scene.stat().st_size>0)
             result["composed_mcp_verified"]=bool(composed_ok)
             if composed_ok:
                 output=Path("omnibridge-composed.c4d")
                 shutil.copyfile(composed_scene,output)
+                shutil.copyfile(preview,Path("omnibridge-preview.png"))
+                result.update(preview_verified=True,preview_bytes=preview_info["bytes"],preview_sha256=preview_info["sha256"],preview_width=128,preview_height=96)
                 result.update(composed_objects=SCENE_OBJECTS,composed_materials=1,composed_scene_bytes=output.stat().st_size,composed_scene_sha256=hashlib.sha256(output.read_bytes()).hexdigest())
         fresh=(data.get("nonce")==nonce and type(data.get("pid")) is int and data["pid"]>0
                and type(expected_version) is int and expected_version>0

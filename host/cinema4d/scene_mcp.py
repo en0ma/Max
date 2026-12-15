@@ -66,6 +66,7 @@ def register(server,session,manifest=None):
         if op==4:
             frame=(KINDS[args["kind"]],local(args["parent_id"]) if args["parent_id"] else 0,0,0)
         elif op in (10,33,34,35): frame=(0,0,0,0)
+        elif op==36: frame=(local(args["object_id"]),args["width"],args["height"],0)
         elif op in (31,32):
             p=SCALAR_PARAMETERS[args["parameter"]]
             if op==31 and not p["minimum"]<=args["value"]<=p["maximum"]: raise ValueError("keyframe value out of bounds")
@@ -113,6 +114,8 @@ def register(server,session,manifest=None):
                 out={"object_id":opaque(i),"kind":next(name for name,v in KINDS.items() if v==k),"parent_id":opaque(p)}
             elif op in (31,32):
                 out={"parameter":next(k for k,p in SCALAR_PARAMETERS.items() if p["selector"]==result[0]),"frame":result[1],"value":result[2]}
+            elif op==36:
+                out={"width":result[0],"height":result[1],"verified":True}
             elif op in (33,34,35):
                 transaction=op==33
                 out={"verified":True}
@@ -328,6 +331,8 @@ async def check(session,listed):
     await call("set_position",object_id=light,position=[0,400,-200])
     await call("commit_edit_transaction")
     if await call("get_position",object_id=light)!={"position":[0,400,-200]}: raise ValueError("commit mismatch")
+    await call("set_position",object_id=camera,position=[0,180,-950])
+    if await call("render_preview",object_id=camera,width=128,height=96)!={"width":128,"height":96,"verified":True}: raise ValueError("preview mismatch")
     print("OMNI_STAGE scene_save",flush=True)
     if await call("save_scene")!={"objects":RPC["SCENE_OBJECTS"],"verified":True}: raise ValueError("save mismatch")
     bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["get_position"],"arguments":{"object_id":a}})
