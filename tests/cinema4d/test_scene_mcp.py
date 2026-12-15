@@ -59,6 +59,10 @@ class SceneTests(unittest.TestCase):
                 if op in (43,44):
                     val=obj["params"][x]/(1000 if x in (4,6) else 1)
                     return rpc.RES.pack(rpc.MAGIC,seq,0,1,0,0)+struct.pack("<d",val)
+                if op==48:
+                    from capability_registry.scene_catalog import parameter_mask, OBJECT_KINDS
+                    mask=parameter_mask(next(k for k,v in OBJECT_KINDS.items() if v==obj["kind"]))
+                    result=(obj["kind"],mask,mask)
                 if op==45: result=(obj["parent"],0,0)
                 if op==46: result=(next((n for n,v in objects.items() if v["parent"]==i),0),0,0)
                 if op==47: result=(next((n for n,v in objects.items() if n>i and v["parent"]==obj["parent"]),0),0,0)
@@ -145,7 +149,7 @@ class SceneTests(unittest.TestCase):
         self.assertTrue(validate(report["capability_execution"],("a"*64,"fixture","b"*64),rpc.SCENE_CALLS,fixture=True))
         self.assertFalse(validate(report["capability_execution"],("a"*64,"fixture","b"*64),rpc.SCENE_CALLS))
         self.assertTrue(all(r["success"]>0 for r in report["capability_execution"]["capabilities"]))
-        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,12,14,9,6,11,8,13,15,9,7,4,16,4,9,16,16,17,18,17,18,17,19,21,22,23,24,25,22,4,20,21,22,25,4,4,9,22,17,18,17,18,17,18,26,27,28,29,30,29,4,17,18,31,32,31,32,32,33,5,7,35,6,8,33,5,34,6,33,4,26,29,21,23,27,31,16,35,9,28,32,9,22,37,38,39,40,41,42,43,44,45,46,47,47,5,36,36,10])
+        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,12,14,9,6,11,8,13,15,9,7,4,16,4,9,16,16,17,18,17,18,17,19,21,22,23,24,25,22,4,20,21,22,25,4,4,9,22,17,18,17,18,17,18,26,27,28,29,30,29,4,17,18,31,32,31,32,32,33,5,7,35,6,8,33,5,34,6,33,4,26,29,21,23,27,31,16,35,9,28,32,9,22,37,38,39,40,41,42,43,44,45,46,47,47,48,48,5,36,36,10])
         self.assertEqual(set(objects),{1,2,3,4,32,39,40,44,45,60})
         self.assertEqual(len(objects),rpc.SCENE_OBJECTS)
         self.assertEqual(objects[32]["faces"][1],(1,2,3))
@@ -197,7 +201,7 @@ class SceneTests(unittest.TestCase):
         raw=rpc.scene_request(1,4,2)
         self.assertEqual(rpc.scene_validate(raw,1),4)
         with self.assertRaises(ValueError): rpc.scene_validate(raw,2)
-        for args in ((109,4,2),(1,5,1,20001),(1,7,1,0,1,1),(1,4,7),(1,10,1)):
+        for args in ((111,4,2),(1,5,1,20001),(1,7,1,0,1,1),(1,4,7),(1,10,1)):
             with self.assertRaises(ValueError): rpc.scene_request(*args)
         with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,6,0,0,0))
     def test_preview_wire(self):
@@ -305,6 +309,50 @@ class SceneTests(unittest.TestCase):
         triangle=rpc.scene_request(34,23,32,1,2,3,1)
         self.assertEqual(rpc.scene_response(triangle,rpc.RES.pack(rpc.MAGIC,34,0,1,2,3)),(0,(1,2,3)))
         with self.assertRaises(ValueError): rpc.scene_response(triangle,rpc.RES.pack(rpc.MAGIC,34,0,1,1,3))
+    def test_dynamic_parameter_discovery_and_routes(self):
+        from capability_registry.scene_catalog import contracts, parameter_names
+        from capability_registry.linker import Context
+        from host.cinema4d.scene_owner import SceneOwner
+        raw=rpc.scene_request(1,48,1)
+        self.assertEqual(rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,0,3,3,1)),(0,(3,3,1)))
+        self.assertEqual(parameter_names(3),["sphere.radius","sphere.segments"])
+        for result in ((3,4,0),(3,1,2),(1,1,1),(99,0,0)):
+            with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,0,*result))
+        for args in ((1,48,0),(1,48,1,1)):
+            with self.assertRaises(ValueError): rpc.scene_request(*args)
+        identity=("a"*64,"fixture","b"*64)
+        owner=SceneOwner(lambda raw:rpc.RES.pack(rpc.MAGIC,1,0,3,3,1),None,identity)
+        for row in contracts():
+            if row["opcode"] not in (7,8,17,18,48): continue
+            ctx=Context(*identity,owner.session,frozenset({"isolated_scene_lab"}),
+                        frozenset({"capability:"+row["id"],"effect:"+row["effect"]}),True)
+            self.assertEqual(owner.dispatcher.linker.resolve(row["id"],ctx,row["effect"]).strategy,"dynamic_parameter")
+        self.assertEqual(owner.execute(raw),rpc.RES.pack(rpc.MAGIC,1,0,3,3,1))
+
+    def test_independent_description_policy(self):
+        from types import SimpleNamespace
+        from host.cinema4d.persistent_scene import discover_reviewed_parameters
+        class Desc:
+            def __init__(self,ident,dtype): self.level=SimpleNamespace(id=ident,dtype=dtype)
+            def GetDepth(self): return 1
+            def __getitem__(self,i): return self.level
+        class Metadata:
+            def __init__(self,hidden=False,editable=None): self.hidden=hidden; self.editable=editable
+            def GetBool(self,key): return self.hidden
+            def GetData(self,key): return self.editable
+        c4d=SimpleNamespace(Osphere=3,PRIM_SPHERE_RAD=10,PRIM_SPHERE_SUB=11,
+                            DTYPE_REAL=1,DTYPE_LONG=2,DESCFLAGS_DESC_NONE=0,DESC_HIDE=3,DESC_EDITABLE=4)
+        specs={"radius":{"object_symbol":"Osphere","sdk_symbol":"PRIM_SPHERE_RAD","native_type":"Float","selector":1},
+               "segments":{"object_symbol":"Osphere","sdk_symbol":"PRIM_SPHERE_SUB","native_type":"Int32","selector":2}}
+        rows=[(Metadata(editable=False),Desc(10,1),None),(Metadata(),Desc(11,2),None),
+              (Metadata(),Desc(99,1),None)]
+        obj=SimpleNamespace(GetType=lambda:3,GetDescription=lambda flags:rows)
+        self.assertEqual(discover_reviewed_parameters(c4d,obj,specs),(3,2))
+        rows[0]=(Metadata(hidden=True),Desc(10,1),None)
+        self.assertEqual(discover_reviewed_parameters(c4d,obj,specs),(2,2))
+        rows.append(rows[1])
+        with self.assertRaises(RuntimeError): discover_reviewed_parameters(c4d,obj,specs)
+
     def test_scalar_parameter_wire_contract(self):
         from capability_registry.scene_catalog import SCALAR_PARAMETERS
         for p in SCALAR_PARAMETERS.values():
@@ -356,7 +404,7 @@ class SceneTests(unittest.TestCase):
         labels=[{"kind":"function_declarator","label":s if s=="InsertObject" else s+"()"} for row in contracts() for s in row["native_symbols"]]
         records=[{"header":"frameworks/cinema.framework/source/fixture.h","symbols":labels}]
         manifest=build(records,"a"*64)
-        self.assertEqual(len(lab_catalog(manifest)),44)
+        self.assertEqual(len(lab_catalog(manifest)),45)
         self.assertFalse(manifest["runtime_enabled"])
         save=next(row for row in manifest["capabilities"] if row["name"]=="save_scene")
         self.assertEqual(save["native_symbols"],[])

@@ -48,6 +48,39 @@ struct DescriptionGuard {
         }
     }
 };
+// Resolve a reviewed single-level parameter against the current description.
+// Metadata never authorizes a new selector. Duplicate matching paths, incomplete
+// enumeration and description failures are distinct from a missing parameter.
+enum class ReviewedDescriptionStatus { found, missing, uncertain };
+inline ReviewedDescriptionStatus reviewed_description(BaseObject* object,Int32 sdk_id,Int32 dtype,
+                                                      DescID& resolved,bool& writable) {
+    writable=false;
+    if(!object || !GeIsMainThread()) return ReviewedDescriptionStatus::uncertain;
+    DescriptionGuard guard;
+    if(!guard.desc || !object->GetDescription(guard.desc,DESCFLAGS_DESC::NONE))
+        return ReviewedDescriptionStatus::uncertain;
+    guard.cursor=guard.desc->BrowseInit();
+    if(!guard.cursor) return ReviewedDescriptionStatus::uncertain;
+    const BaseContainer* metadata=nullptr;
+    DescID id,group;
+    bool matched=false,visible=false;
+    std::size_t visited=0;
+    while(guard.desc->GetNext(guard.cursor,&metadata,id,group)) {
+        if(visited++>=512) return ReviewedDescriptionStatus::uncertain;
+        if(id.GetDepth()!=1 || id[0].id!=sdk_id || id[0].dtype!=dtype) continue;
+        if(matched || !metadata) return ReviewedDescriptionStatus::uncertain;
+        matched=true;
+        if(metadata->GetBool(DESC_HIDE)) continue;
+        visible=true;
+        const auto level=id[0];
+        resolved=DescID::Create(DescLevel(level.id,level.dtype,level.creator));
+        // An explicitly disabled edit is a denial, absent metadata is not a grant.
+        const auto* editable=metadata->GetDataPointer(DESC_EDITABLE);
+        writable=!editable || (editable->GetType()==DA_LONG && editable->GetInt32()!=0);
+    }
+    return visible?ReviewedDescriptionStatus::found:ReviewedDescriptionStatus::missing;
+}
+
 // Command-local observation only. Unknown/custom getters can have effects;
 // this is a manually invoked research probe, not an agent invocation endpoint.
 // Enumerate metadata for every bounded row; only fetch visible, supported

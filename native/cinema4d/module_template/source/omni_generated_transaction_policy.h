@@ -43,6 +43,7 @@ inline bool transaction_allows(std::uint32_t opcode) {
     case 45:
     case 46:
     case 47:
+    case 48:
         return true;
     default: return false;
     }

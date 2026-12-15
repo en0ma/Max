@@ -209,6 +209,28 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         if(object->GetUp()!=parent || scene_kind(object)!=kind) return reply(Code::uncertain);
         return reply(Code::ok,{next,kind,parent_id});
     }
+    if(op==48) {
+        if(!id || x || y || z || index) return reply(Code::invalid);
+        if(!tree.contains(id)) return reply(Code::stale);
+        auto* object=tree.nodes[id-1];
+        const auto kind=scene_kind(object);
+        if(!kind) return reply(Code::uncertain);
+        std::uint32_t available=0,writable=0;
+        static_assert(ob_scene::scalar_selector_limit<=32);
+        for(std::uint32_t selector=1;selector<=ob_scene::scalar_selector_limit;++selector) {
+            ob_scene::ScalarParameter p{};
+            if(!ob_scene::scalar_parameter(selector,p) || object->GetType()!=p.kind) continue;
+            DescID parameter;
+            bool editable=false;
+            const auto status=reviewed_description(object,p.id,p.real?DTYPE_REAL:DTYPE_LONG,parameter,editable);
+            if(status==ReviewedDescriptionStatus::uncertain) return reply(Code::uncertain);
+            if(status!=ReviewedDescriptionStatus::found) continue;
+            const auto bit=std::uint32_t{1}<<(selector-1);
+            available|=bit;
+            if(editable) writable|=bit;
+        }
+        return reply(Code::ok,{kind,available,writable});
+    }
     if(ob_scene::resource_operation(op)) {
         if(!id || x || y || z || index) return reply(Code::invalid);
         if(!tree.contains(id)) return reply(Code::stale);
@@ -364,7 +386,14 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         ob_scene::ScalarParameter p{};
         if(!ob_scene::scalar_parameter(x,p) || object->GetType()!=p.kind || z ||
            (op==17 && (y<p.minimum || y>p.maximum)) || (op==18 && y)) return reply(Code::invalid);
-        const DescID parameter=DescID::Create(DescLevel(p.id));
+        DescID parameter;
+        bool editable=false;
+        const auto found=reviewed_description(object,p.id,p.real?DTYPE_REAL:DTYPE_LONG,parameter,editable);
+        if(found==ReviewedDescriptionStatus::uncertain) return reply(Code::uncertain);
+        if(found!=ReviewedDescriptionStatus::found || (op==17 && !editable)) return reply(Code::invalid);
+        GeData before;
+        if(!object->GetParameter(parameter,before,DESCFLAGS_GET::NONE) ||
+           before.GetType()!=(p.real?DA_REAL:DA_LONG)) return reply(Code::invalid);
         if(op==17) {
             if(!transaction.remember(doc,object,id)) return reply(Code::uncertain);
             const GeData desired=p.real?GeData(static_cast<Float>(y)/static_cast<Float>(p.factor)):GeData(static_cast<Int32>(y));
@@ -417,7 +446,14 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         return reply(Code::ok,actual);
     }
     if(object->GetType()!=Ocube) return reply(Code::invalid);
-    const DescID parameter=ConstDescID(DescLevel(PRIM_CUBE_LEN));
+    DescID parameter;
+    bool editable=false;
+    const auto found=reviewed_description(object,PRIM_CUBE_LEN,DTYPE_VECTOR,parameter,editable);
+    if(found==ReviewedDescriptionStatus::uncertain) return reply(Code::uncertain);
+    if(found!=ReviewedDescriptionStatus::found || (op==7 && !editable)) return reply(Code::invalid);
+    GeData before;
+    if(!object->GetParameter(parameter,before,DESCFLAGS_GET::NONE) || before.GetType()!=DA_VECTOR)
+        return reply(Code::invalid);
     if(op==7) {
         if(x<1||x>10000||y<1||y>10000||z<1||z>10000) return reply(Code::invalid);
         if(!transaction.remember(doc,object,id)) return reply(Code::uncertain);

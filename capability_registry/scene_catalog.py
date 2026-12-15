@@ -46,6 +46,7 @@ SPECS=(
     ("commit_edit_transaction",34,"write",("EndUndo",),"Commit the active native scene edit transaction."),
     ("rollback_edit_transaction",35,"write",("EndUndo","DoUndo"),"Undo the active reversible edit transaction and independently verify its original state."),
     ("render_preview",36,"read",("GetType",),"Render a bounded PNG preview using a managed camera; return verified image dimensions."),
+    ("discover_scalar_parameters",48,"read",("GetDescription","GetNext"),"Discover visible reviewed scalar parameters and editing metadata on this object. Unreviewed parameters are not exposed."),
 )
 # Reviewed Int32 getter family. Receiver kinds are checked before native casts.
 # None denotes the trusted session document, never an arbitrary caller pointer.
@@ -70,7 +71,7 @@ RESOURCE_READS={
     46: ("get_first_child","GetDown"),
     47: ("get_next_sibling","GetNext"),
 }
-SCENE_LIMIT=108
+SCENE_LIMIT=110
 SPECS=tuple(sorted(SPECS+tuple((name,op,"read",(method,),f"Read reviewed {cls}::{method}.")
     for op,(name,cls,method,kinds,lo,hi,field) in SCALAR_READS.items())+
     tuple((name,op,"read",(method,),f"Read reviewed {cls}::{method}; complete native numeric result.")
@@ -112,6 +113,7 @@ WIRE_CONTRACTS={
     34: ({},{"verified":"verified_true"}),
     35: ({},{"verified":"verified_true"}),
     36: ({"object_id":"object_id","width":"preview_dimension","height":"preview_dimension"},{"width":"preview_dimension","height":"preview_dimension","verified":"verified_true"}),
+    48: ({"object_id":"object_id"},{"kind":"object_kind","parameters":"scalar_parameter_list","writable_parameters":"scalar_parameter_list"}),
 }
 # Native value = (wire integer - bias) / factor. Bounds are reviewed semantic
 # units, not limits of the native SDK. Rotation is intentionally limited to
@@ -139,10 +141,18 @@ SCALAR_PARAMETERS={
 
 ANIMATABLE_PARAMETERS=("sphere.radius",)
 TRANSACTION_WRITES=frozenset({4,5,7,12,14,16,17,19,20,21,23,26,27,29,31})
-TRANSACTION_READS=frozenset({6,8,9,11,13,15,18,22,24,28,30,32})|frozenset(SCALAR_READS)|frozenset(NUMERIC_READS)|frozenset(RESOURCE_READS)
+TRANSACTION_READS=frozenset({6,8,9,11,13,15,18,22,24,28,30,32})|frozenset(SCALAR_READS)|frozenset(NUMERIC_READS)|frozenset(RESOURCE_READS)|{48}
 
 def scalar_parameter(selector):
     return next((p for p in SCALAR_PARAMETERS.values() if p["selector"]==selector),None)
+
+def parameter_mask(kind):
+    """Only reviewed selectors for the given object kind can be advertised."""
+    return sum(1<<(p["selector"]-1) for p in SCALAR_PARAMETERS.values() if p["object_kind"]==kind)
+
+def parameter_names(mask):
+    return [name for name,p in sorted(SCALAR_PARAMETERS.items(),key=lambda item:item[1]["selector"])
+            if mask & (1<<(p["selector"]-1))]
 
 # Stable object-kind codes; geometry kinds require the sized allocation contract.
 OBJECT_KINDS={"null":1,"cube":2,"sphere":3,"camera":4,"light":5,"extrude":6,"mesh":7,"spline":8,"bend":9}
@@ -203,8 +213,11 @@ def contracts():
             inputs,outputs=WIRE_CONTRACTS[op]
         row["input_types"]=dict(inputs)
         row["output_types"]=dict(outputs)
-        if op in (17,18,31,32):
-            row["scalar_parameters"]={k:dict(v) for k,v in SCALAR_PARAMETERS.items() if op in (17,18) or k in ANIMATABLE_PARAMETERS}
+        if op in (7,8,17,18,48):
+            row["execution_strategy"]="dynamic_parameter"
+            row["native_symbols"]=sorted(set(row["native_symbols"])|{"GetDescription","GetNext"})
+        if op in (17,18,31,32,48):
+            row["scalar_parameters"]={k:dict(v) for k,v in SCALAR_PARAMETERS.items() if op in (17,18,48) or k in ANIMATABLE_PARAMETERS}
         if op in (33,34,35):
             row["transaction_write_opcodes"]=sorted(TRANSACTION_WRITES)
             row["transaction_read_opcodes"]=sorted(TRANSACTION_READS)

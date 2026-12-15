@@ -135,7 +135,7 @@ def city_response(raw,response):
 
 # Session requests use the same fixed wire sizes, separate negotiated mode.
 # Payload: id/type, three unsigned values, two reserved zeros.
-SCENE_CALLS=108
+SCENE_CALLS=110
 SCENE_OBJECTS=10
 # Read the same reviewed catalog in the isolated c4dpy and client interpreters.
 import runpy as _runpy
@@ -260,6 +260,10 @@ def scene_response(raw,response):
         elif "native_scalar_read" in row:
             scalar=row["native_scalar_read"]
             if not scalar["minimum"]<=x<=scalar["maximum"] or y or z: raise ValueError("native scalar readback mismatch")
+        elif op==48:
+            kind=next((k for k,v in _SCENE_CATALOG["OBJECT_KINDS"].items() if v==x),None)
+            if kind is None or y & ~_SCENE_CATALOG["parameter_mask"](kind) or z & ~y:
+                raise ValueError("invalid dynamic parameter discovery result")
         elif "native_resource_read" in row:
             if x>=seq or x==ident or y or z: raise ValueError("invalid resource identity result")
         elif op==16 and (x,y,z)!=(ident,0,0): raise ValueError("delete readback mismatch")

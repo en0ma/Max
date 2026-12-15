@@ -9,6 +9,30 @@ import runpy
 RPC=runpy.run_path(str(Path(__file__).with_name("rpc_lab.py")))
 PREVIEW=runpy.run_path(str(Path(__file__).with_name("preview.py")))
 
+def discover_reviewed_parameters(c4d,obj,specs):
+    """Independent Python description enumeration; never call unknown getters."""
+    relevant={getattr(c4d,p["sdk_symbol"]):p for p in specs.values()
+              if obj.GetType()==getattr(c4d,p["object_symbol"])}
+    if not relevant: return 0,0
+    available=writable=0
+    seen=set()
+    description=obj.GetDescription(c4d.DESCFLAGS_DESC_NONE)
+    if description is None: raise RuntimeError("description unavailable")
+    for index,(metadata,descid,groupid) in enumerate(description):
+        if index>=512: raise RuntimeError("description limit exceeded")
+        if descid.GetDepth()!=1: continue
+        level=descid[0]
+        p=relevant.get(level.id)
+        if p is None or level.dtype!=(c4d.DTYPE_REAL if p["native_type"]=="Float" else c4d.DTYPE_LONG): continue
+        if level.id in seen or metadata is None: raise RuntimeError("ambiguous description")
+        seen.add(level.id)
+        if metadata.GetBool(c4d.DESC_HIDE): continue
+        bit=1<<(p["selector"]-1)
+        available|=bit
+        editable=metadata.GetData(c4d.DESC_EDITABLE)
+        if editable is None or (type(editable) in (bool,int) and editable!=0): writable|=bit
+    return available,writable
+
 class LiveScene:
     def __init__(self,nonce,plugin_id):
         import c4d
@@ -159,6 +183,12 @@ class LiveScene:
                     expected=tuple(value for v in (matrix.off,matrix.v1,matrix.v2,matrix.v3) for value in (v.x,v.y,v.z))
                 if len(expected)!=len(result) or any(not math.isclose(a,b,rel_tol=1e-12,abs_tol=1e-12) for a,b in zip(expected,result)):
                     raise RuntimeError("independent native numeric readback mismatch")
+            elif op==48:
+                obj=self.find_object(ident)
+                if obj is None: raise RuntimeError("missing description receiver")
+                kind=self.expected[ident]["kind"]
+                available,writable=discover_reviewed_parameters(self.c4d,obj,RPC["_SCENE_CATALOG"]["SCALAR_PARAMETERS"])
+                if result!=(kind,available,writable): raise RuntimeError("independent description readback mismatch")
             elif op in RPC["_SCENE_CATALOG"]["RESOURCE_READS"]:
                 _,method=RPC["_SCENE_CATALOG"]["RESOURCE_READS"][op]
                 obj=self.find_object(ident)
@@ -230,10 +260,15 @@ class LiveScene:
                 key,bias=("rotation_mrad",1000) if op==12 else ("scale_permille",0)
                 if result!=(x,y,z): raise RuntimeError("transform response mismatch")
                 self.expected[ident][key]=tuple(v-bias for v in result)
-            elif op==17:
-                if result!=(x,y,0): raise RuntimeError("scalar response mismatch")
-                name=next(k for k,p in RPC["_SCENE_CATALOG"]["SCALAR_PARAMETERS"].items() if p["selector"]==x)
-                self.expected[ident].setdefault("scalar_parameters",{})[name]=y
+            elif op in (17,18):
+                parameter=next(k for k,p in RPC["_SCENE_CATALOG"]["SCALAR_PARAMETERS"].items() if p["selector"]==x)
+                p=RPC["_SCENE_CATALOG"]["SCALAR_PARAMETERS"][parameter]
+                obj=self.find_object(ident)
+                if obj is None or not math.isclose(obj[getattr(self.c4d,p["sdk_symbol"])]*p["factor"],result[1],rel_tol=0,abs_tol=1e-5):
+                    raise RuntimeError("independent scalar readback mismatch")
+                if op==17:
+                    if result!=(x,y,0): raise RuntimeError("scalar response mismatch")
+                    self.expected[ident].setdefault("scalar_parameters",{})[parameter]=y
             elif op==16:
                 if result!=(ident,0,0) or any(item["parent"]==ident for item in self.expected.values()): raise RuntimeError("delete response mismatch")
                 del self.expected[ident]

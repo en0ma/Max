@@ -20,6 +20,7 @@ TYPES={
     "preview_dimension":Annotated[int,Field(strict=True,ge=64,le=256)],
     "animation_frame":Annotated[int,Field(strict=True,ge=0,le=240)],
     "scalar_parameter":Literal[tuple(SCALAR_PARAMETERS)],
+    "scalar_parameter_list":Annotated[list[Literal[tuple(SCALAR_PARAMETERS)]],Field(max_length=len(SCALAR_PARAMETERS))],
     "scalar_value":Annotated[int,Field(strict=True,ge=1,le=10000)],
 }
 for kind,codec in VECTOR_CODECS.items():

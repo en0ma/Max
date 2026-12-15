@@ -5,6 +5,7 @@
 namespace ob_scene {
 using namespace cinema;
 struct ScalarParameter { Int32 kind, id; bool real; std::uint32_t minimum, maximum, factor; };
+constexpr std::uint32_t scalar_selector_limit = 6;
 inline bool scalar_parameter(std::uint32_t selector,ScalarParameter& out) {
     switch(selector) {
     case 1: out={Osphere,PRIM_SPHERE_RAD,true,1,10000,1}; return true;

@@ -13,7 +13,7 @@ from mcp.types import CallToolResult, TextContent, ImageContent
 RPC=runpy.run_path(str(Path(__file__).with_name("rpc_lab.py")))
 ROOT=str(Path(__file__).resolve().parents[2])
 if ROOT not in sys.path: sys.path.insert(0,ROOT)
-from capability_registry.scene_catalog import lab_catalog, contracts, vector_codec, SCALAR_PARAMETERS, OBJECT_KINDS, TRANSACTION_WRITES, TRANSACTION_READS
+from capability_registry.scene_catalog import lab_catalog, contracts, vector_codec, SCALAR_PARAMETERS, OBJECT_KINDS, TRANSACTION_WRITES, TRANSACTION_READS, parameter_names
 from capability_registry.scene_schema import compile_models
 from capability_registry.genome import generated_routes
 from host.cinema4d.preview import MAX_PNG_BYTES, png_bytes_receipt
@@ -156,6 +156,10 @@ def register(server,session,manifest=None):
             elif "native_numeric_read" in row:
                 meta=row["native_numeric_read"]
                 out={meta["field"]:result[0] if meta["count"]==1 else list(result)}
+            elif op==48:
+                kind,available,writable=result
+                out={"kind":next(k for k,v in KINDS.items() if v==kind),
+                     "parameters":parameter_names(available),"writable_parameters":parameter_names(writable)}
             elif "native_resource_read" in row:
                 out={"object_id":opaque(result[0])}
             elif "native_scalar_read" in row:
@@ -425,6 +429,11 @@ async def check(session,listed):
     if await call("get_first_child",object_id=extrude)!={"object_id":spline}: raise ValueError("managed child mismatch")
     if await call("get_next_sibling",object_id=camera)!={"object_id":light}: raise ValueError("managed sibling mismatch")
     if await call("get_next_sibling",object_id=spline)!={"object_id":""}: raise ValueError("absent sibling mismatch")
+    discovered=await call("discover_scalar_parameters",object_id=s)
+    if discovered!={"kind":"sphere","parameters":["sphere.radius","sphere.segments"],"writable_parameters":["sphere.radius","sphere.segments"]}:
+        raise ValueError("dynamic sphere discovery mismatch")
+    if await call("discover_scalar_parameters",object_id=group)!={"kind":"null","parameters":[],"writable_parameters":[]}:
+        raise ValueError("dynamic null discovery mismatch")
     await call("set_position",object_id=camera,position=[0,180,-950])
     if await call("render_preview",object_id=camera,width=96,height=64)!={"width":96,"height":64,"verified":True}: raise ValueError("first preview mismatch")
     if await call("render_preview",object_id=camera,width=128,height=96)!={"width":128,"height":96,"verified":True}: raise ValueError("second preview mismatch")

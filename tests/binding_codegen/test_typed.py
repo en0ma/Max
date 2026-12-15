@@ -9,7 +9,9 @@ class TypedTests(unittest.TestCase):
     def test_runtime_parameter_selector_uses_dynamic_description(self):
         source=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source/omni_persistent_scene.h"
         text=source.read_text(encoding="utf-8")
-        self.assertIn("DescID::Create(DescLevel(p.id))",text)
+        self.assertIn("reviewed_description(object,p.id",text)
+        self.assertIn("reviewed_description(object,PRIM_CUBE_LEN",text)
+        self.assertNotIn("DescID::Create(DescLevel(p.id))",text)
         self.assertIn("DescID::Create(DescLevel(PRIM_SPHERE_RAD,DTYPE_REAL,0))",text)
         self.assertNotIn("const DescID parameter(DescLevel(",text)
         self.assertNotIn("ConstDescID(DescLevel(p.id))",text)
