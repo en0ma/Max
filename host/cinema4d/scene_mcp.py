@@ -538,8 +538,8 @@ async def check(session,listed):
     child=(await call("create_object",kind="cube",parent_id=branch))["object_id"]
     await call("begin_edit_transaction")
     await call("set_position",object_id=child,position=[12,0,0])
-    bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["delete_object"],"arguments":{"object_id":branch,"expected_count":2}})
-    if not bad.isError: raise ValueError("overlapping subtree undo accepted")
+    if await call("delete_object",object_id=branch,expected_count=2)!={"object_id":branch,"deleted_count":2,"verified":True}:
+        raise ValueError("edit then delete subtree failed")
     await call("rollback_edit_transaction")
     await call("begin_edit_transaction")
     if await call("delete_object",object_id=branch,expected_count=2)!={"object_id":branch,"deleted_count":2,"verified":True}:
@@ -560,7 +560,10 @@ async def check(session,listed):
     await call("begin_edit_transaction")
     if await call("detach_material",object_id=mesh,material_id=material)!={"material_id":material,"verified":True}:
         raise ValueError("material detach mismatch")
+    await call("delete_material",material_id=material)
     await call("rollback_edit_transaction")
+    if await call("get_material_color",material_id=material)!={"rgb_permille":[200,600,900]}:
+        raise ValueError("detached material rollback mismatch")
     if await call("get_material_assignment",object_id=mesh)!={"material_id":material}:
         raise ValueError("material detach undo mismatch")
     # Nested recipe, conditional branch, and actual output-to-input dataflow.
@@ -578,6 +581,12 @@ async def check(session,listed):
     await call("delete_object",object_id=created["object_id"],expected_count=1)
     await call("begin_edit_transaction")
     await call("create_transformed_cube",**transform_args,enable_fillet=False)
+    await call("rollback_edit_transaction")
+    await call("begin_edit_transaction")
+    ephemeral=(await call("create_object",kind="null",parent_id=group))["object_id"]
+    await call("delete_object",object_id=ephemeral,expected_count=1)
+    ephemeral_material=(await call("create_material",rgb_permille=[10,20,30]))["material_id"]
+    await call("delete_material",material_id=ephemeral_material)
     await call("rollback_edit_transaction")
     await call("set_position",object_id=camera,position=[0,180,-950])
     if await call("render_preview",object_id=camera,width=96,height=64)!={"width":96,"height":64,"verified":True}: raise ValueError("first preview mismatch")

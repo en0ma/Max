@@ -35,7 +35,7 @@ class SceneTests(unittest.TestCase):
                 result=(seq,0,0)
             elif op==49:
                 if i not in materials: status=4
-                elif any(o.get("material")==i for o in objects.values()) or (snapshot is not None and (objects,materials)!=snapshot): status=3
+                elif any(o.get("material")==i for o in objects.values()): status=3
                 else: del materials[i]; result=(i,0,0)
             elif op in (27,28):
                 if i not in materials: status=4
@@ -153,7 +153,7 @@ class SceneTests(unittest.TestCase):
                         more={n for n,o in objects.items() if o["parent"] in removed}
                         if more<=removed: break
                         removed.update(more)
-                    if len(removed)!=x or (snapshot is not None and any(n not in snapshot[0] or objects[n]!=snapshot[0][n] for n in removed)): status=3
+                    if len(removed)!=x: status=3
                     else:
                         for n in removed: del objects[n]
                         result=(i,len(removed),0)
@@ -167,7 +167,7 @@ class SceneTests(unittest.TestCase):
         self.assertTrue(validate(report["capability_execution"],("a"*64,"fixture","b"*64),rpc.SCENE_CALLS,fixture=True))
         self.assertFalse(validate(report["capability_execution"],("a"*64,"fixture","b"*64),rpc.SCENE_CALLS))
         self.assertTrue(all(r["success"]>0 for r in report["capability_execution"]["capabilities"]))
-        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,12,14,9,6,11,8,13,15,9,7,4,16,4,9,16,16,17,18,17,18,17,19,21,22,23,24,25,22,4,20,21,22,25,4,4,9,22,17,18,17,18,17,18,26,27,28,29,30,29,4,17,18,31,32,31,32,32,33,5,7,35,6,8,33,5,34,6,33,4,26,29,21,23,27,31,16,35,9,28,32,9,22,37,38,39,40,41,42,43,44,45,46,47,47,48,48,48,51,52,33,51,35,52,51,33,5,12,14,34,6,13,15,4,4,33,5,16,35,33,16,9,35,9,16,26,33,49,35,28,49,49,33,50,35,30,33,4,5,12,14,51,6,5,34,16,33,4,5,12,14,35,5,36,36,10])
+        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,12,14,9,6,11,8,13,15,9,7,4,16,4,9,16,16,17,18,17,18,17,19,21,22,23,24,25,22,4,20,21,22,25,4,4,9,22,17,18,17,18,17,18,26,27,28,29,30,29,4,17,18,31,32,31,32,32,33,5,7,35,6,8,33,5,34,6,33,4,26,29,21,23,27,31,16,35,9,28,32,9,22,37,38,39,40,41,42,43,44,45,46,47,47,48,48,48,51,52,33,51,35,52,51,33,5,12,14,34,6,13,15,4,4,33,5,16,35,33,16,9,35,9,16,26,33,49,35,28,49,49,33,50,49,35,28,30,33,4,5,12,14,51,6,5,34,16,33,4,5,12,14,35,33,4,16,26,49,35,5,36,36,10])
         self.assertEqual(set(objects),{1,2,3,4,32,39,40,44,45,60})
         self.assertEqual(len(objects),rpc.SCENE_OBJECTS)
         self.assertEqual(objects[32]["faces"][1],(1,2,3))
@@ -219,7 +219,7 @@ class SceneTests(unittest.TestCase):
         raw=rpc.scene_request(1,4,2)
         self.assertEqual(rpc.scene_validate(raw,1),4)
         with self.assertRaises(ValueError): rpc.scene_validate(raw,2)
-        for args in ((166,4,2),(1,5,1,20001),(1,7,1,0,1,1),(1,4,7),(1,10,1)):
+        for args in ((174,4,2),(1,5,1,20001),(1,7,1,0,1,1),(1,4,7),(1,10,1)):
             with self.assertRaises(ValueError): rpc.scene_request(*args)
         with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,6,0,0,0))
     def test_preview_wire(self):

@@ -3,6 +3,7 @@
 #include "omni_generated_scene_bindings.h"
 #include "omni_generated_scalar_parameters.h"
 #include "omni_generated_transaction_policy.h"
+#include "omni_undo_journal.h"
 #include <string>
 #include <bit>
 #include <limits>
@@ -91,26 +92,25 @@ inline bool write_material_color(BaseMaterial* material,const std::array<std::ui
 }
 struct SceneTransaction {
     bool active=false;
-    std::array<bool,ob_scene::scene_limit> recorded{};
+    UndoJournal<ob_scene::scene_limit> journal;
     bool remember(BaseDocument* doc,BaseList2D* object,std::uint32_t id) {
-        if(!active || recorded[id-1]) return true;
-        if(!doc->AddUndo(UNDOTYPE::CHANGE_NOCHILDREN,object)) return false;
-        recorded[id-1]=true;
-        return true;
+        if(!active) return true;
+        if(!journal.may_change(id)) return false;
+        if(!journal.needs_change(id)) return true;
+        return doc->AddUndo(UNDOTYPE::CHANGE_NOCHILDREN,object) && journal.record(id,UndoEvent::change);
     }
     bool added(BaseDocument* doc,BaseList2D* node,std::uint32_t id) {
         if(!active) return true;
-        if(!doc->AddUndo(UNDOTYPE::NEWOBJ,node)) return false;
-        recorded[id-1]=true;
-        return true;
+        return journal.may_create(id) && doc->AddUndo(UNDOTYPE::NEWOBJ,node) && journal.record(id,UndoEvent::create);
     }
     bool removing(BaseDocument* doc,BaseList2D* node,std::uint32_t id) {
         if(!active) return true;
-        if(!doc->AddUndo(UNDOTYPE::DELETEOBJ,node)) return false;
-        recorded[id-1]=true;
-        return true;
+        // A deletion is a distinct lifetime event, even when the object was
+        // created or changed earlier in this undo action. The SDK restores
+        // the deleted node before replaying its earlier undo records.
+        return journal.may_remove(id) && doc->AddUndo(UNDOTYPE::DELETEOBJ,node) && journal.record(id,UndoEvent::remove);
     }
-    bool changed() const { for(bool v:recorded) if(v) return true; return false; }
+    bool changed() const { return journal.changed(); }
 };
 inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wire::Request& f,SceneTransaction& transaction,wire::NumericPayload& payload) {
     using wire::Code;
@@ -161,9 +161,10 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         if(!id || x || y || z || index) return reply(Code::invalid);
         auto* material=materials.find(id);
         if(!material) return reply(Code::stale);
-        // Only the isolated reviewed object/tag domain is managed. Reject
-        // assigned materials and ambiguous undo overlap before any mutation.
-        if(transaction.active && transaction.changed()) return reply(Code::invalid);
+        // The isolated reviewed object/tag domain is managed. A material
+        // may be deleted after its last reference is detached, even inside
+        // the same transaction; the reference check always precedes mutation.
+        if(transaction.active && !transaction.journal.may_remove(id)) return reply(Code::invalid);
         for(auto* node:tree.nodes) if(node) {
             for(auto* tag=node->GetFirstTag();tag;tag=tag->GetNext()) {
                 if(tag->GetType()==Ttexture && static_cast<TextureTag*>(tag)->GetMaterial()==material)
@@ -480,9 +481,9 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         std::size_t count=0;
         for(std::uint32_t i=1;i<=tree.nodes.size();++i) {
             if(!tree.in_subtree(i,id)) continue;
-            // Preflight the entire subtree before recording or freeing any
-            // object. Existing CHANGE/NEWOBJ records must not overlap.
-            if(transaction.active && transaction.recorded[i-1]) return reply(Code::invalid);
+            // Preflight every identity before mutation. CHANGE/NEWOBJ and
+            // DELETEOBJ are separately recorded, in SDK undo order.
+            if(transaction.active && !transaction.journal.may_remove(i)) return reply(Code::invalid);
             removed[i-1]=true;
             ++count;
         }

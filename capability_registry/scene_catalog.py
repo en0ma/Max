@@ -47,7 +47,7 @@ SPECS=(
     ("rollback_edit_transaction",35,"write",("EndUndo","DoUndo"),"Undo the active reversible edit transaction and independently verify its original state."),
     ("render_preview",36,"read",("GetType",),"Render a bounded PNG preview using a managed camera; return verified image dimensions."),
     ("discover_parameters",48,"read",("GetDescription","GetNext"),"Discover visible reviewed scalar and vector parameters and editing metadata on this object."),
-    ("delete_material",49,"write",("GetTag","GetMaterial","Remove","Free"),"Delete a managed unassigned material; reject references and conflicting transaction edits."),
+    ("delete_material",49,"write",("GetTag","GetMaterial","Remove","Free"),"Delete a managed unassigned material; reject remaining references."),
     ("detach_material",50,"write",("GetTag","GetMaterial","Remove","Free"),"Detach the expected managed material from a supported object; preserve the material resource."),
     ("set_boolean_parameter",51,"write",("GetParameter","SetParameter"),"Set a reviewed Boolean description parameter and verify readback."),
     ("get_boolean_parameter",52,"read",("GetParameter",),"Read a reviewed Boolean description parameter."),
@@ -75,7 +75,7 @@ RESOURCE_READS={
     46: ("get_first_child","GetDown"),
     47: ("get_next_sibling","GetNext"),
 }
-SCENE_LIMIT=165
+SCENE_LIMIT=173
 SPECS=tuple(sorted(SPECS+tuple((name,op,"read",(method,),f"Read reviewed {cls}::{method}.")
     for op,(name,cls,method,kinds,lo,hi,field) in SCALAR_READS.items())+
     tuple((name,op,"read",(method,),f"Read reviewed {cls}::{method}; complete native numeric result.")

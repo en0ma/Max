@@ -181,3 +181,8 @@ Generate bounded complete description paths from the parameter catalog and compa
 ## Typed DAG composition execution
 
 Replace sequence-only recipes with reviewed typed dependency graphs. Topologically order and flatten nested recipes; reject cycles, unknown dependencies, invalid types and conditionally unavailable outputs. Select Boolean input-controlled branches at preflight; pass actual verified native results to consumers, validating dependent frames immediately before invocation. Static arguments and full selected budget are prevalidated; writes remain inside active transactions. Add nested cube and copy-position recipes and exercise both branch choices in the 165-request fixture. No arbitrary user-authored execution plans or result-dependent branches are enabled.
+
+
+## Ordered overlapping resource undo
+
+Replace the one-bit-per-resource rejection rule with an explicit lifetime event journal. Record one initial CHANGE or NEWOBJ plus a subsequent DELETEOBJ where applicable. Permit material deletion after detaching all managed references. Extend acceptance to edit/delete subtree, create/delete object and material, and detach/delete material followed by undo. Independent host state must match the original snapshot. 173 native requests in the cumulative fixture; real SDK and licensed undo evidence are separate gates.

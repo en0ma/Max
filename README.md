@@ -349,3 +349,7 @@ Dynamic description matching compares all levels (up to sixteen) of a reviewed p
 ### Typed DAG composition execution
 
 Reviewed recipes compile a topologically ordered dependency graph, flatten nested compositions, select Boolean input-controlled branches, and use actual verified native results for dataflow. All static fields, known frames and the complete selected request budget are checked before execution. Dependent arguments are validated before their consuming operation. Write recipes require an active transaction; failure stops the plan without automatic retry or commit. The nested cube recipe replaces the old position-only recipe, and copy_position demonstrates read-to-write dataflow. The 165-request fixture exercises both conditional branches. Arbitrary user-supplied plans and result-dependent branching are not authorized.
+
+### Overlapping resource undo journal
+
+The owner records CHANGE, NEWOBJ and DELETEOBJ as distinct ordered lifetime events. Existing objects can be edited then deleted, and new objects/materials can be created then deleted in a transaction; a material can be deleted after detaching its last managed reference. Subtree preflight and independent host rollback checks remain mandatory. A portable journal fixture tests state transitions; the 173-request scene fixture covers the overlap cases. This does not establish arbitrary SDK resource ownership or actual host undo behavior until licensed acceptance passes.
