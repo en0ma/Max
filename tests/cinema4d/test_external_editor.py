@@ -104,10 +104,18 @@ class Mesh(Point):
         return True
     def GetNgonCount(self):return 0
     def GetPolygonTranslationMap(self):return len(self.faces),list(range(len(self.faces)))
+class Shader(Node):
+    def __init__(self,kind):super().__init__(kind,"bitmap");self.path=""
+    def __getitem__(self,key):return self.path
+    def __setitem__(self,key,v):self.path=v
 class Material(Node):
-    def __init__(self):super().__init__(4,"material");self.color=Vec(.1,.2,.3)
-    def __getitem__(self,key):return self.color
-    def __setitem__(self,key,v):self.color=v
+    def __init__(self):
+        super().__init__(4,"material");self.color=Vec(.1,.2,.3);self.shader=None;self.link=None;self.enabled=True
+    def __getitem__(self,key):return {1:self.color,61:self.link,62:self.enabled}[key]
+    def __setitem__(self,key,v):setattr(self,{1:"color",61:"link",62:"enabled"}[key],v)
+    def GetFirstShader(self):return self.shader
+    def InsertShader(self,shader):self.shader=shader
+    def Message(self,what):pass
 class Texture(Node):
     def __init__(self):super().__init__(20,"texture");self.material=None;self.restriction=""
     def SetMaterial(self,material):self.material=material
@@ -148,7 +156,9 @@ def load(path,*args):return pickle.loads(Path(path).read_bytes())
 def api():
     return SimpleNamespace(Vector=Vec,PointObject=Point,PolygonObject=Mesh,CPolygon=Polygon,
         SplineObject=Spline,SPLINETYPE_LINEAR=0,SPLINEOBJECT_CLOSED=31,
-        Mmaterial=4,MATERIAL_COLOR_COLOR=1,Ttexture=20,TEXTURETAG_RESTRICTION=21,
+        Mmaterial=4,MATERIAL_COLOR_COLOR=1,MATERIAL_COLOR_SHADER=61,MATERIAL_USE_COLOR=62,
+        Xbitmap=60,BITMAPSHADER_FILENAME=63,BaseShader=Shader,
+        Ttexture=20,TEXTURETAG_RESTRICTION=21,
         TextureTag=Texture,BaseMaterial=lambda kind:Material(),MSG_UPDATE=1,SAVEDOCUMENTFLAGS_DONTADDTORECENTLIST=0,
         FORMAT_C4DEXPORT=0,SCENEFILTER_OBJECTS=1,SCENEFILTER_MATERIALS=2,
         COPYFLAGS_NONE=0,RDATA_XRES=10,RDATA_YRES=11,RDATA_RENDERENGINE=12,
@@ -334,6 +344,68 @@ class ExternalEditorTests(unittest.TestCase):
             job=jobs.create(editor,[[first],[valid]])
             self.assertEqual(jobs.advance(job)["status"],"ready")
             self.assertEqual(jobs.advance(job)["status"],"completed")
+
+    def test_bitmap_creation_rollback_and_asset_integrity(self):
+        import hashlib
+        from host.cinema4d.agent_jobs import ExternalCheckpoints
+        from host.cinema4d.external_owner import ExternalOwner
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"source.c4d";save(Doc(),source)
+            asset=root/"texture.png";asset.write_bytes(b"fixture image")
+            second=root/"other.png";second.write_bytes(b"other image")
+            assets={"texture":asset,"other":second};identity=("a"*64,"fixture","b"*64)
+            editor=ExternalEditor.open(api(),source,root/"output",rules={},assets=assets)
+            owner=ExternalOwner(editor,identity)
+            def call(operation,**args):return owner.invoke(editor.by_name[operation],args)
+            mat=call("inventory")["materials"][0]["material_id"]
+            call("begin_edit_transaction")
+            with self.assertRaises(Rejected):call("attach_color_bitmap",material_id=mat,asset="missing")
+            expected={"asset":"texture","sha256":hashlib.sha256(b"fixture image").hexdigest(),"enabled":True}
+            self.assertEqual(call("attach_color_bitmap",material_id=mat,asset="texture"),expected)
+            with self.assertRaises(Rejected):call("attach_color_bitmap",material_id=mat,asset="other")
+            call("rollback_edit_transaction")
+            self.assertEqual(call("get_color_bitmap",material_id=mat)["asset"],"")
+            call("begin_edit_transaction")
+            call("attach_color_bitmap",material_id=mat,asset="texture")
+            call("set_bitmap_asset",material_id=mat,shader=1,asset="other")
+            call("commit_edit_transaction")
+            cp=ExternalCheckpoints(editor.c4d,root/"cp",identity,policy_revision="fixture",editor_options={"rules":{},"assets":assets})
+            key=cp.save(editor);restored=cp.restore(key)
+            self.assertEqual(restored.invoke(restored.by_name["get_color_bitmap"],{"material_id":mat})["asset"],"other")
+            second.write_bytes(b"changed")
+            with self.assertRaises(Rejected):call("get_color_bitmap",material_id=mat)
+            self.assertIsNone(load(source).materials[0].GetFirstShader())
+            owner.close()
+
+    def test_joint_pose_sampling_preserves_scoped_hierarchy(self):
+        from unittest.mock import patch
+        from host.cinema4d.external_owner import ExternalOwner
+        from host.cinema4d.agent_jobs import primitive_factories
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);c4d=api();c4d.Ojoint=40
+            c4d.BaseObject=lambda kind:Node(kind,"")
+            c4d.BaseTime=lambda frame,fps:(frame,fps);c4d.BUILDFLAGS_NONE=0
+            def blank():
+                doc=Doc();doc.root=None;doc.materials=[];return doc
+            c4d.documents.BaseDocument=blank
+            editor=ExternalEditor.new(c4d,root,rules={},resource_rules=primitive_factories(c4d))
+            owner=ExternalOwner(editor,("a"*64,"fixture","b"*64))
+            def call(operation,**args):return owner.invoke(editor.by_name[operation],args)
+            call("begin_edit_transaction")
+            joint=call("create_reviewed_object",factory="joint",parent_id="",name="Root")["object_id"]
+            tip=call("create_reviewed_object",factory="joint",parent_id=joint,name="Tip")["object_id"]
+            call("commit_edit_transaction")
+            def passes(doc,*args):
+                doc.root.child.pos.x=doc.time[0];return True
+            with patch.object(Doc,"ExecutePasses",passes):
+                result=call("sample_joint_pose",object_id=joint,frames=[0,10,20])
+                self.assertEqual(result["joint_count"],2)
+                self.assertEqual([s["joints"][1]["global_matrix"][0] for s in result["samples"]],[0,10,20])
+                self.assertTrue(all(s["joints"][1]["parent_id"]==joint and s["joints"][1]["object_id"]==tip for s in result["samples"]))
+                self.assertFalse(result["skin_deformation_verified"])
+                self.assertEqual(editor.doc.root.child.pos.x,0)
+                with self.assertRaises(Rejected):call("sample_joint_pose",object_id=joint,frames=[1,1])
+            owner.close()
 
     def test_resource_relationship_pagination_and_stable_handles(self):
         from host.cinema4d.external_owner import ExternalOwner

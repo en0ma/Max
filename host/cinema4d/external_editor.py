@@ -123,6 +123,10 @@ def observed_state(doc,c4d=None):
         for material,row in zip(doc.GetMaterials(),materials):
             if material.GetType()==c4d.Mmaterial:
                 row["color"]=vec(material[c4d.MATERIAL_COLOR_COLOR])
+                if hasattr(c4d,"MATERIAL_COLOR_SHADER") and hasattr(c4d,"MATERIAL_USE_COLOR"):
+                    shader=material[c4d.MATERIAL_COLOR_SHADER]
+                    row["color_channel"]={"enabled":bool(material[c4d.MATERIAL_USE_COLOR]),
+                        "shader_type":shader.GetType() if shader is not None else None}
     if c4d is not None and hasattr(c4d,"Ttexture"):
         native_materials=doc.GetMaterials()
         for (obj,_),state in zip(rows,objects):
@@ -323,6 +327,32 @@ class ExternalEditor:
                 raise RuntimeError("mesh creation readback mismatch")
             self.edited[("get_mesh",json.dumps(base,sort_keys=True))]=("get_mesh",base,actual)
             return base
+        except Exception:
+            self.uncertain=True;raise
+
+    def _attach_color_bitmap(self,args):
+        c4d=self.c4d;material=self.locate(args["material_id"],True)
+        if (material.GetType()!=c4d.Mmaterial or material.GetCTracks() or
+            material.GetFirstShader() is not None or material[c4d.MATERIAL_COLOR_SHADER] is not None):
+            raise Rejected("empty static standard material shader tree required")
+        asset=self.assets.get(args["asset"])
+        if asset is None or asset[0].is_symlink() or digest(asset[0])!=asset[1]:
+            raise Rejected("asset not provisioned or changed")
+        if sum(path==asset[0] for path,_ in self.assets.values())!=1:raise Rejected("ambiguous asset token")
+        shader=c4d.BaseShader(c4d.Xbitmap)
+        if shader is None or shader.GetType()!=c4d.Xbitmap:raise Rejected("bitmap shader allocation failed")
+        shader[c4d.BITMAPSHADER_FILENAME]=str(asset[0])
+        try:
+            material.InsertShader(shader)
+            material[c4d.MATERIAL_COLOR_SHADER]=shader
+            material[c4d.MATERIAL_USE_COLOR]=True
+            material.Message(c4d.MSG_UPDATE)
+            base={"material_id":args["material_id"]}
+            actual=self._read("get_color_bitmap",base)
+            if actual!={"asset":args["asset"],"sha256":asset[1],"enabled":True}:
+                raise RuntimeError("bitmap shader link verification failed")
+            self.edited[("get_color_bitmap",json.dumps(base,sort_keys=True))]=("get_color_bitmap",base,actual)
+            return actual
         except Exception:
             self.uncertain=True;raise
 
@@ -595,6 +625,9 @@ class ExternalEditor:
         if name=="sample_evaluated_geometry":
             from host.cinema4d.observation import sample_evaluated_geometry
             return sample_evaluated_geometry(self,args["object_id"],args["frames"])
+        if name=="sample_joint_pose":
+            from host.cinema4d.observation import sample_joint_pose
+            return sample_joint_pose(self,args["object_id"],args["frames"])
         if name=="inspect_assets":
             return self._inspect_assets(doc)
         if name=="render_frames":
@@ -664,6 +697,18 @@ class ExternalEditor:
             return {"parameters":rows}
         if name=="inspect_shaders":
             return {"shaders":[row for _,row in self._shaders(obj)]}
+        if name=="get_color_bitmap":
+            if obj.GetType()!=c4d.Mmaterial:raise Rejected("standard material required")
+            shader=obj[c4d.MATERIAL_COLOR_SHADER]
+            enabled=bool(obj[c4d.MATERIAL_USE_COLOR])
+            if shader is None:return {"asset":"","sha256":"","enabled":enabled}
+            if shader.GetType()!=c4d.Xbitmap or not any(node==shader for node,_ in self._shaders(obj)):
+                raise Rejected("reviewed owned bitmap shader required")
+            path=Path(str(shader[c4d.BITMAPSHADER_FILENAME]))
+            matches=[(token,sha) for token,(asset,sha) in self.assets.items() if path.is_absolute() and path.resolve()==asset]
+            if len(matches)!=1 or not path.is_file() or path.is_symlink() or digest(path)!=matches[0][1]:
+                raise Rejected("unprovisioned or changed bitmap asset")
+            return {"asset":matches[0][0],"sha256":matches[0][1],"enabled":enabled}
         if name=="get_bitmap_asset":
             shader=self._bitmap(obj,args["shader"])
             return {"value":str(shader[c4d.BITMAPSHADER_FILENAME])}
@@ -1296,6 +1341,8 @@ class ExternalEditor:
             return self._create_linear_spline(args)
         if name=="create_polygon_mesh":
             return self._create_polygon_mesh(args)
+        if name=="attach_color_bitmap":
+            return self._attach_color_bitmap(args)
         if name in ("create_standard_material","assign_standard_material"):
             return self._material_structure(name,args)
         if name in ("reparent_object","duplicate_object","delete_object"):
@@ -1337,6 +1384,11 @@ class ExternalEditor:
             if actual.keys()!=desired.keys() or any(not close(actual[k],v) for k,v in desired.items()):
                 raise RuntimeError("external edit readback mismatch")
             self.edited[edit_key]=(reader,base,actual)
+            if name=="set_bitmap_asset":
+                material_args={"material_id":args["material_id"]}
+                tracked=("get_color_bitmap",json.dumps(material_args,sort_keys=True))
+                if tracked in self.edited:
+                    self.edited[tracked]=("get_color_bitmap",material_args,self._read("get_color_bitmap",material_args))
             # Refresh a previously recorded whole mesh after individual edits.
             if name=="set_keyframe":
                 old=("get_keyframe_interpolation",json.dumps(base,sort_keys=True))
@@ -1501,23 +1553,24 @@ def verify_asset_package(c4d,workspace):
         for x in range(16): bitmap.SetPixel(x,y,x*16,y*16,128)
     if bitmap.Save(str(texture),c4d.FILTER_PNG)!=c4d.IMAGERESULT_OK: raise RuntimeError("texture save")
     texture_hash=digest(texture)
-    source=root/"source.c4d"
-    doc=c4d.documents.BaseDocument()
-    material=c4d.BaseMaterial(c4d.Mmaterial)
-    shader=c4d.BaseShader(c4d.Xbitmap)
-    if material is None or shader is None: raise RuntimeError("asset fixture allocation")
-    shader[c4d.BITMAPSHADER_FILENAME]=str(texture)
-    material.InsertShader(shader)
-    material[c4d.MATERIAL_COLOR_SHADER]=shader
-    material[c4d.MATERIAL_USE_COLOR]=True
-    doc.InsertMaterial(material)
-    obj=c4d.BaseObject(c4d.Ocube)
-    tag=c4d.TextureTag(); tag.SetMaterial(material); obj.InsertTag(tag)
-    doc.InsertObject(obj)
-    if not c4d.documents.SaveDocument(doc,str(source),c4d.SAVEDOCUMENTFLAGS_DONTADDTORECENTLIST,c4d.FORMAT_C4DEXPORT):
-        raise RuntimeError("asset fixture save")
+    # The trusted fixture provisions only the texture bytes; the editor
+    # constructs the native scene and all links via the reviewed contracts.
+    from host.cinema4d.agent_jobs import primitive_factories
+    assets={"texture":texture}
+    editor=ExternalEditor.new(c4d,root/"build",assets=assets,resource_rules=primitive_factories(c4d))
+    call=lambda operation,**args:editor.invoke(editor.by_name[operation],args)
+    call("begin_edit_transaction")
+    material=call("create_standard_material",name="Texture material",color=[1.,1.,1.])["material_id"]
+    receipt=call("attach_color_bitmap",material_id=material,asset="texture")
+    if receipt!={"asset":"texture","sha256":texture_hash,"enabled":True}:raise RuntimeError("bitmap receipt mismatch")
+    obj=call("create_reviewed_object",factory="cube",parent_id="",name="Textured cube")["object_id"]
+    call("assign_standard_material",object_id=obj,material_id=material)
+    call("commit_edit_transaction")
+    saved=call("save_scene")
+    source=editor.workspace/(saved["checkpoint_id"]+".c4d")
     source_hash=digest(source)
-    editor=ExternalEditor.open(c4d,source,root/"output")
+    editor.close()
+    editor=ExternalEditor.open(c4d,source,root/"output",assets=assets)
     receipt=editor.invoke(editor.by_name["package_scene"],{})
     if (not receipt["verified"] or receipt["isolated_assets"]<1 or
         not any(f["sha256"]==texture_hash for f in receipt["files"]) or

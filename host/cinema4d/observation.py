@@ -106,3 +106,51 @@ def sample_evaluated_geometry(editor,ident,frames):
     return {"object_id":ident,"fps":editor.doc.GetFps(),"samples":samples,
             "total_evaluated_nodes":nodes,"total_points":points,"total_polygons":polygons,
             "evaluation_mode":"independent_document_clones","simulation_replay_verified":False}
+
+
+MAX_JOINTS=128
+
+def sample_joint_pose(editor,ident,frames):
+    """Sample an editable joint-only hierarchy; not skinning/IK evidence."""
+    from host.cinema4d.external_document import inventory
+    from host.cinema4d.external_editor import topology
+    editor.check()
+    if editor.transaction is not None:raise Rejected("evaluate at a committed boundary")
+    if (type(frames) is not list or not 1<=len(frames)<=MAX_SAMPLE_FRAMES or
+        any(type(f) is not int or not -100000<=f<=100000 for f in frames) or
+        any(a>=b for a,b in zip(frames,frames[1:]))):raise Rejected("sample frames must be strictly increasing")
+    c4d=editor.c4d
+    root=editor.locate(ident)
+    if root.GetType()!=getattr(c4d,"Ojoint",None):raise Rejected("joint root required")
+    rows,_,_=inventory(editor.doc)
+    root_index=next(i for i,(obj,_) in enumerate(rows) if obj==root)+1
+    selected=[];included=set()
+    for obj,row in rows:
+        if row["id"]!=root_index and row["parent"] not in included:continue
+        if obj.GetType()!=c4d.Ojoint:raise Rejected("joint-only subtree required")
+        if len(selected)>=MAX_JOINTS:raise Rejected("joint sample budget")
+        included.add(row["id"])
+        selected.append((row["id"],row["parent"] if row["parent"] in included else 0))
+    before=observed_state(editor.doc,c4d);expected_topology=topology(editor.doc)
+    fps=editor.doc.GetFps()
+    if not 1<=fps<=1000:raise Rejected("invalid document FPS")
+    samples=[]
+    for frame in frames:
+        clone=editor.doc.GetClone(c4d.COPYFLAGS_NONE)
+        if clone is None:raise RuntimeError("joint sample clone failed")
+        clone.SetTime(c4d.BaseTime(frame,fps))
+        if clone.ExecutePasses(None,True,True,True,c4d.BUILDFLAGS_NONE) is False:
+            raise RuntimeError("joint evaluation failed")
+        if topology(clone)!=expected_topology:raise RuntimeError("evaluated joint topology changed")
+        clone_rows,_,_=inventory(clone);joints=[]
+        for index,parent in selected:
+            obj,_=clone_rows[index-1]
+            transform=list(matrix(obj.GetMg()))
+            if len(transform)!=12 or any(not math.isfinite(v) for v in transform):raise RuntimeError("invalid joint matrix")
+            joints.append({"object_id":editor.oid(editor.object_order[index-1]),
+                "parent_id":editor.oid(editor.object_order[parent-1]) if parent else "",
+                "global_matrix":transform})
+        samples.append({"frame":frame,"joints":joints})
+    if observed_state(editor.doc,c4d)!=before:raise RuntimeError("joint observation changed source scene")
+    return {"object_id":ident,"fps":fps,"joint_count":len(selected),"samples":samples,
+            "evaluation_mode":"independent_document_clones","skin_deformation_verified":False}

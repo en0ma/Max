@@ -237,7 +237,7 @@ class AgentJobs:
                     preflight_value(call["arguments"][field],schema,ids)
                 ids.add(ident)
             names={self.rows[c["capability_id"]]["name"] for c in stage}
-            if names & {"evaluate_geometry","sample_evaluated_geometry"} and any(self.rows[c["capability_id"]]["effect"]=="write" for c in stage):
+            if names & {"evaluate_geometry","sample_evaluated_geometry","sample_joint_pose"} and any(self.rows[c["capability_id"]]["effect"]=="write" for c in stage):
                 raise ValueError("evaluation requires a read-only stage")
         if len(encoded(stages))>MAX_JOURNAL//2: raise ValueError("plan size limit")
         key=secrets.token_hex(16)
@@ -422,3 +422,32 @@ def verify_procedural_jobs(c4d,workspace,identity,*,editor_options=None):
         raise RuntimeError("procedural hierarchy mismatch")
     return {"verified":True,"stages":4,"editable_profile":True,"generated_geometry":True,
             "parameter_revision":True,"light_settings":True,"resumed":True}
+
+
+def verify_joint_jobs(c4d,workspace,identity):
+    """Licensed joint-chain animation and evaluated pose conformance."""
+    root=Path(workspace)/"joint-job-conformance"
+    options={"resource_rules":primitive_factories(c4d)}
+    checkpoints=ExternalCheckpoints(c4d,root,identity,policy_revision="joint-pose-v1",editor_options=options)
+    editor=ExternalEditor.new(c4d,root,**options)
+    def call(ident,operation,**args):return {"id":ident,"capability_id":editor.by_name[operation],"arguments":args}
+    ref=lambda ident:{"$result":[ident,"object_id"]}
+    plan=[
+        [call("root","create_reviewed_object",factory="joint",parent_id="",name="Root joint"),
+         call("mid","create_reviewed_object",factory="joint",parent_id=ref("root"),name="Mid joint"),
+         call("tip","create_reviewed_object",factory="joint",parent_id=ref("mid"),name="Tip joint"),
+         call("mid_pose","set_transform",object_id=ref("mid"),position=[0,50,0],rotation=[0,0,0],scale=[1,1,1]),
+         call("tip_pose","set_transform",object_id=ref("tip"),position=[0,50,0],rotation=[0,0,0],scale=[1,1,1])],
+        [call("start","upsert_vector_keyframe",object_id=ref("root"),channel="rotation",frame=0,value=[0,0,0],interpolation="linear"),
+         call("end","upsert_vector_keyframe",object_id=ref("root"),channel="rotation",frame=24,value=[0,0,1.0],interpolation="linear")],
+        [call("pose","sample_joint_pose",object_id=ref("root"),frames=[0,12,24])]
+    ]
+    service=AgentJobs(checkpoints);job=service.create(editor,plan)
+    service.advance(job);service=AgentJobs(checkpoints);service.advance(job);service.advance(job)
+    result=service.load(job);out=result["results"];poses=out["pose"]
+    tip=out["tip"]["object_id"];mid=out["mid"]["object_id"]
+    samples=[next(j for j in sample["joints"] if j["object_id"]==tip) for sample in poses["samples"]]
+    if (result["status"]!="completed" or poses["joint_count"]!=3 or any(j["parent_id"]!=mid for j in samples) or
+        close(samples[0]["global_matrix"][:3],samples[-1]["global_matrix"][:3])):
+        raise RuntimeError("joint pose conformance mismatch")
+    return {"verified":True,"joints":3,"animated_pose":True,"resumed":True,"skin_deformation_verified":False}
