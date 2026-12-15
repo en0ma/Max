@@ -1,11 +1,10 @@
 name: Local Cinema 4D build entrypoint
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'scripts/build-and-test-cinema4d.ps1'
-      - '.github/workflows/local-cinema4d-build.yml'
   workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 permissions:
   contents: read
 jobs:
@@ -13,7 +12,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 40
     env:
-      INSTALLER_URL: https://mx-app-blob-prod.maxon.net/mx-package-production/installer/windows/maxon/cinema4d/releases/2027.0.0/Cinema4D_2027_2027.0_Win.exe
+      INSTALLER_URL: https://mx-app-blob-prod.maxon.net/mx-package-production/installer/windows/maxon/cinema4d/releases/2027.1.1/Cinema4D_2027_2027.1.1_Win.exe
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,17 +47,33 @@ jobs:
           } | ConvertTo-Json | Set-Content install-report.json
           "C4D_ROOT=$prefix" >> $env:GITHUB_ENV
           "OMNI_C4DPY=$($hostExe.FullName)" >> $env:GITHUB_ENV
-          if ($sdk) { "C4D_SDK_ARCHIVE=$($sdk.FullName)" >> $env:GITHUB_ENV }
-      - name: Validate standalone build script using actual installed SDK
+          if (-not $sdk) { throw "Bundled official SDK archive missing" }
+          "C4D_SDK_ARCHIVE=$($sdk.FullName)" >> $env:GITHUB_ENV
+      - name: Compile and link native module using actual installed SDK (no license)
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'local-omni-build'
           ./scripts/build-and-test-cinema4d.ps1 -Cinema4D (Split-Path $env:OMNI_C4DPY) -SdkArchive $env:C4D_SDK_ARCHIVE -OutputDirectory $out -BuildOnly
           Copy-Item (Join-Path $out 'build-summary.json') local-build-summary.json
+          $report = Get-Content local-build-summary.json -Raw | ConvertFrom-Json
+          if (-not $report.native_build_ok -or $report.live_requested -ne $false -or $report.sdk_sha256 -notmatch "^[a-fA-F0-9]{64}$" -or $report.native_sha256 -notmatch "^[a-fA-F0-9]{64}$") { throw "Native build evidence missing or invalid" }
           Get-Content local-build-summary.json
+      - name: Verify real SDK discovery for reviewed scene contracts
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary=:all: tree-sitter==0.25.2 tree-sitter-cpp==0.23.4
+          if ($LASTEXITCODE -ne 0) { throw 'SDK discovery dependency installation failed' }
+          $index = Join-Path $env:RUNNER_TEMP 'omni-regression-syntax'
+          python research_sdk/inventory.py --archive $env:C4D_SDK_ARCHIVE --out $index
+          if ($LASTEXITCODE -ne 0) { throw 'Real SDK inventory failed' }
+          $catalog = Join-Path $env:RUNNER_TEMP 'omni-regression-catalog.json'
+          python -m capability_registry.scene_catalog --index (Join-Path $index 'syntax-index.private.json') --archive $env:C4D_SDK_ARCHIVE --out $catalog
+          if ($LASTEXITCODE -ne 0) { throw 'Reviewed scene capability discovery failed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: local-build-summary
-          path: local-build-summary.json
+          path: |
+            local-build-summary.json
+            install-report.json
           if-no-files-found: ignore
