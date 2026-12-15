@@ -4,11 +4,18 @@ import threading
 import time
 import unittest
 from host.cinema4d.sessions import SceneSessions
-from host.cinema4d.session_broker import SessionBroker
+from host.cinema4d.session_broker import SessionBroker,verify_network_sessions
 from host.cinema4d import rpc_lab as rpc
 from tests.cinema4d.test_sessions import FixtureScene
 
 class BrokerTests(unittest.TestCase):
+    def test_full_network_conformance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manager=SceneSessions(tmp,None,("a"*64,"fixture","b"*64),1,scene_type=FixtureScene)
+            self.assertEqual(verify_network_sessions(manager),
+                {"verified":True,"clients":2,"credential_replay_rejected":True})
+            self.assertFalse(manager.sessions)
+
     def test_two_clients_and_one_use_credentials(self):
         with tempfile.TemporaryDirectory() as tmp:
             manager=SceneSessions(tmp,None,("a"*64,"fixture","b"*64),1,scene_type=FixtureScene)

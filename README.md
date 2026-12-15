@@ -358,3 +358,5 @@ Trusted local `.c4d` files can be loaded for bounded hierarchy/material/tag/trac
 ### Concrete reflected SDK member
 
 The reviewed `verify_reflection_invocation` capability uses the actual SDK `maxon::reflection::Function::IsPure() const` member, selected by enclosing interface, simple name, const-instance kind, exact Bool return and zero explicit parameters. The receiver is the borrowed SDK metadata instance; reflected invocation is compared with its direct SDK call. The 182-request acceptance fixture now requires this operation. Missing or ambiguous reflection metadata is rejected, never substituted by a direct-call fallback. Licensed evidence is still required.
+
+The authorized managed-session conformance path additionally exercises the actual loopback broker with two client threads, independent object creation/readback, save/checkpoint/retirement and credential replay rejection. The same test runs against the fixture owner in CI.

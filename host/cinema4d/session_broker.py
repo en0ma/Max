@@ -31,7 +31,7 @@ class SessionBroker:
         """Locally provision a secret; never log it."""
         self.manager._check()
         info=self.manager.describe(session_id)
-        if info["closed"] or session_id in self.manager.bound:
+        if info["closed"] or self.manager.sessions[session_id][0].transaction is not None or session_id in self.manager.bound:
             raise ValueError("session unavailable")
         with self.lock:
             if self.stop.is_set() or session_id in self.leased or session_id in self.grants.values():
@@ -129,3 +129,38 @@ class SessionBroker:
         for thread in workers: thread.join(1)
     def __enter__(self): return self
     def __exit__(self,*args): self.close()
+
+def verify_network_sessions(manager):
+    """Real socket conformance; usable with fixture or licensed owner."""
+    import time
+    a,b=manager.open(),manager.open()
+    with SessionBroker(manager,timeout=30) as broker:
+        grants=[broker.issue(a),broker.issue(b)]
+        results=queue.Queue()
+        def client(grant,kind):
+            try:
+                with socket.create_connection(("127.0.0.1",grant["port"]),timeout=30) as sock:
+                    sock.sendall(bytes.fromhex(grant["token"]))
+                    if rpc.recv_exact(sock,1)!=b"\1": raise RuntimeError("session auth failed")
+                    for seq,op,args,expected in ((1,4,(kind,),(1,kind,0)),(2,9,(1,),(1,kind,0)),(3,10,(),(1,0,0))):
+                        raw=rpc.scene_request(seq,op,*args)
+                        sock.sendall(raw)
+                        if rpc.scene_response(raw,rpc.recv_exact(sock,rpc.RES.size))!=(0,expected):
+                            raise RuntimeError("network readback mismatch")
+                results.put((kind,True))
+            except Exception: results.put((kind,False))
+        threads=[threading.Thread(target=client,args=(grant,kind),daemon=True) for grant,kind in zip(grants,(2,3))]
+        for thread in threads: thread.start()
+        deadline=time.monotonic()+45
+        while any(t.is_alive() for t in threads) and time.monotonic()<deadline:
+            broker.pump()
+            time.sleep(.005)
+        if any(t.is_alive() for t in threads) or results.qsize()!=2 or set(results.get_nowait() for _ in range(2))!={(2,True),(3,True)}:
+            raise RuntimeError("two-client network conformance failed")
+        with socket.create_connection(("127.0.0.1",broker.port),timeout=5) as sock:
+            sock.sendall(bytes.fromhex(grants[0]["token"]))
+            if rpc.recv_exact(sock,1)!=b"\0": raise RuntimeError("replayed connection credential accepted")
+    for key in (a,b):
+        manager.publish_closed(key)
+        manager.retire(key)
+    return {"verified":True,"clients":2,"credential_replay_rejected":True}

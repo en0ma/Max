@@ -176,7 +176,7 @@ class SceneSessions:
         self.bound.discard(key)
 
 def verify_managed_sessions(workspace,manifest,identity,plugin_id):
-    """Independent licensed conformance, separate from the 181-call fixture."""
+    """Independent licensed conformance, separate from the 182-call fixture."""
     sessions=SceneSessions(workspace,manifest,identity,plugin_id)
     a,b=sessions.open(),sessions.open()
     def invoke(key,op,*args):
@@ -230,5 +230,7 @@ def verify_managed_sessions(workspace,manifest,identity,plugin_id):
     sessions.checkpoint(imported)
     sessions.retire(imported)
     if digest(source)!=sha: raise RuntimeError("external source changed")
+    from host.cinema4d.session_broker import verify_network_sessions
+    network=verify_network_sessions(sessions)
     return {"verified":True,"interleaved_documents":2,"resumed":True,"monotonic_identity":True,
-            "undo_isolated":True,"external_import":True,"external_source_preserved":True}
+            "undo_isolated":True,"external_import":True,"external_source_preserved":True,"network":network}

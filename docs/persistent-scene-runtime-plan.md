@@ -235,3 +235,7 @@ Add bounded local external-file inspection and explicit import of the reviewed s
 ## Concrete reflection invocation contract
 
 Register Function::IsPure() const as the first reviewed reflected metadata capability. Match enclosing SDK interface ID, simple name, kind, exact return type and zero explicit arguments; pass only a borrowed SDK Function receiver and compare to direct SDK readback. Add native dispatch, MCP schema, fixture wire tests and 182-call licensed conformance coverage. No arbitrary reflection IDs or caller pointers are accepted.
+
+## Licensed multi-client transport conformance
+
+Run two actual authenticated socket clients against separate managed documents, with owner-thread pumping, independent native allocation/readback/save, checkpoint publication and retirement. Replayed connection credentials must be rejected. The same conformance function is exercised by fixture CI. Reject network grants while a transaction is active.
