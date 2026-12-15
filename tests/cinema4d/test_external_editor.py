@@ -16,6 +16,9 @@ class Node:
     def GetName(self):return self.name
     def SetName(self,x):self.name=x
     def GetType(self):return self.kind
+    def GetDocument(self):return self.doc
+    def GetCache(self):return None
+    def GetDeformCache(self):return None
     def GetDown(self):return self.child
     def GetUp(self):return self.parent
     def SetMg(self,m):self.pos=m.off
@@ -100,7 +103,11 @@ class Doc:
     def GetActiveRenderData(self):return self.render
     def GetFirstObject(self):return self.root
     def GetMaterials(self):return self.materials
-    def GetFps(self):return 30
+    def GetFps(self):return getattr(self,"fps",30)
+    def SetFps(self,fps):self.fps=fps
+    def GetClone(self,flags):return copy.deepcopy(self)
+    def SetTime(self,time):self.time=time
+    def ExecutePasses(self,*args):return True
 
 def save(doc,path,*args):Path(path).write_bytes(pickle.dumps(doc));return True
 def load(path,*args):return pickle.loads(Path(path).read_bytes())
@@ -116,6 +123,20 @@ class ExternalEditorTests(unittest.TestCase):
         self.assertIs(type(validate_value(12,VALUE)),int)
         self.assertIs(type(validate_value(True,VALUE)),bool)
         with self.assertRaises(Rejected):validate_value(float("nan"),VALUE)
+
+    def test_blank_creation_benchmark_through_jobs(self):
+        from host.cinema4d.agent_jobs import verify_agent_jobs
+        with tempfile.TemporaryDirectory() as tmp:
+            c4d=api()
+            def blank():
+                doc=Doc();doc.root=None;doc.materials=[];return doc
+            c4d.documents.BaseDocument=blank
+            c4d.Onull=1;c4d.Ocube=3;c4d.Ocamera=10;c4d.Olight=11
+            c4d.BaseObject=lambda kind:Mesh() if kind==3 else Node(kind,"")
+            c4d.BaseTime=lambda frame,fps:(frame,fps)
+            c4d.BUILDFLAGS_NONE=0
+            result=verify_agent_jobs(c4d,tmp,("a"*64,"fixture","b"*64),editor_options={"rules":{}})
+            self.assertEqual(result,{"verified":True,"stages":3,"objects":4,"evaluated_geometry":True,"resumed":True})
 
     def test_evaluated_geometry_and_paginated_scene_search(self):
         from host.cinema4d.external_owner import ExternalOwner
@@ -154,6 +175,8 @@ class ExternalEditorTests(unittest.TestCase):
             plan=[[call("first","rename_object",object_id=obj,name="stage one")],
                   [call("second","rename_object",object_id=obj,name={"$result":["first","name"]})],
                   [call("observed","search_scene",query="stage one",offset=0,limit=1)]]
+            with self.assertRaises(ValueError):
+                jobs.create(editor,[[call("bad","rename_object",object_id=obj,name={"$result":["later","name"]})]])
             job=jobs.create(editor,plan)
             self.assertEqual(jobs.advance(job)["status"],"ready")
             # Simulated process restart and an interrupted stage marker.

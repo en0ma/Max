@@ -141,10 +141,24 @@ class AgentJobs:
                 ident=call["id"]; row=self.rows.get(call["capability_id"])
                 if (type(ident) is not str or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",ident) or ident in ids or
                     row is None or row["name"] in FORBIDDEN or type(call["arguments"]) is not dict):raise ValueError("invalid stage call")
+                # Result references must point to earlier calls. Validate
+                # reference syntax before creating any checkpoint or scene.
+                def references(value):
+                    if type(value) is dict:
+                        if "$result" in value:
+                            path=value["$result"]
+                            if set(value)!={"$result"} or type(path) is not list or not 2<=len(path)<=12 or type(path[0]) is not str or path[0] not in ids or any(type(p) not in (str,int) for p in path[1:]):
+                                raise ValueError("invalid or forward result reference")
+                        else:
+                            for item in value.values(): references(item)
+                    elif type(value) is list:
+                        for item in value: references(item)
+                references(call["arguments"])
                 ids.add(ident)
             names={self.rows[c["capability_id"]]["name"] for c in stage}
             if "evaluate_geometry" in names and any(self.rows[c["capability_id"]]["effect"]=="write" for c in stage):
                 raise ValueError("evaluation requires a read-only stage")
+        if len(encoded(stages))>MAX_JOURNAL//2: raise ValueError("plan size limit")
         key=secrets.token_hex(16)
         data={"id":key,"identity":self.checkpoints.identity,"contract":self.checkpoints.contract,
               "policy":self.checkpoints.policy,"stages":canonical(stages),"plan_sha256":fingerprint(stages),
@@ -209,15 +223,16 @@ def primitive_factories(c4d):
         out[name]={"type":kind,"verify":verify}
     return out
 
-def verify_agent_jobs(c4d,workspace,identity):
+def verify_agent_jobs(c4d,workspace,identity,*,editor_options=None):
     """Licensed initial agent-interface workflow from a blank document."""
     root=Path(workspace)/"agent-job-conformance"
     rules=primitive_factories(c4d)
+    options={**(editor_options or {}),"resource_rules":rules}
     checkpoints=ExternalCheckpoints(c4d,root,identity,policy_revision="primitive-benchmark-v1",
-        editor_options={"resource_rules":rules})
-    editor=ExternalEditor.new(c4d,root,resource_rules=rules)
-    def call(ident,name,**args):
-        return {"id":ident,"capability_id":editor.by_name[name],"arguments":args}
+        editor_options=options)
+    editor=ExternalEditor.new(c4d,root,**options)
+    def call(ident,operation,**args):
+        return {"id":ident,"capability_id":editor.by_name[operation],"arguments":args}
     ref=lambda ident:{"$result":[ident,"object_id"]}
     plan=[
         [call("root","create_reviewed_object",factory="null",parent_id="",name="Product assembly"),

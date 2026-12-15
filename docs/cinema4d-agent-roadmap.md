@@ -103,3 +103,5 @@ The external catalog includes paginated scene search and evaluated geometry obse
 ### Initial creation benchmark
 
 The same external editor can now create a blank document with a reviewed frame rate. Trusted local acceptance policies provide native primitive, camera, light and selected generator/deformer factories. The licensed agent-job conformance builds a four-object product-assembly skeleton from a blank document via capability IDs and prior-result handles, checkpoints/resumes, edits a transform and observes evaluated geometry. This is an initial architecture conformance workload, not a finished product-visualization benchmark. Read-only observation stages execute outside write transactions. Full creative benchmarks remain pending.
+
+The initial blank-scene benchmark also runs against the fixture SDK, through the same job and dispatcher path. Job plans reject missing/forward result references before checkpoint creation; result fields remain subject to the target capability's validation. No actual Cinema 4D generator evaluation is inferred from the fixture.
