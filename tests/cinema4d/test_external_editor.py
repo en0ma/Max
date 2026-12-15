@@ -121,6 +121,7 @@ class ExternalEditorTests(unittest.TestCase):
             self.assertNotEqual(clone,mesh)
             call("delete_object",object_id=clone)
             with self.assertRaises(Rejected):call("get_transform",object_id=clone)
+            self.assertEqual(call("triangulate_mesh",object_id=mesh)["polygons"],[[0,1,2],[0,2,3]])
             call("replace_mesh",object_id=mesh,points=[[0,0,0],[1,0,0],[0,1,0]],polygons=[[0,1,2]])
             self.assertEqual(call("get_geometry",object_id=mesh),{"points":3,"polygons":1})
             self.assertEqual(call("get_ngons",object_id=mesh)["polygon_groups"],[0])

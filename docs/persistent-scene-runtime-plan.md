@@ -263,3 +263,7 @@ Inspect classic shader hierarchies and known node spaces, assign existing bitmap
 ## Vector-channel animation and structural regression
 
 Resolve exact reviewed relative-position XYZ component paths using SDK description completion, with value-track creation and interpolation through the shared key adapter. Add fixture coverage for cycle rejection, reparenting, clone/delete, stale handles, monotonic allocation after rollback, mesh resizing and render settings rollback.
+
+## External modeling and expanded licensed conformance
+
+Add deterministic quad splitting on the reviewed tagless non-n-gon mesh subset, with whole-mesh readback. Expand the real-host mixed-document scenario with hierarchy edits, triangulation, UVW updates, scalar key insertion, render size edits and rollback. Bound asset-package artifact hashing. Keep unsupported modeling and node graph topology changes outside the verified scope.

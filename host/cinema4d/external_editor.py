@@ -40,6 +40,7 @@ SCHEMAS={
     "set_polygon":("write",{"object_id":IDENT,"index":INDEX,"indices":{"type":"array","minItems":3,"maxItems":4,"items":INDEX}},"Replace one polygon without resizing the mesh."),
     "get_mesh":("read",{"object_id":IDENT},"Read bounded mesh point and triangle/quad arrays."),
     "replace_mesh":("write",{"object_id":IDENT,"points":{"type":"array","minItems":3,"maxItems":4096,"items":VECTOR},"polygons":{"type":"array","minItems":1,"maxItems":4096,"items":{"type":"array","minItems":3,"maxItems":4,"items":INDEX}}},"Resize and replace a tagless non-n-gon polygon mesh."),
+    "triangulate_mesh":("write",{"object_id":IDENT},"Split quads into triangles using a deterministic diagonal on a tagless non-n-gon mesh."),
     "get_ngons":("read",{"object_id":IDENT},"Inspect SDK polygon-to-n-gon grouping."),
     "get_uv":("read",{"object_id":IDENT,"index":INDEX},"Read four corners of an existing unambiguous UVW tag."),
     "set_uv":("write",{"object_id":IDENT,"index":INDEX,"corners":{"type":"array","minItems":4,"maxItems":4,"items":VECTOR}},"Edit existing UVW polygon corners."),
@@ -664,10 +665,12 @@ class ExternalEditor:
         if not c4d.documents.SaveProject(self.doc,flags,str(target),assets,missing) or missing:
             raise RuntimeError("project packaging failed")
         files=[]
+        total_bytes=0
         for path in target.rglob("*"):
             if path.is_symlink(): raise RuntimeError("package symlink")
             if path.is_file():
-                if len(files)>=8192: raise RuntimeError("package file limit")
+                total_bytes+=path.stat().st_size
+                if len(files)>=8192 or total_bytes>8*1024**3: raise RuntimeError("package artifact limit")
                 files.append({"name":str(path.relative_to(target)).replace("\\","/"),"sha256":digest(path)})
         scenes=[p for p in target.glob("*.c4d") if p.is_file()]
         if len(scenes)!=1: raise RuntimeError("expected one packaged scene")
@@ -700,6 +703,13 @@ class ExternalEditor:
             return self._structure(name,args)
         if name=="upsert_keyframe":
             return self._upsert_key(args)
+        if name=="triangulate_mesh":
+            mesh=self._read("get_mesh",args)
+            faces=[]
+            for face in mesh["polygons"]:
+                if len(face)==3: faces.append(face)
+                else: faces.extend((face[:3],[face[0],face[2],face[3]]))
+            return self.invoke(self.by_name["replace_mesh"],{**args,"points":mesh["points"],"polygons":faces})
         reader,base,before,desired,mutate=self._prepare_write(name,args)
         edit_key=(reader,json.dumps(base,sort_keys=True))
         # Capture the original value from the snapshot, not the possibly
@@ -796,6 +806,12 @@ def verify_external_editor(c4d,workspace):
     mesh.SetAllPoints([c4d.Vector(0,0,0),c4d.Vector(100,0,0),c4d.Vector(100,100,0),c4d.Vector(0,100,0)])
     mesh.SetPolygon(0,c4d.CPolygon(0,1,2,3)); mesh.Message(c4d.MSG_UPDATE)
     doc.InsertObject(root); doc.InsertObject(mesh,parent=root)
+    uv=c4d.UVWTag(1); mesh.InsertTag(uv)
+    uv.SetSlow(0,c4d.Vector(0,0,0),c4d.Vector(1,0,0),c4d.Vector(1,1,0),c4d.Vector(0,1,0))
+    plain=c4d.PolygonObject(4,1); plain.SetName("Modeling quad")
+    plain.SetAllPoints([c4d.Vector(0,0,0),c4d.Vector(100,0,0),c4d.Vector(100,100,0),c4d.Vector(0,100,0)])
+    plain.SetPolygon(0,c4d.CPolygon(0,1,2,3)); plain.Message(c4d.MSG_UPDATE)
+    doc.InsertObject(plain,parent=root)
     sphere=c4d.BaseObject(c4d.Osphere); sphere.SetName("Animated sphere")
     doc.InsertObject(sphere,pred=root)
     descid=c4d.DescID(c4d.DescLevel(c4d.PRIM_SPHERE_RAD,c4d.DTYPE_REAL,0))
@@ -818,20 +834,36 @@ def verify_external_editor(c4d,workspace):
     by_name={r["name"]:r["object_id"] for r in info["objects"]}
     mesh_id=by_name["Original quad"]; sphere_id=by_name["Animated sphere"]
     mat=info["materials"][0]["material_id"]
+    plain_id=by_name["Modeling quad"]
+    root_id=by_name["Assembly"]
+    initial_render=call("get_render_settings")
     if info["fps"]!=30 or call("get_polygon",object_id=mesh_id,index=0)!={"indices":[0,1,2,3]}:
         raise RuntimeError("mixed external import mismatch")
     call("begin_edit_transaction")
+    call("reparent_object",object_id=plain_id,parent_id="")
+    clone=call("duplicate_object",object_id=plain_id,name="Clone")["object_id"]
+    call("delete_object",object_id=clone)
+    call("triangulate_mesh",object_id=plain_id)
+    if call("get_geometry",object_id=plain_id)["polygons"]!=2: raise RuntimeError("triangulation failed")
+    call("set_uv",object_id=mesh_id,index=0,corners=[[0,0,0],[.5,0,0],[.5,.5,0],[0,.5,0]])
+    call("set_render_size",width=640,height=480)
+    call("upsert_keyframe",object_id=sphere_id,parameter="sphere.radius",frame=15,value=175.0,interpolation="linear")
     call("set_point",object_id=mesh_id,index=0,value=[.125,.25,.5])
     call("set_material_color",material_id=mat,value=[.3,.4,.5])
     call("set_keyframe",object_id=sphere_id,parameter="sphere.radius",frame=30,value=250.5)
     call("rollback_edit_transaction")
     if call("get_point",object_id=mesh_id,index=0)!={"value":[0.0,0.0,0.0]} or call("get_keyframe",object_id=sphere_id,parameter="sphere.radius",frame=30)!={"value":200.0}:
         raise RuntimeError("mixed external undo mismatch")
+    if call("get_geometry",object_id=plain_id)["polygons"]!=1 or call("get_render_settings")!=initial_render:
+        raise RuntimeError("structural rollback mismatch")
     call("begin_edit_transaction")
+    call("triangulate_mesh",object_id=plain_id)
     call("set_point",object_id=mesh_id,index=0,value=[.125,.25,.5])
     call("set_keyframe",object_id=sphere_id,parameter="sphere.radius",frame=30,value=250.5)
+    call("upsert_keyframe",object_id=sphere_id,parameter="sphere.radius",frame=15,value=175.0,interpolation="linear")
+    call("set_render_size",width=640,height=480)
     call("commit_edit_transaction")
     result=call("save_scene")
     if not result["verified"] or digest(source)!=sha: raise RuntimeError("mixed external source changed")
     editor.close()
-    return {"verified":True,"fps":30,"quad_mesh":True,"material":True,"existing_animation_key":True,"rollback":True,"source_preserved":True}
+    return {"verified":True,"fps":30,"quad_mesh":True,"material":True,"existing_animation_key":True,"new_scalar_key":True,"hierarchy_edits":True,"triangulation":True,"uvw":True,"render_settings":True,"rollback":True,"source_preserved":True}
