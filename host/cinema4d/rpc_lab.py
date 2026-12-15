@@ -135,17 +135,17 @@ def city_response(raw,response):
 # Session requests use the same fixed wire sizes, separate negotiated mode.
 # Payload: id/type, three unsigned values, two reserved zeros.
 SCENE_MAX=32
-SCENE_CALLS=15
+SCENE_CALLS=17
 def scene_request(seq,op,ident=0,x=0,y=0,z=0):
     values=(seq,op,ident,x,y,z)
     if any(type(v) is not int or not 0<=v<=0xffffffff for v in values):
         raise ValueError("invalid session frame")
-    if not 1<=seq<=SCENE_MAX or not 4<=op<=10 or ident>64:
+    if not 1<=seq<=SCENE_MAX or not 4<=op<=11 or ident>64:
         raise ValueError("invalid session operation")
     if op==4 and (ident not in (1,2,3) or x>64 or y or z): raise ValueError("invalid create")
     if op==5 and (not ident or max(x,y,z)>20000): raise ValueError("invalid position")
     if op==7 and (not ident or not dims((x,y,z))): raise ValueError("invalid size")
-    if op in (6,8,9) and (not ident or x or y or z): raise ValueError("invalid read")
+    if op in (6,8,9,11) and (not ident or x or y or z): raise ValueError("invalid read")
     if op==10 and (ident or x or y or z): raise ValueError("invalid close")
     return REQ.pack(MAGIC,seq,op,ident,x,y,z,0,0)
 

@@ -16,3 +16,27 @@ inline int omni_BaseObject_GetRelPos(const Obj* obj, double* out, std::uint32_t 
     return 1;
 }
 }
+namespace ob_scene_BaseObject_GetAbsPos {
+using Obj = cinema::BaseObject;
+using Ret = cinema::Vector;
+using Signature = Ret (Obj::*)() const;
+constexpr Signature native_method = static_cast<Signature>(&Obj::GetAbsPos);
+inline int omni_BaseObject_GetAbsPos(const Obj* obj, double* out, std::uint32_t capacity) {
+    if (!obj || !out || capacity < 3) return 0;
+    const Ret value = (obj->*native_method)();
+    out[0] = static_cast<double>(value.x);
+    out[1] = static_cast<double>(value.y);
+    out[2] = static_cast<double>(value.z);
+    return 1;
+}
+}
+namespace ob_scene {
+inline bool readback(std::uint32_t opcode,const cinema::BaseObject* object,double* out) {
+    switch(opcode) {
+    case 5: return ob_scene_BaseObject_GetRelPos::omni_BaseObject_GetRelPos(object,out,3)!=0;
+    case 6: return ob_scene_BaseObject_GetRelPos::omni_BaseObject_GetRelPos(object,out,3)!=0;
+    case 11: return ob_scene_BaseObject_GetAbsPos::omni_BaseObject_GetAbsPos(object,out,3)!=0;
+    default: return false;
+    }
+}
+}

@@ -1,11 +1,21 @@
 import unittest
 from pathlib import Path
-from binding_codegen.typed import CONTRACTS, generate, proposed, scene_header
+from binding_codegen.typed import CONTRACTS, generate, proposed, scene_header, scene_bindings
 
 class TypedTests(unittest.TestCase):
     def test_generated_scene_header_matches_compiler(self):
         header=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source/omni_generated_scene_bindings.h"
         self.assertEqual(header.read_text(encoding="utf-8"),scene_header())
+    def test_scene_bindings_are_canonical_reviewed_signatures(self):
+        from capability_registry.scene_catalog import contracts
+        from capability_registry.registry import signature, key_for
+        rows={r["opcode"]:r for r in contracts()}
+        routes=dict(scene_bindings())
+        self.assertEqual(set(routes),{5,6,11})
+        for op,c in routes.items():
+            sig=signature(c[0],c[1],c[2],c[4])
+            self.assertEqual(rows[op]["native_readback_signature"],sig)
+            self.assertEqual(rows[op]["related_signature_id"],key_for(sig))
     def test_vec3(self):
         c=next(c for c in CONTRACTS if c[1]=="GetRelPos")
         symbol,code=generate(c)

@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 import tempfile
 from host.cinema4d.trial_lab import run_host, MARKERS
-from host.cinema4d.rpc_lab import STAGES, ERROR_TYPES, BROKER_STAGES
+from host.cinema4d.rpc_lab import STAGES, ERROR_TYPES, BROKER_STAGES, SCENE_CALLS
 
 def safe_error(value):
     return value if value in ("RuntimeError","TypeError","ValueError","AttributeError","ReferenceError","OSError","SystemError","MemoryError","AssertionError","NotImplementedError","FileNotFoundError","JSONDecodeError","OtherException") else None
@@ -50,7 +50,7 @@ def assess(ok,data,console,diagnostics):
                    b"OmniBridge: native city generated and verified" in console and b"OmniBridge: city scene saved and reopened" in console)
     composed=data.get("composed_result") if isinstance(data.get("composed_result"),dict) else {}
     composed_pid=composed.get("client_pid")
-    composed_verified=(city_verified and composed.get("verified") is True and composed.get("session_closed") is True and composed.get("auth_rejected") is True and composed.get("batches")==15 and composed.get("routed_batches")==15 and type(composed_pid) is int and composed_pid>0 and composed_pid not in (data.get("pid"),rpc_pid,mcp_pid,city_pid) and console.count(b"OmniBridge: persistent native operation completed")>=15 and b"OmniBridge: composed scene saved and reopened" in console)
+    composed_verified=(city_verified and composed.get("verified") is True and composed.get("session_closed") is True and composed.get("auth_rejected") is True and composed.get("batches")==SCENE_CALLS and composed.get("routed_batches")==SCENE_CALLS and type(composed_pid) is int and composed_pid>0 and composed_pid not in (data.get("pid"),rpc_pid,mcp_pid,city_pid) and console.count(b"OmniBridge: persistent native operation completed")>=SCENE_CALLS and b"OmniBridge: composed scene saved and reopened" in console)
     return {"composed_mcp_verified":bool(composed_verified),
             "composed_client_stage":composed.get("client_stage") if composed.get("client_stage") in STAGES else None,
             "composed_client_error_type":composed.get("client_error_type") if composed.get("client_error_type") in ERROR_TYPES else None,
@@ -136,7 +136,7 @@ def run_native_app(exe,env,timeout,expected_version):
             if composed_receipt.is_file():
                 try: receipt=json.loads(composed_receipt.read_text(encoding="utf-8"))
                 except (ValueError,OSError): pass
-            composed_ok=(city_file_ok and result["composed_mcp_verified"] and type(data.get("pid")) is int and data["pid"]>0 and receipt=={"nonce":nonce,"objects":4,"calls":15,"saved":True,"reopened":True} and composed_scene.is_file() and composed_scene.stat().st_size>0)
+            composed_ok=(city_file_ok and result["composed_mcp_verified"] and type(data.get("pid")) is int and data["pid"]>0 and receipt=={"nonce":nonce,"objects":4,"calls":SCENE_CALLS,"saved":True,"reopened":True} and composed_scene.is_file() and composed_scene.stat().st_size>0)
             result["composed_mcp_verified"]=bool(composed_ok)
             if composed_ok:
                 output=Path("omnibridge-composed.c4d")

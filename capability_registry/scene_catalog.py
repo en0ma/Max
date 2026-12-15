@@ -21,6 +21,7 @@ SPECS=(
     ("get_cube_dimensions",8,"read",("GetParameter",),"Read reviewed cube dimension parameter."),
     ("inspect_object",9,"read",("GetType","GetUp"),"Inspect stable object identity, type and parent."),
     ("save_scene",10,"write",(),"Save and reopen the isolated scene; close the session."),
+    ("get_world_position",11,"read",("GetAbsPos",),"Read world position in integer scene units."),
 )
 # The reviewed wire contract is the single source of MCP schemas and codecs.
 # Field types encode the semantic boundary, not arbitrary SDK types.
@@ -32,7 +33,10 @@ WIRE_CONTRACTS={
     8: ({"object_id":"object_id"},{"dimensions":"size3"}),
     9: ({"object_id":"object_id"},{"object_id":"object_id","kind":"primitive_kind","parent_id":"root_or_object_id"}),
     10: ({},{"objects":"object_count","verified":"verified_true"}),
+    11: ({"object_id":"object_id"},{"position":"position3"}),
 }
+NATIVE_READBACKS={5:"GetRelPos",6:"GetRelPos",11:"GetAbsPos"}
+
 def contracts():
     out=[]
     for name,op,effect,methods,description in SPECS:
@@ -46,8 +50,8 @@ def contracts():
             # Persistence is performed by the trusted Python host adapter, not a native C++ call.
             row["host_api_symbols"]=["c4d.documents.SaveDocument","c4d.documents.LoadDocument"]
             row["host_api_verification"]="live_save_reopen_required"
-        if name in ("get_position","set_position"):
-            sig=REGISTRY["signature"]("BaseObject","GetRelPos","Vector",())
+        if op in NATIVE_READBACKS:
+            sig=REGISTRY["signature"]("BaseObject",NATIVE_READBACKS[op],"Vector",())
             row["related_signature_id"]=REGISTRY["key_for"](sig)
             row["native_readback_signature"]=sig
         out.append(row)

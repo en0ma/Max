@@ -25,6 +25,14 @@ class SceneTests(unittest.TestCase):
                 obj=objects[i]
                 if op==5: obj["pos"]=(x,y,z)
                 if op in (5,6): result=obj["pos"]
+                if op==11:
+                    result=list(obj["pos"])
+                    parent=obj["parent"]
+                    while parent:
+                        p=objects[parent]
+                        result=[x+y-10000 for x,y in zip(result,p["pos"])]
+                        parent=p["parent"]
+                    result=tuple(result)
                 if op in (7,8):
                     if obj["kind"]!=2: status=3
                     else:
@@ -35,9 +43,9 @@ class SceneTests(unittest.TestCase):
         report=rpc.run_exchange(execute,sys.executable,mcp_info={"host":"fixture","version":1,"pid":123},scene=True)
         self.assertTrue(report["verified"],report)
         self.assertTrue(report["session_closed"])
-        self.assertEqual(report["batches"],15)
-        self.assertEqual(report["routed_batches"],15)
-        self.assertEqual(calls,[4,4,4,4,5,5,5,7,7,9,6,8,9,7,10])
+        self.assertEqual(report["batches"],rpc.SCENE_CALLS)
+        self.assertEqual(report["routed_batches"],rpc.SCENE_CALLS)
+        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,9,6,11,8,9,7,10])
         self.assertEqual(len(objects),4)
     def test_sequence_and_bounds(self):
         raw=rpc.scene_request(1,4,2)
@@ -52,7 +60,7 @@ class SceneTests(unittest.TestCase):
         labels=[{"kind":"function_declarator","label":s if s=="InsertObject" else s+"()"} for row in contracts() for s in row["native_symbols"]]
         records=[{"header":"frameworks/cinema.framework/source/fixture.h","symbols":labels}]
         manifest=build(records,"a"*64)
-        self.assertEqual(len(lab_catalog(manifest)),7)
+        self.assertEqual(len(lab_catalog(manifest)),8)
         self.assertFalse(manifest["runtime_enabled"])
         save=next(row for row in manifest["capabilities"] if row["name"]=="save_scene")
         self.assertEqual(save["native_symbols"],[])

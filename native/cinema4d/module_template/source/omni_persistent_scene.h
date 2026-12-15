@@ -66,20 +66,20 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         if(object->GetUp()!=parent || scene_kind(object)!=id) return reply(Code::uncertain);
         return reply(Code::ok,{next,id,x});
     }
-    if(op<5 || op>9) return reply(Code::invalid);
+    if((op<5 || op>9) && op!=11) return reply(Code::invalid);
     if(!id || id>tree.count) return reply(Code::stale);
     auto* object=tree.nodes[id-1];
     if(op==9) {
         if(x||y||z) return reply(Code::invalid);
         return reply(Code::ok,{id,scene_kind(object),tree.parents[id-1]});
     }
-    if(op==5 || op==6) {
+    if(op==5 || op==6 || op==11) {
         if(op==5) {
             if(x>20000 || y>20000 || z>20000) return reply(Code::invalid);
             object->SetRelPos(Vector(static_cast<double>(x)-10000,static_cast<double>(y)-10000,static_cast<double>(z)-10000));
         } else if(x||y||z) return reply(Code::invalid);
         std::array<double,3> position{};
-        if(!ob_scene_BaseObject_GetRelPos::omni_BaseObject_GetRelPos(object,position.data(),3)) return reply(Code::uncertain);
+        if(!ob_scene::readback(op,object,position.data())) return reply(Code::uncertain);
         const auto v=vector_value(position[0]+10000,position[1]+10000,position[2]+10000);
         std::array<std::uint32_t,3> actual{};
         for(std::size_t i=0;i<3;++i) {

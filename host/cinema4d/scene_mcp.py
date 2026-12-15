@@ -84,7 +84,7 @@ def register(server,session,manifest=None):
                 if op==4 and (k,p)!=(frame[0],frame[1]): raise RuntimeError("create readback mismatch")
                 if op==9 and i!=frame[0]: raise RuntimeError("inspect readback mismatch")
                 out={"object_id":opaque(i),"kind":next(name for name,v in KINDS.items() if v==k),"parent_id":opaque(p)}
-            elif op in (5,6):
+            elif op in (5,6,11):
                 if op==5 and result!=frame[1:]: raise RuntimeError("position readback mismatch")
                 out={"position":[n-10000 for n in result]}
             elif op in (7,8):
@@ -195,6 +195,7 @@ async def check(session,listed):
     print("OMNI_STAGE scene_transform",flush=True)
     ax=secrets.randbelow(100)+200
     edits=[("set_position",{"object_id":obj,"position":pos},"position",pos) for obj,pos in ((a,[-ax,100,0]),(b,[ax,150,0]),(s,[0,350,0]))]
+    edits.append(("set_position",{"object_id":group,"position":[40,0,0]},"position",[40,0,0]))
     edits += [("set_cube_dimensions",{"object_id":obj,"dimensions":size},"dimensions",size) for obj,size in ((a,[100,200,100]),(b,[150,300,150]))]
     calls=[{"capability_id":ids[name],"arguments":args} for name,args,_,_ in edits]
     invalid=await session.call_tool("invoke_batch",arguments={"calls":[calls[0],{"capability_id":ids["set_position"],"arguments":{"object_id":a,"position":[0,0,10001]}}]})
@@ -204,6 +205,7 @@ async def check(session,listed):
     if batch.isError or batch.structuredContent!={"completed":True,"outcomes":expected}: raise ValueError("batch readback mismatch")
     if (await call("inspect_object",object_id=b))!={"object_id":b,"kind":"cube","parent_id":group}: raise ValueError("identity mismatch")
     if (await call("get_position",object_id=a))["position"]!=[-ax,100,0]: raise ValueError("position lost")
+    if (await call("get_world_position",object_id=a))["position"]!=[-ax+40,100,0]: raise ValueError("world position mismatch")
     if (await call("get_cube_dimensions",object_id=b))["dimensions"]!=[150,300,150]: raise ValueError("size lost")
     # Valid session namespace but unallocated slot: must reach native stale rejection.
     stale=a.rsplit(":",1)[0]+":64"
