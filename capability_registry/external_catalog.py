@@ -9,6 +9,8 @@ INDEX={"type":"integer","minimum":0,"maximum":MAX_GEOMETRY-1}
 VALUE={"anyOf":[{"type":"number"},{"type":"boolean"},{"type":"string"},VECTOR]}
 SCHEMAS={
     "inventory":("read",{}, "Inspect complete loaded object and material inventory with scoped IDs."),
+    "search_scene":("read",{"query":{"type":"string","maxLength":128},"offset":{"type":"integer","minimum":0,"maximum":4096},"limit":{"type":"integer","minimum":1,"maximum":128}},"Search objects by name or type with stable handles, hierarchy and a bounded page."),
+    "evaluate_geometry":("read",{"object_id":IDENT,"frame":{"type":"integer","minimum":-100000,"maximum":100000}},"Evaluate a disposable document clone at a frame and inspect actual generator/deformer point geometry, local bounds and topology counts."),
     "get_transform":("read",{"object_id":IDENT},"Read floating-point relative position, rotation and scale."),
     "set_transform":("write",{"object_id":IDENT,"position":VECTOR,"rotation":VECTOR,"scale":VECTOR},"Set relative transform on an unanimated object; verify readback."),
     "rename_object":("write",{"object_id":IDENT,"name":NAME},"Rename one object without changing its hierarchy."),

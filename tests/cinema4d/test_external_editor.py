@@ -117,6 +117,30 @@ class ExternalEditorTests(unittest.TestCase):
         self.assertIs(type(validate_value(True,VALUE)),bool)
         with self.assertRaises(Rejected):validate_value(float("nan"),VALUE)
 
+    def test_evaluated_geometry_and_paginated_scene_search(self):
+        from host.cinema4d.external_owner import ExternalOwner
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"source.c4d";save(Doc(),source)
+            c4d=api()
+            c4d.BaseTime=lambda frame,fps:(frame,fps)
+            c4d.BUILDFLAGS_NONE=0
+            Node.GetCache=lambda self:None
+            Node.GetDeformCache=lambda self:None
+            Doc.GetClone=lambda self,flags:copy.deepcopy(self)
+            Doc.SetTime=lambda self,time:None
+            Doc.ExecutePasses=lambda self,*args:True
+            editor=ExternalEditor.open(c4d,source,root/"output",rules={})
+            owner=ExternalOwner(editor,("a"*64,"fixture","b"*64))
+            call=lambda name,**args:owner.invoke(editor.by_name[name],args)
+            page=call("search_scene",query="mesh",offset=0,limit=1)
+            self.assertEqual(page["total"],1)
+            mesh=page["objects"][0]["object_id"]
+            result=call("evaluate_geometry",object_id=mesh,frame=15)
+            self.assertEqual((result["points"],result["polygons"]),(4,1))
+            self.assertEqual(result["geometry"][0]["local_bounds"],{"minimum":[0,0,0],"maximum":[1,1,0]})
+            self.assertFalse(result["simulation_replay_verified"])
+            owner.close()
+
     def test_durable_jobs_resume_and_explicit_recovery(self):
         from host.cinema4d.agent_jobs import ExternalCheckpoints,AgentJobs,atomic_json
         with tempfile.TemporaryDirectory() as tmp:

@@ -34,11 +34,11 @@ TYPES = {
     "Matrix": ("double", tuple("value."+v+"."+x for v in ("off","sqmat.v1","sqmat.v2","sqmat.v3") for x in "xyz")),
 }
 # Const references are copied immediately; no pointer or reference is exported.
-for _type in ("Vector","Matrix"):
+for _type in tuple(TYPES):
     TYPES["const "+_type+"&"]=TYPES[_type]
 
 def native_type(t):
-    if t=="bool": return t
+    if t in ("bool","const bool&"): return t
     if t.startswith("const "): return "const cinema::"+t[6:]
     return "cinema::"+t
 

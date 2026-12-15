@@ -403,6 +403,16 @@ class ExternalEditor:
     def _read(self,name,args,doc=None):
         doc=self.doc if doc is None else doc
         if name=="inventory": return self.describe()
+        if name=="search_scene":
+            rows=self.describe()["objects"]
+            query=args["query"].casefold()
+            matches=[row for row in rows if query in row["name"].casefold() or query==str(row["type"])]
+            offset,limit=args["offset"],args["limit"]
+            return {"total":len(matches),"objects":matches[offset:offset+limit],
+                    "next_offset":offset+limit if offset+limit<len(matches) else None}
+        if name=="evaluate_geometry":
+            from host.cinema4d.observation import evaluate_geometry
+            return evaluate_geometry(self,args["object_id"],args["frame"])
         if name=="inspect_assets":
             return self._inspect_assets(doc)
         if name=="render_frames":

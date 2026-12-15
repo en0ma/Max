@@ -50,6 +50,16 @@ class ParameterTests(unittest.TestCase):
     def test_boolean_guard(self):
         row={"class":"BaseObject","method":"GetFoo","return":"Bool","args":["Bool"]}
         self.assertIn("a0 > 1",generate(row))
+    def test_scalar_reference_and_six_arguments(self):
+        rows=self.parse("struct Extra { const Int32& GetValue(const Int32& a, const bool& b, Float x, Float y, Float z, UInt32 flags) const; };")
+        self.assertEqual(len(rows),1)
+        row=rows[0]
+        self.assertEqual(len(row["args"]),6)
+        code=generate(row)
+        self.assertIn("const cinema::Int32 a0_native",code)
+        self.assertIn("const bool a1_native",code)
+        self.assertIn("a1 > 1",code)
+        self.assertFalse(schema(row)["runtime_enabled"])
     def test_reject_injected_type(self):
         with self.assertRaises(ValueError):
             generate({"class":"BaseObject","method":"GetFoo","return":"Bool","args":["Int32*"]})

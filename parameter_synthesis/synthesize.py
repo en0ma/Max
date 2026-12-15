@@ -24,6 +24,11 @@ INPUTS = {
     "Vector": ("double",3), "const Vector&": ("double",3),
     "Matrix": ("double",12), "const Matrix&": ("double",12),
 }
+# Copy scalar const-reference arguments into wrapper-owned temporaries.
+for _type in tuple(INPUTS):
+    if not _type.startswith("const "):
+        INPUTS["const "+_type+"&"]=INPUTS[_type]
+
 def native(t):
     return native_type(t)
 
@@ -38,7 +43,7 @@ def parse_arg(raw,node):
     qualifiers=[spelling(raw,x).strip() for x in node.named_children if x.type=="type_qualifier"]
     if d and d.type in ("reference_declarator","abstract_reference_declarator"):
         text=spelling(raw,d).strip()
-        if name not in ("Vector","Matrix") or qualifiers!=["const"] or not re.fullmatch(r"&\s*(?:[A-Za-z_]\w*)?",text):
+        if name not in INPUTS or qualifiers!=["const"] or not re.fullmatch(r"&\s*(?:[A-Za-z_]\w*)?",text):
             return None
         name="const "+name+"&"
     elif qualifiers or (d and d.type not in ("identifier","field_identifier")):
@@ -92,7 +97,7 @@ def records(raw,root,header):
                 if not MUTATION_NAME.fullmatch(method) or tail not in ("","noexcept"): continue
             elif not NAME.fullmatch(method) or ret not in TYPES or tail not in ("const","const noexcept"):
                 continue
-            if not 1<=len(p.named_children)<=3:
+            if not 1<=len(p.named_children)<=6:
                 continue
             args=tuple(parse_arg(raw,x) for x in p.named_children)
             if None in args:
@@ -123,7 +128,7 @@ def schema(row):
     cls,m,ret,args=row["class"],row["method"],row["return"],row["args"]
     effect=row.get("effect","read")
     write=effect=="write"
-    if (not IDENT.fullmatch(cls) or not 1<=len(args)<=3 or any(a not in INPUTS for a in args) or
+    if (not IDENT.fullmatch(cls) or not 1<=len(args)<=6 or any(a not in INPUTS for a in args) or
         (write and (ret!="void" or not MUTATION_NAME.fullmatch(m))) or
         (not write and (effect!="read" or not NAME.fullmatch(m) or ret not in TYPES))):
         raise ValueError("unsupported signature")
@@ -157,9 +162,14 @@ def generate(row):
             calls.append(name)
         else:
             params.append(f"{wire} {name}")
-            if a in ("Bool","bool"):
+            scalar=a[6:-1] if a.startswith("const ") else a
+            if scalar in ("Bool","bool"):
                 checks.append(f"    if ({name} > 1) return 0;")
-            calls.append(f"static_cast<{native(a)}>({name})")
+            if a.startswith("const "):
+                locals_.append(f"    const {native(scalar)} {name}_native = static_cast<{native(scalar)}>({name});")
+                calls.append(name+"_native")
+            else:
+                calls.append(f"static_cast<{native(a)}>({name})")
     signature=", ".join(native(x) for x in args)
     if write:
         body="\n".join(checks+locals_)

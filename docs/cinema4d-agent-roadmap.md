@@ -95,3 +95,7 @@ The canonical operational inventory now includes managed native contracts, compo
 ### P2 integration increment
 
 The trusted external editor has immutable, identity/policy/contract-bound checkpoints preserving scoped handles and next-ID allocation. A durable stage journal supports bounded transactional stages, result references across stages, explicit recovery from the previous checkpoint after interruption, and cancellation at committed boundaries. A new owner dispatcher is opened for each stage, separating per-dispatch budgets from workflow length. This is a single-owner local service, not yet a remote authenticated job protocol or power-loss-tested journal. Licensed checkpoint/resumption and resource families beyond existing external handles remain outstanding.
+
+### P3 integration increment
+
+The external catalog includes paginated scene search and evaluated geometry observation on a disposable SDK document clone. It follows generator and deformer caches, returns local mesh bounds, point/polygon counts and fingerprints, and never exposes cache pointers or claims simulation replay verification. The compile-only signature grammar now supports scalar const references and up to six parameters with wrapper-owned input temporaries. Licensed evaluated cache verification and generalized ownership-aware runtime binding generation remain pending.
