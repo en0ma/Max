@@ -117,6 +117,31 @@ class ExternalEditorTests(unittest.TestCase):
         self.assertIs(type(validate_value(True,VALUE)),bool)
         with self.assertRaises(Rejected):validate_value(float("nan"),VALUE)
 
+    def test_durable_jobs_resume_and_explicit_recovery(self):
+        from host.cinema4d.agent_jobs import ExternalCheckpoints,AgentJobs,atomic_json
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"source.c4d";save(Doc(),source)
+            c4d=api();identity=("a"*64,"fixture","b"*64)
+            editor=ExternalEditor.open(c4d,source,root/"output",rules={})
+            checkpoints=ExternalCheckpoints(c4d,root/"jobs",identity,policy_revision="fixture",editor_options={"rules":{}})
+            jobs=AgentJobs(checkpoints)
+            obj=editor.describe()["objects"][0]["object_id"]
+            call=lambda ident,name,**args:{"id":ident,"capability_id":editor.by_name[name],"arguments":args}
+            plan=[[call("first","rename_object",object_id=obj,name="stage one")],
+                  [call("second","rename_object",object_id=obj,name={"$result":["first","name"]})]]
+            job=jobs.create(editor,plan)
+            self.assertEqual(jobs.advance(job)["status"],"ready")
+            # Simulated process restart and an interrupted stage marker.
+            restarted=AgentJobs(checkpoints);data=restarted.load(job)
+            data["status"]="running";atomic_json(restarted.path(job),data)
+            with self.assertRaises(ValueError):restarted.advance(job)
+            restarted.recover(job)
+            self.assertEqual(restarted.advance(job)["status"],"completed")
+            saved=checkpoints.restore(restarted.load(job)["checkpoint"],source_path=source)
+            self.assertEqual(saved.describe()["objects"][0]["object_id"],obj)
+            self.assertEqual(saved.describe()["objects"][0]["name"],"stage one")
+            self.assertEqual(load(source).root.GetName(),"unknown plugin")
+
     def test_external_owner_dispatch_and_permission_boundary(self):
         from host.cinema4d.external_owner import ExternalOwner
         with tempfile.TemporaryDirectory() as tmp:

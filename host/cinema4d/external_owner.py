@@ -22,7 +22,8 @@ class ExternalOwner:
         for row in self.rows.values():
             ident=row["id"]; route_id="external.acceptance:"+ident
             recovery=row["name"]=="rollback_edit_transaction"
-            def validate(args,ident=ident):
+            def validate(args,ident=ident,recovery=recovery):
+                if recovery and editor.transaction is None: return False
                 try: editor.prepare(ident,args); return True
                 except Rejected: return False
             def execute(args,ident=ident,recovery=recovery):

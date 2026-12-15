@@ -118,6 +118,14 @@ class SceneSessions:
         self.external_owners.pop(key).close()
         del self.external_editors[key]
         self.bound.discard(key)
+    def agent_jobs(self,*,policy_revision,editor_options=None,permissions=None):
+        """Trusted job service using immutable external document checkpoints."""
+        self._check()
+        import c4d
+        from host.cinema4d.agent_jobs import ExternalCheckpoints,AgentJobs
+        checkpoints=ExternalCheckpoints(c4d,self.store.root/"agent-checkpoints",self.identity,
+            policy_revision=policy_revision,editor_options=editor_options)
+        return AgentJobs(checkpoints,permissions=permissions)
     def inspect_external(self,path):
         self._check()
         import c4d

@@ -91,3 +91,7 @@ No additional application integration is scheduled. No desktop automation milest
 ### P1 integration increment
 
 The canonical operational inventory now includes managed native contracts, compositions and external SDK contracts with scoped identities and contract digests. External MCP bindings use the same Linker/Dispatcher and session context model as native requests. Direct reviewed Python SDK execution is explicitly labelled `sdk_python` rather than falsely classified as generated C++ or registered commands. No production routes are enabled. Identical names with different units or effects remain separate contracts until semantic equivalence is independently reviewed. The two document adapters and their transaction semantics remain distinct; a single cross-mode resource model is still outstanding.
+
+### P2 integration increment
+
+The trusted external editor has immutable, identity/policy/contract-bound checkpoints preserving scoped handles and next-ID allocation. A durable stage journal supports bounded transactional stages, result references across stages, explicit recovery from the previous checkpoint after interruption, and cancellation at committed boundaries. A new owner dispatcher is opened for each stage, separating per-dispatch budgets from workflow length. This is a single-owner local service, not yet a remote authenticated job protocol or power-loss-tested journal. Licensed checkpoint/resumption and resource families beyond existing external handles remain outstanding.
