@@ -68,7 +68,9 @@ class Point(Node):
 class Polygon:
     def __init__(self,a,b,c,d):self.a=a;self.b=b;self.c=c;self.d=d
 class Mesh(Point):
-    def __init__(self):super().__init__(3,"original mesh");self.faces=[Polygon(0,1,2,3)]
+    def __init__(self,point_count=4,polygon_count=1):
+        super().__init__(3,"original mesh");self.faces=[Polygon(0,1,2,3)]
+        if (point_count,polygon_count)!=(4,1):self.ResizeObject(point_count,polygon_count)
     def GetPolygonCount(self):return len(self.faces)
     def GetPolygon(self,i):return self.faces[i]
     def GetAllPolygons(self):return self.faces
@@ -147,7 +149,8 @@ class ExternalEditorTests(unittest.TestCase):
             c4d.BaseTime=lambda frame,fps:(frame,fps)
             c4d.BUILDFLAGS_NONE=0
             result=verify_agent_jobs(c4d,tmp,("a"*64,"fixture","b"*64),editor_options={"rules":{}})
-            self.assertEqual(result,{"verified":True,"stages":3,"objects":4,"evaluated_geometry":True,"resumed":True})
+            self.assertEqual(result,{"verified":True,"stages":3,"objects":5,"evaluated_geometry":True,"resumed":True,
+                "editable_mesh":True,"material_assignment":True})
 
     def test_evaluated_geometry_and_paginated_scene_search(self):
         from host.cinema4d.external_owner import ExternalOwner
@@ -308,6 +311,30 @@ class ExternalEditorTests(unittest.TestCase):
             job=jobs.create(editor,[[first],[valid]])
             self.assertEqual(jobs.advance(job)["status"],"ready")
             self.assertEqual(jobs.advance(job)["status"],"completed")
+
+    def test_create_polygon_mesh_validation_and_rollback(self):
+        from host.cinema4d.external_owner import ExternalOwner
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"source.c4d";save(Doc(),source)
+            editor=ExternalEditor.open(api(),source,root/"output",rules={})
+            owner=ExternalOwner(editor,("a"*64,"fixture","b"*64))
+            def call(name,**args):return owner.invoke(editor.by_name[name],args)
+            parent=call("inventory")["objects"][0]["object_id"]
+            args={"name":"Panel","parent_id":parent,"points":[[0,0,0],[1,0,0],[0,1,0]],"polygons":[[0,1,2]]}
+            with self.assertRaises(Rejected):call("create_polygon_mesh",**args)
+            call("begin_edit_transaction")
+            for face in ([0,0,2],[0,1,3]):
+                with self.assertRaises(Rejected):call("create_polygon_mesh",**{**args,"polygons":[face]})
+            first=call("create_polygon_mesh",**args)["object_id"]
+            self.assertEqual(call("get_mesh",object_id=first),{"points":args["points"],"polygons":args["polygons"]})
+            call("rollback_edit_transaction")
+            with self.assertRaises(Rejected):call("get_mesh",object_id=first)
+            call("begin_edit_transaction")
+            second=call("create_polygon_mesh",**args)["object_id"]
+            self.assertNotEqual(first,second)
+            call("commit_edit_transaction")
+            self.assertTrue(call("save_scene")["verified"])
+            owner.close()
 
     def test_material_creation_assignment_rollback_and_checkpoint(self):
         from host.cinema4d.agent_jobs import ExternalCheckpoints

@@ -21,6 +21,7 @@ SCHEMAS={
     "duplicate_subtree":("write",{"object_id":IDENT,"name":NAME},"Clone a reviewed subtree using the SDK alias translator."),
     "delete_subtree":("write",{"object_id":IDENT,"expected_count":{"type":"integer","minimum":1,"maximum":4096}},"Delete a subtree only under a locally reviewed reference-integrity contract."),
     "create_reviewed_object":("write",{"factory":IDENT,"parent_id":{"type":"string","maxLength":80},"name":NAME},"Allocate and insert an object through a locally reviewed factory."),
+    "create_polygon_mesh":("write",{"name":NAME,"parent_id":{"type":"string","maxLength":80},"points":{"type":"array","minItems":3,"maxItems":4096,"items":VECTOR},"polygons":{"type":"array","minItems":1,"maxItems":4096,"items":{"type":"array","minItems":3,"maxItems":4,"items":INDEX}}},"Create a detached editable triangle/quad mesh with verified point and face readback and scoped identity."),
     "get_geometry":("read",{"object_id":IDENT},"Read editable point and polygon counts."),
     "get_point":("read",{"object_id":IDENT,"index":INDEX},"Read one mesh or spline point."),
     "set_point":("write",{"object_id":IDENT,"index":INDEX,"value":VECTOR},"Edit one point without changing geometry topology."),

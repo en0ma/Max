@@ -290,15 +290,25 @@ def verify_agent_jobs(c4d,workspace,identity,*,editor_options=None):
     def call(ident,operation,**args):
         return {"id":ident,"capability_id":editor.by_name[operation],"arguments":args}
     ref=lambda ident:{"$result":[ident,"object_id"]}
+    material_ref=lambda ident:{"$result":[ident,"material_id"]}
     plan=[
         [call("root","create_reviewed_object",factory="null",parent_id="",name="Product assembly"),
          call("cube","create_reviewed_object",factory="cube",parent_id=ref("root"),name="Product body"),
          call("camera","create_reviewed_object",factory="camera",parent_id="",name="Product camera"),
          call("light","create_reviewed_object",factory="light",parent_id="",name="Studio light")],
-        [call("pose","set_transform",object_id=ref("cube"),position=[0,50,0],rotation=[0,0,0],scale=[1,1,1])],
+        [call("pose","set_transform",object_id=ref("cube"),position=[0,50,0],rotation=[0,0,0],scale=[1,1,1]),
+         call("base","create_polygon_mesh",name="Product base",parent_id=ref("root"),
+              points=[[-100,0,-100],[-100,0,100],[100,0,100],[100,0,-100]],polygons=[[0,1,2,3]]),
+         call("material","create_standard_material",name="Product finish",color=[.2,.4,.7]),
+         call("assign","assign_standard_material",object_id=ref("cube"),material_id=material_ref("material")),
+         call("assign_base","assign_standard_material",object_id=ref("base"),material_id=material_ref("material"))],
         [call("geometry","evaluate_geometry",object_id=ref("cube"),frame=0),
          call("samples","sample_evaluated_geometry",object_id=ref("cube"),frames=[0,12,24]),
-         call("scene","search_scene",query="Product",offset=0,limit=16)]
+         call("scene","search_scene",query="Product",offset=0,limit=16),
+         call("base_geometry","get_mesh",object_id=ref("base")),
+         call("assigned","get_material_assignment",object_id=ref("cube")),
+         call("assigned_base","get_material_assignment",object_id=ref("base")),
+         call("finish","get_material_color",material_id=material_ref("material"))]
     ]
     service=AgentJobs(checkpoints);job=service.create(editor,plan)
     service.advance(job)
@@ -306,15 +316,23 @@ def verify_agent_jobs(c4d,workspace,identity,*,editor_options=None):
     service=AgentJobs(checkpoints)
     service.advance(job);service.advance(job)
     result=service.load(job)
-    if result["status"]!="completed" or result["results"]["geometry"]["points"]<1 or result["results"]["scene"]["total"]!=3:
+    if result["status"]!="completed" or result["results"]["geometry"]["points"]<1 or result["results"]["scene"]["total"]!=4:
         raise RuntimeError("agent job benchmark readback mismatch")
     samples=result["results"]["samples"]["samples"]
     if [sample["frame"] for sample in samples]!=[0,12,24] or any(
         sample["points"]<1 or sample["geometry_sha256"]!=samples[0]["geometry_sha256"] or
         sample["source_global_matrix"]!=samples[0]["source_global_matrix"] for sample in samples):
         raise RuntimeError("static product frame sample mismatch")
+    outputs=result["results"]
+    material=outputs["material"]["material_id"]
+    if (outputs["assigned"]!={"material_id":material} or outputs["assigned_base"]!={"material_id":material} or
+        not close(outputs["finish"]["value"],[.2,.4,.7]) or outputs["base_geometry"]["polygons"]!=[[0,1,2,3]]):
+        raise RuntimeError("product geometry or finish mismatch")
     resumed=checkpoints.restore(result["checkpoint"])
-    rows=resumed.describe()["objects"]
-    if len(rows)!=4 or not any(r["object_id"]==result["results"]["cube"]["object_id"] for r in rows):
+    info=resumed.describe()
+    rows=info["objects"]
+    if (len(rows)!=5 or len(info["materials"])!=1 or info["materials"][0]["material_id"]!=material or
+        not all(any(r["object_id"]==outputs[key]["object_id"] for r in rows) for key in ("cube","base"))):
         raise RuntimeError("agent job checkpoint identity mismatch")
-    return {"verified":True,"stages":3,"objects":4,"evaluated_geometry":True,"resumed":True}
+    return {"verified":True,"stages":3,"objects":5,"evaluated_geometry":True,"resumed":True,
+            "editable_mesh":True,"material_assignment":True}

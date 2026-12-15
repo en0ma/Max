@@ -229,6 +229,37 @@ class ExternalEditor:
             child=child.GetNext()
         return nodes
 
+    def _create_polygon_mesh(self,args):
+        points,faces=args["points"],args["polygons"]
+        if any(len(set(face))!=len(face) or max(face)>=len(points) for face in faces):
+            raise Rejected("invalid polygon indices")
+        parent=self.locate(args["parent_id"]) if args["parent_id"] else None
+        previous=list(zip(self.object_order,[o for o,_ in inventory(self.doc)[0]]))
+        if len(previous)>=4096:raise Rejected("object limit")
+        c4d=self.c4d
+        mesh=c4d.PolygonObject(len(points),len(faces))
+        if (mesh is None or not isinstance(mesh,c4d.PolygonObject) or mesh.GetDocument() is not None or
+            mesh.GetDown() is not None or mesh.GetPointCount()!=len(points) or mesh.GetPolygonCount()!=len(faces)):
+            raise Rejected("polygon allocation failed")
+        mesh.SetName(args["name"])
+        mesh.SetAllPoints([c4d.Vector(*p) for p in points])
+        for i,face in enumerate(faces):
+            mesh.SetPolygon(i,c4d.CPolygon(*(face if len(face)==4 else face+[face[-1]])))
+        mesh.Message(c4d.MSG_UPDATE)
+        try:
+            self.doc.InsertObject(mesh,parent=parent)
+            ident=self.next_object_id;self.next_object_id+=1
+            self._refresh_order([*previous,(ident,mesh)])
+            base={"object_id":self.oid(ident)}
+            actual=self._read("get_mesh",base)
+            if (mesh.GetName()!=args["name"] or mesh.GetDocument()!=self.doc or mesh.GetUp()!=parent or
+                not close(actual["points"],points) or not close(actual["polygons"],faces)):
+                raise RuntimeError("mesh creation readback mismatch")
+            self.edited[("get_mesh",json.dumps(base,sort_keys=True))]=("get_mesh",base,actual)
+            return base
+        except Exception:
+            self.uncertain=True;raise
+
     def _material_structure(self,name,args):
         c4d=self.c4d
         if name=="create_standard_material":
@@ -1170,6 +1201,8 @@ class ExternalEditor:
             except Exception:
                 self.uncertain=True; raise
         if self.transaction is None: raise Rejected("external writes require an active transaction")
+        if name=="create_polygon_mesh":
+            return self._create_polygon_mesh(args)
         if name in ("create_standard_material","assign_standard_material"):
             return self._material_structure(name,args)
         if name in ("reparent_object","duplicate_object","delete_object"):
