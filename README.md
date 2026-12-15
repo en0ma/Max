@@ -4,7 +4,7 @@
 
 **Native Cinema 4D execution infrastructure for AI agents**
 
-*Discover the SDK. Compile typed capabilities. Route only verified operations. Execute inside the host.*
+*Discover native signatures. Generate typed bindings. Execute reviewed SDK methods directly inside the host.*
 
 Cinema 4D · C++20 + Python · Headless SDK execution · Evidence-gated development
 
@@ -29,7 +29,7 @@ The project is independent of Maxon. It uses public, supported SDK interfaces an
 
 | Principle | Consequence |
 | --- | --- |
-| **Native first** | Use C++ SDK adapters where supported; Python orchestrates research, tests and control-plane fixtures. |
+| **Native first** | A native SDK signature or property is the agent's primary unit of execution; generate binding families rather than inventing feature-specific commands. Use compiled C++ where supported and reviewed Python SDK bindings where appropriate. |
 | **Evidence before exposure** | A discovered declaration, compiled wrapper, linked symbol and successful host operation are distinct facts. |
 | **Explicit semantics** | Routes must have reviewed effects, typed contracts, permissions and compatible host context. |
 | **Owner-thread execution** | Host scene objects never cross the worker boundary as raw pointers. |
@@ -61,6 +61,7 @@ The compiler research pipeline works against an official SDK archive, identified
 | Compiler verification | [sdk_compiler](sdk_compiler/) | Real MSVC build context and signature checks |
 | Reviewed binding generation | [binding_codegen](binding_codegen/) | Typed getter wrappers and compile/link evidence |
 | Automatic candidate synthesis | [auto_discovery](auto_discovery/) | Cinema-framework public const getter candidates |
+| Full supported-signature schema synthesis | [binding_discovery](capability_registry/binding_discovery.py) | Automatically generated typed binding proposals joined to canonical SDK signature IDs |
 | Parameterized candidates | [parameter_synthesis](parameter_synthesis/) | Constrained typed parameter signatures |
 | Canonical inventory | [capability_registry](capability_registry/) | Deduplicated capability identities and evidence levels |
 
@@ -80,9 +81,17 @@ The strategy model defines deterministic precedence: generated C++ → dynamic p
 
 The [dispatcher](capability_registry/dispatcher.py) implements bounded JSON parsing, duplicate prevention, session and queue constraints, execution-time permission checks and result verification. It rejects unknown or unauthorized operations, and quarantines ambiguous mutation outcomes.
 
-### 3. Genome-to-MCP integration (PR #11)
+### 3. Native-first Genome-to-MCP integration (PR #11)
 
-The current path is:
+The architectural unit is a **native SDK signature**, not a custom creative command. The agent discovers and invokes the signature ID itself. The registry uses the term capability for an executable identity; it does not imply another feature adapter or nested method selector.
+
+For the external editor, `sdk.object.SetName`, `sdk.point.SetPoint` and `sdk.polygon.SetPolygon` are native signature routes. The two former generic method-wrapper contracts and five redundant point/polygon/rename aliases have been removed. Native description properties retain exact receiver/path identities and use a shared typed property binding. Scoped resource identities, snapshots, transaction readback and job persistence remain execution infrastructure. Multi-step operations retained during migration are compositions or runtime operations, not the primary mechanism for exposing SDK coverage.
+
+A trusted local embedding can declare additional reviewed Python SDK reader signatures and nonstructural setter signatures paired with independent reader IDs. [The manifest compiler](capability_registry/sdk_readers.py) generates their exact schemas and individual permissioned routes; [the interpreter](host/cinema4d/sdk_methods.py) resolves native receivers, codecs and calls. [The durable job engine](host/cinema4d/agent_jobs.py) fingerprints the complete installed route manifest and verifies saved state. No new method-specific tool or dispatch handler is necessary within the supported families. The agent cannot install the trusted policy itself.
+
+The supported-signature C++ discovery pipeline generates proposals from the actual archive; compile/link evidence and reviewed runtime admission are separate. The existing managed C++ bridge still has a fixed reviewed opcode transport; arbitrary discovered C++ signatures are not yet routed through a general native ABI. General resource lifetimes, container/graph bindings, broader mutation effects and licensed host verification remain required.
+
+The existing managed C++ path is:
 
 ```mermaid
 flowchart TD
