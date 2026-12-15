@@ -335,6 +335,51 @@ class ExternalEditorTests(unittest.TestCase):
             self.assertEqual(jobs.advance(job)["status"],"ready")
             self.assertEqual(jobs.advance(job)["status"],"completed")
 
+    def test_resource_relationship_pagination_and_stable_handles(self):
+        from host.cinema4d.external_owner import ExternalOwner
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"source.c4d";doc=Doc()
+            tag=Texture();tag.SetMaterial(doc.materials[0]);tag.restriction="selection";doc.root.child.InsertTag(tag)
+            save(doc,source)
+            editor=ExternalEditor.open(api(),source,root/"output",rules={})
+            owner=ExternalOwner(editor,("a"*64,"fixture","b"*64))
+            def call(operation,**args):return owner.invoke(editor.by_name[operation],args)
+            info=call("inventory");mesh=info["objects"][1]["object_id"];parent=info["objects"][0]["object_id"]
+            material=info["materials"][0]["material_id"]
+            first=call("inspect_resource_relationships",object_id="",offset=0,limit=1)
+            self.assertEqual(first["total"],2)
+            self.assertEqual(first["relationships"],[{"source":mesh,"kind":"parent","target":parent,"resolved":True}])
+            second=call("inspect_resource_relationships",object_id=mesh,offset=first["next_offset"],limit=1)
+            self.assertEqual(second["relationships"],[{"source":mesh,"kind":"texture_material","target":material,
+                "resolved":True,"tag_ordinal":0,"restriction":"selection"}])
+            self.assertIsNone(second["next_offset"]);self.assertFalse(second["complete_dependency_graph"])
+            with self.assertRaises(Rejected):call("inspect_resource_relationships",object_id="foreign:1",offset=0,limit=1)
+            owner.close()
+
+    def test_job_and_checkpoint_budgets_fail_without_publication(self):
+        from unittest.mock import patch
+        from host.cinema4d.agent_jobs import ExternalCheckpoints,AgentJobs
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"source.c4d";save(Doc(),source)
+            c4d=api();identity=("a"*64,"fixture","b"*64)
+            editor=ExternalEditor.open(c4d,source,root/"output",rules={})
+            cp=ExternalCheckpoints(c4d,root/"cp",identity,policy_revision="fixture",editor_options={"rules":{}})
+            with patch("host.cinema4d.agent_jobs.MAX_CHECKPOINT_BYTES",1):
+                with self.assertRaisesRegex(ValueError,"checkpoint storage quota"):cp.save(editor)
+            self.assertEqual(cp.usage(),(0,0))
+            jobs=AgentJobs(cp)
+            mesh=editor.describe()["objects"][1]["object_id"]
+            job=jobs.create(editor,[[{"id":"read","capability_id":editor.by_name["get_mesh"],"arguments":{"object_id":mesh}}]])
+            old=jobs.load(job)["checkpoint"];usage=cp.usage()
+            with patch("host.cinema4d.agent_jobs.MAX_CHECKPOINT_COUNT",1):
+                with self.assertRaisesRegex(ValueError,"checkpoint storage quota"):cp.save(editor)
+            with patch("host.cinema4d.agent_jobs.MAX_JOB_RESULTS",8):
+                with self.assertRaisesRegex(ValueError,"job result budget"):jobs.advance(job)
+            state=jobs.load(job)
+            self.assertEqual((state["status"],state["cursor"],state["checkpoint"],state["results"]),("interrupted",0,old,{}))
+            self.assertEqual(cp.usage(),usage)
+            jobs.recover(job);self.assertEqual(jobs.advance(job)["status"],"completed")
+
     def test_procedural_job_parameter_rules_and_generated_observation(self):
         from unittest.mock import patch
         from host.cinema4d.agent_jobs import verify_procedural_jobs

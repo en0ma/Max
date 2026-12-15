@@ -22,6 +22,9 @@ from host.cinema4d.external_owner import ExternalOwner
 
 TOKEN=re.compile(r"^[a-f0-9]{32}$")
 MAX_JOURNAL=16*1024*1024
+MAX_JOB_RESULTS=8*1024*1024
+MAX_CHECKPOINT_COUNT=4096
+MAX_CHECKPOINT_BYTES=8*1024**3
 FORBIDDEN={"begin_edit_transaction","commit_edit_transaction","rollback_edit_transaction",
            "save_scene","package_scene","render_frames","render_multipass"}
 
@@ -64,6 +67,18 @@ class ExternalCheckpoints:
         self.c4d=c4d;self.root=Path(workspace).resolve();self.root.mkdir(parents=True,exist_ok=True)
         self.identity=list(identity);self.policy=policy_revision;self.options=dict(editor_options or {})
         self.contract=fingerprint(catalog())
+    def usage(self):
+        """Count only owned-format checkpoint artifacts in the trusted root.
+
+        Orphans count against the quota until a trusted operator removes
+        them. No automatic deletion of a possibly referenced checkpoint.
+        """
+        count=total=0
+        for path in self.root.iterdir():
+            if path.suffix not in (".c4d",".json") or not TOKEN.fullmatch(path.stem):continue
+            if path.is_symlink() or not path.is_file():raise ValueError("invalid checkpoint artifact")
+            count+=path.suffix==".c4d";total+=path.stat().st_size
+        return count,total
     def save(self,editor):
         editor.check()
         if editor.transaction is not None or editor.uncertain:raise ValueError("uncommitted or uncertain checkpoint")
@@ -75,15 +90,27 @@ class ExternalCheckpoints:
         if source_path is not None:
             source_path=Path(source_path).resolve(strict=True)
             if digest(source_path)!=editor.source_hash:raise ValueError("original source changed")
-        key=secrets.token_hex(16);path=self.root/(key+".c4d")
-        editor._save_verified(path)
-        data={"schema":2,"identity":self.identity,"policy":self.policy,"contract":self.contract,
-              "sha256":digest(path),"namespace":editor.namespace,"order":editor.object_order,
-              "next_id":editor.next_object_id,"material_order":editor.material_order,
-              "next_material_id":editor.next_material_id,"state_sha256":fingerprint(observed_state(editor.doc,self.c4d)),
-              "edits":list(editor.edited.values()),"source_sha256":editor.source_hash,
-              "source_path":str(source_path) if source_path is not None else None}
-        atomic_json(self.root/(key+".json"),data)
+        count,used=self.usage()
+        if count>=MAX_CHECKPOINT_COUNT or used>=MAX_CHECKPOINT_BYTES:raise ValueError("checkpoint storage quota")
+        key=secrets.token_hex(16);path=self.root/(key+".c4d");manifest=self.root/(key+".json")
+        if path.exists() or path.is_symlink() or manifest.exists() or manifest.is_symlink():
+            raise ValueError("checkpoint identity collision")
+        try:
+            editor._save_verified(path)
+            data={"schema":2,"identity":self.identity,"policy":self.policy,"contract":self.contract,
+                  "sha256":digest(path),"namespace":editor.namespace,"order":editor.object_order,
+                  "next_id":editor.next_object_id,"material_order":editor.material_order,
+                  "next_material_id":editor.next_material_id,"state_sha256":fingerprint(observed_state(editor.doc,self.c4d)),
+                  "edits":list(editor.edited.values()),"source_sha256":editor.source_hash,
+                  "source_path":str(source_path) if source_path is not None else None}
+            if used+path.stat().st_size+len(encoded(data))>MAX_CHECKPOINT_BYTES:
+                raise ValueError("checkpoint storage quota")
+            atomic_json(manifest,data)
+        except Exception:
+            # Never remove a possibly published manifest or referenced scene.
+            # An unpublished file belongs solely to this attempted save.
+            if not manifest.exists() and not manifest.is_symlink() and path.exists():path.unlink()
+            raise
         return key
     def restore(self,key,*,source_path=None):
         key=local_id(key); data=read_json(self.root/(key+".json"));path=self.root/(key+".c4d")
@@ -232,15 +259,22 @@ class AgentJobs:
             # The previous checkpoint remains authoritative until publication.
             data["status"]="running";atomic_json(self.path(key),data)
             results=dict(data["results"])
+            if len(encoded(results))>MAX_JOB_RESULTS:raise ValueError("job result budget")
             writes=any(self.rows[c["capability_id"]]["effect"]=="write" for c in stage)
             if writes: owner.invoke(editor.by_name["begin_edit_transaction"],{})
             for call in stage:
                 args=resolve(call["arguments"],results)
                 results[call["id"]]=owner.invoke(call["capability_id"],args)
+                if len(encoded(results))>MAX_JOB_RESULTS:raise ValueError("job result budget")
+            # Check the prospective journal before committing and saving;
+            # the new checkpoint key has the same fixed length as the old.
+            published={**data,"results":results,"cursor":data["cursor"]+1}
+            published["status"]="completed" if published["cursor"]==len(data["stages"]) else "ready"
+            if len(encoded(published))>MAX_JOURNAL:raise ValueError("journal size")
             if writes: owner.invoke(editor.by_name["commit_edit_transaction"],{})
             checkpoint=self.checkpoints.save(editor) if writes else data["checkpoint"]
-            data["checkpoint"]=checkpoint;data["results"]=results;data["cursor"]+=1
-            data["status"]="completed" if data["cursor"]==len(data["stages"]) else "ready"
+            published["checkpoint"]=checkpoint
+            data=published
             atomic_json(self.path(key),data)
             return {"status":data["status"],"cursor":data["cursor"],"checkpoint":checkpoint}
         except Exception:
@@ -359,7 +393,7 @@ def verify_procedural_jobs(c4d,workspace,identity,*,editor_options=None):
          call("depth","set_parameter",object_id=ref("extrude"),parameter="extrude.offset",value=40.0),
          call("light","create_reviewed_object",factory="light",parent_id="",name="Studio key"),
          call("light_color","set_parameter",object_id=ref("light"),parameter="light.color",value=[.8,.9,1.0]),
-         call("light_power","set_parameter",object_id=ref("light"),parameter="light.brightness",value=.75)],
+         call("light_power","set_parameter",object_id=ref("light"),parameter="light.intensity_permille",value=.75)],
         [call("profile_read","get_linear_spline",object_id=ref("profile")),
          call("geometry","evaluate_geometry",object_id=ref("extrude"),frame=0),
          call("offset_read","get_parameter",object_id=ref("extrude"),parameter="extrude.offset"),

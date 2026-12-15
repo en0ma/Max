@@ -163,7 +163,7 @@ def creative_parameter_rules(c4d):
         ("extrude.direction","Oextrude","EXTRUDEOBJECT_DIRECTION","Int32",0,2147483647,
             ("EXTRUDEOBJECT_DIRECTION_X","EXTRUDEOBJECT_DIRECTION_Y","EXTRUDEOBJECT_DIRECTION_Z")),
         ("light.color","Olight","LIGHT_COLOR","Vector",0,1,()),
-        ("light.brightness","Olight","LIGHT_BRIGHTNESS","Float",0,1,()),
+        ("light.intensity_permille","Olight","LIGHT_BRIGHTNESS","Float",.001,1,()),
         ("light.type","Olight","LIGHT_TYPE","Int32",0,2147483647,
             ("LIGHT_TYPE_OMNI","LIGHT_TYPE_SPOT","LIGHT_TYPE_AREA","LIGHT_TYPE_DISTANT")),
     )
@@ -586,6 +586,9 @@ class ExternalEditor:
             offset,limit=args["offset"],args["limit"]
             return {"total":len(matches),"objects":matches[offset:offset+limit],
                     "next_offset":offset+limit if offset+limit<len(matches) else None}
+        if name=="inspect_resource_relationships":
+            from host.cinema4d.resource_observation import inspect_relationships
+            return inspect_relationships(self,args["object_id"],args["offset"],args["limit"])
         if name=="evaluate_geometry":
             from host.cinema4d.observation import evaluate_geometry
             return evaluate_geometry(self,args["object_id"],args["frame"])
