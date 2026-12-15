@@ -240,6 +240,12 @@ jobs:
         run: |
           $report = Get-Content maxon-trial-runtime-summary.json -Raw -ErrorAction Stop | ConvertFrom-Json
           if (-not ($report.runtime_verified -and $report.native_attempted -and $report.native_sync_smoke_verified)) { throw 'Live native execution was not verified.' }
+      - name: Require live headless worker-owner mailbox roundtrip
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'trial_native'
+        shell: pwsh
+        run: |
+          $report = Get-Content maxon-trial-runtime-summary.json -Raw -ErrorAction Stop | ConvertFrom-Json
+          if (-not $report.headless_mailbox_roundtrip_verified) { throw 'Headless worker-owner mailbox roundtrip not verified; synchronous evidence retained.' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

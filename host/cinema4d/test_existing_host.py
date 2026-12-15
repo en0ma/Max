@@ -69,4 +69,15 @@ class ExistingHostTests(unittest.TestCase):
                 self.assertEqual(r["native_sync_smoke_verified"],matches and receipt and harness==0 and process_ok)
                 self.assertTrue(r["config_restored"])
                 self.assertEqual(config.read_bytes(),b"original=true")
+    def test_headless_mailbox_marker_is_independent_of_gui_event(self):
+        data={"evidence":"single_process_native_integration","baseline_verified":True,
+              "plugin_found":True,"nonce":"a"*32,"native_completion_verified":True,"harness_result":0}
+        native=("\n".join(MARKERS)+"\nOmniBridge: native challenge completion passed").encode()
+        mailbox=b"\nOmniBridge: headless worker owner mailbox roundtrip passed"
+        for ok,raw,expected in ((True,native+mailbox,True),(True,native,False),
+                                (False,native+mailbox,False),
+                                (True,native+mailbox+b"\nOmniBridge: headless worker owner mailbox roundtrip failed",False)):
+            result=assess(ok,data,raw,{"status":"exited"})
+            self.assertEqual(result["headless_mailbox_roundtrip_verified"],expected)
+            self.assertFalse(result["mailbox_event_verified"])
 if __name__=="__main__": unittest.main()

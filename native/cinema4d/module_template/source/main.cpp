@@ -89,6 +89,11 @@ public:
             object->SetName(completedName);
             if (object->GetName() != completedName) return false;
             GePrint(maxon::String("OmniBridge: native challenge completion passed"));
+            // Separate headless owner-pump evidence from the GUI CoreMessage.
+            if (omni::headless_mailbox_roundtrip())
+                GePrint(maxon::String("OmniBridge: headless worker owner mailbox roundtrip passed"));
+            else
+                GePrint(maxon::String("OmniBridge: headless worker owner mailbox roundtrip failed"));
         }
         return true;
     }

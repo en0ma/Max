@@ -25,7 +25,7 @@ def main():
             "post_release_trial_identifier_listed":None,
             "release_verified":False,"logout_ok":None,"status":"preflight"}
     native=env.get("OMNI_RUN_TRIAL_NATIVE")=="true"
-    report.update(native_requested=native,native_attempted=False,native_sync_smoke_verified=False,mailbox_event_verified=False)
+    report.update(native_requested=native,native_attempted=False,native_sync_smoke_verified=False,mailbox_event_verified=False,headless_mailbox_roundtrip_verified=False)
     login_attempted=False
     success=False
     try:
@@ -93,6 +93,7 @@ def main():
                 report["native_result"]=result
                 report["native_sync_smoke_verified"]=result["native_sync_smoke_verified"]
                 report["mailbox_event_verified"]=result["mailbox_event_verified"]
+                report["headless_mailbox_roundtrip_verified"]=result.get("headless_mailbox_roundtrip_verified") is True
                 success=result["native_sync_smoke_verified"] and result["config_restored"]
                 report["status"]="native_verified" if success else "native_unverified"
     except Exception:

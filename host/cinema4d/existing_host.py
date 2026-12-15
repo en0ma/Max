@@ -25,6 +25,8 @@ def assess(ok,data,console,diagnostics):
     harness_success=type(harness_result) is int and harness_result==0
     completed=(completion and harness_success) if data.get("nonce") is not None else command
     mailbox=b"OmniBridge: worker-to-main-thread mailbox probe passed" in console
+    headless_mailbox=(b"OmniBridge: headless worker owner mailbox roundtrip passed" in console
+                      and b"OmniBridge: headless worker owner mailbox roundtrip failed" not in console)
     return {"baseline_verified":baseline,"native_plugin_found":plugin,
             "native_command_returned":command,"native_completion_verified":bool(completion),
             "dispatcher_result_type":data.get("dispatcher_result_type") if data.get("dispatcher_result_type") in ("bool","NoneType","int","other") else None,
@@ -32,6 +34,7 @@ def assess(ok,data,console,diagnostics):
             "harness_result":harness_result if type(harness_result) is int and harness_result in (0,1) else None,
             "native_sync_smoke_verified":bool(ok and baseline and plugin and completed and all(markers.values())),
             "mailbox_event_verified":bool(evidence and mailbox),
+            "headless_mailbox_roundtrip_verified":bool(ok and evidence and baseline and plugin and completed and all(markers.values()) and headless_mailbox),
             "harness_stage":data.get("harness_stage") if data.get("harness_stage") in ("baseline","native_command","native_complete") else None,
             "native_stage":data.get("native_stage") if data.get("native_stage") in ("plugin_lookup","document_create","document_insert","command_dispatch","command_complete","completion_readback") else None,
             "harness_error_type":safe_error(data.get("harness_error_type")),
@@ -71,6 +74,7 @@ def run_native_app(exe,env,timeout,expected_version):
         result["fresh_native_report"]=fresh
         result["native_sync_smoke_verified"]=bool(fresh and result["native_completion_verified"] and result["native_sync_smoke_verified"])
         result["mailbox_event_verified"]=bool(fresh and result["mailbox_event_verified"])
+        result["headless_mailbox_roundtrip_verified"]=bool(fresh and result["native_sync_smoke_verified"] and result["headless_mailbox_roundtrip_verified"])
         if fresh:
             result["native_host_pid"]=data["pid"]
             result["native_host_version"]=data["host_version"]
