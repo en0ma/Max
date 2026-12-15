@@ -60,6 +60,9 @@ def main():
         report["trial_identifier_listed"]=len(existing)==1
         if not report["trial_identifier_listed"]: raise ValueError("trial unavailable")
         report["status"]="host_runtime"
+        report["service_info_ok"],_=call([str(MX1),"service","info"],env)
+        print("Trial entitlement listed after refresh; launching stock host",flush=True)
+        env["OMNI_LIVE_STARTUP_TRACE"]="true"
         report.update(run_runtime(exe,env))
         success=report["runtime_verified"] and report["config_restored"]
         report["status"]="runtime_verified" if success else "host_runtime_unverified"

@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 from host.cinema4d.license_lab import MX1, call, listed_license
 
 TRIAL_IDS=("net.maxon.license.app.bundle_maxonone~trial",
@@ -34,6 +35,37 @@ def console_categories(raw):
         "plugin_error":any(x in raw for x in (b"failed to load plugin",b"cannot load plugin",b"plugin could not be loaded")),
     }
 
+# Publish only fixed vendor diagnostic phrases; never echo arbitrary log lines.
+STARTUP_PHRASES=(
+    "no license","license not found","licensing failed","license error",
+    "not licensed","license unavailable","license not available",
+    "no valid license","invalid license","license expired","trial expired",
+    "trial already activated","trial already started","not eligible",
+    "different machine","another machine","different device","another device",
+    "device limit","machine mismatch","device mismatch","not activated",
+    "license not assigned","license already assigned","license activation failed",
+    "connection refused","connection failed","connection timed out",
+    "service unavailable","service not running","could not connect",
+    "authentication failed","login failed","unsupported version","update required",
+    "maxon app","maxon service","red giant service","initializing",
+    "loading modules","loading plugins","enter the license method",
+    "script entered","c4d imported","cube readback verified",
+)
+def startup_phrases(raw):
+    if isinstance(raw,bytes):
+        raw=raw.decode("utf-8",errors="replace")
+    raw=(raw or "").lower()
+    return [phrase for phrase in STARTUP_PHRASES if phrase in raw]
+
+def startup_snapshot(path):
+    try:
+        with path.open("rb") as fp:
+            size=fp.seek(0,2)
+            fp.seek(max(0,size-131072))
+            return {"bytes":size,"messages":startup_phrases(fp.read(131072))}
+    except OSError:
+        return {"bytes":0,"messages":[]}
+
 def run_host(exe, script, env, report_path, *, account=None, existing_license=False, timeout=180):
     from time import monotonic
     if report_path.exists():
@@ -45,6 +77,15 @@ def run_host(exe, script, env, report_path, *, account=None, existing_license=Fa
     data={}
     log_dir=None
     log_path=None
+    monitor=None
+    done=threading.Event()
+    live_trace=env.pop("OMNI_LIVE_STARTUP_TRACE","")=="true"
+    samples=[]
+    def watch():
+        while not done.wait(5 if not samples else 30):
+            snapshot={"elapsed_seconds":round(monotonic()-began,2),**startup_snapshot(log_path)}
+            samples.append(snapshot)
+            print(json.dumps({"cinema4d_startup":snapshot}),flush=True)
     try:
         if env.pop("OMNI_CAPTURE_STARTUP_LOG","")=="true":
             log_dir=tempfile.TemporaryDirectory(prefix="omni-startup-")
@@ -76,6 +117,10 @@ def run_host(exe, script, env, report_path, *, account=None, existing_license=Fa
         if log_path is not None:
             args.append("g_logfile="+str(log_path))
         diagnostic["argument_form"]="existing_license" if existing_license else ("sdk_support_name_value" if account is not None else "sdk_manual_flags")
+        if live_trace and log_path is not None:
+            print("Cinema 4D process launch; monitoring vendor startup output",flush=True)
+            monitor=threading.Thread(target=watch,daemon=True)
+            monitor.start()
         p=subprocess.run(args,cwd=exe.resolve().parent,
                          env=env,stdin=subprocess.DEVNULL,
                          capture_output=True,timeout=timeout,check=False)
@@ -101,8 +146,13 @@ def run_host(exe, script, env, report_path, *, account=None, existing_license=Fa
         diagnostic["status"]="invalid_report"
         return False,{},raw,diagnostic
     finally:
+        done.set()
+        if monitor is not None: monitor.join(timeout=2)
         diagnostic["elapsed_seconds"]=round(monotonic()-began,2)
         diagnostic.update(console_categories(raw))
+        diagnostic["console_bytes"]=len(raw)
+        diagnostic["console_messages"]=startup_phrases(raw)
+        if live_trace: diagnostic["startup_timeline"]=samples
         diagnostic["script_entered"]=b"OmniBridge: script entered" in raw
         diagnostic["c4d_imported"]=b"OmniBridge: c4d imported" in raw
         diagnostic["cube_readback"]=b"OmniBridge: cube readback verified" in raw
@@ -118,6 +168,7 @@ def run_host(exe, script, env, report_path, *, account=None, existing_license=Fa
                         fp.seek(max(0,size-131072))
                         tail=fp.read(131072)
                     diagnostic["vendor_log_categories"]=console_categories(tail)
+                    diagnostic["vendor_log_messages"]=startup_phrases(tail)
                     diagnostic["vendor_log_tail_only"]=size>131072
             except OSError:
                 diagnostic["vendor_log_read_failed"]=True
