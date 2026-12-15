@@ -53,7 +53,7 @@ class TestInventory(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/"sdk.zip"
             with zipfile.ZipFile(p,"w") as z:
-                reflection={"IsPure","GetMembers","Invoke"}
+                reflection={"IsPure","Invoke"}
                 z.writestr("cinema.framework/fixture.h","struct Fixture { "+" ".join("void "+n+"();" for n in names if n not in reflection)+" };")
                 z.writestr("core.framework/source/maxon/reflectionbase.h","struct Reflection { "+" ".join("void "+n+"();" for n in sorted(reflection))+" };")
             _,records=inventory(p)

@@ -51,7 +51,7 @@ SPECS=(
     ("detach_material",50,"write",("GetTag","GetMaterial","Remove","Free"),"Detach the expected managed material from a supported object; preserve the material resource."),
     ("set_boolean_parameter",51,"write",("GetParameter","SetParameter"),"Set a reviewed Boolean description parameter and verify readback."),
     ("get_boolean_parameter",52,"read",("GetParameter",),"Read a reviewed Boolean description parameter."),
-    ("verify_reflection_invocation",53,"read",("IsPure","GetMembers","Invoke"),"Verify actual typed invocation of the reviewed SDK Function::IsPure metadata member against direct SDK readback."),
+    ("verify_reflection_invocation",53,"read",("IsPure","Invoke"),"Verify actual typed invocation of the reviewed SDK Function::IsPure metadata member against direct SDK readback."),
 )
 # Reviewed Int32 getter family. Receiver kinds are checked before native casts.
 # None denotes the trusted session document, never an arbitrary caller pointer.
@@ -313,7 +313,7 @@ def discovered_symbols(records):
             match=pattern.fullmatch(symbol["label"].strip())
             if match:
                 name=match.group(1)
-                if name in {"IsPure","GetMembers","Invoke"}:
+                if name in {"IsPure","Invoke"}:
                     if reflection: seen.add(name)
                 elif cinema: seen.add(name)
     return seen

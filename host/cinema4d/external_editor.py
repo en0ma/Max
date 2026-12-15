@@ -38,6 +38,14 @@ SCHEMAS={
     "set_point":("write",{"object_id":IDENT,"index":INDEX,"value":VECTOR},"Edit one point without changing geometry topology."),
     "get_polygon":("read",{"object_id":IDENT,"index":INDEX},"Read a triangle or quadrilateral polygon."),
     "set_polygon":("write",{"object_id":IDENT,"index":INDEX,"indices":{"type":"array","minItems":3,"maxItems":4,"items":INDEX}},"Replace one polygon without resizing the mesh."),
+    "get_mesh":("read",{"object_id":IDENT},"Read bounded mesh point and triangle/quad arrays."),
+    "replace_mesh":("write",{"object_id":IDENT,"points":{"type":"array","minItems":3,"maxItems":4096,"items":VECTOR},"polygons":{"type":"array","minItems":1,"maxItems":4096,"items":{"type":"array","minItems":3,"maxItems":4,"items":INDEX}}},"Resize and replace a tagless non-n-gon polygon mesh."),
+    "get_ngons":("read",{"object_id":IDENT},"Inspect SDK polygon-to-n-gon grouping."),
+    "get_uv":("read",{"object_id":IDENT,"index":INDEX},"Read four corners of an existing unambiguous UVW tag."),
+    "set_uv":("write",{"object_id":IDENT,"index":INDEX,"corners":{"type":"array","minItems":4,"maxItems":4,"items":VECTOR}},"Edit existing UVW polygon corners."),
+    "inspect_shaders":("read",{"material_id":IDENT},"Inventory classic shader hierarchy and known bitmap filename labels."),
+    "get_render_settings":("read",{},"Read active render output size and renderer ID."),
+    "set_render_size":("write",{"width":{"type":"integer","minimum":16,"maximum":8192},"height":{"type":"integer","minimum":16,"maximum":8192}},"Edit active render dimensions, retaining renderer and other settings."),
     "get_material_color":("read",{"material_id":IDENT},"Read standard material base color."),
     "set_material_color":("write",{"material_id":IDENT,"value":VECTOR},"Edit standard material base color without rebuilding shaders or tags."),
     "discover_parameters":("read",{"object_id":IDENT},"List reviewed parameters supported on the actual receiver."),
@@ -45,6 +53,8 @@ SCHEMAS={
     "set_parameter":("write",{"object_id":IDENT,"parameter":IDENT,"value":VALUE},"Set a reviewed parameter with native type, metadata and readback checks."),
     "get_keyframe":("read",{"object_id":IDENT,"parameter":IDENT,"frame":{"type":"integer","minimum":-100000,"maximum":100000}},"Read an existing exact reviewed scalar animation key at the document FPS."),
     "set_keyframe":("write",{"object_id":IDENT,"parameter":IDENT,"frame":{"type":"integer","minimum":-100000,"maximum":100000},"value":{"type":"number"}},"Edit an existing reviewed scalar key without creating or replacing animation tracks."),
+    "upsert_keyframe":("write",{"object_id":IDENT,"parameter":IDENT,"frame":{"type":"integer","minimum":-100000,"maximum":100000},"value":{"type":"number"},"interpolation":{"type":"string","enum":["linear","step","spline"]}},"Create or update a reviewed scalar value track/key with explicit interpolation."),
+    "get_keyframe_interpolation":("read",{"object_id":IDENT,"parameter":IDENT,"frame":{"type":"integer","minimum":-100000,"maximum":100000}},"Read existing reviewed scalar key value and interpolation."),
     "begin_edit_transaction":("write",{},"Create a verified whole-document rollback snapshot."),
     "commit_edit_transaction":("write",{},"Commit the active edit transaction."),
     "rollback_edit_transaction":("write",{},"Restore the entire loaded document from its verified snapshot."),
@@ -78,6 +88,7 @@ def validate_value(value,schema):
         return [validate_value(v,schema["items"]) for v in value]
     else:
         raise Rejected("unsupported schema")
+    if "enum" in schema and value not in schema["enum"]: raise Rejected("unsupported enum value")
     return value
 
 def vec(v): return [float(v.x),float(v.y),float(v.z)]
@@ -289,6 +300,10 @@ class ExternalEditor:
     def _read(self,name,args,doc=None):
         doc=self.doc if doc is None else doc
         if name=="inventory": return self.describe()
+        if name=="get_render_settings":
+            rd=doc.GetActiveRenderData()
+            if rd is None: raise Rejected("no active render settings")
+            return {"width":int(rd[self.c4d.RDATA_XRES]),"height":int(rd[self.c4d.RDATA_YRES]),"renderer":int(rd[self.c4d.RDATA_RENDERENGINE])}
         material="material_id" in args
         obj=self.locate(args["material_id"] if material else args["object_id"],material,doc)
         c4d=self.c4d
@@ -309,6 +324,34 @@ class ExternalEditor:
             if i>=geometry["polygons"]: raise Rejected("polygon index")
             p=obj.GetPolygon(i)
             return {"indices":[p.a,p.b,p.c] if p.c==p.d else [p.a,p.b,p.c,p.d]}
+        if name=="get_mesh":
+            geometry=self._read("get_geometry",args,doc)
+            if not isinstance(obj,c4d.PolygonObject) or max(geometry.values())>4096: raise Rejected("bounded polygon mesh required")
+            return {"points":[vec(v) for v in obj.GetAllPoints()],
+                    "polygons":[[p.a,p.b,p.c] if p.c==p.d else [p.a,p.b,p.c,p.d] for p in obj.GetAllPolygons()]}
+        if name=="get_ngons":
+            if not isinstance(obj,c4d.PolygonObject) or obj.GetPolygonCount()>4096: raise Rejected("bounded polygon mesh required")
+            count,mapping=obj.GetPolygonTranslationMap()
+            if len(mapping)!=obj.GetPolygonCount(): raise RuntimeError("invalid n-gon map")
+            return {"group_count":count,"polygon_groups":list(mapping),"ngon_count":obj.GetNgonCount()}
+        if name=="get_uv":
+            tag=self._uv(obj,args["index"])
+            data=tag.GetSlow(args["index"])
+            return {"corners":[vec(data[k]) for k in ("a","b","c","d")]}
+        if name=="inspect_shaders":
+            rows=[]
+            def visit(shader,parent,depth):
+                if depth>32: raise Rejected("shader hierarchy depth")
+                while shader is not None:
+                    if len(rows)>=4096: raise Rejected("shader inventory limit")
+                    ident=len(rows)+1
+                    row={"id":ident,"parent":parent,"type":shader.GetType(),"name":shader.GetName()}
+                    if shader.GetType()==c4d.Xbitmap: row["bitmap_name"]=Path(str(shader[c4d.BITMAPSHADER_FILENAME])).name
+                    rows.append(row)
+                    visit(shader.GetDown(),ident,depth+1)
+                    shader=shader.GetNext()
+            visit(obj.GetFirstShader(),0,0)
+            return {"shaders":rows}
         if name=="get_material_color":
             if obj.GetType()!=c4d.Mmaterial: raise Rejected("not a standard material")
             return {"value":vec(obj[c4d.MATERIAL_COLOR_COLOR])}
@@ -324,19 +367,39 @@ class ExternalEditor:
         if name=="get_parameter":
             rule,descid=self._parameter(obj,args["parameter"],False)
             return {"value":self._param_value(rule,obj.GetParameter(descid,c4d.DESCFLAGS_GET_NONE))}
-        if name=="get_keyframe":
+        if name in ("get_keyframe","get_keyframe_interpolation"):
             rule,curve,key=self._key(obj,args,doc,False)
-            return {"value":self._param_value(rule,key.GetValue())}
+            result={"value":self._param_value(rule,key.GetValue())}
+            if name=="get_keyframe_interpolation":
+                result["interpolation"]=next((n for n,v in self._interpolations().items() if key.GetInterpolation()==v),"unknown")
+            return result
         raise Rejected("unknown read")
 
+    def _interpolations(self):
+        c4d=self.c4d
+        return {"linear":c4d.CINTERPOLATION_LINEAR,"step":c4d.CINTERPOLATION_STEP,"spline":c4d.CINTERPOLATION_SPLINE}
+    def _uv(self,obj,index):
+        if not isinstance(obj,self.c4d.PolygonObject) or not 0<=index<obj.GetPolygonCount(): raise Rejected("polygon index")
+        tags=[t for t in obj.GetTags() if t.GetType()==self.c4d.Tuvw]
+        if len(tags)!=1 or tags[0].GetDataCount()!=obj.GetPolygonCount(): raise Rejected("one matching UVW tag required")
+        return tags[0]
+
     def _prepare_write(self,name,args):
+        if name=="set_render_size":
+            before=self._read("get_render_settings",{})
+            desired={**before,**args}
+            rd=self.doc.GetActiveRenderData()
+            def mutate():
+                rd[self.c4d.RDATA_XRES]=float(args["width"])
+                rd[self.c4d.RDATA_YRES]=float(args["height"])
+            return "get_render_settings",{},before,desired,mutate
         material="material_id" in args
         obj=self.locate(args["material_id"] if material else args["object_id"],material)
         if name not in ("rename_object","set_keyframe") and obj.GetCTracks(): raise Rejected("animated resource requires a reviewed animation edit")
         c4d=self.c4d
         base={k:v for k,v in args.items() if k in ("object_id","material_id","index","parameter","frame")}
         reader={"set_transform":"get_transform","rename_object":"get_name","set_point":"get_point",
-                "set_polygon":"get_polygon","set_material_color":"get_material_color","set_parameter":"get_parameter","set_keyframe":"get_keyframe"}[name]
+                "set_polygon":"get_polygon","replace_mesh":"get_mesh","set_uv":"get_uv","set_material_color":"get_material_color","set_parameter":"get_parameter","set_keyframe":"get_keyframe"}[name]
         before=self._read(reader,base)
         desired={k:v for k,v in args.items() if k not in base}
         if name=="set_transform":
@@ -354,6 +417,21 @@ class ExternalEditor:
             if len(set(indices))!=len(indices) or max(indices)>=obj.GetPointCount(): raise Rejected("invalid polygon indices")
             values=indices if len(indices)==4 else indices+[indices[-1]]
             def mutate(): obj.SetPolygon(args["index"],c4d.CPolygon(*values)); obj.Message(c4d.MSG_UPDATE)
+        elif name=="replace_mesh":
+            if not isinstance(obj,c4d.PolygonObject) or obj.GetTags() or obj.GetNgonCount(): raise Rejected("resize requires tagless non-n-gon mesh")
+            points,faces=args["points"],args["polygons"]
+            if any(len(set(face))!=len(face) or max(face)>=len(points) for face in faces): raise Rejected("invalid replacement polygon indices")
+            def mutate():
+                if not obj.ResizeObject(len(points),len(faces)): raise RuntimeError("mesh resize failed")
+                obj.SetAllPoints([c4d.Vector(*v) for v in points])
+                for i,face in enumerate(faces): obj.SetPolygon(i,c4d.CPolygon(*(face if len(face)==4 else face+[face[-1]])))
+                obj.Message(c4d.MSG_UPDATE)
+                # Individual point/polygon readbacks are superseded by the full mesh.
+                for key,record in list(self.edited.items()):
+                    if record[0] in ("get_point","get_polygon") and record[1].get("object_id")==args["object_id"]: del self.edited[key]
+        elif name=="set_uv":
+            tag=self._uv(obj,args["index"])
+            def mutate(): tag.SetSlow(args["index"],*(c4d.Vector(*v) for v in args["corners"]))
         elif name=="set_material_color":
             if any(not 0<=x<=1 for x in args["value"]): raise Rejected("color bounds")
             def mutate(): obj[c4d.MATERIAL_COLOR_COLOR]=c4d.Vector(*args["value"])
@@ -370,6 +448,39 @@ class ExternalEditor:
             def mutate():
                 if not obj.SetParameter(descid,native,c4d.DESCFLAGS_SET_NONE): raise RuntimeError("SDK parameter write failed")
         return reader,base,before,desired,mutate
+
+    def _upsert_key(self,args):
+        obj=self.locate(args["object_id"])
+        c4d=self.c4d
+        rule,descid=self._parameter(obj,args["parameter"],True)
+        if rule["codec"]!="Float": raise Rejected("only reviewed scalar value tracks")
+        value=self._param_value(rule,args["value"],write=True)
+        inter=self._interpolations()[args["interpolation"]]
+        fps=self.doc.GetFps()
+        if not 1<=fps<=1000: raise Rejected("invalid FPS")
+        track=obj.FindCTrack(descid)
+        if track is not None and track.GetTrackCategory()!=c4d.CTRACK_CATEGORY_VALUE: raise Rejected("not a value track")
+        base={k:args[k] for k in ("object_id","parameter","frame")}
+        try:
+            if track is None:
+                track=c4d.CTrack(obj,descid)
+                if track is None: raise RuntimeError("track allocation failed")
+                obj.InsertTrackSorted(track)
+            curve=track.GetCurve()
+            time=c4d.BaseTime(args["frame"],fps)
+            found=curve.FindKey(time)
+            if not found or found["key"].GetTime()!=time: found=curve.AddKey(time)
+            if not found: raise RuntimeError("key allocation failed")
+            key=found["key"]; key.SetValue(curve,value); key.SetInterpolation(curve,inter)
+            self.initial_topology=topology(self.doc)
+            actual=self._read("get_keyframe_interpolation",base)
+            if not close(actual["value"],value) or actual["interpolation"]!=args["interpolation"]: raise RuntimeError("key readback mismatch")
+            self.edited[("get_keyframe_interpolation",json.dumps(base,sort_keys=True))]=("get_keyframe_interpolation",base,actual)
+            old=("get_keyframe",json.dumps(base,sort_keys=True))
+            self.edited.pop(old,None)
+            return actual
+        except Exception:
+            self.uncertain=True; raise
 
     def _save_verified(self,path):
         c4d=self.c4d
@@ -443,6 +554,8 @@ class ExternalEditor:
         if self.transaction is None: raise Rejected("external writes require an active transaction")
         if name in ("reparent_object","duplicate_object","delete_object"):
             return self._structure(name,args)
+        if name=="upsert_keyframe":
+            return self._upsert_key(args)
         reader,base,before,desired,mutate=self._prepare_write(name,args)
         edit_key=(reader,json.dumps(base,sort_keys=True))
         # Capture the original value from the snapshot, not the possibly
@@ -464,6 +577,11 @@ class ExternalEditor:
             if actual.keys()!=desired.keys() or any(not close(actual[k],v) for k,v in desired.items()):
                 raise RuntimeError("external edit readback mismatch")
             self.edited[edit_key]=(reader,base,actual)
+            # Refresh a previously recorded whole mesh after individual edits.
+            if name in ("set_point","set_polygon"):
+                mesh_args={"object_id":args["object_id"]}
+                full=("get_mesh",json.dumps(mesh_args,sort_keys=True))
+                if full in self.edited: self.edited[full]=("get_mesh",mesh_args,self._read("get_mesh",mesh_args))
             return actual
         except Exception:
             self.uncertain=True; raise

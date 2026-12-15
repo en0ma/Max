@@ -251,3 +251,7 @@ Allow exact existing reviewed floating-point animation keys to be read and chang
 ## Stable external hierarchy identities
 
 Use stable session object IDs and explicit SDK identity remapping after topology changes, preserving the ordinal mapping in rollback snapshots. Support static branch reparenting, static tagless leaf cloning and explicit leaf deletion. Reject cycles and animated branch movement; verify world transform and membership. Retain monotonic IDs across rollback and independently restore the pre-transaction topology. Arbitrary plugin links remain outside verified deletion semantics.
+
+## External geometry, animation and render settings expansion
+
+Add bounded mesh replacement and resize (reject tags and existing n-gons), native n-gon grouping inspection, existing UVW corner read/write, classic shader tree inspection, active render size read/write and reviewed scalar track/key upsert with explicit interpolation. All writes retain snapshot rollback and save/reopen readback. Full n-gon modeling, graph edits and vector animation remain distinct reviewed capability families.

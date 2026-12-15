@@ -467,7 +467,7 @@ class SceneTests(unittest.TestCase):
         from capability_registry.scene_catalog import build, contracts, lab_catalog
         # Inventory may emit a bare identifier or a full declarator.
         labels=[{"kind":"function_declarator","label":s if s=="InsertObject" else s+"()"} for row in contracts() for s in row["native_symbols"]]
-        reflection={"IsPure()","GetMembers()","Invoke()"}
+        reflection={"IsPure()","Invoke()"}
         records=[{"header":"frameworks/cinema.framework/source/fixture.h","symbols":[s for s in labels if s["label"] not in reflection]},
                  {"header":"frameworks/core.framework/source/maxon/reflectionbase.h","symbols":[s for s in labels if s["label"] in reflection]}]
         manifest=build(records,"a"*64)
