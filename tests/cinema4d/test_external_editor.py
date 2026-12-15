@@ -374,6 +374,39 @@ class ExternalEditorTests(unittest.TestCase):
             self.assertEqual(call("get_transform",object_id=mesh)["position"],[4,5,6])
             owner.close()
 
+    def test_local_manifest_setter_uses_generic_independent_readback(self):
+        from capability_registry.sdk_readers import reader_contracts
+        from host.cinema4d.agent_jobs import ExternalCheckpoints,AgentJobs
+        from host.cinema4d.external_owner import ExternalOwner
+        from unittest.mock import patch
+        read_policy=[{"receiver":"object","method":"GetReviewedValue","arguments":[],
+                      "result":"integer","guard":None,"review_id":"fixture-read"}]
+        reader_id=next(r["id"] for r in reader_contracts(read_policy) if r["method"]=="GetReviewedValue")
+        write_policy=[{"receiver":"object","method":"SetReviewedValue","reader_id":reader_id,
+                       "bounds":[0,20],"review_id":"fixture-write"}]
+        options={"rules":{},"native_reader_policy":read_policy,"native_writer_policy":write_policy}
+        def setter(node,value):node.fields[50]=(2,value)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ParameterNode,"GetReviewedValue",lambda node:node.fields[50][1],create=True),patch.object(ParameterNode,"SetReviewedValue",setter,create=True):
+            root=Path(tmp);source=root/"source.c4d";doc=Doc();doc.InsertObject(ParameterNode(40,{50:(2,1)}));save(doc,source)
+            c4d=api();identity=("a"*64,"fixture","b"*64)
+            editor=ExternalEditor.open(c4d,source,root/"output",**options)
+            obj=editor.describe()["objects"][0]["object_id"]
+            owner=ExternalOwner(editor,identity);ident=editor.by_name["sdk.object.SetReviewedValue"]
+            def write(value):return owner.invoke(ident,{"receiver_id":obj,"a0":value})
+            def control(name):return owner.invoke(editor.by_name[name],{})
+            with self.assertRaises(Rejected):write(7)
+            control("begin_edit_transaction")
+            with self.assertRaises(Rejected):write(21)
+            self.assertEqual(write(7),{"value":7})
+            control("rollback_edit_transaction")
+            self.assertEqual(owner.invoke(reader_id,{"receiver_id":obj}),{"value":1})
+            cp=ExternalCheckpoints(c4d,root/"cp",identity,policy_revision="fixture",editor_options=options)
+            jobs=AgentJobs(cp);job=jobs.create(editor,[[{"id":"write","capability_id":ident,"arguments":{"receiver_id":obj,"a0":9}}]])
+            self.assertEqual(jobs.advance(job)["status"],"completed")
+            restored=cp.restore(jobs.load(job)["checkpoint"])
+            self.assertEqual(restored.invoke(reader_id,{"receiver_id":obj}),{"value":9})
+            owner.close()
+
     def test_local_manifest_adds_native_reader_without_dispatch_changes(self):
         from host.cinema4d.agent_jobs import ExternalCheckpoints,AgentJobs
         from host.cinema4d.external_owner import ExternalOwner

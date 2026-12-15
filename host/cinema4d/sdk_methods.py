@@ -8,9 +8,9 @@ import math
 from host.cinema4d.external_document import inventory,matrix
 from host.cinema4d.external_editor import Rejected,vec
 
-def receiver(editor,ident):
+def receiver(editor,ident,doc=None):
     material=isinstance(ident,str) and ident.startswith(editor.namespace+":m")
-    return editor.locate(ident,material),material
+    return editor.locate(ident,material,doc=doc),material
 
 def supports(editor,obj,material,row):
     kind=row["receiver"]
@@ -25,11 +25,14 @@ def discover(editor,ident):
     obj,material=receiver(editor,ident)
     rows=[row for row in editor.rows.values() if row.get("kind")=="native_signature"
           and supports(editor,obj,material,row) and callable(getattr(obj,row["method"],None))]
-    return {"methods":rows,"by_name":{row["method"]:row["id"] for row in rows}}
+    from collections import Counter
+    names=Counter(row["method"] for row in rows)
+    return {"methods":rows,"by_name":{row["method"]:row["id"] for row in rows if names[row["method"]]==1}}
 
-def invoke(editor,ident,method_id,args):
+def invoke(editor,ident,method_id,args,*,doc=None):
     editor.check()
-    obj,material=receiver(editor,ident)
+    doc=editor.doc if doc is None else doc
+    obj,material=receiver(editor,ident,doc)
     row=editor.rows.get(method_id)
     if row is None or row.get("kind")!="native_signature" or row["effect"]!="read" or not supports(editor,obj,material,row):raise Rejected("unreviewed SDK reader")
     if type(args) is not list or len(args)!=len(row["arguments"]):raise Rejected("SDK reader arity")
@@ -47,7 +50,7 @@ def invoke(editor,ident,method_id,args):
     if kind=="object_ref":
         if value is None:value=""
         else:
-            rows,_,_=inventory(editor.doc)
+            rows,_,_=inventory(doc)
             matches=[ident for ident,(native,_) in zip(editor.object_order,rows) if native==value]
             if len(matches)!=1:raise Rejected("SDK result outside scoped document")
             value=editor.oid(matches[0])
@@ -57,6 +60,8 @@ def invoke(editor,ident,method_id,args):
             raise RuntimeError("SDK reader nonfinite result")
     elif kind=="boolean":
         if type(value) is not bool:raise RuntimeError("SDK reader result type")
+    elif kind=="float":
+        if type(value) not in (int,float) or not math.isfinite(value):raise RuntimeError("SDK reader float result")
     elif kind in ("integer","count"):
         if type(value) is not int or not -2147483648<=value<=2147483647 or (kind=="count" and not 0<=value<=1_000_000):
             raise RuntimeError("SDK reader integer result")
@@ -77,9 +82,18 @@ def prepare_writer(editor,args):
     values=args["arguments"]
     if type(values) is not list or len(values)!=len(row["arguments"]):raise Rejected("SDK writer arity")
     native=[];canonical=[]
-    for kind,value in zip(row["arguments"],values):
+    for i,(kind,value) in enumerate(zip(row["arguments"],values)):
         if kind=="integer":
-            if type(value) is not int or not 0<=value<=1_000_000:raise Rejected("SDK writer index")
+            if type(value) is not int:raise Rejected("SDK writer integer")
+            bounds=(0,999999) if i==0 and row["guard"] in ("point_index","polygon_index") else row["bounds"]
+            if not bounds[0]<=value<=bounds[1]:raise Rejected("SDK writer integer bounds")
+            native.append(value);canonical.append(value)
+        elif kind=="float":
+            if type(value) not in (int,float) or not math.isfinite(value) or not row["bounds"][0]<=value<=row["bounds"][1]:
+                raise Rejected("SDK writer float bounds")
+            native.append(float(value));canonical.append(value)
+        elif kind=="boolean":
+            if type(value) is not bool:raise Rejected("SDK writer boolean")
             native.append(value);canonical.append(value)
         elif kind=="vector":
             if (type(value) is not list or len(value)!=3 or any(type(v) not in (int,float) or
@@ -91,16 +105,21 @@ def prepare_writer(editor,args):
             native.append(value);canonical.append(value)
         else:raise Rejected("unsupported SDK writer argument")
     base={"object_id":args["receiver_id"]}
-    if row["guard"]=="point_index":
-        count=obj.GetPointCount()
+    if row["guard"] in ("point_index","polygon_index"):
+        count=obj.GetPointCount() if row["guard"]=="point_index" else obj.GetPolygonCount()
         if type(count) is not int or not 0<=count<=1_000_000 or not 0<=values[0]<count:
-            raise Rejected("SDK writer point index")
+            raise Rejected("SDK writer index")
         base["index"]=values[0]
+    if row["readback"]=="_native_reader_value":
+        if material or obj.GetTags() or obj.GetDown() is not None:
+            raise Rejected("local native writer requires a static tagless leaf")
+        base={"object_id":args["receiver_id"],"reader_id":row["reader_id"],"arguments":canonical[:-1]}
     function=getattr(obj,row["method"],None)
     if not callable(function):raise Rejected("SDK writer unavailable")
     reader=row["readback"];before=editor._read(reader,base)
     desired={**before,row["field"]:canonical[-1]}
     def mutate():
         function(*native)
-        if row["guard"]=="point_index":obj.Message(editor.c4d.MSG_UPDATE)
+        if row["guard"] in ("point_index","polygon_index") or row["readback"]=="_native_reader_value":
+            obj.Message(editor.c4d.MSG_UPDATE)
     return reader,base,before,desired,mutate

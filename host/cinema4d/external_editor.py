@@ -195,7 +195,7 @@ def creative_parameter_rules(c4d):
     return rules
 
 class ExternalEditor:
-    def __init__(self,c4d,doc,workspace,source_hash,*,rules=None,node_rules=None,assets=None,resource_rules=None,source_path=None,description_read_types=(),native_reader_policy=()):
+    def __init__(self,c4d,doc,workspace,source_hash,*,rules=None,node_rules=None,assets=None,resource_rules=None,source_path=None,description_read_types=(),native_reader_policy=(),native_writer_policy=()):
         self.c4d=c4d; self.doc=doc; self.workspace=Path(workspace).resolve()
         self.workspace.mkdir(parents=True,exist_ok=True)
         self.source_hash=source_hash; self.source_path=source_path
@@ -217,7 +217,8 @@ class ExternalEditor:
             self.assets[token]=(path,digest(path))
         import copy
         self.native_reader_policy=copy.deepcopy(native_reader_policy)
-        self.rows={r["id"]:r for r in contracts(self.native_reader_policy)}
+        self.native_writer_policy=copy.deepcopy(native_writer_policy)
+        self.rows={r["id"]:r for r in contracts(self.native_reader_policy,self.native_writer_policy)}
         self.by_name={r["name"]:r["id"] for r in self.rows.values()}
         self.initial_topology=topology(doc)
         self.object_order=list(range(1,len(inventory(doc)[0])+1))
@@ -656,6 +657,9 @@ class ExternalEditor:
 
     def _read(self,name,args,doc=None):
         doc=self.doc if doc is None else doc
+        if name=="_native_reader_value":
+            from host.cinema4d.sdk_methods import invoke
+            return invoke(self,args["object_id"],args["reader_id"],args["arguments"],doc=doc)
         if name=="get_skin_weights":
             from host.cinema4d.skin_weights import read
             return read(self,args,doc)

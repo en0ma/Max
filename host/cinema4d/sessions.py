@@ -99,17 +99,17 @@ class SceneSessions:
         owner=SceneOwner(scene.execute,self.manifest,self.identity,start_sequence=scene.seq)
         self.sessions[key]=(scene,owner)
         return key
-    def open_external_editor(self,path,*,rules=None,node_rules=None,assets=None,resource_rules=None,description_read_types=(),native_reader_policy=()):
+    def open_external_editor(self,path,*,rules=None,node_rules=None,assets=None,resource_rules=None,description_read_types=(),native_reader_policy=(),native_writer_policy=()):
         self._check()
         if len(self.sessions)+len(self.external_editors)>=self.capacity: raise ValueError("session capacity exhausted")
         import c4d
         from host.cinema4d.external_editor import ExternalEditor
-        editor=ExternalEditor.open(c4d,path,self.store.root,rules=rules,node_rules=node_rules,assets=assets,resource_rules=resource_rules,description_read_types=description_read_types,native_reader_policy=native_reader_policy)
+        editor=ExternalEditor.open(c4d,path,self.store.root,rules=rules,node_rules=node_rules,assets=assets,resource_rules=resource_rules,description_read_types=description_read_types,native_reader_policy=native_reader_policy,native_writer_policy=native_writer_policy)
         from host.cinema4d.external_owner import ExternalOwner
         self.external_owners[editor.namespace]=ExternalOwner(editor,self.identity)
         self.external_editors[editor.namespace]=editor
         return editor.namespace
-    def new_external_editor(self,*,fps=24,rules=None,node_rules=None,assets=None,resource_rules=None,description_read_types=(),native_reader_policy=()):
+    def new_external_editor(self,*,fps=24,rules=None,node_rules=None,assets=None,resource_rules=None,description_read_types=(),native_reader_policy=(),native_writer_policy=()):
         self._check()
         if len(self.sessions)+len(self.external_editors)>=self.capacity: raise ValueError("session capacity exhausted")
         import c4d
@@ -117,7 +117,7 @@ class SceneSessions:
         from host.cinema4d.external_owner import ExternalOwner
         from host.cinema4d.agent_jobs import primitive_factories
         local_rules=primitive_factories(c4d) if resource_rules is None else resource_rules
-        editor=ExternalEditor.new(c4d,self.store.root,fps=fps,rules=rules,node_rules=node_rules,assets=assets,resource_rules=local_rules,description_read_types=description_read_types,native_reader_policy=native_reader_policy)
+        editor=ExternalEditor.new(c4d,self.store.root,fps=fps,rules=rules,node_rules=node_rules,assets=assets,resource_rules=local_rules,description_read_types=description_read_types,native_reader_policy=native_reader_policy,native_writer_policy=native_writer_policy)
         self.external_owners[editor.namespace]=ExternalOwner(editor,self.identity)
         self.external_editors[editor.namespace]=editor
         return editor.namespace
@@ -144,7 +144,7 @@ class SceneSessions:
         if key not in self.external_editors:raise ValueError("external document required")
         editor=self.external_editors[key]
         options={"rules":editor.rules,"node_rules":editor.node_rules,
-                 "resource_rules":editor.resource_rules,"description_read_types":editor.description_read_types,"native_reader_policy":editor.native_reader_policy,
+                 "resource_rules":editor.resource_rules,"description_read_types":editor.description_read_types,"native_reader_policy":editor.native_reader_policy,"native_writer_policy":editor.native_writer_policy,
                  "assets":{token:path for token,(path,_) in editor.assets.items()}}
         service=self.agent_jobs(policy_revision=policy_revision,editor_options=options,
                                 permissions=permissions,principal=principal)

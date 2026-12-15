@@ -6,6 +6,7 @@ Adding a row uses the generic interpreter, not a new operation endpoint.
 """
 from capability_registry.registry import key_for
 import re
+import math
 
 SPECS=(
     ("node","GetName",(),"text",None),
@@ -39,7 +40,7 @@ def reader_contracts(policy=()):
         if (receiver not in ("node","object","point","polygon","spline") or
             type(method) is not str or not re.fullmatch(r"(Get|Is|Has)[A-Za-z0-9_]{1,100}",method) or
             type(args) is not list or args not in ([],["integer"]) or
-            result not in ("text","integer","count","boolean","vector","matrix","object_ref") or
+            result not in ("text","integer","count","boolean","float","vector","matrix","object_ref") or
             type(review) is not str or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}",review) or
             (receiver,method) in existing):
             raise ValueError("unsupported native reader policy")
@@ -89,7 +90,48 @@ def writer_contracts():
     return rows
 
 
-def native_contracts(reader_policy=()):
+def local_writer_contracts(policy,readers):
+    """Data-only reviewed setters with independent, exact reader signatures.
+
+    Local extensions are deliberately nonstructural: no allocation, resource
+    transfer, pointer arguments or graph edits. The embedding reviews effects
+    and non-overlap with existing journaled fields before installing a row.
+    """
+    if type(policy) not in (list,tuple) or len(policy)>1024:raise ValueError("invalid native writer policy")
+    available={r["id"]:r for r in readers if "local_review_id" in r}
+    existing={method for _,method,_,_,_,_,_ in WRITER_SPECS}
+    rows=[]
+    used_readers=set()
+    for item in policy:
+        if type(item) is not dict or set(item)!={"receiver","method","reader_id","bounds","review_id"}:
+            raise ValueError("invalid native writer policy entry")
+        receiver,method,reader_id,bounds,review=(item[k] for k in ("receiver","method","reader_id","bounds","review_id"))
+        read=available.get(reader_id) if type(reader_id) is str else None
+        if (read is None or receiver!=read["receiver"] or receiver=="node" or
+            type(method) is not str or not re.fullmatch(r"Set[A-Za-z0-9_]{1,100}",method) or method in existing or
+            type(review) is not str or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}",review) or reader_id in used_readers):
+            raise ValueError("unsupported native writer policy")
+        kind=read["result"]
+        if kind not in ("integer","float","vector","boolean","text"):
+            raise ValueError("unsupported native writer value codec")
+        if kind in ("integer","float","vector"):
+            if (type(bounds) is not list or len(bounds)!=2 or any(type(v) not in (int,float) or
+                not math.isfinite(v) or abs(v)>1e9 for v in bounds) or bounds[0]>bounds[1] or
+                (kind=="integer" and any(type(v) is not int for v in bounds))):
+                raise ValueError("invalid native writer bounds")
+        elif bounds is not None:raise ValueError("unexpected native writer bounds")
+        args=[*read["arguments"],kind]
+        signature=receiver+"."+method+"("+",".join(args)+")->void"
+        rows.append({"id":key_for("sdk.python.writer.v1:"+signature),"signature":signature,
+            "receiver":receiver,"method":method,"arguments":args,"effect":"write","result":"verified_readback",
+            "readback":"_native_reader_value","reader_id":reader_id,"field":"value","bounds":bounds,
+            "guard":read["guard"],"runtime_enabled":False,"local_review_id":review,
+            "review_scope":"isolated_external_document","ownership":"existing_scoped_receiver",
+            "requires":["active_transaction","typed_arguments","nonstructural_review","independent_readback","save_reopen"]})
+        existing.add(method);used_readers.add(reader_id)
+    return rows
+
+def native_contracts(reader_policy=(),writer_policy=()):
     """Each reviewed signature is itself an operational Genome identity.
 
     Inputs are generated from the signature's argument codecs. There is no
@@ -100,16 +142,19 @@ def native_contracts(reader_policy=()):
     import copy
     from capability_registry.external_catalog import IDENT,NAME,VECTOR
     codecs={"integer":{"type":"integer","minimum":-2147483648,"maximum":2147483647},
-            "vector":VECTOR,"text":NAME}
+            "vector":VECTOR,"text":NAME,"boolean":{"type":"boolean"},"float":{"type":"number","minimum":-1e9,"maximum":1e9}}
     rows=[]
-    for row in reader_contracts(reader_policy)+writer_contracts():
+    readers=reader_contracts(reader_policy)
+    for row in readers+writer_contracts()+local_writer_contracts(writer_policy,readers):
         fields={"receiver_id":copy.deepcopy(IDENT)}
         for i,kind in enumerate(row["arguments"]):
             field=copy.deepcopy(codecs[kind])
             if row["effect"]=="write" and kind=="vector":
                 field["items"]["minimum"],field["items"]["maximum"]=row["bounds"]
-            if kind=="integer" and row["guard"] in ("point_index","polygon_index"):
+            if kind=="integer" and i==0 and row["guard"] in ("point_index","polygon_index"):
                 field.update(minimum=0,maximum=999999)
+            elif row["effect"]=="write" and kind in ("integer","float") and i==len(row["arguments"])-1:
+                field.update(minimum=row["bounds"][0],maximum=row["bounds"][1])
             fields["a"+str(i)]=field
         rows.append({**row,"name":"sdk."+row["receiver"]+"."+row["method"],
             "description":"Native Cinema 4D Python SDK "+row["signature"],
