@@ -27,7 +27,7 @@ jobs:
         id: fingerprint
         shell: pwsh
         env:
-          NATIVE_INPUTS: ${{ hashFiles('native/**', 'scripts/**', 'sdk_compiler/**', 'binding_codegen/**', '.github/workflows/local-cinema4d-build.yml') }}
+          NATIVE_INPUTS: ${{ hashFiles('native/**', 'scripts/**', 'sdk_compiler/**', 'binding_codegen/**', 'capability_registry/scene_catalog.py', 'capability_registry/registry.py', '.github/workflows/local-cinema4d-build.yml') }}
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:NATIVE_INPUTS -notmatch '^[a-f0-9]{64}$') { throw 'Missing native input hash' }

@@ -45,6 +45,15 @@ $modules = Join-Path $work 'modules'
 New-Item -ItemType Directory -Path $modules | Out-Null
 $module = Join-Path $modules 'omnibridge_probe'
 Copy-Item (Join-Path $repo 'native/cinema4d/module_template') $module -Recurse
+# Generate from the reviewed Genome for every real build, and reject drift in
+# the checked-in native template before staging the generated output.
+Push-Location $repo
+try {
+    python -m binding_codegen.scene_headers --destination (Join-Path $module 'source') --check
+    if ($LASTEXITCODE -ne 0) { throw 'Generated native header drift' }
+    python -m binding_codegen.scene_headers --destination (Join-Path $module 'source')
+    if ($LASTEXITCODE -ne 0) { throw 'Native header generation failed' }
+} finally { Pop-Location }
 foreach ($file in @('source/main.cpp','project/CMakeLists.txt')) {
     $path = Join-Path $module $file
     (Get-Content $path -Raw).Replace('@PLUGIN_ID@',$PluginId).Replace('@MODULE_ID@',$ModuleId).Replace('@MESSAGE_ID@',$MessageId) | Set-Content $path
