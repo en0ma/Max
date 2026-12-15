@@ -243,3 +243,7 @@ Run two actual authenticated socket clients against separate managed documents, 
 ## Document-preserving external editor and GUI scope
 
 Add a separate owner-thread external document editor instead of forcing arbitrary scenes into the native synthetic-root/ordinal-name contract. Preserve the loaded document, names, FPS, unknown nodes, materials and tracks. Use scoped identities, reviewed typed transforms/geometry/material/parameter edits, whole-file rollback snapshots and independent save/reopen readback. No arbitrary code or dynamic SDK method invocation. GUI automation is optional for GUI-only workflows; owner-thread execution is mandatory but does not require UI automation. Native production promotion remains evidence-gated.
+
+## External existing animation key editing
+
+Allow exact existing reviewed floating-point animation keys to be read and changed at the document's original FPS, preserving the track and its interpolation. Verify scalar type, resolved DescID, value-track category, exact frame and readback. Add licensed mixed-document conformance for a quad mesh, assigned material and animated sphere at 30 fps, with rollback and verified separate-copy save. Full animation creation, track restructuring and unreviewed plugin editing remain separate capabilities.

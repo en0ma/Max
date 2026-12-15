@@ -40,6 +40,8 @@ SCHEMAS={
     "discover_parameters":("read",{"object_id":IDENT},"List reviewed parameters supported on the actual receiver."),
     "get_parameter":("read",{"object_id":IDENT,"parameter":IDENT},"Read one locally reviewed parameter."),
     "set_parameter":("write",{"object_id":IDENT,"parameter":IDENT,"value":VALUE},"Set a reviewed parameter with native type, metadata and readback checks."),
+    "get_keyframe":("read",{"object_id":IDENT,"parameter":IDENT,"frame":{"type":"integer","minimum":-100000,"maximum":100000}},"Read an existing exact reviewed scalar animation key at the document FPS."),
+    "set_keyframe":("write",{"object_id":IDENT,"parameter":IDENT,"frame":{"type":"integer","minimum":-100000,"maximum":100000},"value":{"type":"number"}},"Edit an existing reviewed scalar key without creating or replacing animation tracks."),
     "begin_edit_transaction":("write",{},"Create a verified whole-document rollback snapshot."),
     "commit_edit_transaction":("write",{},"Commit the active edit transaction."),
     "rollback_edit_transaction":("write",{},"Restore the entire loaded document from its verified snapshot."),
@@ -170,7 +172,7 @@ class ExternalEditor:
                     matches.append((bc,descid))
         if len(matches)!=1: raise Rejected("missing or ambiguous reviewed parameter")
         bc,descid=matches[0]
-        if write and (bc.GetBool(self.c4d.DESC_READONLY) or not obj.GetEnabling(descid,obj.GetParameter(descid,self.c4d.DESCFLAGS_GET_NONE),self.c4d.DESCFLAGS_ENABLE_NONE,None)):
+        if write and (bc.GetBool(self.c4d.DESC_READONLY) or not obj.GetEnabling(descid)):
             raise Rejected("parameter not editable")
         return rule,descid
 
@@ -189,6 +191,20 @@ class ExternalEditor:
             return value
         if codec=="String": return validate_value(value,{"type":"string","maxLength":4096})
         raise Rejected("unsupported parameter codec")
+
+    def _key(self,obj,args,doc,write):
+        c4d=self.c4d
+        rule,descid=self._parameter(obj,args["parameter"],write)
+        if rule["codec"]!="Float": raise Rejected("only reviewed floating-point value tracks")
+        track=obj.FindCTrack(descid)
+        if track is None or track.GetTrackCategory()!=c4d.CTRACK_CATEGORY_VALUE: raise Rejected("no reviewed value track")
+        curve=track.GetCurve()
+        if curve is None: raise Rejected("missing curve")
+        fps=doc.GetFps()
+        if not 1<=fps<=1000: raise Rejected("unsupported document FPS")
+        found=curve.FindKey(c4d.BaseTime(args["frame"],fps))
+        if not found or found["key"].GetTime().GetFrame(fps)!=args["frame"]: raise Rejected("exact existing key required")
+        return rule,curve,found["key"]
 
     def _read(self,name,args,doc=None):
         doc=self.doc if doc is None else doc
@@ -228,16 +244,19 @@ class ExternalEditor:
         if name=="get_parameter":
             rule,descid=self._parameter(obj,args["parameter"],False)
             return {"value":self._param_value(rule,obj.GetParameter(descid,c4d.DESCFLAGS_GET_NONE))}
+        if name=="get_keyframe":
+            rule,curve,key=self._key(obj,args,doc,False)
+            return {"value":self._param_value(rule,key.GetValue())}
         raise Rejected("unknown read")
 
     def _prepare_write(self,name,args):
         material="material_id" in args
         obj=self.locate(args["material_id"] if material else args["object_id"],material)
-        if name!="rename_object" and obj.GetCTracks(): raise Rejected("animated resource requires a reviewed animation edit")
+        if name not in ("rename_object","set_keyframe") and obj.GetCTracks(): raise Rejected("animated resource requires a reviewed animation edit")
         c4d=self.c4d
-        base={k:v for k,v in args.items() if k in ("object_id","material_id","index","parameter")}
+        base={k:v for k,v in args.items() if k in ("object_id","material_id","index","parameter","frame")}
         reader={"set_transform":"get_transform","rename_object":"get_name","set_point":"get_point",
-                "set_polygon":"get_polygon","set_material_color":"get_material_color","set_parameter":"get_parameter"}[name]
+                "set_polygon":"get_polygon","set_material_color":"get_material_color","set_parameter":"get_parameter","set_keyframe":"get_keyframe"}[name]
         before=self._read(reader,base)
         desired={k:v for k,v in args.items() if k not in base}
         if name=="set_transform":
@@ -258,6 +277,11 @@ class ExternalEditor:
         elif name=="set_material_color":
             if any(not 0<=x<=1 for x in args["value"]): raise Rejected("color bounds")
             def mutate(): obj[c4d.MATERIAL_COLOR_COLOR]=c4d.Vector(*args["value"])
+        elif name=="set_keyframe":
+            rule,curve,key=self._key(obj,args,self.doc,True)
+            value=self._param_value(rule,args["value"],write=True)
+            desired={"value":value}
+            def mutate(): key.SetValue(curve,value)
         else:
             rule,descid=self._parameter(obj,args["parameter"],True)
             value=self._param_value(rule,args["value"],write=True)
@@ -399,3 +423,53 @@ def register(server,editor):
             except Exception:
                 failed=True; outcomes.append({"capability_id":row["id"],"status":"state_uncertain"})
         return {"completed":not failed,"outcomes":outcomes}
+
+def verify_external_editor(c4d,workspace):
+    """Licensed mixed-scene round trip without rebuilding the source scene."""
+    workspace=Path(workspace)
+    source=workspace/"mixed-external.c4d"
+    doc=c4d.documents.BaseDocument(); doc.SetFps(30)
+    root=c4d.BaseObject(c4d.Onull); root.SetName("Assembly")
+    mesh=c4d.PolygonObject(4,1); mesh.SetName("Original quad")
+    mesh.SetAllPoints([c4d.Vector(0,0,0),c4d.Vector(100,0,0),c4d.Vector(100,100,0),c4d.Vector(0,100,0)])
+    mesh.SetPolygon(0,c4d.CPolygon(0,1,2,3)); mesh.Message(c4d.MSG_UPDATE)
+    doc.InsertObject(root); doc.InsertObject(mesh,parent=root)
+    sphere=c4d.BaseObject(c4d.Osphere); sphere.SetName("Animated sphere")
+    doc.InsertObject(sphere,pred=root)
+    descid=c4d.DescID(c4d.DescLevel(c4d.PRIM_SPHERE_RAD,c4d.DTYPE_REAL,0))
+    track=c4d.CTrack(sphere,descid)
+    sphere.InsertTrackSorted(track)
+    curve=track.GetCurve()
+    for frame,value in ((0,100.0),(30,200.0)):
+        result=curve.AddKey(c4d.BaseTime(frame,30))
+        result["key"].SetValue(curve,value)
+    material=c4d.BaseMaterial(c4d.Mmaterial); material.SetName("Original material")
+    material[c4d.MATERIAL_COLOR_COLOR]=c4d.Vector(.1,.2,.3)
+    doc.InsertMaterial(material)
+    tag=c4d.TextureTag(); tag.SetMaterial(material); mesh.InsertTag(tag)
+    if not c4d.documents.SaveDocument(doc,str(source),c4d.SAVEDOCUMENTFLAGS_DONTADDTORECENTLIST,c4d.FORMAT_C4DEXPORT):
+        raise RuntimeError("mixed external fixture save failed")
+    sha=digest(source)
+    editor=ExternalEditor.open(c4d,source,workspace/"mixed-output")
+    call=lambda name,**args:editor.invoke(editor.by_name[name],args)
+    info=call("inventory")
+    by_name={r["name"]:r["object_id"] for r in info["objects"]}
+    mesh_id=by_name["Original quad"]; sphere_id=by_name["Animated sphere"]
+    mat=info["materials"][0]["material_id"]
+    if info["fps"]!=30 or call("get_polygon",object_id=mesh_id,index=0)!={"indices":[0,1,2,3]}:
+        raise RuntimeError("mixed external import mismatch")
+    call("begin_edit_transaction")
+    call("set_point",object_id=mesh_id,index=0,value=[.125,.25,.5])
+    call("set_material_color",material_id=mat,value=[.3,.4,.5])
+    call("set_keyframe",object_id=sphere_id,parameter="sphere.radius",frame=30,value=250.5)
+    call("rollback_edit_transaction")
+    if call("get_point",object_id=mesh_id,index=0)!={"value":[0.0,0.0,0.0]} or call("get_keyframe",object_id=sphere_id,parameter="sphere.radius",frame=30)!={"value":200.0}:
+        raise RuntimeError("mixed external undo mismatch")
+    call("begin_edit_transaction")
+    call("set_point",object_id=mesh_id,index=0,value=[.125,.25,.5])
+    call("set_keyframe",object_id=sphere_id,parameter="sphere.radius",frame=30,value=250.5)
+    call("commit_edit_transaction")
+    result=call("save_scene")
+    if not result["verified"] or digest(source)!=sha: raise RuntimeError("mixed external source changed")
+    editor.close()
+    return {"verified":True,"fps":30,"quad_mesh":True,"material":True,"existing_animation_key":True,"rollback":True,"source_preserved":True}

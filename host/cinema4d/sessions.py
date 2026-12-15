@@ -248,5 +248,8 @@ def verify_managed_sessions(workspace,manifest,identity,plugin_id):
     if digest(source)!=sha: raise RuntimeError("external source changed")
     from host.cinema4d.session_broker import verify_network_sessions
     network=verify_network_sessions(sessions)
+    from host.cinema4d.external_editor import verify_external_editor
+    external_editor=verify_external_editor(c4d,workspace)
     return {"verified":True,"interleaved_documents":2,"resumed":True,"monotonic_identity":True,
-            "undo_isolated":True,"external_import":True,"external_source_preserved":True,"network":network}
+            "undo_isolated":True,"external_import":True,"external_source_preserved":True,"network":network,
+            "external_editor":external_editor}

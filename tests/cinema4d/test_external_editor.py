@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from host.cinema4d.external_editor import ExternalEditor,Rejected
+from host.cinema4d.external_editor import ExternalEditor,Rejected,validate_value,VALUE
 
 class Vec:
     def __init__(self,x,y,z):self.x=x;self.y=y;self.z=z
@@ -66,6 +66,11 @@ def api():
         documents=SimpleNamespace(SaveDocument=save,LoadDocument=load))
 
 class ExternalEditorTests(unittest.TestCase):
+    def test_parameter_value_preserves_integer_and_boolean(self):
+        self.assertIs(type(validate_value(12,VALUE)),int)
+        self.assertIs(type(validate_value(True,VALUE)),bool)
+        with self.assertRaises(Rejected):validate_value(float("nan"),VALUE)
+
     def test_preserving_complex_file_and_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/"source.c4d";save(Doc(),path);original=path.read_bytes()
