@@ -39,6 +39,14 @@ class GenomeTests(unittest.TestCase):
         self.assertNotEqual(saves[0]["contract_sha256"],saves[1]["contract_sha256"])
         self.assertTrue(all(r["runtime_enabled"] is False for r in rows))
 
+    def test_direct_reader_manifest_is_descriptive(self):
+        graph=build_genome({"capabilities":[]},contracts())
+        readers=graph["operational_inventory"]["sdk_reader_contracts"]
+        self.assertEqual(len(readers),len({r["id"] for r in readers}))
+        self.assertTrue(all(r["effect"]=="read" and not r["runtime_enabled"] for r in readers))
+        self.assertEqual(next(r for r in readers if r["method"]=="GetUp")["ownership"],"borrowed_scoped_result")
+        self.assertEqual(next(r for r in readers if r["method"]=="GetPoint")["guard"],"point_index")
+
     def test_reject_mismatched_identity_and_write_alias(self):
         rows=contracts()
         read=next(r for r in rows if r["opcode"]==6)

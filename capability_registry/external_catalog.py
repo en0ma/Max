@@ -8,6 +8,8 @@ NAME={"type":"string","minLength":1,"maxLength":256}
 INDEX={"type":"integer","minimum":0,"maximum":MAX_GEOMETRY-1}
 VALUE={"anyOf":[{"type":"number"},{"type":"boolean"},{"type":"string"},VECTOR]}
 SCHEMAS={
+    "discover_sdk_methods":("read",{"receiver_id":IDENT},"Discover installed reviewed native SDK reader signatures supported by a scoped object or material."),
+    "invoke_sdk_reader":("read",{"receiver_id":IDENT,"method_id":IDENT,"arguments":{"type":"array","minItems":0,"maxItems":6,"items":VALUE}},"Invoke a reviewed SDK reader signature directly with typed values and scoped results."),
     "inventory":("read",{}, "Inspect complete loaded object and material inventory with scoped IDs."),
     "search_scene":("read",{"query":{"type":"string","maxLength":128},"offset":{"type":"integer","minimum":0,"maximum":4096},"limit":{"type":"integer","minimum":1,"maximum":128}},"Search objects by name or type with stable handles, hierarchy and a bounded page."),
     "evaluate_geometry":("read",{"object_id":IDENT,"frame":{"type":"integer","minimum":-100000,"maximum":100000}},"Evaluate a disposable document clone at a frame and inspect actual generator/deformer point geometry, local bounds and topology counts."),

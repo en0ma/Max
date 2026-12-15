@@ -165,6 +165,29 @@ def api():
         documents=SimpleNamespace(SaveDocument=save,LoadDocument=load))
 
 class ExternalEditorTests(unittest.TestCase):
+    def test_generic_direct_sdk_reader_signature_contract(self):
+        from host.cinema4d.external_owner import ExternalOwner
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"source.c4d";save(Doc(),source)
+            editor=ExternalEditor.open(api(),source,root/"output",rules={})
+            owner=ExternalOwner(editor,("a"*64,"fixture","b"*64))
+            def call(operation,**args):return owner.invoke(editor.by_name[operation],args)
+            info=call("inventory");mesh=info["objects"][1]["object_id"];parent=info["objects"][0]["object_id"]
+            material=info["materials"][0]["material_id"]
+            methods=call("discover_sdk_methods",receiver_id=mesh)["by_name"]
+            def invoke(method,*args,receiver=mesh):
+                return call("invoke_sdk_reader",receiver_id=receiver,method_id=methods[method],arguments=list(args))["value"]
+            self.assertEqual(invoke("GetUp"),parent)
+            self.assertEqual(invoke("GetPoint",2),[1.,1.,0.])
+            self.assertEqual(invoke("GetPolygonCount"),1)
+            self.assertEqual(invoke("GetName",receiver=material),"material")
+            self.assertEqual(invoke("GetDown"),"")
+            for arguments in ((True,),(-1,),(4,),()):
+                with self.assertRaises(Rejected):invoke("GetPoint",*arguments)
+            with self.assertRaises(Rejected):invoke("GetPoint",0,receiver=material)
+            with self.assertRaises(Rejected):call("invoke_sdk_reader",receiver_id=mesh,method_id="SetRelPos",arguments=[])
+            owner.close()
+
     def test_direct_discovered_sdk_properties_and_policy_checkpoint(self):
         from host.cinema4d.agent_jobs import ExternalCheckpoints,AgentJobs
         from host.cinema4d.external_owner import ExternalOwner

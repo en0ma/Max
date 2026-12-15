@@ -400,10 +400,17 @@ def verify_procedural_jobs(c4d,workspace,identity,*,editor_options=None):
         [call("profile_read","get_linear_spline",object_id=ref("profile")),
          call("geometry","evaluate_geometry",object_id=ref("extrude"),frame=0),
          call("offset_read","get_parameter",object_id=ref("extrude"),parameter="extrude.offset"),
-         call("light_read","get_parameter",object_id=ref("light"),parameter="light.color")],
-        [call("new_depth","set_parameter",object_id=ref("extrude"),parameter="extrude.offset",value=80.0)],
+         call("light_read","get_parameter",object_id=ref("light"),parameter="light.color"),
+         call("properties","discover_parameters",object_id=ref("extrude")),
+         call("methods","discover_sdk_methods",receiver_id=ref("profile"))],
+        [call("new_depth","set_parameter",object_id=ref("extrude"),
+              parameter={"$result":["properties","by_name","extrude.offset"]},value=80.0)],
         [call("geometry_after","evaluate_geometry",object_id=ref("extrude"),frame=0),
-         call("offset_after","get_parameter",object_id=ref("extrude"),parameter="extrude.offset")]
+         call("offset_after","get_parameter",object_id=ref("extrude"),parameter={"$result":["properties","by_name","extrude.offset"]}),
+         call("profile_parent","invoke_sdk_reader",receiver_id=ref("profile"),
+              method_id={"$result":["methods","by_name","GetUp"]},arguments=[]),
+         call("profile_point","invoke_sdk_reader",receiver_id=ref("profile"),
+              method_id={"$result":["methods","by_name","GetPoint"]},arguments=[2])]
     ]
     service=AgentJobs(checkpoints);job=service.create(editor,plan)
     service.advance(job)
@@ -416,7 +423,8 @@ def verify_procedural_jobs(c4d,workspace,identity,*,editor_options=None):
     if (result["status"]!="completed" or not before or not after or before==after or
         not close(out["profile_read"]["points"],profile) or not out["profile_read"]["closed"] or
         not close(out["offset_read"]["value"],40.0) or not close(out["offset_after"]["value"],80.0) or
-        not close(out["light_read"]["value"],[.8,.9,1.0])):
+        not close(out["light_read"]["value"],[.8,.9,1.0]) or
+        out["profile_parent"]["value"]!=out["extrude"]["object_id"] or not close(out["profile_point"]["value"],profile[2])):
         raise RuntimeError("procedural job readback mismatch")
     restored=checkpoints.restore(result["checkpoint"])
     rows=restored.describe()["objects"]

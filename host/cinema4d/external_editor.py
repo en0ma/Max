@@ -637,6 +637,12 @@ class ExternalEditor:
 
     def _read(self,name,args,doc=None):
         doc=self.doc if doc is None else doc
+        if name=="discover_sdk_methods":
+            from host.cinema4d.sdk_methods import discover
+            return discover(self,args["receiver_id"])
+        if name=="invoke_sdk_reader":
+            from host.cinema4d.sdk_methods import invoke
+            return invoke(self,args["receiver_id"],args["method_id"],args["arguments"])
         if name=="inventory": return self.describe()
         if name=="search_scene":
             rows=self.describe()["objects"]
