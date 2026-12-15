@@ -94,6 +94,21 @@ class TrialRuntimeTests(unittest.TestCase):
         self.assertEqual(code,1)
         self.assertEqual(c,[])
         self.assertEqual(n,0)
+    def test_missing_real_catalog_prevents_login(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d); exe=root/"c4dpy.exe"; mx=root/"mx1.exe"
+            exe.touch(); mx.touch(); (root/"omnibridge_probe.xdl64").touch()
+            env={"MAXON_EMAIL":"fixture@example.invalid","MAXON_PASSWORD":"fixture","OMNI_C4DPY":str(exe),"OMNI_CONFIRM_TRIAL":"true","OMNI_RUN_TRIAL_NATIVE":"true","OMNI_MODULE_PATH":str(root),"OMNI_PLUGIN_ID":"1000001"}
+            old=Path.cwd()
+            try:
+                os.chdir(root)
+                with patch.dict(os.environ,env,clear=True),patch.object(lab,"MX1",mx),patch.object(lab,"call") as call,patch.object(lab,"run_runtime") as runtime,contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(lab.main(),1)
+                call.assert_not_called()
+                runtime.assert_not_called()
+                report=json.loads((root/"maxon-trial-runtime-summary.json").read_text())
+                self.assertEqual(report["status"],"native_build_preflight")
+            finally: os.chdir(old)
     def test_native_success_before_cleanup(self):
         code,r,c,n=self.simulate(existing=False,start=True,native=True)
         self.assertEqual(code,0)

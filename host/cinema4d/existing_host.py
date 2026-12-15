@@ -94,6 +94,8 @@ def preflight_native(env):
     plugin_id=int(env["OMNI_PLUGIN_ID"])
     if not module.is_dir() or len(binaries)!=1 or not binaries[0].is_file() or not 0<plugin_id<=2147483647:
         raise ValueError("invalid native module or lab plugin ID")
+    from capability_registry.scene_catalog import load_manifest
+    load_manifest(env.get("OMNI_SCENE_CATALOG"),env.get("C4D_SDK_ARCHIVE"))
     return module
 
 def run_native_app(exe,env,timeout,expected_version):

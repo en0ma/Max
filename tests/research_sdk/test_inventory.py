@@ -20,5 +20,19 @@ class TestInventory(unittest.TestCase):
             self.assertEqual(report["frameworks"]["(outside frameworks)"]["headers"],1)
             self.assertFalse(report["compiler_verified"])
             self.assertEqual(len(records),3)
+    def test_scene_catalog_uses_actual_declaration_labels(self):
+        from capability_registry.scene_catalog import contracts, build, lab_catalog
+        names=sorted({s for r in contracts() for s in r["native_symbols"]})
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"sdk.zip"
+            with zipfile.ZipFile(p,"w") as z:
+                z.writestr("cinema.framework/fixture.h","struct Fixture { "+" ".join("void "+n+"();" for n in names)+" };")
+            _,records=inventory(p)
+            observed={s["label"] for r in records for s in r["symbols"] if s["kind"]=="function_declarator"}
+            self.assertEqual(observed,set(names))
+            manifest=build(records,"a"*64)
+            self.assertEqual(len(lab_catalog(manifest)),len(contracts()))
+            records[0]["symbols"]=[s for s in records[0]["symbols"] if s["label"]!="InsertObject"]
+            with self.assertRaises(ValueError): lab_catalog(build(records,"a"*64))
 if __name__=="__main__":
     unittest.main()

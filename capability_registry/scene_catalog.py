@@ -125,6 +125,19 @@ def lab_catalog(manifest=None):
         raise ValueError("reviewed SDK symbols incomplete or catalog changed")
     return observed
 
+def load_manifest(path,archive=None):
+    if not path: raise ValueError("scene catalog required before native execution")
+    with Path(path).open("rb") as f:
+        data=f.read(131073)
+    if len(data)>131072: raise ValueError("scene catalog too large")
+    manifest=json.loads(data.decode("utf-8-sig"))
+    if manifest is None: raise ValueError("scene catalog must be a manifest")
+    lab_catalog(manifest)
+    if archive:
+        with Path(archive).open("rb") as f: digest=hashlib.file_digest(f,"sha256").hexdigest()
+        if digest!=manifest["sdk_archive_sha256"]: raise ValueError("scene catalog SDK mismatch")
+    return manifest
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--index",type=Path,required=True)

@@ -313,7 +313,7 @@ def run_live(*,mcp=False,city=False,scene=False):
     plugin_id=int(os.environ["OMNI_PLUGIN_ID"])
     if scene:
         import runpy
-        manifest=json.loads(Path(os.environ["OMNI_SCENE_CATALOG"]).read_text(encoding="utf-8"))
+        manifest=_SCENE_CATALOG["load_manifest"](os.environ.get("OMNI_SCENE_CATALOG"),os.environ.get("C4D_SDK_ARCHIVE"))
         import hashlib
         binaries=list(Path(os.environ["OMNI_MODULE_PATH"]).rglob("omnibridge_probe*.xdl64"))
         if len(binaries)!=1: raise ValueError("ambiguous module identity")
@@ -345,7 +345,9 @@ def run_live(*,mcp=False,city=False,scene=False):
 if __name__=="__main__" and sys.argv[1:]==["--client"]:
     try:
         print("OMNI_STAGE configuration",flush=True)
-        config=json.loads(sys.stdin.buffer.read(16384))
+        raw=sys.stdin.buffer.read(262145)
+        if len(raw)>262144: raise ValueError("client configuration too large")
+        config=json.loads(raw)
         if config.get("mcp_info") is not None:
             import runpy
             runpy.run_path(str(Path(__file__).with_name("mcp_lab.py")))["run_client"](config)

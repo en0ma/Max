@@ -4,7 +4,14 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
-from host.cinema4d.existing_host import assess, run_native_app
+from host.cinema4d.existing_host import assess, run_native_app, preflight_native
+from capability_registry.scene_catalog import build, contracts
+
+def fixture_catalog(path):
+    labels=[{"kind":"function_declarator","label":s} for r in contracts() for s in r["native_symbols"]]
+    manifest=build([{"header":"cinema.framework/fixture.h","symbols":labels}],"a"*64)
+    path.write_text(json.dumps(manifest),encoding="utf-8")
+    return manifest
 from host.cinema4d.trial_lab import MARKERS, run_host
 
 class ExistingHostTests(unittest.TestCase):
@@ -53,6 +60,8 @@ class ExistingHostTests(unittest.TestCase):
             resource=root/"resource"; resource.mkdir()
             config=resource/"config.txt"; config.write_bytes(b"original=true")
             env={"OMNI_MODULE_PATH":str(module),"OMNI_PLUGIN_ID":"1000001","MAXON_PASSWORD":"fixture"}
+            catalog=root/"catalog.json"; fixture_catalog(catalog)
+            env["OMNI_SCENE_CATALOG"]=str(catalog)
             for matches,receipt,harness,process_ok in ((True,True,0,True),(False,True,0,True),(True,False,0,True),(True,True,1,True),(True,True,None,True),(True,True,0,False)):
                 def fake(exe,script,child,path,**kwargs):
                     self.assertNotIn("MAXON_PASSWORD",child)
@@ -69,6 +78,23 @@ class ExistingHostTests(unittest.TestCase):
                 self.assertEqual(r["native_sync_smoke_verified"],matches and receipt and harness==0 and process_ok)
                 self.assertTrue(r["config_restored"])
                 self.assertEqual(config.read_bytes(),b"original=true")
+    def test_native_preflight_requires_valid_catalog(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            (root/"omnibridge_probe.xdl64").touch()
+            env={"OMNI_MODULE_PATH":str(root),"OMNI_PLUGIN_ID":"1000001"}
+            with self.assertRaises(ValueError): preflight_native(env)
+            p=root/"catalog.json"; env["OMNI_SCENE_CATALOG"]=str(p)
+            with self.assertRaises(OSError): preflight_native(env)
+            p.write_text("null")
+            with self.assertRaises(ValueError): preflight_native(env)
+            m=fixture_catalog(p)
+            self.assertEqual(preflight_native(env),root.resolve())
+            archive=root/"sdk.zip"; archive.write_bytes(b"wrong")
+            with self.assertRaises(ValueError): preflight_native({**env,"C4D_SDK_ARCHIVE":str(archive)})
+            m["capabilities"][0]["opcode"]=99
+            p.write_text(json.dumps(m))
+            with self.assertRaises(ValueError): preflight_native(env)
     def test_headless_mailbox_marker_is_independent_of_gui_event(self):
         data={"evidence":"single_process_native_integration","baseline_verified":True,
               "plugin_found":True,"nonce":"a"*32,"native_completion_verified":True,"harness_result":0}
