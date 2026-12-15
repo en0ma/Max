@@ -423,7 +423,7 @@ class ExternalEditorTests(unittest.TestCase):
             call("commit_edit_transaction")
             def passes(doc,*args):
                 doc.root.child.pos.x=doc.time[0];return True
-            with patch.object(Doc,"ExecutePasses",passes):
+            with patch.object(Doc,"SetTime",lambda doc,time:setattr(doc,"time",time)),patch.object(Doc,"ExecutePasses",passes):
                 result=call("sample_joint_pose",object_id=joint,frames=[0,10,20])
                 self.assertEqual(result["joint_count"],2)
                 self.assertEqual([s["joints"][1]["global_matrix"][0] for s in result["samples"]],[0,10,20])
