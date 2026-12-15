@@ -19,7 +19,7 @@ class TypedTests(unittest.TestCase):
         from capability_registry.scene_catalog import TRANSACTION_WRITES, TRANSACTION_READS
         header=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source/omni_generated_transaction_policy.h"
         self.assertEqual(header.read_text(encoding="utf-8"),transaction_policy_header())
-        self.assertEqual(TRANSACTION_WRITES,{4,5,7,12,14,16,17,19,20,21,23,26,27,29,31})
+        self.assertEqual(TRANSACTION_WRITES,{4,5,7,12,14,16,17,19,20,21,23,26,27,29,31,49})
         self.assertFalse(TRANSACTION_WRITES&TRANSACTION_READS)
         self.assertFalse({10,36}&(TRANSACTION_WRITES|TRANSACTION_READS))
     def test_scalar_parameter_header_matches_genome(self):

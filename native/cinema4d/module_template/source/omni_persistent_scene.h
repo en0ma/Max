@@ -34,6 +34,11 @@ struct SceneNodes {
         return true;
     }
     bool contains(std::uint32_t id) const { return id && id<=nodes.size() && nodes[id-1]; }
+    bool in_subtree(std::uint32_t candidate,std::uint32_t ancestor) const {
+        for(auto current=candidate;contains(current);current=parents[current-1])
+            if(current==ancestor) return true;
+        return false;
+    }
     std::uint32_t identity(const BaseObject* object) const {
         if(!object) return 0;
         for(std::uint32_t i=1;i<=nodes.size();++i) if(nodes[i-1]==object) return i;
@@ -99,7 +104,7 @@ struct SceneTransaction {
         recorded[id-1]=true;
         return true;
     }
-    bool removing(BaseDocument* doc,BaseObject* node,std::uint32_t id) {
+    bool removing(BaseDocument* doc,BaseList2D* node,std::uint32_t id) {
         if(!active) return true;
         if(!doc->AddUndo(UNDOTYPE::DELETEOBJ,node)) return false;
         recorded[id-1]=true;
@@ -151,6 +156,28 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         SceneMaterials after;
         if(!after.collect(doc,seq+1,tree) || after.find(seq)!=material) return reply(Code::uncertain);
         return reply(Code::ok,{seq,0,0});
+    }
+    if(op==49) {
+        if(!id || x || y || z || index) return reply(Code::invalid);
+        auto* material=materials.find(id);
+        if(!material) return reply(Code::stale);
+        // Only the isolated reviewed object/tag domain is managed. Reject
+        // assigned materials and ambiguous undo overlap before any mutation.
+        if(transaction.active && transaction.changed()) return reply(Code::invalid);
+        for(auto* node:tree.nodes) if(node) {
+            for(auto* tag=node->GetFirstTag();tag;tag=tag->GetNext()) {
+                if(tag->GetType()==Ttexture && static_cast<TextureTag*>(tag)->GetMaterial()==material)
+                    return reply(Code::invalid);
+            }
+        }
+        if(!transaction.removing(doc,material,id)) return reply(Code::uncertain);
+        material->Remove();
+        BaseMaterial::Free(material);
+        SceneMaterials after;
+        if(!after.collect(doc,seq,tree) || after.find(id)) return reply(Code::uncertain);
+        for(std::uint32_t i=1;i<=materials.nodes.size();++i)
+            if(i!=id && after.find(i)!=materials.find(i)) return reply(Code::uncertain);
+        return reply(Code::ok,{id,0,0});
     }
     if(op==27 || op==28) {
         auto* material=materials.find(id);
@@ -411,20 +438,43 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         return reply(Code::ok,{x,encoded,0});
     }
     if(op==16) {
-        if(x||y||z||object->GetDown()) return reply(Code::invalid);
-        // Avoid overlapping CHANGE/NEWOBJ and DELETEOBJ for the same node in one undo group.
-        if(transaction.active && transaction.recorded[id-1]) return reply(Code::invalid);
-        if(!transaction.removing(doc,object,id)) return reply(Code::uncertain);
-        object->Remove();
-        BaseObject::Free(object);
-        SceneNodes remaining;
-        if(!remaining.visit(root->GetDown(),0,0) || !remaining.precedes(seq) ||
-           remaining.contains(id) || remaining.count+1!=tree.count) return reply(Code::uncertain);
+        if(!x || x>ob_scene::scene_limit || y || z) return reply(Code::invalid);
+        std::array<bool,ob_scene::scene_limit> removed{};
+        std::size_t count=0;
         for(std::uint32_t i=1;i<=tree.nodes.size();++i) {
-            if(i==id) continue;
-            if(remaining.contains(i)!=tree.contains(i) || remaining.parents[i-1]!=tree.parents[i-1]) return reply(Code::uncertain);
+            if(!tree.in_subtree(i,id)) continue;
+            // Preflight the entire subtree before recording or freeing any
+            // object. Existing CHANGE/NEWOBJ records must not overlap.
+            if(transaction.active && transaction.recorded[i-1]) return reply(Code::invalid);
+            removed[i-1]=true;
+            ++count;
         }
-        return reply(Code::ok,{id,0,0});
+        if(count!=x) return reply(Code::invalid);
+        // Child-first deletion makes every DELETEOBJ record a leaf record.
+        // Undo reverses the order, restoring parents before their children.
+        for(std::size_t remaining=count;remaining>0;--remaining) {
+            std::uint32_t leaf=0;
+            for(std::uint32_t i=1;i<=tree.nodes.size();++i) {
+                if(!removed[i-1] || !tree.nodes[i-1]) continue;
+                if(!tree.nodes[i-1]->GetDown()) { leaf=i; break; }
+            }
+            if(!leaf) return reply(Code::uncertain);
+            auto* node=tree.nodes[leaf-1];
+            if(!transaction.removing(doc,node,leaf)) return reply(Code::uncertain);
+            node->Remove();
+            BaseObject::Free(node);
+            tree.nodes[leaf-1]=nullptr;
+        }
+        SceneNodes after;
+        if(!after.visit(root->GetDown(),0,0) || !after.precedes(seq) ||
+           after.count+count!=tree.count) return reply(Code::uncertain);
+        for(std::uint32_t i=1;i<=tree.nodes.size();++i) {
+            if(removed[i-1]) {
+                if(after.contains(i)) return reply(Code::uncertain);
+            } else if(after.nodes[i-1]!=tree.nodes[i-1] ||
+                      after.parents[i-1]!=tree.parents[i-1]) return reply(Code::uncertain);
+        }
+        return reply(Code::ok,{id,static_cast<std::uint32_t>(count),0});
     }
     if(op==9) {
         if(x||y||z) return reply(Code::invalid);

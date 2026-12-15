@@ -156,3 +156,8 @@ Route reviewed cube and scalar GetParameter/SetParameter operations through dyna
 ## Reviewed composition engine
 
 Compile bounded reusable recipes from existing native identities and typed input/output mappings. Publish inspect_transform and set_transform through the four generic MCP endpoints and the private Genome. Reject unknown or unsupported dependencies, collisions, incompatible field types and incomplete results. Expand all recipes and validate every native frame, predicted transaction transition and cleanup budget before execution. Require an active transaction for writes and stop without implicit rollback on rejection. The 118-request conformance suite exercises both recipes with no new native opcodes; native execution evidence stays per primitive. Reflected invocation remains gated on verified exact reflected member identities and ABI contracts.
+
+
+## Managed resource lifetime and subtree deletion
+
+Replace leaf-only deletion with delete_object(expected_count), preflight all descendants and undo conflicts, delete leaves child-first, and independently verify remaining scene and rollback. Add unassigned material deletion with native reference checks and conservative transaction overlap rejection. The 137-request fixture covers stale descendants, subtree rollback, conflicting undo records, material rollback and assigned-material rejection. Existing resource identities remain stable; no new compatibility aliases. General owned-resource compiler and arbitrary document ownership remain pending.

@@ -135,7 +135,7 @@ def city_response(raw,response):
 
 # Session requests use the same fixed wire sizes, separate negotiated mode.
 # Payload: id/type, three unsigned values, two reserved zeros.
-SCENE_CALLS=118
+SCENE_CALLS=137
 SCENE_OBJECTS=10
 # Read the same reviewed catalog in the isolated c4dpy and client interpreters.
 import runpy as _runpy
@@ -178,8 +178,10 @@ def scene_request(seq,op,ident=0,x=0,y=0,z=0,index=0,reserved=0):
         if ident or max(x,y,z)>1000: raise ValueError("invalid material color")
     elif op==29:
         if not ident or not 1<=x<=SCENE_MAX or y or z: raise ValueError("invalid material assignment")
-    elif op==30:
-        if not ident or x or y or z: raise ValueError("invalid material query")
+    elif op in (30,49):
+        if not ident or x or y or z: raise ValueError("invalid material operation")
+    elif op==16:
+        if not ident or not 1<=x<=SCENE_MAX or y or z: raise ValueError("invalid subtree deletion")
     elif op in (19,20):
         if z or not (3 if op==19 else 2)<=x<=16 or (op==19 and not 1<=y<=x-2) or (op==20 and y): raise ValueError("invalid geometry allocation")
     elif op in (21,22,23,24):
@@ -266,7 +268,8 @@ def scene_response(raw,response):
                 raise ValueError("invalid dynamic parameter discovery result")
         elif "native_resource_read" in row:
             if x>=seq or x==ident or y or z: raise ValueError("invalid resource identity result")
-        elif op==16 and (x,y,z)!=(ident,0,0): raise ValueError("delete readback mismatch")
+        elif op==16 and (x,y,z)!=(ident,a,0): raise ValueError("subtree deletion readback mismatch")
+        elif op==49 and (x,y,z)!=(ident,0,0): raise ValueError("material deletion readback mismatch")
         elif op in (17,18):
             p=_SCENE_CATALOG["scalar_parameter"](a)
             if x!=a or z or p is None or not p["minimum"]<=y<=p["maximum"] or (op==17 and y!=b): raise ValueError("scalar readback mismatch")

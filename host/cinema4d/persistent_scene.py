@@ -270,8 +270,19 @@ class LiveScene:
                     if result!=(x,y,0): raise RuntimeError("scalar response mismatch")
                     self.expected[ident].setdefault("scalar_parameters",{})[parameter]=y
             elif op==16:
-                if result!=(ident,0,0) or any(item["parent"]==ident for item in self.expected.values()): raise RuntimeError("delete response mismatch")
-                del self.expected[ident]
+                removed={ident}
+                while True:
+                    more={i for i,item in self.expected.items() if item["parent"] in removed}
+                    if more<=removed: break
+                    removed.update(more)
+                if ident not in self.expected or result!=(ident,len(removed),0) or len(removed)!=x:
+                    raise RuntimeError("subtree deletion response mismatch")
+                for i in removed: del self.expected[i]
+                self.verify(self.doc,name)
+            elif op==49:
+                if result!=(ident,0,0) or ident not in self.materials or any(item.get("material")==ident for item in self.expected.values()):
+                    raise RuntimeError("material deletion response mismatch")
+                del self.materials[ident]
                 self.verify(self.doc,name)
             elif op==10:
                 self.closed=True

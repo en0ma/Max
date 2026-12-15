@@ -33,6 +33,10 @@ class SceneTests(unittest.TestCase):
             elif op==26:
                 materials[seq]=(x,y,z)
                 result=(seq,0,0)
+            elif op==49:
+                if i not in materials: status=4
+                elif any(o.get("material")==i for o in objects.values()) or (snapshot is not None and (objects,materials)!=snapshot): status=3
+                else: del materials[i]; result=(i,0,0)
             elif op in (27,28):
                 if i not in materials: status=4
                 else:
@@ -135,10 +139,15 @@ class SceneTests(unittest.TestCase):
                     if obj["kind"]!=7: status=3
                     else: result=(len(obj["faces"]),0,0)
                 if op==16:
-                    if any(o["parent"]==i for o in objects.values()): status=3
+                    removed={i}
+                    while True:
+                        more={n for n,o in objects.items() if o["parent"] in removed}
+                        if more<=removed: break
+                        removed.update(more)
+                    if len(removed)!=x or (snapshot is not None and any(n not in snapshot[0] or objects[n]!=snapshot[0][n] for n in removed)): status=3
                     else:
-                        del objects[i]
-                        result=(i,0,0)
+                        for n in removed: del objects[n]
+                        result=(i,len(removed),0)
             return rpc.RES.pack(rpc.MAGIC,seq,status,*result)
         report=rpc.run_exchange(execute,sys.executable,mcp_info={"host":"fixture","version":1,"pid":123},scene=True,preview_bytes=lambda:png(*preview_dimensions))
         self.assertTrue(report["verified"],report)
@@ -149,7 +158,7 @@ class SceneTests(unittest.TestCase):
         self.assertTrue(validate(report["capability_execution"],("a"*64,"fixture","b"*64),rpc.SCENE_CALLS,fixture=True))
         self.assertFalse(validate(report["capability_execution"],("a"*64,"fixture","b"*64),rpc.SCENE_CALLS))
         self.assertTrue(all(r["success"]>0 for r in report["capability_execution"]["capabilities"]))
-        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,12,14,9,6,11,8,13,15,9,7,4,16,4,9,16,16,17,18,17,18,17,19,21,22,23,24,25,22,4,20,21,22,25,4,4,9,22,17,18,17,18,17,18,26,27,28,29,30,29,4,17,18,31,32,31,32,32,33,5,7,35,6,8,33,5,34,6,33,4,26,29,21,23,27,31,16,35,9,28,32,9,22,37,38,39,40,41,42,43,44,45,46,47,47,48,48,33,5,12,14,34,6,13,15,5,36,36,10])
+        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,12,14,9,6,11,8,13,15,9,7,4,16,4,9,16,16,17,18,17,18,17,19,21,22,23,24,25,22,4,20,21,22,25,4,4,9,22,17,18,17,18,17,18,26,27,28,29,30,29,4,17,18,31,32,31,32,32,33,5,7,35,6,8,33,5,34,6,33,4,26,29,21,23,27,31,16,35,9,28,32,9,22,37,38,39,40,41,42,43,44,45,46,47,47,48,48,33,5,12,14,34,6,13,15,4,4,33,5,16,35,33,16,9,35,9,16,26,33,49,35,28,49,49,5,36,36,10])
         self.assertEqual(set(objects),{1,2,3,4,32,39,40,44,45,60})
         self.assertEqual(len(objects),rpc.SCENE_OBJECTS)
         self.assertEqual(objects[32]["faces"][1],(1,2,3))
@@ -201,7 +210,7 @@ class SceneTests(unittest.TestCase):
         raw=rpc.scene_request(1,4,2)
         self.assertEqual(rpc.scene_validate(raw,1),4)
         with self.assertRaises(ValueError): rpc.scene_validate(raw,2)
-        for args in ((119,4,2),(1,5,1,20001),(1,7,1,0,1,1),(1,4,7),(1,10,1)):
+        for args in ((138,4,2),(1,5,1,20001),(1,7,1,0,1,1),(1,4,7),(1,10,1)):
             with self.assertRaises(ValueError): rpc.scene_request(*args)
         with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,6,0,0,0))
     def test_preview_wire(self):
@@ -364,6 +373,16 @@ class SceneTests(unittest.TestCase):
             with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,0,selector,p["minimum"]-1,0))
         with self.assertRaises(ValueError): rpc.scene_request(1,18,3,99)
         with self.assertRaises(ValueError): rpc.scene_request(1,18,3,1,100)
+    def test_resource_deletion_wire(self):
+        raw=rpc.scene_request(8,16,1,3)
+        self.assertEqual(rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,8,0,1,3,0)),(0,(1,3,0)))
+        for result in ((1,1,0),(2,3,0),(1,3,1)):
+            with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,8,0,*result))
+        for args in ((8,16,1,0),(8,16,0,1),(8,16,1,rpc.SCENE_MAX+1),(8,49,1,1),(8,49,0)):
+            with self.assertRaises(ValueError): rpc.scene_request(*args)
+        raw=rpc.scene_request(8,49,1)
+        self.assertEqual(rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,8,0,1,0,0)),(0,(1,0,0)))
+
     def test_identity_response_cannot_recycle_deleted_id(self):
         raw=rpc.scene_request(24,4,1,1)
         with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,24,0,21,1,1))
@@ -404,7 +423,7 @@ class SceneTests(unittest.TestCase):
         labels=[{"kind":"function_declarator","label":s if s=="InsertObject" else s+"()"} for row in contracts() for s in row["native_symbols"]]
         records=[{"header":"frameworks/cinema.framework/source/fixture.h","symbols":labels}]
         manifest=build(records,"a"*64)
-        self.assertEqual(len(lab_catalog(manifest)),45)
+        self.assertEqual(len(lab_catalog(manifest)),46)
         self.assertFalse(manifest["runtime_enabled"])
         save=next(row for row in manifest["capabilities"] if row["name"]=="save_scene")
         self.assertEqual(save["native_symbols"],[])

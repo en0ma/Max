@@ -26,7 +26,7 @@ SPECS=(
     ("get_rotation",13,"read",("GetRelRot",),"Read local HPB rotation in milliradians."),
     ("set_scale",14,"write",("SetRelScale","GetRelScale"),"Set positive local scale in thousandths (1000 is 1.0) and read back."),
     ("get_scale",15,"read",("GetRelScale",),"Read positive local scale in thousandths (1000 is 1.0)."),
-    ("delete_leaf_object",16,"write",("GetDown","Remove","Free"),"Delete an isolated leaf object; its identity is never reused."),
+    ("delete_object",16,"write",("GetDown","Remove","Free"),"Delete a managed object and its descendants only when the expected subtree count matches; identities are not reused."),
     ("set_scalar_parameter",17,"write",("SetParameter","GetParameter"),"Set a reviewed scalar parameter and verify readback."),
     ("get_scalar_parameter",18,"read",("GetParameter",),"Read a reviewed scalar parameter."),
     ("create_mesh",19,"write",("Alloc","InsertObject","GetPointW","GetPolygonW","Message"),"Create an editable triangle mesh with bounded point and face counts."),
@@ -47,6 +47,7 @@ SPECS=(
     ("rollback_edit_transaction",35,"write",("EndUndo","DoUndo"),"Undo the active reversible edit transaction and independently verify its original state."),
     ("render_preview",36,"read",("GetType",),"Render a bounded PNG preview using a managed camera; return verified image dimensions."),
     ("discover_scalar_parameters",48,"read",("GetDescription","GetNext"),"Discover visible reviewed scalar parameters and editing metadata on this object. Unreviewed parameters are not exposed."),
+    ("delete_material",49,"write",("GetTag","GetMaterial","Remove","Free"),"Delete a managed unassigned material; reject references and conflicting transaction edits."),
 )
 # Reviewed Int32 getter family. Receiver kinds are checked before native casts.
 # None denotes the trusted session document, never an arbitrary caller pointer.
@@ -71,7 +72,7 @@ RESOURCE_READS={
     46: ("get_first_child","GetDown"),
     47: ("get_next_sibling","GetNext"),
 }
-SCENE_LIMIT=118
+SCENE_LIMIT=137
 SPECS=tuple(sorted(SPECS+tuple((name,op,"read",(method,),f"Read reviewed {cls}::{method}.")
     for op,(name,cls,method,kinds,lo,hi,field) in SCALAR_READS.items())+
     tuple((name,op,"read",(method,),f"Read reviewed {cls}::{method}; complete native numeric result.")
@@ -93,7 +94,7 @@ WIRE_CONTRACTS={
     13: ({"object_id":"object_id"},{"rotation_mrad":"rotation3"}),
     14: ({"object_id":"object_id","scale_permille":"scale3"},{"scale_permille":"scale3"}),
     15: ({"object_id":"object_id"},{"scale_permille":"scale3"}),
-    16: ({"object_id":"object_id"},{"object_id":"object_id","verified":"verified_true"}),
+    16: ({"object_id":"object_id","expected_count":"subtree_count"},{"object_id":"object_id","deleted_count":"subtree_count","verified":"verified_true"}),
     17: ({"object_id":"object_id","parameter":"scalar_parameter","value":"scalar_value"},{"parameter":"scalar_parameter","value":"scalar_value"}),
     18: ({"object_id":"object_id","parameter":"scalar_parameter"},{"parameter":"scalar_parameter","value":"scalar_value"}),
     19: ({"parent_id":"root_or_object_id","points":"mesh_point_count","faces":"face_count"},{"object_id":"object_id","kind":"object_kind","parent_id":"root_or_object_id"}),
@@ -114,6 +115,7 @@ WIRE_CONTRACTS={
     35: ({},{"verified":"verified_true"}),
     36: ({"object_id":"object_id","width":"preview_dimension","height":"preview_dimension"},{"width":"preview_dimension","height":"preview_dimension","verified":"verified_true"}),
     48: ({"object_id":"object_id"},{"kind":"object_kind","parameters":"scalar_parameter_list","writable_parameters":"scalar_parameter_list"}),
+    49: ({"material_id":"material_id"},{"material_id":"material_id","verified":"verified_true"}),
 }
 # Native value = (wire integer - bias) / factor. Bounds are reviewed semantic
 # units, not limits of the native SDK. Rotation is intentionally limited to
@@ -140,7 +142,7 @@ SCALAR_PARAMETERS={
 }
 
 ANIMATABLE_PARAMETERS=("sphere.radius",)
-TRANSACTION_WRITES=frozenset({4,5,7,12,14,16,17,19,20,21,23,26,27,29,31})
+TRANSACTION_WRITES=frozenset({4,5,7,12,14,16,17,19,20,21,23,26,27,29,31,49})
 TRANSACTION_READS=frozenset({6,8,9,11,13,15,18,22,24,28,30,32})|frozenset(SCALAR_READS)|frozenset(NUMERIC_READS)|frozenset(RESOURCE_READS)|{48}
 
 def scalar_parameter(selector):

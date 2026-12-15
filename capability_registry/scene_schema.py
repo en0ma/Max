@@ -15,6 +15,7 @@ TYPES={
     "object_id":Annotated[str,Field(pattern=rf"^[a-f0-9]{{32}}:[1-9][0-9]{{0,{len(str(SCENE_LIMIT))-1}}}$",max_length=33+len(str(SCENE_LIMIT)))],
     "root_or_object_id":Annotated[str,Field(pattern=rf"^(?:[a-f0-9]{{32}}:[1-9][0-9]{{0,{len(str(SCENE_LIMIT))-1}}})?$",max_length=33+len(str(SCENE_LIMIT)))],
     "object_count":Annotated[int,Field(strict=True,ge=0,le=SCENE_LIMIT)],
+    "subtree_count":Annotated[int,Field(strict=True,ge=1,le=SCENE_LIMIT)],
     "verified_true":Literal[True],
     "animatable_parameter":Literal[ANIMATABLE_PARAMETERS],
     "preview_dimension":Annotated[int,Field(strict=True,ge=64,le=256)],

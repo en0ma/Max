@@ -95,6 +95,8 @@ def register(server,session,manifest=None):
         elif op==26: frame=(0,*args["rgb_permille"])
         elif op in (27,28): frame=(local_material(args["material_id"]),*args.get("rgb_permille",[0,0,0]))
         elif op==29: frame=(local(args["object_id"]),local_material(args["material_id"]),0,0)
+        elif op==49: frame=(local_material(args["material_id"]),0,0,0)
+        elif op==16: frame=(local(args["object_id"]),args["expected_count"],0,0)
         elif op in (19,20):
             parent=local(args["parent_id"]) if args["parent_id"] else 0
             points,faces=args["points"],args.get("faces",0)
@@ -214,7 +216,9 @@ def register(server,session,manifest=None):
             elif op in (17,18):
                 out={"parameter":next(k for k,p in SCALAR_PARAMETERS.items() if p["selector"]==result[0]),"value":result[1]}
             elif op==16:
-                out={"object_id":opaque(result[0]),"verified":True}
+                out={"object_id":opaque(result[0]),"deleted_count":result[1],"verified":True}
+            elif op==49:
+                out={"material_id":material_id(result[0]),"verified":True}
             elif vector_codec(row):
                 field,codec=vector_codec(row)
                 if field in row["input_types"] and result!=frame[1:4]: raise RuntimeError("vector readback mismatch")
@@ -373,13 +377,13 @@ async def check(session,listed):
     wrong=await session.call_tool("invoke_capability",arguments={"capability_id":ids["set_cube_dimensions"],"arguments":{"object_id":s,"dimensions":[1,2,3]}})
     if not wrong.isError: raise ValueError("unsupported parameter accepted")
     doomed=(await call("create_object",kind="null",parent_id=group))["object_id"]
-    if await call("delete_leaf_object",object_id=doomed)!={"object_id":doomed,"verified":True}: raise ValueError("delete mismatch")
+    if await call("delete_object",object_id=doomed,expected_count=1)!={"object_id":doomed,"deleted_count":1,"verified":True}: raise ValueError("delete mismatch")
     replacement=(await call("create_object",kind="null",parent_id=group))["object_id"]
     if replacement==doomed: raise ValueError("retired identity reused")
-    for name,target in (("inspect_object",doomed),("delete_leaf_object",group)):
-        bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids[name],"arguments":{"object_id":target}})
-        if not bad.isError: raise ValueError("stale identity or non-leaf deletion accepted")
-    if await call("delete_leaf_object",object_id=replacement)!={"object_id":replacement,"verified":True}: raise ValueError("replacement deletion mismatch")
+    for name,target in (("inspect_object",doomed),("delete_object",group)):
+        bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids[name],"arguments":{"object_id":target,**({"expected_count":1} if name=="delete_object" else {})}})
+        if not bad.isError: raise ValueError("stale identity or wrong subtree count accepted")
+    if await call("delete_object",object_id=replacement,expected_count=1)!={"object_id":replacement,"deleted_count":1,"verified":True}: raise ValueError("replacement deletion mismatch")
     for parameter,value in (("sphere.radius",75),("sphere.segments",24)):
         args={"object_id":s,"parameter":parameter,"value":value}
         if await call("set_scalar_parameter",**args)!={"parameter":parameter,"value":value}: raise ValueError("scalar write mismatch")
@@ -447,7 +451,7 @@ async def check(session,listed):
     await call("set_triangle",object_id=mesh,index=1,vertices=[0,2,3])
     await call("set_material_color",material_id=material,rgb_permille=[300,400,500])
     await call("set_scalar_keyframe",object_id=s,parameter="sphere.radius",frame=12,value=90)
-    await call("delete_leaf_object",object_id=a)
+    await call("delete_object",object_id=a,expected_count=1)
     await call("rollback_edit_transaction")
     for name,args in (("inspect_object",{"object_id":temp}),("get_material_color",{"material_id":temp_material}),("get_scalar_keyframe",{"object_id":s,"parameter":"sphere.radius","frame":12})):
         bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids[name],"arguments":args})
@@ -490,6 +494,31 @@ async def check(session,listed):
     composed=await session.call_tool("invoke_batch",arguments={"calls":[{"capability_id":ids["inspect_transform"],"arguments":{"object_id":s}}]})
     if composed.isError or composed.structuredContent!={"completed":True,"outcomes":[{"capability_id":ids["inspect_transform"],"status":"verified","result":target}]}:
         raise ValueError("composed transform read mismatch")
+    # A real subtree, material lifetime and rollback are exercised separately
+    # from the final scene so existing persistent identities remain stable.
+    branch=(await call("create_object",kind="null",parent_id=group))["object_id"]
+    child=(await call("create_object",kind="cube",parent_id=branch))["object_id"]
+    await call("begin_edit_transaction")
+    await call("set_position",object_id=child,position=[12,0,0])
+    bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["delete_object"],"arguments":{"object_id":branch,"expected_count":2}})
+    if not bad.isError: raise ValueError("overlapping subtree undo accepted")
+    await call("rollback_edit_transaction")
+    await call("begin_edit_transaction")
+    if await call("delete_object",object_id=branch,expected_count=2)!={"object_id":branch,"deleted_count":2,"verified":True}:
+        raise ValueError("subtree deletion mismatch")
+    bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["inspect_object"],"arguments":{"object_id":child}})
+    if not bad.isError: raise ValueError("deleted child remained")
+    await call("rollback_edit_transaction")
+    if (await call("inspect_object",object_id=child))["parent_id"]!=branch: raise ValueError("subtree undo mismatch")
+    await call("delete_object",object_id=branch,expected_count=2)
+    orphan=(await call("create_material",rgb_permille=[100,300,500]))["material_id"]
+    await call("begin_edit_transaction")
+    if await call("delete_material",material_id=orphan)!={"material_id":orphan,"verified":True}: raise ValueError("material deletion mismatch")
+    await call("rollback_edit_transaction")
+    if await call("get_material_color",material_id=orphan)!={"rgb_permille":[100,300,500]}: raise ValueError("material undo mismatch")
+    await call("delete_material",material_id=orphan)
+    bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["delete_material"],"arguments":{"material_id":material}})
+    if not bad.isError: raise ValueError("assigned material deletion accepted")
     await call("set_position",object_id=camera,position=[0,180,-950])
     if await call("render_preview",object_id=camera,width=96,height=64)!={"width":96,"height":64,"verified":True}: raise ValueError("first preview mismatch")
     if await call("render_preview",object_id=camera,width=128,height=96)!={"width":128,"height":96,"verified":True}: raise ValueError("second preview mismatch")
