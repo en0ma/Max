@@ -1,0 +1,48 @@
+"""Actual SDK MCP client/server and authenticated socket, fake native scene owner."""
+import sys
+import threading
+import unittest
+from host.cinema4d import rpc_lab as rpc
+
+class SceneTests(unittest.TestCase):
+    def test_composable_session(self):
+        owner=threading.get_ident()
+        objects={}
+        calls=[]
+        def execute(raw):
+            self.assertEqual(threading.get_ident(),owner)
+            _,seq,op,i,x,y,z,_,_=rpc.REQ.unpack(raw)
+            calls.append(op)
+            status=0
+            result=(0,0,0)
+            if op==4:
+                n=len(objects)+1
+                objects[n]={"kind":i,"parent":x,"pos":(10000,)*3,"size":(200,)*3}
+                result=(n,i,x)
+            elif op==10: result=(len(objects),0,0)
+            elif i not in objects: status=4
+            else:
+                obj=objects[i]
+                if op==5: obj["pos"]=(x,y,z)
+                if op in (5,6): result=obj["pos"]
+                if op in (7,8):
+                    if obj["kind"]!=2: status=3
+                    else:
+                        if op==7: obj["size"]=(x,y,z)
+                        result=obj["size"]
+                if op==9: result=(i,obj["kind"],obj["parent"])
+            return rpc.RES.pack(rpc.MAGIC,seq,status,*result)
+        report=rpc.run_exchange(execute,sys.executable,mcp_info={"host":"fixture","version":1,"pid":123},scene=True)
+        self.assertTrue(report["verified"],report)
+        self.assertTrue(report["session_closed"])
+        self.assertEqual(report["batches"],15)
+        self.assertEqual(calls,[4,4,4,4,5,5,5,7,7,9,6,8,9,7,10])
+        self.assertEqual(len(objects),4)
+    def test_sequence_and_bounds(self):
+        raw=rpc.scene_request(1,4,2)
+        self.assertEqual(rpc.scene_validate(raw,1),4)
+        with self.assertRaises(ValueError): rpc.scene_validate(raw,2)
+        for args in ((33,4,2),(1,5,1,20001),(1,7,1,0,1,1),(1,4,4),(1,10,1)):
+            with self.assertRaises(ValueError): rpc.scene_request(*args)
+        with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,6,0,0,0))
+if __name__=="__main__": unittest.main()

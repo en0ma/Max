@@ -25,7 +25,7 @@ ENV_KEYS={"SYSTEMROOT","WINDIR","PATH","TEMP","TMP","SYSTEMDRIVE","HOME","USERPR
           "PROCESSOR_ARCHITECTURE","NUMBER_OF_PROCESSORS","OS"}
 STAGES={"configuration","sdk_import","stdio_connect","initialize","list_tools","host_info",
         "capabilities","invalid_arguments","native_read","native_write","replay_rejection",
-        "session_close","complete","raw_client","city_generate"}
+        "session_close","complete","raw_client","city_generate","scene_compose"}
 ERROR_TYPES={"RuntimeError","ValueError","TypeError","AttributeError","ImportError",
              "ModuleNotFoundError","OSError","FileNotFoundError","PermissionError",
              "TimeoutError","EOFError","ConnectionError","ConnectionResetError",
@@ -121,10 +121,45 @@ def city_response(raw,response):
         raise ValueError("city response mismatch")
     return expected
 
-def run_exchange(executor,python,*,mcp_info=None,city=False):
+# Session requests use the same fixed wire sizes, separate negotiated mode.
+# Payload: id/type, three unsigned values, two reserved zeros.
+SCENE_MAX=32
+SCENE_CALLS=15
+def scene_request(seq,op,ident=0,x=0,y=0,z=0):
+    values=(seq,op,ident,x,y,z)
+    if any(type(v) is not int or not 0<=v<=0xffffffff for v in values):
+        raise ValueError("invalid session frame")
+    if not 1<=seq<=SCENE_MAX or not 4<=op<=10 or ident>64:
+        raise ValueError("invalid session operation")
+    if op==4 and (ident not in (1,2,3) or x>64 or y or z): raise ValueError("invalid create")
+    if op==5 and (not ident or max(x,y,z)>20000): raise ValueError("invalid position")
+    if op==7 and (not ident or not dims((x,y,z))): raise ValueError("invalid size")
+    if op in (6,8,9) and (not ident or x or y or z): raise ValueError("invalid read")
+    if op==10 and (ident or x or y or z): raise ValueError("invalid close")
+    return REQ.pack(MAGIC,seq,op,ident,x,y,z,0,0)
+
+def scene_validate(raw,seq):
+    if len(raw)!=REQ.size: raise ValueError("session frame size")
+    magic,n,op,ident,x,y,z,a,b=REQ.unpack(raw)
+    if magic!=MAGIC or n!=seq or a or b or raw!=scene_request(n,op,ident,x,y,z):
+        raise ValueError("invalid session request")
+    return op
+
+def scene_response(raw,response):
+    if len(response)!=RES.size: raise ValueError("session response size")
+    _,seq,op,*_=REQ.unpack(raw)
+    magic,n,status,x,y,z=RES.unpack(response)
+    if magic!=MAGIC or n!=seq or status not in (0,3,4):
+        raise ValueError("session failed or uncertain")
+    if status and (x or y or z): raise ValueError("invalid error response")
+    if op==10 and (status or y or z or x>64): raise ValueError("invalid close response")
+    return status,(x,y,z)
+
+def run_exchange(executor,python,*,mcp_info=None,city=False,scene=False):
     """Owner calls executor; worker sees only bytes, never host objects."""
     limit=45 if mcp_info is not None else LIMIT
-    batch_count=1 if city else 2
+    if scene and (city or mcp_info is None): raise ValueError("invalid mode")
+    batch_count=SCENE_MAX if scene else 1 if city else 2
     pending=queue.Queue(maxsize=1)
     stop=threading.Event()
     report={"verified":False,"auth_rejected":False,"batches":0,"client_pid":None,
@@ -164,18 +199,24 @@ def run_exchange(executor,python,*,mcp_info=None,city=False):
                     sock.sendall(b"\1")
                     for index in range(batch_count):
                         report["broker_stage"]="read_batch"
-                        raw=recv_exact(sock,(index+1)*REQ.size)
-                        if city: city_layout(raw)
+                        raw=recv_exact(sock,REQ.size if scene else (index+1)*REQ.size)
+                        op=scene_validate(raw,index+1) if scene else None
+                        if scene: pass
+                        elif city: city_layout(raw)
                         else: validate_batch(raw,index)
                         future=Future()
                         report["broker_stage"]="owner_dispatch"
                         pending.put((raw,future),timeout=limit)
                         response=future.result(timeout=limit)
-                        if city: city_response(raw,response)
+                        if scene: scene_response(raw,response)
+                        elif city: city_response(raw,response)
                         else: parse_response(response,index+1)
                         report["broker_stage"]="respond"
                         sock.sendall(response)
                         report["batches"]+=1
+                        if scene and op==10:
+                            report["session_closed"]=True
+                            break
                 report["broker_stage"]="complete"
             except Exception as exc:
                 report["broker_error_type"]=error_type(exc)
@@ -185,7 +226,7 @@ def run_exchange(executor,python,*,mcp_info=None,city=False):
             proc=subprocess.Popen([str(Path(python).resolve(strict=True)),"-I",str(Path(__file__).resolve()),"--client"],
                 stdin=subprocess.PIPE,stdout=trace,stderr=subprocess.DEVNULL,env=env)
             report["client_pid"]=proc.pid
-            proc.stdin.write(json.dumps({"port":port,"token":token.hex(),"mcp_info":mcp_info,"city":city}).encode())
+            proc.stdin.write(json.dumps({"port":port,"token":token.hex(),"mcp_info":mcp_info,"city":city,"scene":scene}).encode())
             proc.stdin.close()
             worker=threading.Thread(target=serve,daemon=True)
             worker.start()
@@ -199,7 +240,7 @@ def run_exchange(executor,python,*,mcp_info=None,city=False):
             stop.set()
             worker.join(timeout=2)
             code=proc.wait(timeout=max(.1,deadline-time.monotonic()))
-            report["verified"]=code==0 and not worker.is_alive() and report["auth_rejected"] and report["batches"]==batch_count
+            report["verified"]=code==0 and not worker.is_alive() and report["auth_rejected"] and (report.get("session_closed") is True if scene else report["batches"]==batch_count)
         except Exception as exc:
             report["client_error_type"]=error_type(exc)
         finally:
@@ -215,12 +256,16 @@ def run_exchange(executor,python,*,mcp_info=None,city=False):
             report.update({k:v for k,v in details.items() if v is not None})
     return report
 
-def run_live(*,mcp=False,city=False):
+def run_live(*,mcp=False,city=False,scene=False):
     import c4d
     nonce=os.environ["OMNI_NATIVE_NONCE"]
     if len(nonce)!=32 or any(ch not in "0123456789abcdef" for ch in nonce):
         raise ValueError("invalid challenge")
     plugin_id=int(os.environ["OMNI_PLUGIN_ID"])
+    if scene:
+        import runpy
+        executor=runpy.run_path(str(Path(__file__).with_name("persistent_scene.py")))["LiveScene"](nonce,plugin_id)
+        return run_exchange(executor.execute,os.environ["OMNI_RPC_CLIENT_PYTHON"],mcp_info={"host":"Cinema 4D","version":c4d.GetC4DVersion(),"pid":os.getpid()},scene=True)
     def execute(raw):
         if city:
             import runpy

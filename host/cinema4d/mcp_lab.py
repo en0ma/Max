@@ -103,6 +103,11 @@ def run_server():
         raise ValueError("invalid session")
     session=ScratchSession(config["port"],token)
     server=FastMCP("OmniBridge Scratch Lab")
+    if config.get("scene") is True:
+        runpy.run_path(str(Path(__file__).with_name("scene_mcp.py")))["register"](server,session)
+        try: server.run(transport="stdio")
+        finally: session.close()
+        return
     if config.get("city") is True:
         @server.tool()
         def generate_city(rows: Annotated[int,Field(strict=True,ge=1,le=8)], cols: Annotated[int,Field(strict=True,ge=1,le=8)], spacing: Annotated[int,Field(strict=True,ge=100,le=500)], base: Annotated[int,Field(strict=True,ge=50,le=500)], variation: Annotated[int,Field(strict=True,ge=1,le=500)], seed: Annotated[int,Field(strict=True,ge=0,le=65535)]) -> CityResult:
@@ -156,6 +161,11 @@ async def check_session(config):
             if initialized.serverInfo.name!="OmniBridge Scratch Lab": raise ValueError("unexpected server")
             stage('list_tools')
             listed=await session.list_tools()
+            if config.get("scene") is True:
+                stage("scene_compose")
+                await runpy.run_path(str(Path(__file__).with_name("scene_mcp.py")))["check"](session,listed)
+                stage("session_close")
+                return
             if config.get("city") is True:
                 if {tool.name for tool in listed.tools}!={"generate_city"}: raise ValueError("unexpected city surface")
                 stage("invalid_arguments")

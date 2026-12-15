@@ -49,6 +49,8 @@ def main():
                     report["mcp_result"]=live(mcp=True)
                     if report["mcp_result"].get("verified") is True and os.environ.get("OMNI_CITY_SCENE"):
                         report["city_result"]=live(mcp=True,city=True)
+                        if report["city_result"].get("verified") is True and os.environ.get("OMNI_COMPOSED_SCENE"):
+                            report["composed_result"]=live(mcp=True,scene=True)
         return report["harness_result"]
     except Exception as exc:
         report["harness_result"]=1

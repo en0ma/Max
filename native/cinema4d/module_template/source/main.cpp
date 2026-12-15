@@ -10,6 +10,7 @@
 #include "omni_cinema_parameter_write.h"
 #include "omni_cinema_wire.h"
 #include "omni_cinema_mailbox.h"
+#include "omni_persistent_scene.h"
 using namespace cinema;
 namespace {
 struct CinemaSceneAccess {
@@ -26,6 +27,8 @@ public:
     Bool Execute(BaseDocument* doc, GeDialog* parentManager) override
     {
         if (!doc || !GeIsMainThread()) return false;
+        if (doc->GetFirstObject() && doc->GetFirstObject()->GetName().StartsWith(maxon::String("OmniBridge Session Challenge ")))
+            return omni::persistent_scene_command(doc);
         if (doc->GetFirstObject() && doc->GetFirstObject()->GetName().StartsWith(maxon::String("OmniBridge City Challenge ")))
             return omni::city_command(doc);
         // The RPC lab carrier is separate from the original one-shot smoke.

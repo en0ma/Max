@@ -1,0 +1,86 @@
+"""Persistent isolated document with native command carrier and independent save verification."""
+import json
+import os
+from pathlib import Path
+import runpy
+
+RPC=runpy.run_path(str(Path(__file__).with_name("rpc_lab.py")))
+
+class LiveScene:
+    def __init__(self,nonce,plugin_id):
+        import c4d
+        self.c4d=c4d
+        self.nonce=nonce
+        self.plugin_id=plugin_id
+        self.doc=c4d.documents.BaseDocument()
+        self.root=c4d.BaseObject(c4d.Onull)
+        if self.root is None: raise RuntimeError("scene root allocation failed")
+        self.doc.InsertObject(self.root)
+        c4d.documents.InsertBaseDocument(self.doc)
+        self.expected={}
+        self.closed=False
+        self.seq=0
+    def verify(self,doc,name):
+        c4d=self.c4d
+        root=doc.GetFirstObject()
+        if root is None or root.GetName()!=name or root.GetType()!=c4d.Onull or root.GetNext() is not None:
+            raise RuntimeError("scene root mismatch")
+        seen=set()
+        kinds={1:c4d.Onull,2:c4d.Ocube,3:c4d.Osphere}
+        def visit(obj,parent):
+            while obj is not None:
+                key=obj.GetName()
+                if not key.startswith("Object "): raise RuntimeError("unexpected object")
+                ident=int(key[7:])
+                if ident in seen or ident not in self.expected: raise RuntimeError("identity mismatch")
+                seen.add(ident)
+                item=self.expected[ident]
+                pos=obj.GetRelPos()
+                if item["parent"]!=parent or obj.GetType()!=kinds[item["kind"]] or (pos.x,pos.y,pos.z)!=item["position"]:
+                    raise RuntimeError("scene hierarchy or transform mismatch")
+                if item.get("dimensions") is not None:
+                    size=obj[c4d.PRIM_CUBE_LEN]
+                    if (size.x,size.y,size.z)!=item["dimensions"]: raise RuntimeError("scene parameter mismatch")
+                visit(obj.GetDown(),ident)
+                obj=obj.GetNext()
+        visit(root.GetDown(),0)
+        if seen!=set(self.expected): raise RuntimeError("missing objects")
+    def execute(self,raw):
+        if self.closed: raise RuntimeError("closed scene")
+        op=RPC["scene_validate"](raw,self.seq+1)
+        self.seq+=1
+        _,_,_,ident,x,y,z,_,_=RPC["REQ"].unpack(raw)
+        self.root.SetName("OmniBridge Session Challenge "+self.nonce+" "+raw.hex())
+        self.c4d.CallCommand(self.plugin_id)
+        name=self.root.GetName()
+        prefix="OmniBridge Session Response "+self.nonce+" "
+        if not name.startswith(prefix) or len(name)!=len(prefix)+48: raise RuntimeError("native session receipt missing")
+        response=bytes.fromhex(name[len(prefix):])
+        status,result=RPC["scene_response"](raw,response)
+        if not status:
+            if op==4:
+                i,k,p=result
+                if i!=len(self.expected)+1 or (k,p)!=(ident,x): raise RuntimeError("create mismatch")
+                self.expected[i]={"kind":k,"parent":p,"position":(0,0,0),"dimensions":None}
+            elif op==5:
+                if result!=(x,y,z): raise RuntimeError("position response mismatch")
+                self.expected[ident]["position"]=tuple(v-10000 for v in result)
+            elif op==7:
+                if result!=(x,y,z): raise RuntimeError("size response mismatch")
+                self.expected[ident]["dimensions"]=result
+            elif op==10:
+                self.closed=True
+                if result!=(len(self.expected),0,0): raise RuntimeError("count mismatch")
+                self.verify(self.doc,name)
+                self.root.SetName("OmniBridge Composed Scene")
+                scene=Path(os.environ["OMNI_COMPOSED_SCENE"])
+                if scene.exists(): raise RuntimeError("scene output already exists")
+                c4d=self.c4d
+                if not c4d.documents.SaveDocument(self.doc,str(scene),c4d.SAVEDOCUMENTFLAGS_DONTADDTORECENTLIST,c4d.FORMAT_C4DEXPORT):
+                    raise RuntimeError("scene save failed")
+                loaded=c4d.documents.LoadDocument(str(scene),c4d.SCENEFILTER_OBJECTS,None)
+                if loaded is None: raise RuntimeError("scene reopen failed")
+                self.verify(loaded,"OmniBridge Composed Scene")
+                Path(os.environ["OMNI_COMPOSED_RECEIPT"]).write_text(json.dumps({"nonce":self.nonce,"objects":len(self.expected),"calls":self.seq,"saved":True,"reopened":True}),encoding="utf-8")
+                print("OmniBridge: composed scene saved and reopened",flush=True)
+        return response

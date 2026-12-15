@@ -48,7 +48,15 @@ def assess(ok,data,console,diagnostics):
     city_verified=(mcp_verified and city.get("verified") is True and city.get("auth_rejected") is True and city.get("batches")==1 and
                    type(city_pid) is int and city_pid>0 and city_pid not in (data.get("pid"),rpc_pid,mcp_pid) and
                    b"OmniBridge: native city generated and verified" in console and b"OmniBridge: city scene saved and reopened" in console)
-    return {"city_mcp_verified":bool(city_verified),
+    composed=data.get("composed_result") if isinstance(data.get("composed_result"),dict) else {}
+    composed_pid=composed.get("client_pid")
+    composed_verified=(city_verified and composed.get("verified") is True and composed.get("session_closed") is True and composed.get("auth_rejected") is True and composed.get("batches")==15 and type(composed_pid) is int and composed_pid>0 and composed_pid not in (data.get("pid"),rpc_pid,mcp_pid,city_pid) and console.count(b"OmniBridge: persistent native operation completed")>=15 and b"OmniBridge: composed scene saved and reopened" in console)
+    return {"composed_mcp_verified":bool(composed_verified),
+            "composed_client_stage":composed.get("client_stage") if composed.get("client_stage") in STAGES else None,
+            "composed_client_error_type":composed.get("client_error_type") if composed.get("client_error_type") in ERROR_TYPES else None,
+            "composed_broker_stage":composed.get("broker_stage") if composed.get("broker_stage") in BROKER_STAGES else None,
+            "composed_broker_error_type":composed.get("broker_error_type") if composed.get("broker_error_type") in ERROR_TYPES else None,
+            "city_mcp_verified":bool(city_verified),
             "city_client_stage":city.get("client_stage") if city.get("client_stage") in STAGES else None,
             "city_client_error_type":city.get("client_error_type") if city.get("client_error_type") in ERROR_TYPES else None,
             "city_broker_stage":city.get("broker_stage") if city.get("broker_stage") in BROKER_STAGES else None,
@@ -107,6 +115,9 @@ def run_native_app(exe,env,timeout,expected_version):
             city_scene=Path(tmp)/"city.c4d"
             city_receipt=Path(tmp)/"city.json"
             child.update(OMNI_CITY_SCENE=str(city_scene),OMNI_CITY_RECEIPT=str(city_receipt))
+            composed_scene=Path(tmp)/"composed.c4d"
+            composed_receipt=Path(tmp)/"composed.json"
+            child.update(OMNI_COMPOSED_SCENE=str(composed_scene),OMNI_COMPOSED_RECEIPT=str(composed_receipt))
             ok,data,console,diag=run_host(exe,str(script),child,Path(tmp)/"report.json",
                                         existing_license=True,timeout=timeout)
             result.update(assess(ok,data,console,diag))
@@ -121,6 +132,16 @@ def run_native_app(exe,env,timeout,expected_version):
                 output=Path("omnibridge-city.c4d")
                 shutil.copyfile(city_scene,output)
                 result.update(city_buildings=36,city_scene_bytes=output.stat().st_size,city_scene_sha256=hashlib.sha256(output.read_bytes()).hexdigest())
+            receipt={}
+            if composed_receipt.is_file():
+                try: receipt=json.loads(composed_receipt.read_text(encoding="utf-8"))
+                except (ValueError,OSError): pass
+            composed_ok=(city_file_ok and result["composed_mcp_verified"] and type(data.get("pid")) is int and data["pid"]>0 and receipt=={"nonce":nonce,"objects":4,"calls":15,"saved":True,"reopened":True} and composed_scene.is_file() and composed_scene.stat().st_size>0)
+            result["composed_mcp_verified"]=bool(composed_ok)
+            if composed_ok:
+                output=Path("omnibridge-composed.c4d")
+                shutil.copyfile(composed_scene,output)
+                result.update(composed_objects=4,composed_scene_bytes=output.stat().st_size,composed_scene_sha256=hashlib.sha256(output.read_bytes()).hexdigest())
         fresh=(data.get("nonce")==nonce and type(data.get("pid")) is int and data["pid"]>0
                and type(expected_version) is int and expected_version>0
                and type(data.get("host_version")) is int and data["host_version"]==expected_version)
@@ -131,6 +152,7 @@ def run_native_app(exe,env,timeout,expected_version):
         result["external_rpc_verified"]=bool(fresh and result["native_sync_smoke_verified"] and result["headless_mailbox_roundtrip_verified"] and result["external_rpc_verified"])
         result["mcp_roundtrip_verified"]=bool(fresh and result["external_rpc_verified"] and result["mcp_roundtrip_verified"])
         result["city_mcp_verified"]=bool(fresh and result["mcp_roundtrip_verified"] and result["city_mcp_verified"])
+        result["composed_mcp_verified"]=bool(fresh and result["city_mcp_verified"] and result["composed_mcp_verified"])
         if fresh:
             result["native_host_pid"]=data["pid"]
             result["native_host_version"]=data["host_version"]

@@ -1,0 +1,142 @@
+#pragma once
+#include "omni_cinema_mailbox.h"
+#include <string>
+
+namespace omni {
+// Owner-thread-only traversal; no persistent raw pointers or name supplied by
+// a client. IDs are monotonically allocated within a new isolated document.
+struct SceneNodes {
+    std::array<BaseObject*,64> nodes{};
+    std::array<std::uint32_t,64> parents{};
+    std::size_t count=0;
+    bool visit(BaseObject* first,std::uint32_t parent,std::size_t depth) {
+        if(depth>16) return false;
+        for(auto* p=first;p;p=p->GetNext()) {
+            if(count>=nodes.size()) return false;
+            std::uint32_t id=0;
+            for(std::uint32_t i=1;i<=nodes.size();++i)
+                if(p->GetName()==maxon::String("Object ")+maxon::String::IntToString(static_cast<Int32>(i))) { id=i; break; }
+            if(!id || nodes[id-1]) return false;
+            nodes[id-1]=p;
+            parents[id-1]=parent;
+            ++count;
+            if(p->GetDown() && !visit(p->GetDown(),id,depth+1)) return false;
+        }
+        return true;
+    }
+    bool dense() const {
+        for(std::size_t i=0;i<nodes.size();++i) if((nodes[i]!=nullptr)!=(i<count)) return false;
+        return true;
+    }
+};
+inline std::uint32_t scene_kind(BaseObject* p) {
+    if(p->GetType()==Onull) return 1;
+    if(p->GetType()==Ocube) return 2;
+    if(p->GetType()==Osphere) return 3;
+    return 0;
+}
+inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wire::Request& f) {
+    using wire::Code;
+    const auto seq=wire::read_u32(f,4),op=wire::read_u32(f,8),id=wire::read_u32(f,12);
+    const auto x=wire::read_u32(f,16),y=wire::read_u32(f,20),z=wire::read_u32(f,24);
+    auto reply=[&](Code code,std::array<std::uint32_t,3> v={}) {return wire::response(seq,code,v);};
+    if(!GeIsMainThread() || !doc || !root) return reply(Code::wrong_thread);
+    if(wire::read_u32(f,0)!=0x3130424f || !seq || wire::read_u32(f,28) || wire::read_u32(f,32)) return reply(Code::malformed);
+    SceneNodes tree;
+    if(!tree.visit(root->GetDown(),0,0) || !tree.dense()) return reply(Code::uncertain);
+    if(op==10) {
+        if(id||x||y||z) return reply(Code::invalid);
+        return reply(Code::ok,{static_cast<std::uint32_t>(tree.count),0,0});
+    }
+    if(op==4) {
+        // id is the type, x the parent. Only reviewed built-in object types.
+        if(id<1 || id>3 || y || z || tree.count==tree.nodes.size()) return reply(Code::invalid);
+        if(x>tree.count) return reply(Code::stale);
+        auto* parent=x?tree.nodes[x-1]:root;
+        std::size_t depth=0;
+        for(auto* p=parent;p && p!=root;p=p->GetUp()) if(++depth>=15) return reply(Code::invalid);
+        auto* object=BaseObject::Alloc(id==1?Onull:id==2?Ocube:Osphere);
+        if(!object) return reply(Code::invalid);
+        const auto next=static_cast<std::uint32_t>(tree.count+1);
+        object->SetName(maxon::String("Object ")+maxon::String::IntToString(static_cast<Int32>(next)));
+        auto* last=parent->GetDown();
+        while(last && last->GetNext()) last=last->GetNext();
+        doc->InsertObject(object,parent,last);
+        if(object->GetUp()!=parent || scene_kind(object)!=id) return reply(Code::uncertain);
+        return reply(Code::ok,{next,id,x});
+    }
+    if(op<5 || op>9) return reply(Code::invalid);
+    if(!id || id>tree.count) return reply(Code::stale);
+    auto* object=tree.nodes[id-1];
+    if(op==9) {
+        if(x||y||z) return reply(Code::invalid);
+        return reply(Code::ok,{id,scene_kind(object),tree.parents[id-1]});
+    }
+    if(op==5 || op==6) {
+        if(op==5) {
+            if(x>20000 || y>20000 || z>20000) return reply(Code::invalid);
+            object->SetRelPos(Vector(static_cast<double>(x)-10000,static_cast<double>(y)-10000,static_cast<double>(z)-10000));
+        } else if(x||y||z) return reply(Code::invalid);
+        const auto p=object->GetRelPos();
+        const auto v=vector_value(p.x+10000,p.y+10000,p.z+10000);
+        std::array<std::uint32_t,3> actual{};
+        for(std::size_t i=0;i<3;++i) {
+            const double n=v.numbers[i];
+            if(!std::isfinite(n) || n<0 || n>20000 || std::floor(n)!=n) return reply(Code::uncertain);
+            actual[i]=static_cast<std::uint32_t>(n);
+        }
+        if(op==5 && actual!=std::array<std::uint32_t,3>{x,y,z}) return reply(Code::uncertain);
+        return reply(Code::ok,actual);
+    }
+    if(object->GetType()!=Ocube) return reply(Code::invalid);
+    const DescID parameter=ConstDescID(DescLevel(PRIM_CUBE_LEN));
+    if(op==7) {
+        if(x<1||x>10000||y<1||y>10000||z<1||z>10000) return reply(Code::invalid);
+        if(!object->SetParameter(parameter,GeData(Vector(x,y,z)),DESCFLAGS_SET::NONE)) return reply(Code::uncertain);
+    } else if(x||y||z) return reply(Code::invalid);
+    GeData value;
+    std::array<std::uint32_t,3> actual{};
+    if(!object->GetParameter(parameter,value,DESCFLAGS_GET::NONE) || !wire::dimensions(convert_value(value),actual)) return reply(Code::uncertain);
+    if(op==7 && actual!=std::array<std::uint32_t,3>{x,y,z}) return reply(Code::uncertain);
+    return reply(Code::ok,actual);
+}
+inline bool persistent_scene_command(BaseDocument* doc) {
+    if(!doc || !GeIsMainThread()) return false;
+    auto* root=doc->GetFirstObject();
+    if(!root || root->GetType()!=Onull || root->GetNext()) return false;
+    const std::string prefix="OmniBridge Session Challenge ";
+    std::array<maxon::Char,256> bytes{};
+    auto converted=root->GetName().GetCStringBlock(maxon::Block<maxon::Char>(bytes.data(),static_cast<maxon::Int>(bytes.size())));
+    if(converted==maxon::FAILED || converted.GetValue()<0 || converted.GetValue()>=static_cast<maxon::Int>(bytes.size())) return false;
+    const std::string input(bytes.data(),static_cast<std::size_t>(converted.GetValue()));
+    const auto offset=prefix.size()+33;
+    if(input.compare(0,prefix.size(),prefix)!=0 || input.size()!=offset+72 || input[offset-1]!=' ') return false;
+    const auto nonce=input.substr(prefix.size(),32);
+    for(char ch:nonce) if(rpc_hex(ch)<0) return false;
+    wire::Batch batch;
+    batch.count=1;
+    for(std::size_t j=0;j<batch.frames[0].size();++j) {
+        const int hi=rpc_hex(input[offset+2*j]),lo=rpc_hex(input[offset+2*j+1]);
+        if(hi<0||lo<0) return false;
+        batch.frames[0][j]=static_cast<std::uint8_t>(16*hi+lo);
+    }
+    wire::BatchResult result;
+    auto execute=[&](const wire::Batch& in) {
+        wire::BatchResult out;
+        if(in.count!=1) return out;
+        out.frames[0]=scene_dispatch(doc,root,in.frames[0]);
+        out.count=1; out.completed=true;
+        return out;
+    };
+    if(!headless_mailbox_exchange_with(batch,result,execute)) return false;
+    std::string reply="OmniBridge Session Response "+nonce+" ";
+    const char hex[]="0123456789abcdef";
+    for(auto b:result.frames[0]) { reply+=hex[b>>4]; reply+=hex[b&15]; }
+    maxon::String receipt;
+    if(receipt.SetCString(reply.c_str())==maxon::FAILED) return false;
+    root->SetName(receipt);
+    if(root->GetName()!=receipt) return false;
+    GePrint(maxon::String("OmniBridge: persistent native operation completed"));
+    return true;
+}
+}
