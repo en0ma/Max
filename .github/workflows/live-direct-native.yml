@@ -2,8 +2,22 @@ name: Live direct Maxon Account native evaluation
 on:
   workflow_dispatch:
     inputs:
+      runtime_method:
+        description: Stock runtime via an available commercial seat, or previous interactive native experiment
+        type: choice
+        options:
+          - mx1_runtime
+          - interactive_native
+        default: mx1_runtime
+      commercial_license:
+        description: Select the available transferable Cinema 4D or Maxon One commercial seat for mx1_runtime
+        type: choice
+        options:
+          - net.maxon.license.app.cinema4d-release~commercial
+          - net.maxon.license.app.bundle_maxonone-release~commercial
+        default: net.maxon.license.app.bundle_maxonone-release~commercial
       host_timeout_seconds:
-        description: Interactive Cinema 4D process timeout on the acceptance branch
+        description: Cinema 4D process timeout on the acceptance branch
         type: choice
         options:
           - '300'
@@ -12,7 +26,7 @@ on:
           - '1800'
         default: '1800'
       confirm_authorized_license:
-        description: Confirm the selected account license permits use on this Windows runner
+        description: Confirm license permits this runner; for mx1_runtime confirm selected commercial seat is free and transferable
         type: boolean
         default: false
 permissions:
@@ -66,6 +80,7 @@ jobs:
           "OMNI_C4DPY=$($hostExe.FullName)" >> $env:GITHUB_ENV
           if ($sdk) { "C4D_SDK_ARCHIVE=$($sdk.FullName)" >> $env:GITHUB_ENV }
       - name: Select installed Windows SDK
+        if: github.ref == 'refs/heads/main' || inputs.runtime_method == 'interactive_native'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -79,6 +94,7 @@ jobs:
           "OMNI_WINSDK=$chosen" >> $env:GITHUB_ENV
           @{ selected=$chosen; maxon_reference='10.0.20348.0'; reference_match=[bool]$exact } | ConvertTo-Json | Set-Content toolchain-report.json
       - name: Compile native module before consuming trial
+        if: github.ref == 'refs/heads/main' || inputs.runtime_method == 'interactive_native'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -153,7 +169,7 @@ jobs:
           Remove-Item $exe
           if (-not (Test-Path (Join-Path $env:ProgramFiles 'Maxon/Tools/mx1.exe'))) { throw 'MX1 not found' }
       - name: Prepare interactive console on acceptance branch
-        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance'
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'interactive_native'
         run: |
           python -m unittest host.cinema4d.test_interactive_login -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -166,7 +182,7 @@ jobs:
           MAXON_PASSWORD: ${{ secrets.MAXON_PASSWORD }}
         run: python -m host.cinema4d.live_direct
       - name: Interactive login and single-process native evaluation
-        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance'
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'interactive_native'
         timeout-minutes: 40
         env:
           MAXON_EMAIL: ${{ secrets.MAXON_EMAIL }}
@@ -175,6 +191,17 @@ jobs:
           OMNI_RUN_NATIVE: 'true'
           OMNI_HOST_TIMEOUT_SECONDS: ${{ inputs.host_timeout_seconds || '1800' }}
         run: python -m host.cinema4d.interactive_login
+      - name: Verify actual Cinema 4D runtime via assigned Maxon App license
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'mx1_runtime'
+        timeout-minutes: 40
+        env:
+          MAXON_EMAIL: ${{ secrets.MAXON_EMAIL }}
+          MAXON_PASSWORD: ${{ secrets.MAXON_PASSWORD }}
+          OMNI_LICENSE_MODE: commercial_runtime
+          OMNI_LICENSE_ID: ${{ inputs.commercial_license }}
+          OMNI_CONFIRM_AVAILABLE: 'true'
+          OMNI_HOST_TIMEOUT_SECONDS: ${{ inputs.host_timeout_seconds || '1800' }}
+        run: python -m host.cinema4d.license_lab
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -182,5 +209,7 @@ jobs:
           path: |
             live-direct-summary.json
             interactive-login-summary.json
+            maxon-license-summary.json
+            cinema4d-runtime-proof.c4d
           if-no-files-found: ignore
           retention-days: 3
