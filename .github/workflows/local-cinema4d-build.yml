@@ -173,7 +173,7 @@ jobs:
           python -m capability_registry.scene_catalog --index (Join-Path $index 'syntax-index.private.json') --archive $env:C4D_SDK_ARCHIVE --out $catalog
           if ($LASTEXITCODE -ne 0) { throw 'Reviewed scene capability discovery failed' }
           $genome = Join-Path $env:RUNNER_TEMP 'omni-regression-genome'
-          python -m capability_registry.registry --run-dir $index --out $genome --syntax-index (Join-Path $index 'syntax-index.private.json')
+          python -m capability_registry.registry --run-dir $index --out $genome --syntax-index (Join-Path $index 'syntax-index.private.json') --archive $env:C4D_SDK_ARCHIVE
           if ($LASTEXITCODE -ne 0) { throw 'Real SDK semantic graph generation failed' }
           Copy-Item (Join-Path $genome 'capability-summary.json') genome-summary.json
       - name: Summarize regression evidence

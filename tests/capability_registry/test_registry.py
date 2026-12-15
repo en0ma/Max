@@ -54,6 +54,33 @@ class RegistryTests(unittest.TestCase):
         self.typed()
         r,s=build(self.root,CONTRACTS)
         self.assertEqual((r,s),build(self.root,CONTRACTS))
+    def test_archive_synthesis_merges_canonical_signatures_without_authority(self):
+        import zipfile
+        from capability_registry.binding_discovery import candidates,merge
+        from capability_registry.registry import key_for
+        from capability_registry.genome import build_genome
+        from capability_registry.scene_catalog import contracts
+        archive=self.root/"sdk.zip"
+        with zipfile.ZipFile(archive,"w") as z:
+            z.writestr("cinema.framework/source/fixture.h",
+                "struct BaseObject { Vector GetRelPos() const; }; struct Other { Float GetValue(Int32 i) const; void SetValue(Float v); };")
+        self.typed();self.link()
+        registry,_=build(self.root,CONTRACTS)
+        proposals,_=candidates(archive)
+        self.assertEqual(len(proposals),3)
+        merge(registry,proposals)
+        self.assertEqual(len(registry["capabilities"]),3)
+        graph=build_genome(registry,contracts())
+        nodes={n["id"]:n for n in graph["signature_nodes"]}
+        reader=nodes[key_for("BaseObject::GetRelPos() const -> Vector")]
+        self.assertEqual(reader["research_observation"]["best_evidence"],"linked_export")
+        self.assertEqual(reader["binding_schema"]["result"]["components"],3)
+        writer=nodes[key_for("Other::SetValue(Float) -> void")]
+        self.assertEqual(writer["binding_schema"]["effect"],"write")
+        self.assertIn("independent_readback",writer["binding_schema"]["requirements"])
+        self.assertIsNone(writer["acceptance_capability"])
+        self.assertFalse(writer["runtime_enabled"])
+
     def test_unknown_symbol(self):
         self.put("typed-report/typed-details.private.json",[{"symbol":"unreviewed","status":"compiled"}])
         with self.assertRaises(ValueError): build(self.root,CONTRACTS)

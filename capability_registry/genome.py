@@ -46,6 +46,7 @@ def build_genome(research,rows,syntax_records=(),compiler_observations=None):
             raise ValueError("invalid research signature identity")
         nodes[ident]={"id":ident,"signature":sig,"research_observation":item,
                       "semantic_relationships":[],"runtime_enabled":False}
+        if "binding_schema" in item:nodes[ident]["binding_schema"]=item["binding_schema"]
     generated=generated_routes(rows)
     for row in rows:
         for role,id_key,sig_key in (

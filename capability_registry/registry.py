@@ -136,9 +136,24 @@ def main():
     p.add_argument("--run-dir",type=Path,required=True)
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--syntax-index",type=Path,help="Private syntax index from the same SDK run")
+    p.add_argument("--archive",type=Path,help="Exact SDK archive for full supported-signature schema synthesis")
     a=p.parse_args()
     from binding_codegen.typed import CONTRACTS
     registry,summary=build(a.run_dir,CONTRACTS)
+    if a.archive is not None:
+        from capability_registry.binding_discovery import candidates,merge
+        with a.archive.open("rb") as source:
+            archive_hash=hashlib.file_digest(source,"sha256").hexdigest()
+        if registry["sdk_archive_sha256"] not in (None,archive_hash):
+            raise ValueError("SDK archive fingerprint mismatch")
+        proposals,excluded=candidates(a.archive)
+        merge(registry,proposals)
+        registry["sdk_archive_sha256"]=archive_hash
+        registry["input_sha256"]["binding-discovery.sdk_archive"]=archive_hash
+        rows=registry["capabilities"]
+        summary.update(unique_signature_candidates=len(rows),best_evidence_counts=dict(Counter(r["best_evidence"] for r in rows)),
+            routes=sum(len(r["routes"]) for r in rows),sdk_archive_sha256=archive_hash,
+            generated_binding_schemas=len(proposals),binding_discovery_exclusions=excluded)
     a.out.mkdir(parents=True,exist_ok=True)
     from capability_registry.genome import build_genome
     from capability_registry.scene_catalog import contracts as scene_contracts
