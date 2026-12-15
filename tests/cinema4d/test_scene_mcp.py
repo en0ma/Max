@@ -11,7 +11,7 @@ class SceneTests(unittest.TestCase):
         calls=[]
         def execute(raw):
             self.assertEqual(threading.get_ident(),owner)
-            _,seq,op,i,x,y,z,_,_=rpc.REQ.unpack(raw)
+            _,seq,op,i,x,y,z,index,_=rpc.REQ.unpack(raw)
             calls.append(op)
             status=0
             result=(0,0,0)
@@ -19,6 +19,10 @@ class SceneTests(unittest.TestCase):
                 n=seq
                 objects[n]={"kind":i,"parent":x,"pos":(10000,)*3,"size":(200,)*3,"rot":(1000,)*3,"scale":(1000,)*3,"params":{1:100,2:16}}
                 result=(n,i,x)
+            elif op in (19,20):
+                k=7 if op==19 else 8
+                objects[seq]={"kind":k,"parent":i,"pos":(10000,)*3,"points":[(10000+10*j,10000+j*j,10000) for j in range(x)],"faces":[(0,j+1,j+2) for j in range(y)]}
+                result=(seq,k,i)
             elif op==10: result=(len(objects),0,0)
             elif i not in objects: status=4
             else:
@@ -48,6 +52,18 @@ class SceneTests(unittest.TestCase):
                     else:
                         if op==17: obj["params"][x]=y
                         result=(x,obj["params"][x],0)
+                if op in (21,22,23,24,25):
+                    if obj["kind"] not in (7,8): status=3
+                    elif op==25: result=(len(obj["points"]),len(obj["faces"]),0)
+                    elif op in (21,22):
+                        if index>=len(obj["points"]): status=3
+                        else:
+                            if op==21: obj["points"][index]=(x,y,z)
+                            result=obj["points"][index]
+                    elif obj["kind"]!=7 or index>=len(obj["faces"]) or (op==23 and max(x,y,z)>=len(obj["points"])): status=3
+                    else:
+                        if op==23: obj["faces"][index]=(x,y,z)
+                        result=obj["faces"][index]
                 if op==16:
                     if any(o["parent"]==i for o in objects.values()): status=3
                     else:
@@ -59,15 +75,29 @@ class SceneTests(unittest.TestCase):
         self.assertTrue(report["session_closed"])
         self.assertEqual(report["batches"],rpc.SCENE_CALLS)
         self.assertEqual(report["routed_batches"],rpc.SCENE_CALLS)
-        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,12,14,9,6,11,8,13,15,9,7,4,16,4,9,16,16,17,18,17,18,17,10])
-        self.assertEqual(set(objects),{1,2,3,4})
+        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,12,14,9,6,11,8,13,15,9,7,4,16,4,9,16,16,17,18,17,18,17,19,21,22,23,24,25,22,4,20,21,22,25,4,4,9,22,10])
+        self.assertEqual(set(objects),{1,2,3,4,32,39,40,44,45})
+        self.assertEqual(len(objects),rpc.SCENE_OBJECTS)
+        self.assertEqual(objects[32]["faces"][1],(1,2,3))
+        self.assertEqual(objects[40]["parent"],39)
     def test_sequence_and_bounds(self):
         raw=rpc.scene_request(1,4,2)
         self.assertEqual(rpc.scene_validate(raw,1),4)
         with self.assertRaises(ValueError): rpc.scene_validate(raw,2)
-        for args in ((33,4,2),(1,5,1,20001),(1,7,1,0,1,1),(1,4,4),(1,10,1)):
+        for args in ((65,4,2),(1,5,1,20001),(1,7,1,0,1,1),(1,4,7),(1,10,1)):
             with self.assertRaises(ValueError): rpc.scene_request(*args)
         with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,6,0,0,0))
+    def test_geometry_frame_bounds_and_readback(self):
+        valid=rpc.scene_request(32,19,1,4,2)
+        self.assertEqual(rpc.scene_response(valid,rpc.RES.pack(rpc.MAGIC,32,0,32,7,1)),(0,(32,7,1)))
+        for args in ((1,19,0,2,1),(1,19,0,4,3),(1,20,0,1),(1,20,0,3,1),(1,21,1,10000,10000,10000,16),(1,23,1,0,0,1,0),(1,24,1,1,0,0,0),(1,9,1,0,0,0,1)):
+            with self.assertRaises(ValueError): rpc.scene_request(*args)
+        point=rpc.scene_request(33,21,32,10030,10100,10020,3)
+        self.assertEqual(rpc.scene_validate(point,33),21)
+        with self.assertRaises(ValueError): rpc.scene_response(point,rpc.RES.pack(rpc.MAGIC,33,0,10030,10100,10021))
+        triangle=rpc.scene_request(34,23,32,1,2,3,1)
+        self.assertEqual(rpc.scene_response(triangle,rpc.RES.pack(rpc.MAGIC,34,0,1,2,3)),(0,(1,2,3)))
+        with self.assertRaises(ValueError): rpc.scene_response(triangle,rpc.RES.pack(rpc.MAGIC,34,0,1,1,3))
     def test_scalar_parameter_wire_contract(self):
         from capability_registry.scene_catalog import SCALAR_PARAMETERS
         for p in SCALAR_PARAMETERS.values():
@@ -119,7 +149,7 @@ class SceneTests(unittest.TestCase):
         labels=[{"kind":"function_declarator","label":s if s=="InsertObject" else s+"()"} for row in contracts() for s in row["native_symbols"]]
         records=[{"header":"frameworks/cinema.framework/source/fixture.h","symbols":labels}]
         manifest=build(records,"a"*64)
-        self.assertEqual(len(lab_catalog(manifest)),15)
+        self.assertEqual(len(lab_catalog(manifest)),22)
         self.assertFalse(manifest["runtime_enabled"])
         save=next(row for row in manifest["capabilities"] if row["name"]=="save_scene")
         self.assertEqual(save["native_symbols"],[])

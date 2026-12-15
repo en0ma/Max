@@ -28,7 +28,7 @@ class LiveScene:
         if root is None or root.GetName()!=name or root.GetType()!=c4d.Onull or root.GetNext() is not None:
             raise RuntimeError("scene root mismatch")
         seen=set()
-        kinds={1:c4d.Onull,2:c4d.Ocube,3:c4d.Osphere}
+        kinds={1:c4d.Onull,2:c4d.Ocube,3:c4d.Osphere,4:c4d.Ocamera,5:c4d.Olight,6:c4d.Oextrude,7:c4d.Opolygon,8:c4d.Ospline}
         def visit(obj,parent):
             while obj is not None:
                 key=obj.GetName()
@@ -51,6 +51,12 @@ class LiveScene:
                 for parameter,value in item.get("scalar_parameters",{}).items():
                     symbol=RPC["_SCENE_CATALOG"]["SCALAR_PARAMETERS"][parameter]["sdk_symbol"]
                     if obj[getattr(c4d,symbol)]!=value: raise RuntimeError("scalar parameter persistence mismatch")
+                if "points" in item:
+                    points=[(v.x,v.y,v.z) for v in obj.GetAllPoints()]
+                    if points!=item["points"]: raise RuntimeError("point persistence mismatch")
+                    if item["kind"]==7:
+                        polygons=[(p.a,p.b,p.c,p.d) for p in obj.GetAllPolygons()]
+                        if polygons!=[(*t,t[-1]) for t in item["faces"]]: raise RuntimeError("triangle persistence mismatch")
                 visit(obj.GetDown(),ident)
                 obj=obj.GetNext()
         visit(root.GetDown(),0)
@@ -59,7 +65,7 @@ class LiveScene:
         if self.closed: raise RuntimeError("closed scene")
         op=RPC["scene_validate"](raw,self.seq+1)
         self.seq+=1
-        _,_,_,ident,x,y,z,_,_=RPC["REQ"].unpack(raw)
+        _,_,_,ident,x,y,z,index,_=RPC["REQ"].unpack(raw)
         self.root.SetName("OmniBridge Session Challenge "+self.nonce+" "+raw.hex())
         self.c4d.CallCommand(self.plugin_id)
         name=self.root.GetName()
@@ -72,6 +78,15 @@ class LiveScene:
                 i,k,p=result
                 if i!=self.seq or i in self.expected or (k,p)!=(ident,x): raise RuntimeError("create mismatch")
                 self.expected[i]={"kind":k,"parent":p,"position":(0,0,0),"dimensions":None}
+            elif op in (19,20):
+                i,k,p=result
+                self.expected[i]={"kind":k,"parent":p,"position":(0,0,0),"dimensions":None,
+                                  "points":[(10*j,j*j,0) for j in range(x)],
+                                  "faces":[(0,j+1,j+2) for j in range(y)]}
+            elif op==21:
+                self.expected[ident]["points"][index]=tuple(v-10000 for v in result)
+            elif op==23:
+                self.expected[ident]["faces"][index]=result
             elif op==5:
                 if result!=(x,y,z): raise RuntimeError("position response mismatch")
                 self.expected[ident]["position"]=tuple(v-10000 for v in result)

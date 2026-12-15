@@ -29,16 +29,23 @@ SPECS=(
     ("delete_leaf_object",16,"write",("GetDown","Remove","Free"),"Delete an isolated leaf object; its identity is never reused."),
     ("set_scalar_parameter",17,"write",("SetParameter","GetParameter"),"Set a reviewed scalar parameter and verify readback."),
     ("get_scalar_parameter",18,"read",("GetParameter",),"Read a reviewed scalar parameter."),
+    ("create_mesh",19,"write",("Alloc","InsertObject","GetPointW","GetPolygonW","Message"),"Create an editable triangle mesh with bounded point and face counts."),
+    ("create_spline",20,"write",("Alloc","InsertObject","GetPointW","Message"),"Create an editable linear spline with bounded point count."),
+    ("set_point",21,"write",("GetPointW","GetPointR","GetPointCount","Message"),"Set a mesh or spline point by zero-based index and read it back."),
+    ("get_point",22,"read",("GetPointR","GetPointCount"),"Read a mesh or spline point by zero-based index."),
+    ("set_triangle",23,"write",("GetPolygonW","GetPolygonR","GetPolygonCount","GetPointCount","Message"),"Set three distinct point indices of a mesh triangle."),
+    ("get_triangle",24,"read",("GetPolygonR","GetPolygonCount"),"Read the three indices of a mesh triangle."),
+    ("geometry_counts",25,"read",("GetPointCount","GetPolygonCount"),"Read editable point and triangle counts."),
 )
 # The reviewed wire contract is the single source of MCP schemas and codecs.
 # Field types encode the semantic boundary, not arbitrary SDK types.
 WIRE_CONTRACTS={
-    4: ({"kind":"primitive_kind","parent_id":"root_or_object_id"},{"object_id":"object_id","kind":"primitive_kind","parent_id":"root_or_object_id"}),
+    4: ({"kind":"primitive_kind","parent_id":"root_or_object_id"},{"object_id":"object_id","kind":"object_kind","parent_id":"root_or_object_id"}),
     5: ({"object_id":"object_id","position":"position3"},{"position":"position3"}),
     6: ({"object_id":"object_id"},{"position":"position3"}),
     7: ({"object_id":"object_id","dimensions":"size3"},{"dimensions":"size3"}),
     8: ({"object_id":"object_id"},{"dimensions":"size3"}),
-    9: ({"object_id":"object_id"},{"object_id":"object_id","kind":"primitive_kind","parent_id":"root_or_object_id"}),
+    9: ({"object_id":"object_id"},{"object_id":"object_id","kind":"object_kind","parent_id":"root_or_object_id"}),
     10: ({},{"objects":"object_count","verified":"verified_true"}),
     11: ({"object_id":"object_id"},{"position":"position3"}),
     12: ({"object_id":"object_id","rotation_mrad":"rotation3"},{"rotation_mrad":"rotation3"}),
@@ -48,6 +55,13 @@ WIRE_CONTRACTS={
     16: ({"object_id":"object_id"},{"object_id":"object_id","verified":"verified_true"}),
     17: ({"object_id":"object_id","parameter":"scalar_parameter","value":"scalar_value"},{"parameter":"scalar_parameter","value":"scalar_value"}),
     18: ({"object_id":"object_id","parameter":"scalar_parameter"},{"parameter":"scalar_parameter","value":"scalar_value"}),
+    19: ({"parent_id":"root_or_object_id","points":"mesh_point_count","faces":"face_count"},{"object_id":"object_id","kind":"object_kind","parent_id":"root_or_object_id"}),
+    20: ({"parent_id":"root_or_object_id","points":"spline_point_count"},{"object_id":"object_id","kind":"object_kind","parent_id":"root_or_object_id"}),
+    21: ({"object_id":"object_id","index":"geometry_index","position":"position3"},{"position":"position3"}),
+    22: ({"object_id":"object_id","index":"geometry_index"},{"position":"position3"}),
+    23: ({"object_id":"object_id","index":"geometry_index","vertices":"triangle3"},{"vertices":"triangle3"}),
+    24: ({"object_id":"object_id","index":"geometry_index"},{"vertices":"triangle3"}),
+    25: ({"object_id":"object_id"},{"points":"spline_point_count","faces":"face_count"}),
 }
 # Native value = (wire integer - bias) / factor. Bounds are reviewed semantic
 # units, not limits of the native SDK. Rotation is intentionally limited to
@@ -71,6 +85,10 @@ SCALAR_PARAMETERS={
 def scalar_parameter(selector):
     return next((p for p in SCALAR_PARAMETERS.values() if p["selector"]==selector),None)
 
+# Stable object-kind codes; geometry kinds require the sized allocation contract.
+OBJECT_KINDS={"null":1,"cube":2,"sphere":3,"camera":4,"light":5,"extrude":6,"mesh":7,"spline":8}
+ALLOCATABLE_KINDS={k:v for k,v in OBJECT_KINDS.items() if v<=6}
+GEOMETRY_MAX=16
 def vector_codec(row):
     fields=[(name,kind) for name,kind in row["output_types"].items() if kind in VECTOR_CODECS]
     if not fields: return None

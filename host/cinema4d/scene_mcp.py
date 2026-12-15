@@ -9,12 +9,12 @@ from pydantic import BaseModel, Field, ConfigDict, create_model
 RPC=runpy.run_path(str(Path(__file__).with_name("rpc_lab.py")))
 ROOT=str(Path(__file__).resolve().parents[2])
 if ROOT not in sys.path: sys.path.insert(0,ROOT)
-from capability_registry.scene_catalog import lab_catalog, contracts, vector_codec, SCALAR_PARAMETERS
+from capability_registry.scene_catalog import lab_catalog, contracts, vector_codec, SCALAR_PARAMETERS, OBJECT_KINDS
 from capability_registry.scene_schema import compile_models
 
 TOOLS={row["name"] for row in contracts()}
 GENERIC={"search_capabilities","describe_capability","invoke_capability","invoke_batch"}
-KINDS={"null":1,"cube":2,"sphere":3}
+KINDS=OBJECT_KINDS
 
 class CatalogResult(BaseModel):
     capabilities:list[dict]
@@ -61,6 +61,15 @@ def register(server,session,manifest=None):
         if op==4:
             frame=(KINDS[args["kind"]],local(args["parent_id"]) if args["parent_id"] else 0,0,0)
         elif op==10: frame=(0,0,0,0)
+        elif op in (19,20):
+            parent=local(args["parent_id"]) if args["parent_id"] else 0
+            points,faces=args["points"],args.get("faces",0)
+            if op==19 and not 1<=faces<=points-2: raise ValueError("invalid mesh face count")
+            frame=(parent,points,faces,0)
+        elif op in (21,22,23,24):
+            values=tuple(v+10000 for v in args["position"]) if op==21 else tuple(args["vertices"]) if op==23 else (0,0,0)
+            if op==23 and len(set(values))!=3: raise ValueError("duplicate triangle index")
+            frame=(local(args["object_id"]),*values,args["index"])
         elif op in (17,18):
             p=SCALAR_PARAMETERS[args["parameter"]]
             if op==17 and not p["minimum"]<=args["value"]<=p["maximum"]: raise ValueError("parameter value out of bounds")
@@ -83,19 +92,23 @@ def register(server,session,manifest=None):
             session.sock.sendall(raw)
             status,result=RPC["scene_response"](raw,RPC["recv_exact"](session.sock,RPC["RES"].size))
             if status: raise Rejected("object missing or operation unsupported")
-            if op in (4,9):
+            if op in (4,9,19,20):
                 i,k,p=result
                 if not 1<=i<=64 or not 0<=p<=64 or k not in KINDS.values(): raise RuntimeError("invalid identity readback")
                 if op==4 and (k,p)!=(frame[0],frame[1]): raise RuntimeError("create readback mismatch")
                 if op==9 and i!=frame[0]: raise RuntimeError("inspect readback mismatch")
                 out={"object_id":opaque(i),"kind":next(name for name,v in KINDS.items() if v==k),"parent_id":opaque(p)}
+            elif op in (23,24):
+                out={"vertices":list(result)}
+            elif op==25:
+                out={"points":result[0],"faces":result[1]}
             elif op in (17,18):
                 out={"parameter":next(k for k,p in SCALAR_PARAMETERS.items() if p["selector"]==result[0]),"value":result[1]}
             elif op==16:
                 out={"object_id":opaque(result[0]),"verified":True}
             elif vector_codec(row):
                 field,codec=vector_codec(row)
-                if field in row["input_types"] and result!=frame[1:]: raise RuntimeError("vector readback mismatch")
+                if field in row["input_types"] and result!=frame[1:4]: raise RuntimeError("vector readback mismatch")
                 out={field:[n-codec["bias"] for n in result]}
             else:
                 count,_,_=result
@@ -243,7 +256,25 @@ async def check(session,listed):
     for target,parameter,value in ((s,"sphere.segments",129),(s,"unknown",1),(b,"sphere.radius",75)):
         bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["set_scalar_parameter"],"arguments":{"object_id":target,"parameter":parameter,"value":value}})
         if not bad.isError: raise ValueError("invalid scalar parameter accepted")
+    mesh=(await call("create_mesh",parent_id=group,points=4,faces=2))["object_id"]
+    if await call("set_point",object_id=mesh,index=3,position=[30,100,20])!={"position":[30,100,20]}: raise ValueError("mesh point write")
+    if await call("get_point",object_id=mesh,index=3)!={"position":[30,100,20]}: raise ValueError("mesh point read")
+    if await call("set_triangle",object_id=mesh,index=1,vertices=[1,2,3])!={"vertices":[1,2,3]}: raise ValueError("triangle write")
+    if await call("get_triangle",object_id=mesh,index=1)!={"vertices":[1,2,3]}: raise ValueError("triangle read")
+    if await call("geometry_counts",object_id=mesh)!={"points":4,"faces":2}: raise ValueError("mesh counts")
+    bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["get_point"],"arguments":{"object_id":mesh,"index":4}})
+    if not bad.isError: raise ValueError("out of range point")
+    extrude=(await call("create_object",kind="extrude",parent_id=group))["object_id"]
+    spline=(await call("create_spline",parent_id=extrude,points=3))["object_id"]
+    if await call("set_point",object_id=spline,index=2,position=[80,30,0])!={"position":[80,30,0]}: raise ValueError("spline point write")
+    if await call("get_point",object_id=spline,index=2)!={"position":[80,30,0]}: raise ValueError("spline point read")
+    if await call("geometry_counts",object_id=spline)!={"points":3,"faces":0}: raise ValueError("spline counts")
+    await call("create_object",kind="camera",parent_id=group)
+    await call("create_object",kind="light",parent_id=group)
+    if await call("inspect_object",object_id=spline)!={"object_id":spline,"kind":"spline","parent_id":extrude}: raise ValueError("spline parent")
+    bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["get_point"],"arguments":{"object_id":a,"index":0}})
+    if not bad.isError: raise ValueError("wrong geometry type")
     print("OMNI_STAGE scene_save",flush=True)
-    if await call("save_scene")!={"objects":4,"verified":True}: raise ValueError("save mismatch")
+    if await call("save_scene")!={"objects":RPC["SCENE_OBJECTS"],"verified":True}: raise ValueError("save mismatch")
     bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["get_position"],"arguments":{"object_id":a}})
     if not bad.isError: raise ValueError("closed session accepted")

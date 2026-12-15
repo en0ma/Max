@@ -36,43 +36,127 @@ inline std::uint32_t scene_kind(BaseObject* p) {
     if(p->GetType()==Onull) return 1;
     if(p->GetType()==Ocube) return 2;
     if(p->GetType()==Osphere) return 3;
+    if(p->GetType()==Ocamera) return 4;
+    if(p->GetType()==Olight) return 5;
+    if(p->GetType()==Oextrude) return 6;
+    if(p->GetType()==Opolygon) return 7;
+    if(p->GetType()==Ospline) return 8;
     return 0;
 }
 inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wire::Request& f) {
     using wire::Code;
     const auto seq=wire::read_u32(f,4),op=wire::read_u32(f,8),id=wire::read_u32(f,12);
     const auto x=wire::read_u32(f,16),y=wire::read_u32(f,20),z=wire::read_u32(f,24);
+    const auto index=wire::read_u32(f,28);
     auto reply=[&](Code code,std::array<std::uint32_t,3> v={}) {return wire::response(seq,code,v);};
     if(!GeIsMainThread() || !doc || !root) return reply(Code::wrong_thread);
-    if(wire::read_u32(f,0)!=0x3130424f || !seq || seq>32 || wire::read_u32(f,28) || wire::read_u32(f,32)) return reply(Code::malformed);
+    if(wire::read_u32(f,0)!=0x3130424f || !seq || seq>64 || (index && (op<21 || op>24)) || wire::read_u32(f,32)) return reply(Code::malformed);
     SceneNodes tree;
     if(!tree.visit(root->GetDown(),0,0) || !tree.precedes(seq)) return reply(Code::uncertain);
     if(op==10) {
         if(id||x||y||z) return reply(Code::invalid);
         return reply(Code::ok,{static_cast<std::uint32_t>(tree.count),0,0});
     }
-    if(op==4) {
-        // id is the type, x the parent. Only reviewed built-in object types.
-        if(id<1 || id>3 || y || z || tree.count==tree.nodes.size()) return reply(Code::invalid);
-        if(x && !tree.contains(x)) return reply(Code::stale);
-        auto* parent=x?tree.nodes[x-1]:root;
+    if(op==4 || op==19 || op==20) {
+        const auto kind=op==4?id:op==19?7u:8u;
+        const auto parent_id=op==4?x:id;
+        if(tree.count==tree.nodes.size() || z ||
+           (op==4 && (kind<1 || kind>6 || y)) ||
+           (op==19 && (x<3 || x>16 || y<1 || y>x-2)) ||
+           (op==20 && (x<2 || x>16 || y))) return reply(Code::invalid);
+        if(parent_id && !tree.contains(parent_id)) return reply(Code::stale);
+        auto* parent=parent_id?tree.nodes[parent_id-1]:root;
         std::size_t depth=0;
         for(auto* p=parent;p && p!=root;p=p->GetUp()) if(++depth>=15) return reply(Code::invalid);
-        auto* object=BaseObject::Alloc(id==1?Onull:id==2?Ocube:Osphere);
+        BaseObject* object=nullptr;
+        if(op==4) {
+            const Int32 types[]={Onull,Ocube,Osphere,Ocamera,Olight,Oextrude};
+            object=BaseObject::Alloc(types[kind-1]);
+        } else {
+            PointObject* points=nullptr;
+            if(op==19) {
+                auto* mesh=PolygonObject::Alloc(static_cast<Int32>(x),static_cast<Int32>(y));
+                if(!mesh) return reply(Code::invalid);
+                object=mesh;
+                auto* polygons=mesh->GetPolygonW();
+                if(!polygons) { BaseObject::Free(object); return reply(Code::invalid); }
+                for(std::uint32_t j=0;j<y;++j) polygons[j]=CPolygon(0,static_cast<Int32>(j+1),static_cast<Int32>(j+2),static_cast<Int32>(j+2));
+                points=mesh;
+            } else {
+                points=SplineObject::Alloc(static_cast<Int32>(x),SPLINETYPE::LINEAR);
+                object=points;
+            }
+            if(!object) return reply(Code::invalid);
+            auto* coordinates=points->GetPointW();
+            if(!coordinates) { BaseObject::Free(object); return reply(Code::invalid); }
+            for(std::uint32_t j=0;j<x;++j) coordinates[j]=Vector(10*j,j*j,0);
+            object->Message(MSG_UPDATE);
+        }
         if(!object) return reply(Code::invalid);
-        const auto next=seq; // monotonic request identity, never recycled after deletion
+        const auto next=seq;
         object->SetName(maxon::String("Object ")+maxon::String::IntToString(static_cast<Int32>(next)));
         auto* last=parent->GetDown();
         while(last && last->GetNext()) last=last->GetNext();
         doc->InsertObject(object,parent,last);
-        if(object->GetUp()!=parent || scene_kind(object)!=id) return reply(Code::uncertain);
-        return reply(Code::ok,{next,id,x});
+        if(object->GetUp()!=parent || scene_kind(object)!=kind) return reply(Code::uncertain);
+        return reply(Code::ok,{next,kind,parent_id});
     }
     SceneVectorCodec codec{};
     const bool vector_operation=ob_scene::codec(op,codec);
-    if(!vector_operation && op!=7 && op!=8 && op!=9 && op!=16 && op!=17 && op!=18) return reply(Code::invalid);
+    if(!vector_operation && op!=7 && op!=8 && op!=9 && op!=16 && op!=17 && op!=18 && (op<21 || op>25)) return reply(Code::invalid);
     if(!tree.contains(id)) return reply(Code::stale);
     auto* object=tree.nodes[id-1];
+    if(op>=21 && op<=25) {
+        const auto kind=scene_kind(object);
+        if(kind!=7 && kind!=8) return reply(Code::invalid);
+        auto* points=static_cast<PointObject*>(object);
+        const auto count=points->GetPointCount();
+        if(count<2 || count>16) return reply(Code::uncertain);
+        auto* mesh=kind==7?static_cast<PolygonObject*>(object):nullptr;
+        const auto faces=mesh?mesh->GetPolygonCount():0;
+        if(faces<0 || faces>count-2) return reply(Code::uncertain);
+        if(op==25) {
+            if(x||y||z||index) return reply(Code::invalid);
+            return reply(Code::ok,{static_cast<std::uint32_t>(count),static_cast<std::uint32_t>(faces),0});
+        }
+        if(op==21 || op==22) {
+            if(index>=static_cast<std::uint32_t>(count)) return reply(Code::invalid);
+            const SceneVectorCodec position_codec{0,20000,10000,1};
+            const std::array<std::uint32_t,3> desired{x,y,z};
+            if(op==21) {
+                std::array<double,3> value{};
+                if(!decode_scene_vector(position_codec,desired,value)) return reply(Code::invalid);
+                auto* write=points->GetPointW();
+                if(!write) return reply(Code::uncertain);
+                write[index]=Vector(value[0],value[1],value[2]);
+                points->Message(MSG_UPDATE);
+            } else if(x||y||z) return reply(Code::invalid);
+            const auto* read=points->GetPointR();
+            if(!read) return reply(Code::uncertain);
+            const auto& p=read[index];
+            std::array<std::uint32_t,3> actual{};
+            if(!encode_scene_vector(position_codec,{p.x,p.y,p.z},actual) || (op==21 && actual!=desired)) return reply(Code::uncertain);
+            return reply(Code::ok,actual);
+        }
+        if(!mesh || index>=static_cast<std::uint32_t>(faces)) return reply(Code::invalid);
+        const auto valid=[&](std::uint32_t a,std::uint32_t b,std::uint32_t c) {
+            return a<static_cast<std::uint32_t>(count) && b<static_cast<std::uint32_t>(count) &&
+                   c<static_cast<std::uint32_t>(count) && a!=b && a!=c && b!=c;
+        };
+        if(op==23) {
+            if(!valid(x,y,z)) return reply(Code::invalid);
+            auto* write=mesh->GetPolygonW();
+            if(!write) return reply(Code::uncertain);
+            write[index]=CPolygon(static_cast<Int32>(x),static_cast<Int32>(y),static_cast<Int32>(z),static_cast<Int32>(z));
+            mesh->Message(MSG_UPDATE);
+        } else if(x||y||z) return reply(Code::invalid);
+        const auto* read=mesh->GetPolygonR();
+        if(!read) return reply(Code::uncertain);
+        const auto& p=read[index];
+        const std::array<std::uint32_t,3> actual{static_cast<std::uint32_t>(p.a),static_cast<std::uint32_t>(p.b),static_cast<std::uint32_t>(p.c)};
+        if(p.c!=p.d || !valid(actual[0],actual[1],actual[2]) || (op==23 && actual!=std::array<std::uint32_t,3>{x,y,z})) return reply(Code::uncertain);
+        return reply(Code::ok,actual);
+    }
     if(op==17 || op==18) {
         ob_scene::ScalarParameter p{};
         if(!ob_scene::scalar_parameter(x,p) || object->GetType()!=p.kind || z ||

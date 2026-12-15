@@ -1,10 +1,16 @@
 """Compile JSON schemas and strict models from reviewed Genome wire types."""
 from typing import Annotated, Literal
 from pydantic import Field, ConfigDict, create_model
-from capability_registry.scene_catalog import VECTOR_CODECS, SCALAR_PARAMETERS
+from capability_registry.scene_catalog import VECTOR_CODECS, SCALAR_PARAMETERS, OBJECT_KINDS, ALLOCATABLE_KINDS, GEOMETRY_MAX
 
 TYPES={
-    "primitive_kind":Literal["null","cube","sphere"],
+    "primitive_kind":Literal[tuple(ALLOCATABLE_KINDS)],
+    "object_kind":Literal[tuple(OBJECT_KINDS)],
+    "mesh_point_count":Annotated[int,Field(strict=True,ge=3,le=GEOMETRY_MAX)],
+    "spline_point_count":Annotated[int,Field(strict=True,ge=2,le=GEOMETRY_MAX)],
+    "face_count":Annotated[int,Field(strict=True,ge=0,le=GEOMETRY_MAX-2)],
+    "geometry_index":Annotated[int,Field(strict=True,ge=0,lt=GEOMETRY_MAX)],
+    "triangle3":Annotated[list[Annotated[int,Field(strict=True,ge=0,lt=GEOMETRY_MAX)]],Field(min_length=3,max_length=3)],
     "object_id":Annotated[str,Field(pattern=r"^[a-f0-9]{32}:[1-9][0-9]?$",max_length=35)],
     "root_or_object_id":Annotated[str,Field(pattern=r"^(?:[a-f0-9]{32}:[1-9][0-9]?)?$",max_length=35)],
     "object_count":Annotated[int,Field(strict=True,ge=0,le=64)],

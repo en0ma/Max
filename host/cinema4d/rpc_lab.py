@@ -134,8 +134,9 @@ def city_response(raw,response):
 
 # Session requests use the same fixed wire sizes, separate negotiated mode.
 # Payload: id/type, three unsigned values, two reserved zeros.
-SCENE_MAX=32
-SCENE_CALLS=32
+SCENE_MAX=64
+SCENE_CALLS=48
+SCENE_OBJECTS=9
 # Read the same reviewed catalog in the isolated c4dpy and client interpreters.
 import runpy as _runpy
 _SCENE_CATALOG=_runpy.run_path(str(Path(__file__).resolve().parents[2]/"capability_registry"/"scene_catalog.py"))
@@ -146,17 +147,25 @@ def _vector_bounds(row,values):
     field,c=_vector_codec(row)
     return all(c["minimum"]+c["bias"]<=v<=c["maximum"]+c["bias"] for v in values)
 
-def scene_request(seq,op,ident=0,x=0,y=0,z=0):
-    values=(seq,op,ident,x,y,z)
+def scene_request(seq,op,ident=0,x=0,y=0,z=0,index=0,reserved=0):
+    values=(seq,op,ident,x,y,z,index,reserved)
     if any(type(v) is not int or not 0<=v<=0xffffffff for v in values):
         raise ValueError("invalid session frame")
     row=_SCENE_ROWS.get(op)
     if not 1<=seq<=SCENE_MAX or row is None or ident>64:
         raise ValueError("invalid session operation")
+    if reserved or (index and op not in (21,22,23,24)): raise ValueError("reserved scene fields")
     if op==4:
-        if ident not in (1,2,3) or x>64 or y or z: raise ValueError("invalid create")
+        if ident not in _SCENE_CATALOG["ALLOCATABLE_KINDS"].values() or x>64 or y or z: raise ValueError("invalid create")
     elif op==10:
         if ident or x or y or z: raise ValueError("invalid close")
+    elif op in (19,20):
+        if z or not (3 if op==19 else 2)<=x<=16 or (op==19 and not 1<=y<=x-2) or (op==20 and y): raise ValueError("invalid geometry allocation")
+    elif op in (21,22,23,24):
+        if not ident or index>=16: raise ValueError("invalid geometry index")
+        if op==21 and not _vector_bounds(row,(x,y,z)): raise ValueError("invalid point")
+        if op==23 and (max(x,y,z)>=16 or len({x,y,z})!=3): raise ValueError("invalid triangle")
+        if op in (22,24) and (x or y or z): raise ValueError("invalid geometry read")
     elif op in (17,18):
         p=_SCENE_CATALOG["scalar_parameter"](x)
         if not ident or p is None or z or (op==17 and not p["minimum"]<=y<=p["maximum"]) or (op==18 and y): raise ValueError("invalid scalar parameter")
@@ -166,12 +175,12 @@ def scene_request(seq,op,ident=0,x=0,y=0,z=0):
         if codec and codec[0] in row["input_types"]:
             if not _vector_bounds(row,(x,y,z)): raise ValueError("invalid vector")
         elif x or y or z: raise ValueError("invalid read")
-    return REQ.pack(MAGIC,seq,op,ident,x,y,z,0,0)
+    return REQ.pack(MAGIC,seq,op,ident,x,y,z,index,reserved)
 
 def scene_validate(raw,seq):
     if len(raw)!=REQ.size: raise ValueError("session frame size")
     magic,n,op,ident,x,y,z,a,b=REQ.unpack(raw)
-    if magic!=MAGIC or n!=seq or a or b or raw!=scene_request(n,op,ident,x,y,z):
+    if magic!=MAGIC or n!=seq or raw!=scene_request(n,op,ident,x,y,z,a,b):
         raise ValueError("invalid session request")
     return op
 
@@ -190,7 +199,10 @@ def scene_response(raw,response):
             if not _vector_bounds(row,(x,y,z)): raise ValueError("invalid vector response")
             if codec[0] in row["input_types"] and (x,y,z)!=(a,b,c): raise ValueError("vector readback mismatch")
         elif op==4 and (x!=seq or (y,z)!=(ident,a)): raise ValueError("create readback mismatch")
-        elif op==9 and (x!=ident or y not in (1,2,3) or z>64): raise ValueError("inspect readback mismatch")
+        elif op==9 and (x!=ident or y not in _SCENE_CATALOG["OBJECT_KINDS"].values() or z>64): raise ValueError("inspect readback mismatch")
+        elif op in (19,20) and (x,y,z)!=(seq,7 if op==19 else 8,ident): raise ValueError("geometry creation readback mismatch")
+        elif op in (23,24) and (max(x,y,z)>=16 or len({x,y,z})!=3 or (op==23 and (x,y,z)!=(a,b,c))): raise ValueError("triangle readback mismatch")
+        elif op==25 and (not 2<=x<=16 or y>max(0,x-2) or z): raise ValueError("geometry count mismatch")
         elif op==16 and (x,y,z)!=(ident,0,0): raise ValueError("delete readback mismatch")
         elif op in (17,18):
             p=_SCENE_CATALOG["scalar_parameter"](a)
