@@ -1,5 +1,6 @@
 """Bounded MCP stdio lab using the official v1 SDK; not a persistent server."""
 import asyncio
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -95,6 +96,16 @@ class ScratchSession:
             finally:
                 self.close()
 
+def scene_module():
+    # Register a real module so SDK/Pydantic introspection can resolve annotations.
+    name="omni_scene_mcp_lab"
+    if name not in sys.modules:
+        spec=importlib.util.spec_from_file_location(name,Path(__file__).with_name("scene_mcp.py"))
+        module=importlib.util.module_from_spec(spec)
+        sys.modules[name]=module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
 def run_server():
     from mcp.server.fastmcp import FastMCP
     config=json.loads(os.environ.pop("OMNI_MCP_SESSION"))
@@ -104,7 +115,7 @@ def run_server():
     session=ScratchSession(config["port"],token)
     server=FastMCP("OmniBridge Scratch Lab")
     if config.get("scene") is True:
-        runpy.run_path(str(Path(__file__).with_name("scene_mcp.py")))["register"](server,session)
+        scene_module().register(server,session,config.get("scene_catalog"))
         try: server.run(transport="stdio")
         finally: session.close()
         return
@@ -163,7 +174,7 @@ async def check_session(config):
             listed=await session.list_tools()
             if config.get("scene") is True:
                 stage("scene_compose")
-                await runpy.run_path(str(Path(__file__).with_name("scene_mcp.py")))["check"](session,listed)
+                await scene_module().check(session,listed)
                 stage("session_close")
                 return
             if config.get("city") is True:

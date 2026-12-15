@@ -10,24 +10,29 @@ Position=Annotated[list[Annotated[int,Field(strict=True,ge=-10000,le=10000)]],Fi
 Size=Annotated[list[Annotated[int,Field(strict=True,ge=1,le=10000)]],Field(min_length=3,max_length=3)]
 Kind=Literal["null","cube","sphere"]
 KINDS={"null":1,"cube":2,"sphere":3}
-TOOLS={"create_object","set_position","get_position","set_cube_dimensions","get_cube_dimensions","inspect_object","save_scene"}
+CATALOG=runpy.run_path(str(Path(__file__).resolve().parents[2]/"capability_registry"/"scene_catalog.py"))
+TOOLS={row["name"] for row in CATALOG["contracts"]()}
 class ObjectInfo(BaseModel):
     object_id:str
     kind:Kind
-    parent_id:str|None
+    parent_id:str
 class PositionResult(BaseModel):
     position:Position
 class SizeResult(BaseModel):
     dimensions:Size
+class CatalogResult(BaseModel):
+    capabilities:list[dict]
 class SaveResult(BaseModel):
     objects:int
     verified:Literal[True]
 
-def register(server,session):
+def register(server,session,manifest=None):
+    rows=CATALOG["lab_catalog"](manifest)
+    operations={row["name"]:row["opcode"] for row in rows}
     namespace=secrets.token_hex(16)
     sequence=0
     closed=False
-    def opaque(i): return namespace+":"+str(i) if i else None
+    def opaque(i): return namespace+":"+str(i) if i else ""
     def local(value):
         if not isinstance(value,str) or not value.startswith(namespace+":"):
             raise ValueError("foreign scene identity")
@@ -57,43 +62,53 @@ def register(server,session):
     def info(result):
         i,k,p=result
         return ObjectInfo(object_id=opaque(i),kind=next(name for name,value in KINDS.items() if value==k),parent_id=opaque(p))
-    @server.tool()
-    def create_object(kind:Kind,parent_id:str|None=None)->ObjectInfo:
+    def create_object(kind:Kind,parent_id:str="")->ObjectInfo:
         """Create a native object, optionally parented to an existing object in this scene."""
-        return info(exchange(4,KINDS[kind],local(parent_id) if parent_id is not None else 0))
-    @server.tool()
+        return info(exchange(operations["create_object"],KINDS[kind],local(parent_id) if parent_id else 0))
     def set_position(object_id:str,position:Position)->PositionResult:
         """Set local position (integer scene units) and return native readback."""
-        return PositionResult(position=[n-10000 for n in exchange(5,local(object_id),*(v+10000 for v in position))])
-    @server.tool()
+        return PositionResult(position=[n-10000 for n in exchange(operations["set_position"],local(object_id),*(v+10000 for v in position))])
     def get_position(object_id:str)->PositionResult:
-        return PositionResult(position=[n-10000 for n in exchange(6,local(object_id))])
-    @server.tool()
+        return PositionResult(position=[n-10000 for n in exchange(operations["get_position"],local(object_id))])
     def set_cube_dimensions(object_id:str,dimensions:Size)->SizeResult:
-        return SizeResult(dimensions=list(exchange(7,local(object_id),*dimensions)))
-    @server.tool()
+        return SizeResult(dimensions=list(exchange(operations["set_cube_dimensions"],local(object_id),*dimensions)))
     def get_cube_dimensions(object_id:str)->SizeResult:
-        return SizeResult(dimensions=list(exchange(8,local(object_id))))
-    @server.tool()
+        return SizeResult(dimensions=list(exchange(operations["get_cube_dimensions"],local(object_id))))
     def inspect_object(object_id:str)->ObjectInfo:
-        return info(exchange(9,local(object_id)))
-    @server.tool()
+        return info(exchange(operations["inspect_object"],local(object_id)))
     def save_scene()->SaveResult:
         """Save and independently reopen the managed document. Closes the session."""
-        count,_,_=exchange(10)
+        count,_,_=exchange(operations["save_scene"])
         return SaveResult(objects=count,verified=True)
 
+    handlers={f.__name__:f for f in (create_object,set_position,get_position,set_cube_dimensions,
+                                    get_cube_dimensions,inspect_object,save_scene)}
+    for row in rows:
+        server.add_tool(handlers[row["name"]],name=row["name"],description=row["description"])
+    @server.tool()
+    def list_capabilities()->CatalogResult:
+        """List reviewed lab contracts and their SDK discovery evidence; no production authorization."""
+        return CatalogResult(capabilities=rows)
+
 async def check(session,listed):
-    if {tool.name for tool in listed.tools}!=TOOLS: raise ValueError("unexpected scene tool surface")
+    if {tool.name for tool in listed.tools}!=TOOLS|{"list_capabilities"}: raise ValueError("unexpected scene tool surface")
     async def call(name,**args):
         r=await session.call_tool(name,arguments=args)
         if r.isError or not isinstance(r.structuredContent,dict): raise RuntimeError("scene tool failed")
         return r.structuredContent
-    group=(await call("create_object",kind="null"))["object_id"]
+    # Explicit root sentinel avoids nullable-union schema differences between SDK versions.
+    print("OMNI_STAGE scene_catalog",flush=True)
+    result=await session.call_tool("list_capabilities",arguments={})
+    if result.isError or not isinstance(result.structuredContent,dict): raise ValueError("catalog discovery failed")
+    observed=result.structuredContent.get("capabilities",[])
+    if {row["name"] for row in observed}!=TOOLS or any(row["runtime_enabled"] is not False for row in observed): raise ValueError("unexpected catalog")
+    print("OMNI_STAGE scene_create",flush=True)
+    group=(await call("create_object",kind="null",parent_id=""))["object_id"]
     a=(await call("create_object",kind="cube",parent_id=group))["object_id"]
     b=(await call("create_object",kind="cube",parent_id=group))["object_id"]
     s=(await call("create_object",kind="sphere",parent_id=group))["object_id"]
     if len({group,a,b,s})!=4: raise ValueError("duplicate IDs")
+    print("OMNI_STAGE scene_transform",flush=True)
     ax=secrets.randbelow(100)+200
     for obj,pos in ((a,[-ax,100,0]),(b,[ax,150,0]),(s,[0,350,0])):
         if (await call("set_position",object_id=obj,position=pos))["position"]!=pos: raise ValueError("position mismatch")
@@ -109,6 +124,7 @@ async def check(session,listed):
         if not bad.isError: raise ValueError("invalid identity accepted")
     wrong=await session.call_tool("set_cube_dimensions",arguments={"object_id":s,"dimensions":[1,2,3]})
     if not wrong.isError: raise ValueError("unsupported parameter accepted")
+    print("OMNI_STAGE scene_save",flush=True)
     if await call("save_scene")!={"objects":4,"verified":True}: raise ValueError("save mismatch")
     bad=await session.call_tool("get_position",arguments={"object_id":a})
     if not bad.isError: raise ValueError("closed session accepted")

@@ -1,5 +1,6 @@
 name: Headless startup diagnostics tests
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths:
@@ -16,6 +17,7 @@ on:
       - 'host/cinema4d/scene_mcp.py'
       - 'host/cinema4d/persistent_scene.py'
       - 'host/cinema4d/test_scene_mcp.py'
+      - 'capability_registry/scene_catalog.py'
       - 'host/cinema4d/requirements-mcp.txt'
       - 'host/cinema4d/test_existing_host.py'
       - 'host/cinema4d/test_trial_runtime.py'
@@ -43,6 +45,7 @@ on:
       - 'host/cinema4d/scene_mcp.py'
       - 'host/cinema4d/persistent_scene.py'
       - 'host/cinema4d/test_scene_mcp.py'
+      - 'capability_registry/scene_catalog.py'
       - 'host/cinema4d/requirements-mcp.txt'
       - 'host/cinema4d/test_existing_host.py'
       - 'host/cinema4d/test_trial_runtime.py'

@@ -25,7 +25,7 @@ ENV_KEYS={"SYSTEMROOT","WINDIR","PATH","TEMP","TMP","SYSTEMDRIVE","HOME","USERPR
           "PROCESSOR_ARCHITECTURE","NUMBER_OF_PROCESSORS","OS"}
 STAGES={"configuration","sdk_import","stdio_connect","initialize","list_tools","host_info",
         "capabilities","invalid_arguments","native_read","native_write","replay_rejection",
-        "session_close","complete","raw_client","city_generate","scene_compose"}
+        "session_close","complete","raw_client","city_generate","scene_compose","scene_catalog","scene_create","scene_transform","scene_save"}
 ERROR_TYPES={"RuntimeError","ValueError","TypeError","AttributeError","ImportError",
              "ModuleNotFoundError","OSError","FileNotFoundError","PermissionError",
              "TimeoutError","EOFError","ConnectionError","ConnectionResetError",
@@ -155,7 +155,7 @@ def scene_response(raw,response):
     if op==10 and (status or y or z or x>64): raise ValueError("invalid close response")
     return status,(x,y,z)
 
-def run_exchange(executor,python,*,mcp_info=None,city=False,scene=False):
+def run_exchange(executor,python,*,mcp_info=None,city=False,scene=False,scene_catalog=None):
     """Owner calls executor; worker sees only bytes, never host objects."""
     limit=45 if mcp_info is not None else LIMIT
     if scene and (city or mcp_info is None): raise ValueError("invalid mode")
@@ -226,7 +226,7 @@ def run_exchange(executor,python,*,mcp_info=None,city=False,scene=False):
             proc=subprocess.Popen([str(Path(python).resolve(strict=True)),"-I",str(Path(__file__).resolve()),"--client"],
                 stdin=subprocess.PIPE,stdout=trace,stderr=subprocess.DEVNULL,env=env)
             report["client_pid"]=proc.pid
-            proc.stdin.write(json.dumps({"port":port,"token":token.hex(),"mcp_info":mcp_info,"city":city,"scene":scene}).encode())
+            proc.stdin.write(json.dumps({"port":port,"token":token.hex(),"mcp_info":mcp_info,"city":city,"scene":scene,"scene_catalog":scene_catalog}).encode())
             proc.stdin.close()
             worker=threading.Thread(target=serve,daemon=True)
             worker.start()
@@ -264,8 +264,9 @@ def run_live(*,mcp=False,city=False,scene=False):
     plugin_id=int(os.environ["OMNI_PLUGIN_ID"])
     if scene:
         import runpy
+        manifest=json.loads(Path(os.environ["OMNI_SCENE_CATALOG"]).read_text(encoding="utf-8"))
         executor=runpy.run_path(str(Path(__file__).with_name("persistent_scene.py")))["LiveScene"](nonce,plugin_id)
-        return run_exchange(executor.execute,os.environ["OMNI_RPC_CLIENT_PYTHON"],mcp_info={"host":"Cinema 4D","version":c4d.GetC4DVersion(),"pid":os.getpid()},scene=True)
+        return run_exchange(executor.execute,os.environ["OMNI_RPC_CLIENT_PYTHON"],mcp_info={"host":"Cinema 4D","version":c4d.GetC4DVersion(),"pid":os.getpid()},scene=True,scene_catalog=manifest)
     def execute(raw):
         if city:
             import runpy
@@ -290,7 +291,7 @@ def run_live(*,mcp=False,city=False,scene=False):
 if __name__=="__main__" and sys.argv[1:]==["--client"]:
     try:
         print("OMNI_STAGE configuration",flush=True)
-        config=json.loads(sys.stdin.buffer.read(1024))
+        config=json.loads(sys.stdin.buffer.read(16384))
         if config.get("mcp_info") is not None:
             import runpy
             runpy.run_path(str(Path(__file__).with_name("mcp_lab.py")))["run_client"](config)
