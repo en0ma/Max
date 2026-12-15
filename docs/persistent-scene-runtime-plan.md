@@ -247,3 +247,7 @@ Add a separate owner-thread external document editor instead of forcing arbitrar
 ## External existing animation key editing
 
 Allow exact existing reviewed floating-point animation keys to be read and changed at the document's original FPS, preserving the track and its interpolation. Verify scalar type, resolved DescID, value-track category, exact frame and readback. Add licensed mixed-document conformance for a quad mesh, assigned material and animated sphere at 30 fps, with rollback and verified separate-copy save. Full animation creation, track restructuring and unreviewed plugin editing remain separate capabilities.
+
+## Stable external hierarchy identities
+
+Use stable session object IDs and explicit SDK identity remapping after topology changes, preserving the ordinal mapping in rollback snapshots. Support static branch reparenting, static tagless leaf cloning and explicit leaf deletion. Reject cycles and animated branch movement; verify world transform and membership. Retain monotonic IDs across rollback and independently restore the pre-transaction topology. Arbitrary plugin links remain outside verified deletion semantics.

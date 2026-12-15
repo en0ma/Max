@@ -30,6 +30,9 @@ SCHEMAS={
     "get_transform":("read",{"object_id":IDENT},"Read floating-point relative position, rotation and scale."),
     "set_transform":("write",{"object_id":IDENT,"position":VECTOR,"rotation":VECTOR,"scale":VECTOR},"Set relative transform on an unanimated object; verify readback."),
     "rename_object":("write",{"object_id":IDENT,"name":NAME},"Rename one object without changing its hierarchy."),
+    "reparent_object":("write",{"object_id":IDENT,"parent_id":{"type":"string","maxLength":80}},"Move a static object hierarchy while retaining world transform; empty parent means document root."),
+    "duplicate_object":("write",{"object_id":IDENT,"name":NAME},"Clone a static leaf object and allocate a new stable identity."),
+    "delete_object":("write",{"object_id":IDENT},"Delete an explicitly selected static leaf; other document links are not certified."),
     "get_geometry":("read",{"object_id":IDENT},"Read editable point and polygon counts."),
     "get_point":("read",{"object_id":IDENT,"index":INDEX},"Read one mesh or spline point."),
     "set_point":("write",{"object_id":IDENT,"index":INDEX,"value":VECTOR},"Edit one point without changing geometry topology."),
@@ -127,6 +130,8 @@ class ExternalEditor:
         self.rows={r["id"]:r for r in contracts()}
         self.by_name={r["name"]:r["id"] for r in self.rows.values()}
         self.initial_topology=topology(doc)
+        self.object_order=list(range(1,len(inventory(doc)[0])+1))
+        self.next_object_id=len(self.object_order)+1
         self.edited={}; self.transaction=None; self.uncertain=False; self.closed=False
         self.before_edits={}
 
@@ -147,15 +152,90 @@ class ExternalEditor:
         doc=self.doc if doc is None else doc
         if topology(doc)!=self.initial_topology: raise RuntimeError("external scene topology changed")
         nodes=doc.GetMaterials() if material else [obj for obj,_ in inventory(doc)[0]]
-        if not 1<=n<=len(nodes) or ident!=self.oid(n,material): raise Rejected("stale resource identity")
-        return nodes[n-1]
+        order=list(range(1,len(nodes)+1)) if material else self.object_order
+        if n not in order or len(nodes)!=len(order) or ident!=self.oid(n,material): raise Rejected("stale resource identity")
+        return nodes[order.index(n)]
 
     def describe(self):
         self.check()
         rows,_,materials=inventory(self.doc)
         return {"session_id":self.namespace,"source_sha256":self.source_hash,"fps":self.doc.GetFps(),
-                "objects":[{**r,"object_id":self.oid(r["id"]),"parent_id":self.oid(r["parent"]) if r["parent"] else ""} for _,r in rows],
+                "objects":[{**r,"id":self.object_order[r["id"]-1],"parent":self.object_order[r["parent"]-1] if r["parent"] else 0,
+                            "object_id":self.oid(self.object_order[r["id"]-1]),"parent_id":self.oid(self.object_order[r["parent"]-1]) if r["parent"] else ""} for _,r in rows],
                 "materials":[{**r,"material_id":self.oid(i,True)} for i,r in enumerate(materials,1)]}
+
+    def _refresh_order(self,previous):
+        """Map SDK object equality to stable IDs; never infer identity from a name."""
+        rows,_,_=inventory(self.doc)
+        order=[]
+        for obj,_ in rows:
+            found=[ident for ident,old in previous if obj==old]
+            if len(found)!=1 or found[0] in order: raise RuntimeError("unexpected object identity after edit")
+            order.append(found[0])
+        if len(order)!=len(previous): raise RuntimeError("object identity lost")
+        self.object_order=order
+        self.initial_topology=topology(self.doc)
+
+    def _structure(self,name,args):
+        obj=self.locate(args["object_id"])
+        previous=list(zip(self.object_order,[o for o,_ in inventory(self.doc)[0]]))
+        ident=int(args["object_id"].split(":")[-1])
+        if obj.GetCTracks(): raise Rejected("animated hierarchy edits are not reviewed")
+        if name=="reparent_object":
+            parent=self.locate(args["parent_id"]) if args["parent_id"] else None
+            current=parent
+            while current is not None:
+                if current==obj: raise Rejected("hierarchy cycle")
+                current=current.GetUp()
+            # Reject animation anywhere inside the moving branch.
+            def animated(node):
+                if node.GetCTracks(): return True
+                child=node.GetDown()
+                while child is not None:
+                    if animated(child): return True
+                    child=child.GetNext()
+                return False
+            if animated(obj): raise Rejected("animated branch")
+            world=obj.GetMg()
+            before=matrix(world)
+            def mutate():
+                obj.Remove()
+                self.doc.InsertObject(obj,parent=parent)
+                obj.SetMg(world)
+                self._refresh_order(previous)
+                if obj.GetUp()!=parent or not close(list(matrix(obj.GetMg())),list(before)):
+                    raise RuntimeError("reparent readback mismatch")
+                # Local transforms legitimately change on reparent.
+                for key,record in list(self.edited.items()):
+                    if record[0]=="get_transform" and record[1].get("object_id")==args["object_id"]:
+                        del self.edited[key]
+                return {"object_id":args["object_id"],"parent_id":args["parent_id"]}
+        else:
+            if obj.GetDown() is not None or obj.GetTags(): raise Rejected("only static tagless leaves are reviewed for clone/delete")
+            if name=="duplicate_object":
+                if len(previous)>=4096: raise Rejected("object limit")
+                def mutate():
+                    clone=obj.GetClone(self.c4d.COPYFLAGS_NONE)
+                    if clone is None: raise RuntimeError("clone allocation failed")
+                    clone.SetName(args["name"])
+                    self.doc.InsertObject(clone,parent=obj.GetUp(),pred=obj)
+                    new_id=self.next_object_id; self.next_object_id+=1
+                    self._refresh_order([*previous,(new_id,clone)])
+                    if clone.GetName()!=args["name"] or clone.GetType()!=obj.GetType() or not close(list(matrix(clone.GetMg())),list(matrix(obj.GetMg()))):
+                        raise RuntimeError("clone readback mismatch")
+                    return {"object_id":self.oid(new_id)}
+            else:
+                # Explicit deletion only. Unknown plugin references can be affected;
+                # the whole-document snapshot remains available for rollback.
+                def mutate():
+                    obj.Remove()
+                    self._refresh_order([(i,o) for i,o in previous if i!=ident])
+                    for key,record in list(self.edited.items()):
+                        if record[1].get("object_id")==args["object_id"]: del self.edited[key]
+                    return {"object_id":args["object_id"],"deleted":True}
+        try: return mutate()
+        except Exception:
+            self.uncertain=True; raise
 
     def _parameter(self,obj,name,write):
         rule=self.rules.get(name)
@@ -313,20 +393,23 @@ class ExternalEditor:
             path=Path(temp.name)/"snapshot.c4d"
             try:
                 self._save_verified(path)
-                self.transaction=(temp,path,digest(path),dict(self.edited),observed_state(self.doc))
+                self.transaction=(temp,path,digest(path),dict(self.edited),observed_state(self.doc),list(self.object_order),self.initial_topology)
                 self.before_edits={}
             except Exception:
                 temp.cleanup(); raise
             return {"active":True}
         if name in ("commit_edit_transaction","rollback_edit_transaction"):
             if self.transaction is None: raise Rejected("no transaction")
-            temp,path,sha,edits,state=self.transaction
+            temp,path,sha,edits,state,order,old_topology=self.transaction
             if name=="rollback_edit_transaction":
                 if digest(path)!=sha: raise RuntimeError("rollback snapshot changed")
                 restored,_=load_external(self.c4d,path)
-                if observed_state(restored)!=state or topology(restored)!=self.initial_topology:
+                if observed_state(restored)!=state or topology(restored)!=old_topology:
                     raise RuntimeError("rollback state mismatch")
+                self.object_order=order
+                self.initial_topology=old_topology
                 for reader,args,expected in [*edits.values(),*self.before_edits.values()]:
+                    if "object_id" in args and int(args["object_id"].split(":")[-1]) not in order: continue
                     actual=self._read(reader,args,restored)
                     if any(not close(actual[k],v) for k,v in expected.items()): raise RuntimeError("rollback edit mismatch")
                 self.doc=restored; self.edited=edits; self.uncertain=False
@@ -358,9 +441,23 @@ class ExternalEditor:
             except Exception:
                 self.uncertain=True; raise
         if self.transaction is None: raise Rejected("external writes require an active transaction")
+        if name in ("reparent_object","duplicate_object","delete_object"):
+            return self._structure(name,args)
         reader,base,before,desired,mutate=self._prepare_write(name,args)
         edit_key=(reader,json.dumps(base,sort_keys=True))
-        self.before_edits.setdefault(edit_key,(reader,base,before))
+        # Capture the original value from the snapshot, not the possibly
+        # reparented or otherwise edited live resource.
+        if edit_key not in self.before_edits:
+            _,snapshot,_,_,_,order,old_topology=self.transaction
+            if "object_id" not in base or int(base["object_id"].split(":")[-1]) in order:
+                original,_=load_external(self.c4d,snapshot)
+                saved_order,saved_topology=self.object_order,self.initial_topology
+                try:
+                    self.object_order,self.initial_topology=order,old_topology
+                    self.before_edits[edit_key]=(reader,base,self._read(reader,base,original))
+                except Rejected:
+                    pass
+                finally: self.object_order,self.initial_topology=saved_order,saved_topology
         try:
             mutate()
             actual=self._read(reader,base)

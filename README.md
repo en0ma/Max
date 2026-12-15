@@ -368,3 +368,5 @@ For external files beyond the isolated native scene subset, use the trusted owne
 The external editor regression covers mixed unknown/plugin nodes, animated nodes, quad meshes and standard materials at 30 fps, including whole-document rollback and separate-copy save. Reflection syntax evidence is scoped to the actual core.framework reflection header instead of the unrelated Cinema header set.
 
 The licensed acceptance workflow includes a separate 30-fps mixed document with a quad mesh, material and animated sphere, and exercises point/color/keyframe edits, snapshot rollback, save/reopen and source-file integrity. These are new conformance requirements, not claims of a completed live run.
+
+External hierarchy editing now uses stable monotonic session identities independent of traversal order. Static branches can be reparented with world-transform readback; static tagless leaves can be duplicated or explicitly deleted, with whole-document rollback and stale-ID rejection. Unknown plugin reference effects are not certified. IDs created in rolled-back transactions are not reused.
