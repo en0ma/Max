@@ -131,7 +131,6 @@ class LiveScene:
         status,result=RPC["scene_response"](raw,response)
         if not status:
             if op==36:
-                if self.preview is not None: raise RuntimeError("preview already generated")
                 def find(obj):
                     while obj is not None:
                         if obj.GetName()=="Object "+str(ident): return obj
@@ -141,7 +140,7 @@ class LiveScene:
                     return None
                 camera=find(self.root.GetDown())
                 if camera is None: raise RuntimeError("missing preview camera")
-                self.preview=PREVIEW["render"](self.doc,camera,os.environ["OMNI_PREVIEW_PNG"],x,y)
+                self.preview=PREVIEW["render_latest"](self.doc,camera,os.environ["OMNI_PREVIEW_PNG"],x,y,self.preview)
                 self.verify(self.doc,name)
                 print("OmniBridge: preview rendered and decoded",flush=True)
             elif op==33:

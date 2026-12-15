@@ -2,6 +2,7 @@
 import hashlib
 from pathlib import Path
 import struct
+import tempfile
 import zlib
 
 MAX_PNG_BYTES=1048576
@@ -34,6 +35,20 @@ def png_bytes_receipt(raw,width,height):
             break
     if not chunks or chunks[-1]!=b"IEND" or b"IDAT" not in chunks: raise ValueError("incomplete PNG")
     return {"width":width,"height":height,"bytes":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
+
+def render_latest(doc,camera,path,width,height,previous=None):
+    """Publish only a fresh verified render; keep the previous artifact on failure."""
+    target=Path(path)
+    if previous is None:
+        if target.exists(): raise ValueError("unexpected existing preview")
+    elif png_receipt(target,previous["width"],previous["height"])!=previous:
+        raise ValueError("previous preview changed")
+    with tempfile.TemporaryDirectory(prefix="omni-preview-",dir=target.parent) as directory:
+        staged=Path(directory)/"preview.png"
+        receipt=render(doc,camera,staged,width,height)
+        if png_receipt(staged,width,height)!=receipt: raise ValueError("staged preview changed")
+        staged.replace(target)
+    return receipt
 
 def render(doc,camera,path,width,height):
     import c4d

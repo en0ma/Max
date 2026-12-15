@@ -13,8 +13,9 @@ class SceneTests(unittest.TestCase):
         materials={}
         calls=[]
         snapshot=None
+        preview_dimensions=None
         def execute(raw):
-            nonlocal snapshot
+            nonlocal snapshot,preview_dimensions
             self.assertEqual(threading.get_ident(),owner)
             _,seq,op,i,x,y,z,index,_=rpc.REQ.unpack(raw)
             calls.append(op)
@@ -78,7 +79,9 @@ class SceneTests(unittest.TestCase):
                         result=(x,obj["params"][x],0)
                 if op==36:
                     if obj["kind"]!=4: status=3
-                    else: result=(x,y,1)
+                    else:
+                        preview_dimensions=(x,y)
+                        result=(x,y,1)
                 if op in (31,32):
                     keys=obj.setdefault("keys",{})
                     if obj["kind"]!=3: status=3
@@ -110,7 +113,7 @@ class SceneTests(unittest.TestCase):
                         del objects[i]
                         result=(i,0,0)
             return rpc.RES.pack(rpc.MAGIC,seq,status,*result)
-        report=rpc.run_exchange(execute,sys.executable,mcp_info={"host":"fixture","version":1,"pid":123},scene=True,preview_bytes=lambda:png(128,96))
+        report=rpc.run_exchange(execute,sys.executable,mcp_info={"host":"fixture","version":1,"pid":123},scene=True,preview_bytes=lambda:png(*preview_dimensions))
         self.assertTrue(report["verified"],report)
         self.assertTrue(report["session_closed"])
         self.assertEqual(report["batches"],rpc.SCENE_CALLS)
@@ -119,7 +122,7 @@ class SceneTests(unittest.TestCase):
         self.assertTrue(validate(report["capability_execution"],("a"*64,"fixture","b"*64),rpc.SCENE_CALLS,fixture=True))
         self.assertFalse(validate(report["capability_execution"],("a"*64,"fixture","b"*64),rpc.SCENE_CALLS))
         self.assertTrue(all(r["success"]>0 for r in report["capability_execution"]["capabilities"]))
-        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,12,14,9,6,11,8,13,15,9,7,4,16,4,9,16,16,17,18,17,18,17,19,21,22,23,24,25,22,4,20,21,22,25,4,4,9,22,17,18,17,18,17,18,26,27,28,29,30,29,4,17,18,31,32,31,32,32,33,5,7,35,6,8,33,5,34,6,33,4,26,29,21,23,27,31,16,35,9,28,32,9,22,5,36,10])
+        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,12,14,9,6,11,8,13,15,9,7,4,16,4,9,16,16,17,18,17,18,17,19,21,22,23,24,25,22,4,20,21,22,25,4,4,9,22,17,18,17,18,17,18,26,27,28,29,30,29,4,17,18,31,32,31,32,32,33,5,7,35,6,8,33,5,34,6,33,4,26,29,21,23,27,31,16,35,9,28,32,9,22,5,36,36,10])
         self.assertEqual(set(objects),{1,2,3,4,32,39,40,44,45,60})
         self.assertEqual(len(objects),rpc.SCENE_OBJECTS)
         self.assertEqual(objects[32]["faces"][1],(1,2,3))
@@ -135,6 +138,16 @@ class SceneTests(unittest.TestCase):
         self.assertEqual(objects[3]["size"],(150,300,150))
         self.assertNotIn("material",objects[3])
         self.assertEqual(objects[32]["points"][3],(10030,10100,10020))
+    def test_transaction_preflight_transitions(self):
+        from host.cinema4d.scene_mcp import transaction_after, Rejected
+        self.assertTrue(transaction_after(False,33))
+        self.assertTrue(transaction_after(True,5))
+        self.assertFalse(transaction_after(True,34))
+        self.assertFalse(transaction_after(True,35))
+        self.assertFalse(transaction_after(False,36))
+        for active,op in ((False,34),(False,35),(True,33),(True,36),(True,10)):
+            with self.assertRaises(Rejected): transaction_after(active,op)
+
     def test_sequence_and_bounds(self):
         raw=rpc.scene_request(1,4,2)
         self.assertEqual(rpc.scene_validate(raw,1),4)

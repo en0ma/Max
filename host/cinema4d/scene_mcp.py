@@ -41,6 +41,12 @@ class BatchResult(BaseModel):
 class Rejected(ValueError):
     """Native explicitly rejected before mutation; session remains usable."""
 
+def transaction_after(active,op):
+    """Predict the next transaction state without issuing a native request."""
+    if (op==33 and active) or (op in (34,35) and not active) or (active and op not in TRANSACTION_WRITES|TRANSACTION_READS|{34,35}):
+        raise Rejected("invalid transaction operation")
+    return True if op==33 else False if op in (34,35) else active
+
 def register(server,session,manifest=None):
     rows=lab_catalog(manifest)
     by_id={row["id"]:row for row in rows}
@@ -106,7 +112,7 @@ def register(server,session,manifest=None):
         row,frame=prepared
         op=row["opcode"]
         if closed: raise ValueError("scene closed")
-        if (op==33 and transaction) or (op in (34,35) and not transaction) or (transaction and op not in TRANSACTION_WRITES|TRANSACTION_READS|{34,35}): raise Rejected("invalid transaction operation")
+        next_transaction=transaction_after(transaction,op)
         raw=RPC["scene_request"](sequence+1,op,*frame)
         sequence+=1
         try:
@@ -131,7 +137,7 @@ def register(server,session,manifest=None):
                 image=ImageContent(type="image",mimeType="image/png",data=base64.b64encode(data).decode("ascii"))
                 out={"width":result[0],"height":result[1],"verified":True}
             elif op in (33,34,35):
-                transaction=op==33
+                transaction=next_transaction
                 out={"verified":True}
             elif op in (26,29,30):
                 out={"material_id":material_id(result[0])}
@@ -192,6 +198,9 @@ def register(server,session,manifest=None):
             budget(len(calls))
             prepared=[prepare(c.capability_id,c.arguments) for c in calls]
             if any(row["opcode"]==10 for row,_ in prepared[:-1]): raise ValueError("save must be last")
+            predicted=transaction
+            for row,_ in prepared:
+                predicted=transaction_after(predicted,row["opcode"])
             outcomes=[]
             images=[]
             failed=False
@@ -252,6 +261,10 @@ async def check(session,listed):
     for bad_kind in ("unreviewed",None):
         bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["create_object"],"arguments":{"kind":bad_kind,"parent_id":""}})
         if not bad.isError: raise ValueError("unsupported primitive accepted")
+    invalid_transaction=await session.call_tool("invoke_batch",arguments={"calls":[
+        {"capability_id":ids["create_object"],"arguments":{"kind":"null","parent_id":""}},
+        {"capability_id":ids["commit_edit_transaction"],"arguments":{}}]})
+    if not invalid_transaction.isError: raise ValueError("invalid transaction batch accepted")
     group=(await call("create_object",kind="null",parent_id=""))["object_id"]
     a=(await call("create_object",kind="cube",parent_id=group))["object_id"]
     b=(await call("create_object",kind="cube",parent_id=group))["object_id"]
@@ -369,7 +382,8 @@ async def check(session,listed):
     if (await call("inspect_object",object_id=a))["object_id"]!=a: raise ValueError("rollback did not restore original leaf")
     if await call("get_point",object_id=mesh,index=3)!={"position":[30,100,20]}: raise ValueError("geometry rollback mismatch")
     await call("set_position",object_id=camera,position=[0,180,-950])
-    if await call("render_preview",object_id=camera,width=128,height=96)!={"width":128,"height":96,"verified":True}: raise ValueError("preview mismatch")
+    if await call("render_preview",object_id=camera,width=96,height=64)!={"width":96,"height":64,"verified":True}: raise ValueError("first preview mismatch")
+    if await call("render_preview",object_id=camera,width=128,height=96)!={"width":128,"height":96,"verified":True}: raise ValueError("second preview mismatch")
     print("OMNI_STAGE scene_save",flush=True)
     if await call("save_scene")!={"objects":RPC["SCENE_OBJECTS"],"verified":True}: raise ValueError("save mismatch")
     bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["get_position"],"arguments":{"object_id":a}})
