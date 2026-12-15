@@ -122,12 +122,12 @@ inline int omni_BaseObject_GetMg(const Obj* obj, double* out, std::uint32_t capa
 }
 namespace ob_scene_BaseObject_GetMl {
 using Obj = cinema::BaseObject;
-using Ret = cinema::Matrix;
+using Ret = const cinema::Matrix&;
 using Signature = Ret (Obj::*)() const;
 constexpr Signature native_method = static_cast<Signature>(&Obj::GetMl);
 inline int omni_BaseObject_GetMl(const Obj* obj, double* out, std::uint32_t capacity) {
     if (!obj || !out || capacity < 12) return 0;
-    const Ret value = (obj->*native_method)();
+    Ret value = (obj->*native_method)();
     out[0] = static_cast<double>(value.off.x);
     out[1] = static_cast<double>(value.off.y);
     out[2] = static_cast<double>(value.off.z);
@@ -325,7 +325,7 @@ inline ScalarReadStatus numeric_read(std::uint32_t opcode,const cinema::BaseObje
         const auto* container=object->GetDataInstance();
         if(!container) return ScalarReadStatus::uncertain;
         const auto* data=container->GetDataPointer(p.id);
-        if(!data || data->GetType()!=cinema::DA_LONG) return ScalarReadStatus::invalid;
+        if(!data || data->GetType()!=DA_LONG) return ScalarReadStatus::invalid;
         count=1;
         std::int32_t value=0;
         if(!ob_scene_BaseContainer_GetInt32::omni_BaseContainer_GetInt32(container,p.id,-1,&value,1)) return ScalarReadStatus::uncertain;
@@ -341,7 +341,7 @@ inline ScalarReadStatus numeric_read(std::uint32_t opcode,const cinema::BaseObje
         const auto* container=object->GetDataInstance();
         if(!container) return ScalarReadStatus::uncertain;
         const auto* data=container->GetDataPointer(p.id);
-        if(!data || data->GetType()!=cinema::DA_REAL) return ScalarReadStatus::invalid;
+        if(!data || data->GetType()!=DA_REAL) return ScalarReadStatus::invalid;
         count=1;
         if(!ob_scene_BaseContainer_GetFloat::omni_BaseContainer_GetFloat(container,p.id,-1.0,values.data(),1)) return ScalarReadStatus::uncertain;
         if(!std::isfinite(values[0]) || values[0]*p.factor<p.minimum-1e-5 || values[0]*p.factor>p.maximum+1e-5) return ScalarReadStatus::uncertain;

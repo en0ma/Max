@@ -29,9 +29,9 @@ def ident(value):
         raise ValueError("invalid native identifier")
     return value
 def signature(cls,method,ret,args):
-    # Const borrowed pointer results retain their exact native type identity.
-    # They are observations only; runtime requires an explicit ownership codec.
-    if isinstance(ret,str) and re.fullmatch(r"const [A-Za-z_][A-Za-z0-9_]*\*",ret):
+    # Const borrowed pointer/reference results retain their exact type identity.
+    # Runtime requires an explicit ownership or immediate-copy codec.
+    if isinstance(ret,str) and re.fullmatch(r"const [A-Za-z_][A-Za-z0-9_]*[&*]",ret):
         result=ret
     else:
         result=ident(ret)

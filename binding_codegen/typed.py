@@ -24,7 +24,7 @@ CONTRACTS = [
     ("BaseObject","GetRelRot","Vector","vec3",()),
     ("BaseObject","GetRelScale","Vector","vec3",()),
     ("BaseObject","GetMg","Matrix","mat12",()),
-    ("BaseObject","GetMl","Matrix","mat12",()),
+    ("BaseObject","GetMl","const Matrix&","mat12",()),
     ("BaseObject","GetRelMl","Matrix","mat12",()),
     ("BaseContainer","GetInt32","Int32","i32",("Int32","Int32")),
     ("BaseContainer","GetFloat","Float","f64",("Int32","Float")),
@@ -64,14 +64,16 @@ def generate(contract):
     else:
         fields=["value"]
     copies="\n".join(f"    out[{i}] = static_cast<{outtype}>({field});" for i,field in enumerate(fields))
+    native_ret="const cinema::"+ret[6:] if ret.startswith("const ") else "cinema::"+ret
+    value_type="Ret" if ret.endswith("&") else "const Ret"
     text=f'''namespace ob_{cls}_{method} {{
 using Obj = cinema::{cls};
-using Ret = cinema::{ret};
+using Ret = {native_ret};
 using Signature = Ret (Obj::*)({signature}) const;
 constexpr Signature native_method = static_cast<Signature>(&Obj::{method});
 extern "C" __declspec(dllexport) int {symbol}(const Obj* obj{", " if wireargs else ""}{wireargs}, {outtype}* out, std::uint32_t capacity) {{
     if (!obj || !out || capacity < {count}) return 0;
-    const Ret value = (obj->*native_method)({actualargs});
+    {value_type} value = (obj->*native_method)({actualargs});
 {copies}
     return 1;
 }}
@@ -239,7 +241,7 @@ def scene_header():
                     "        const auto* container=object->GetDataInstance();",
                     "        if(!container) return ScalarReadStatus::uncertain;",
                     "        const auto* data=container->GetDataPointer(p.id);",
-                    f"        if(!data || data->GetType()!=cinema::{dtype}) return ScalarReadStatus::invalid;",
+                    f"        if(!data || data->GetType()!={dtype}) return ScalarReadStatus::invalid;",
                     "        count=1;"]
             if c[3]=="i32":
                 lines+=["        std::int32_t value=0;",

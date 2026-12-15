@@ -58,7 +58,7 @@ SCALAR_READS={
 # arrays, not lossy integer vectors or separate component requests.
 NUMERIC_READS={
     39: ("get_global_matrix","BaseObject","GetMg","Matrix","mat12","matrix",12,-1000000000,1000000000,"object"),
-    40: ("get_local_matrix","BaseObject","GetMl","Matrix","mat12","matrix",12,-1000000000,1000000000,"object"),
+    40: ("get_local_matrix","BaseObject","GetMl","const Matrix&","mat12","matrix",12,-1000000000,1000000000,"object"),
     41: ("get_relative_matrix","BaseObject","GetRelMl","Matrix","mat12","matrix",12,-1000000000,1000000000,"object"),
     42: ("get_time_seconds","BaseTime","Get","Float","f64","seconds",1,0,10,"frame24"),
     43: ("get_stored_int","BaseContainer","GetInt32","Int32","i32","value",1,0,10000,"container"),

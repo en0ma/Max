@@ -45,6 +45,15 @@ class TypedTests(unittest.TestCase):
             self.assertEqual(rows[op]["id"],key_for(signature(c[0],c[1],c[2],c[4])))
             self.assertIn("omni_"+c[0]+"_"+c[1],scene_header())
 
+    def test_reference_return_is_exact_and_copied_to_wire(self):
+        from capability_registry.registry import signature
+        c=next(c for c in CONTRACTS if c[1]=="GetMl")
+        self.assertEqual(signature(c[0],c[1],c[2],c[4]),"BaseObject::GetMl() const -> const Matrix&")
+        _,code=generate(c)
+        self.assertIn("using Ret = const cinema::Matrix&;",code)
+        self.assertIn("Ret value = (obj->*native_method)();",code)
+        self.assertIn("out[11]",code)
+
     def test_resource_bindings_are_canonical(self):
         from binding_codegen.typed import scene_resource_bindings
         from capability_registry.scene_catalog import contracts

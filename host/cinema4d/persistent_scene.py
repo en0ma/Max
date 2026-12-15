@@ -167,9 +167,9 @@ class LiveScene:
                 if target is None or target==self.root:
                     expected_id=0
                 else:
-                    name=target.GetName()
-                    if not name.startswith("Object "): raise RuntimeError("foreign resource returned")
-                    expected_id=int(name[7:])
+                    target_name=target.GetName()
+                    if not target_name.startswith("Object "): raise RuntimeError("foreign resource returned")
+                    expected_id=int(target_name[7:])
                     if self.find_object(expected_id)!=target: raise RuntimeError("unmanaged resource returned")
                 if result!=(expected_id,0,0): raise RuntimeError("independent resource readback mismatch")
             elif op in RPC["_SCENE_CATALOG"]["SCALAR_READS"]:
