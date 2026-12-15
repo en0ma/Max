@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, ConfigDict, create_model
 RPC=runpy.run_path(str(Path(__file__).with_name("rpc_lab.py")))
 ROOT=str(Path(__file__).resolve().parents[2])
 if ROOT not in sys.path: sys.path.insert(0,ROOT)
-from capability_registry.scene_catalog import lab_catalog, contracts
+from capability_registry.scene_catalog import lab_catalog, contracts, vector_codec
 from capability_registry.scene_schema import compile_models
 
 TOOLS={row["name"] for row in contracts()}
@@ -63,7 +63,8 @@ def register(server,session,manifest=None):
         elif op==10: frame=(0,0,0,0)
         else:
             ident=local(args["object_id"])
-            values=tuple(v+10000 for v in args["position"]) if "position" in args else tuple(args["dimensions"]) if "dimensions" in args else (0,0,0)
+            codec=vector_codec(row)
+            values=tuple(v+codec[1]["bias"] for v in args[codec[0]]) if codec and codec[0] in args else (0,0,0)
             frame=(ident,*values)
         return row,frame
     def execute(prepared):
@@ -84,12 +85,10 @@ def register(server,session,manifest=None):
                 if op==4 and (k,p)!=(frame[0],frame[1]): raise RuntimeError("create readback mismatch")
                 if op==9 and i!=frame[0]: raise RuntimeError("inspect readback mismatch")
                 out={"object_id":opaque(i),"kind":next(name for name,v in KINDS.items() if v==k),"parent_id":opaque(p)}
-            elif op in (5,6,11):
-                if op==5 and result!=frame[1:]: raise RuntimeError("position readback mismatch")
-                out={"position":[n-10000 for n in result]}
-            elif op in (7,8):
-                if op==7 and result!=frame[1:]: raise RuntimeError("size readback mismatch")
-                out={"dimensions":list(result)}
+            elif vector_codec(row):
+                field,codec=vector_codec(row)
+                if field in row["input_types"] and result!=frame[1:]: raise RuntimeError("vector readback mismatch")
+                out={field:[n-codec["bias"] for n in result]}
             else:
                 count,_,_=result
                 out={"objects":count,"verified":True}
@@ -197,6 +196,7 @@ async def check(session,listed):
     edits=[("set_position",{"object_id":obj,"position":pos},"position",pos) for obj,pos in ((a,[-ax,100,0]),(b,[ax,150,0]),(s,[0,350,0]))]
     edits.append(("set_position",{"object_id":group,"position":[40,0,0]},"position",[40,0,0]))
     edits += [("set_cube_dimensions",{"object_id":obj,"dimensions":size},"dimensions",size) for obj,size in ((a,[100,200,100]),(b,[150,300,150]))]
+    edits += [("set_rotation",{"object_id":b,"rotation_mrad":[200,-300,100]},"rotation_mrad",[200,-300,100]),("set_scale",{"object_id":s,"scale_permille":[1200,1500,800]},"scale_permille",[1200,1500,800])]
     calls=[{"capability_id":ids[name],"arguments":args} for name,args,_,_ in edits]
     invalid=await session.call_tool("invoke_batch",arguments={"calls":[calls[0],{"capability_id":ids["set_position"],"arguments":{"object_id":a,"position":[0,0,10001]}}]})
     if not invalid.isError: raise ValueError("invalid batch accepted")
@@ -207,6 +207,11 @@ async def check(session,listed):
     if (await call("get_position",object_id=a))["position"]!=[-ax,100,0]: raise ValueError("position lost")
     if (await call("get_world_position",object_id=a))["position"]!=[-ax+40,100,0]: raise ValueError("world position mismatch")
     if (await call("get_cube_dimensions",object_id=b))["dimensions"]!=[150,300,150]: raise ValueError("size lost")
+    if (await call("get_rotation",object_id=b))["rotation_mrad"]!=[200,-300,100]: raise ValueError("rotation lost")
+    if (await call("get_scale",object_id=s))["scale_permille"]!=[1200,1500,800]: raise ValueError("scale lost")
+    for name,args in (("set_rotation",{"object_id":b,"rotation_mrad":[1001,0,0]}),("set_scale",{"object_id":s,"scale_permille":[0,1000,1000]})):
+        bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids[name],"arguments":args})
+        if not bad.isError: raise ValueError("invalid transform accepted")
     # Valid session namespace but unallocated slot: must reach native stale rejection.
     stale=a.rsplit(":",1)[0]+":64"
     failed=await session.call_tool("invoke_batch",arguments={"calls":[{"capability_id":ids["inspect_object"],"arguments":{"object_id":stale}},{"capability_id":ids["get_position"],"arguments":{"object_id":a}}]})

@@ -22,6 +22,10 @@ SPECS=(
     ("inspect_object",9,"read",("GetType","GetUp"),"Inspect stable object identity, type and parent."),
     ("save_scene",10,"write",(),"Save and reopen the isolated scene; close the session."),
     ("get_world_position",11,"read",("GetAbsPos",),"Read world position in integer scene units."),
+    ("set_rotation",12,"write",("SetRelRot","GetRelRot"),"Set local HPB rotation in milliradians and read back."),
+    ("get_rotation",13,"read",("GetRelRot",),"Read local HPB rotation in milliradians."),
+    ("set_scale",14,"write",("SetRelScale","GetRelScale"),"Set positive local scale in thousandths (1000 is 1.0) and read back."),
+    ("get_scale",15,"read",("GetRelScale",),"Read positive local scale in thousandths (1000 is 1.0)."),
 )
 # The reviewed wire contract is the single source of MCP schemas and codecs.
 # Field types encode the semantic boundary, not arbitrary SDK types.
@@ -34,8 +38,34 @@ WIRE_CONTRACTS={
     9: ({"object_id":"object_id"},{"object_id":"object_id","kind":"primitive_kind","parent_id":"root_or_object_id"}),
     10: ({},{"objects":"object_count","verified":"verified_true"}),
     11: ({"object_id":"object_id"},{"position":"position3"}),
+    12: ({"object_id":"object_id","rotation_mrad":"rotation3"},{"rotation_mrad":"rotation3"}),
+    13: ({"object_id":"object_id"},{"rotation_mrad":"rotation3"}),
+    14: ({"object_id":"object_id","scale_permille":"scale3"},{"scale_permille":"scale3"}),
+    15: ({"object_id":"object_id"},{"scale_permille":"scale3"}),
 }
-NATIVE_READBACKS={5:"GetRelPos",6:"GetRelPos",11:"GetAbsPos"}
+# Native value = (wire integer - bias) / factor. Bounds are reviewed semantic
+# units, not limits of the native SDK. Rotation is intentionally limited to
+# avoid ambiguous HPB decompositions in the first isolated scene contract.
+VECTOR_CODECS={
+    "position3":{"minimum":-10000,"maximum":10000,"bias":10000,"factor":1},
+    "size3":{"minimum":1,"maximum":10000,"bias":0,"factor":1},
+    "rotation3":{"minimum":-1000,"maximum":1000,"bias":1000,"factor":1000},
+    "scale3":{"minimum":100,"maximum":10000,"bias":0,"factor":1000},
+}
+NATIVE_READBACKS={5:"GetRelPos",6:"GetRelPos",11:"GetAbsPos",12:"GetRelRot",13:"GetRelRot",14:"GetRelScale",15:"GetRelScale"}
+NATIVE_SETTERS={5:"SetRelPos",12:"SetRelRot",14:"SetRelScale"}
+
+def vector_codec(row):
+    fields=[(name,kind) for name,kind in row["output_types"].items() if kind in VECTOR_CODECS]
+    if not fields: return None
+    if len(fields)!=1: raise ValueError("ambiguous vector codec")
+    name,kind=fields[0]
+    return name,VECTOR_CODECS[kind]
+
+def setter_signature(method):
+    # Documented 2027 BaseObject API: void SetRel*(const Vector&).
+    if method not in NATIVE_SETTERS.values(): raise ValueError("unreviewed setter")
+    return "BaseObject::"+method+"(const Vector&) -> void"
 
 def contracts():
     out=[]
@@ -54,6 +84,10 @@ def contracts():
             sig=REGISTRY["signature"]("BaseObject",NATIVE_READBACKS[op],"Vector",())
             row["related_signature_id"]=REGISTRY["key_for"](sig)
             row["native_readback_signature"]=sig
+        if op in NATIVE_SETTERS:
+            sig=setter_signature(NATIVE_SETTERS[op])
+            row["native_setter_signature"]=sig
+            row["native_setter_signature_id"]=REGISTRY["key_for"](sig)
         out.append(row)
     return out
 

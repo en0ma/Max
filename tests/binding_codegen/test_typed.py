@@ -1,6 +1,6 @@
 import unittest
 from pathlib import Path
-from binding_codegen.typed import CONTRACTS, generate, proposed, scene_header, scene_bindings
+from binding_codegen.typed import CONTRACTS, generate, proposed, scene_header, scene_bindings, scene_setters
 
 class TypedTests(unittest.TestCase):
     def test_generated_scene_header_matches_compiler(self):
@@ -11,11 +11,22 @@ class TypedTests(unittest.TestCase):
         from capability_registry.registry import signature, key_for
         rows={r["opcode"]:r for r in contracts()}
         routes=dict(scene_bindings())
-        self.assertEqual(set(routes),{5,6,11})
+        self.assertEqual(set(routes),{5,6,11,12,13,14,15})
         for op,c in routes.items():
             sig=signature(c[0],c[1],c[2],c[4])
             self.assertEqual(rows[op]["native_readback_signature"],sig)
             self.assertEqual(rows[op]["related_signature_id"],key_for(sig))
+    def test_scene_setters_are_exact_reviewed_signatures(self):
+        from capability_registry.scene_catalog import contracts, setter_signature
+        from capability_registry.registry import key_for
+        rows={r["opcode"]:r for r in contracts()}
+        routes=dict(scene_setters())
+        self.assertEqual(routes,{5:"SetRelPos",12:"SetRelRot",14:"SetRelScale"})
+        for op,method in routes.items():
+            sig=setter_signature(method)
+            self.assertEqual(rows[op]["native_setter_signature"],sig)
+            self.assertEqual(rows[op]["native_setter_signature_id"],key_for(sig))
+            self.assertIn("static_cast<Setter>(&cinema::BaseObject::"+method+")",scene_header())
     def test_vec3(self):
         c=next(c for c in CONTRACTS if c[1]=="GetRelPos")
         symbol,code=generate(c)

@@ -17,7 +17,7 @@ class SceneTests(unittest.TestCase):
             result=(0,0,0)
             if op==4:
                 n=len(objects)+1
-                objects[n]={"kind":i,"parent":x,"pos":(10000,)*3,"size":(200,)*3}
+                objects[n]={"kind":i,"parent":x,"pos":(10000,)*3,"size":(200,)*3,"rot":(1000,)*3,"scale":(1000,)*3}
                 result=(n,i,x)
             elif op==10: result=(len(objects),0,0)
             elif i not in objects: status=4
@@ -38,6 +38,10 @@ class SceneTests(unittest.TestCase):
                     else:
                         if op==7: obj["size"]=(x,y,z)
                         result=obj["size"]
+                if op==12: obj["rot"]=(x,y,z)
+                if op in (12,13): result=obj["rot"]
+                if op==14: obj["scale"]=(x,y,z)
+                if op in (14,15): result=obj["scale"]
                 if op==9: result=(i,obj["kind"],obj["parent"])
             return rpc.RES.pack(rpc.MAGIC,seq,status,*result)
         report=rpc.run_exchange(execute,sys.executable,mcp_info={"host":"fixture","version":1,"pid":123},scene=True)
@@ -45,7 +49,7 @@ class SceneTests(unittest.TestCase):
         self.assertTrue(report["session_closed"])
         self.assertEqual(report["batches"],rpc.SCENE_CALLS)
         self.assertEqual(report["routed_batches"],rpc.SCENE_CALLS)
-        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,9,6,11,8,9,7,10])
+        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,12,14,9,6,11,8,13,15,9,7,10])
         self.assertEqual(len(objects),4)
     def test_sequence_and_bounds(self):
         raw=rpc.scene_request(1,4,2)
@@ -54,13 +58,41 @@ class SceneTests(unittest.TestCase):
         for args in ((33,4,2),(1,5,1,20001),(1,7,1,0,1,1),(1,4,4),(1,10,1)):
             with self.assertRaises(ValueError): rpc.scene_request(*args)
         with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,6,0,0,0))
+    def test_transform_wire_and_schema_agree(self):
+        from capability_registry.scene_catalog import contracts, vector_codec
+        from capability_registry.scene_schema import compile_models
+        rows={r["opcode"]:r for r in contracts()}
+        oid="a"*32+":1"
+        for op in (5,7,12,14):
+            row=rows[op]
+            field,c=vector_codec(row)
+            model,_=compile_models(row)
+            lo,hi,bias=c["minimum"],c["maximum"],c["bias"]
+            for v in (lo,hi):
+                args={"object_id":oid,field:[v]*3}
+                model.model_validate(args,strict=True)
+                raw=rpc.scene_request(1,op,1,*([v+bias]*3))
+                self.assertEqual(rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,0,*([v+bias]*3))),(0,(v+bias,)*3))
+            with self.assertRaises(ValueError): model.model_validate({"object_id":oid,field:[hi+1]*3},strict=True)
+            with self.assertRaises(ValueError): rpc.scene_request(1,op,1,*([hi+bias+1]*3))
+            with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,0,*([lo+bias]*3)))
+    def test_corrupt_transform_readback_quarantines_owner(self):
+        from host.cinema4d.scene_owner import SceneOwner
+        calls=[]
+        def execute(raw):
+            calls.append(raw)
+            return rpc.RES.pack(rpc.MAGIC,1,0,0,0,0)
+        owner=SceneOwner(execute,None,("a"*64,"fixture","b"*64))
+        with self.assertRaises(RuntimeError): owner.execute(rpc.scene_request(1,14,1,1000,1000,1000))
+        with self.assertRaises(ValueError): owner.execute(rpc.scene_request(2,15,1))
+        self.assertEqual(len(calls),1)
     def test_catalog_requires_discovered_symbols_and_never_promotes(self):
         from capability_registry.scene_catalog import build, contracts, lab_catalog
         # Inventory may emit a bare identifier or a full declarator.
         labels=[{"kind":"function_declarator","label":s if s=="InsertObject" else s+"()"} for row in contracts() for s in row["native_symbols"]]
         records=[{"header":"frameworks/cinema.framework/source/fixture.h","symbols":labels}]
         manifest=build(records,"a"*64)
-        self.assertEqual(len(lab_catalog(manifest)),8)
+        self.assertEqual(len(lab_catalog(manifest)),12)
         self.assertFalse(manifest["runtime_enabled"])
         save=next(row for row in manifest["capabilities"] if row["name"]=="save_scene")
         self.assertEqual(save["native_symbols"],[])

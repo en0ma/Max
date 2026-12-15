@@ -66,28 +66,27 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         if(object->GetUp()!=parent || scene_kind(object)!=id) return reply(Code::uncertain);
         return reply(Code::ok,{next,id,x});
     }
-    if((op<5 || op>9) && op!=11) return reply(Code::invalid);
+    SceneVectorCodec codec{};
+    const bool vector_operation=ob_scene::codec(op,codec);
+    if(!vector_operation && op!=7 && op!=8 && op!=9) return reply(Code::invalid);
     if(!id || id>tree.count) return reply(Code::stale);
     auto* object=tree.nodes[id-1];
     if(op==9) {
         if(x||y||z) return reply(Code::invalid);
         return reply(Code::ok,{id,scene_kind(object),tree.parents[id-1]});
     }
-    if(op==5 || op==6 || op==11) {
-        if(op==5) {
-            if(x>20000 || y>20000 || z>20000) return reply(Code::invalid);
-            object->SetRelPos(Vector(static_cast<double>(x)-10000,static_cast<double>(y)-10000,static_cast<double>(z)-10000));
+    if(vector_operation) {
+        auto setter=ob_scene::setter(op);
+        const std::array<std::uint32_t,3> desired{x,y,z};
+        if(setter) {
+            std::array<double,3> decoded{};
+            if(!decode_scene_vector(codec,desired,decoded)) return reply(Code::invalid);
+            (object->*setter)(Vector(decoded[0],decoded[1],decoded[2]));
         } else if(x||y||z) return reply(Code::invalid);
-        std::array<double,3> position{};
-        if(!ob_scene::readback(op,object,position.data())) return reply(Code::uncertain);
-        const auto v=vector_value(position[0]+10000,position[1]+10000,position[2]+10000);
+        std::array<double,3> value{};
         std::array<std::uint32_t,3> actual{};
-        for(std::size_t i=0;i<3;++i) {
-            const double n=v.numbers[i];
-            if(!std::isfinite(n) || n<0 || n>20000 || std::floor(n)!=n) return reply(Code::uncertain);
-            actual[i]=static_cast<std::uint32_t>(n);
-        }
-        if(op==5 && actual!=std::array<std::uint32_t,3>{x,y,z}) return reply(Code::uncertain);
+        if(!ob_scene::readback(op,object,value.data()) || !encode_scene_vector(codec,value,actual)) return reply(Code::uncertain);
+        if(setter && actual!=desired) return reply(Code::uncertain);
         return reply(Code::ok,actual);
     }
     if(object->GetType()!=Ocube) return reply(Code::invalid);

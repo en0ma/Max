@@ -135,18 +135,34 @@ def city_response(raw,response):
 # Session requests use the same fixed wire sizes, separate negotiated mode.
 # Payload: id/type, three unsigned values, two reserved zeros.
 SCENE_MAX=32
-SCENE_CALLS=17
+SCENE_CALLS=21
+# Read the same reviewed catalog in the isolated c4dpy and client interpreters.
+import runpy as _runpy
+_SCENE_CATALOG=_runpy.run_path(str(Path(__file__).resolve().parents[2]/"capability_registry"/"scene_catalog.py"))
+_SCENE_ROWS={r["opcode"]:r for r in _SCENE_CATALOG["contracts"]()}
+_vector_codec=_SCENE_CATALOG["vector_codec"]
+
+def _vector_bounds(row,values):
+    field,c=_vector_codec(row)
+    return all(c["minimum"]+c["bias"]<=v<=c["maximum"]+c["bias"] for v in values)
+
 def scene_request(seq,op,ident=0,x=0,y=0,z=0):
     values=(seq,op,ident,x,y,z)
     if any(type(v) is not int or not 0<=v<=0xffffffff for v in values):
         raise ValueError("invalid session frame")
-    if not 1<=seq<=SCENE_MAX or not 4<=op<=11 or ident>64:
+    row=_SCENE_ROWS.get(op)
+    if not 1<=seq<=SCENE_MAX or row is None or ident>64:
         raise ValueError("invalid session operation")
-    if op==4 and (ident not in (1,2,3) or x>64 or y or z): raise ValueError("invalid create")
-    if op==5 and (not ident or max(x,y,z)>20000): raise ValueError("invalid position")
-    if op==7 and (not ident or not dims((x,y,z))): raise ValueError("invalid size")
-    if op in (6,8,9,11) and (not ident or x or y or z): raise ValueError("invalid read")
-    if op==10 and (ident or x or y or z): raise ValueError("invalid close")
+    if op==4:
+        if ident not in (1,2,3) or x>64 or y or z: raise ValueError("invalid create")
+    elif op==10:
+        if ident or x or y or z: raise ValueError("invalid close")
+    else:
+        if not ident: raise ValueError("missing object")
+        codec=_vector_codec(row)
+        if codec and codec[0] in row["input_types"]:
+            if not _vector_bounds(row,(x,y,z)): raise ValueError("invalid vector")
+        elif x or y or z: raise ValueError("invalid read")
     return REQ.pack(MAGIC,seq,op,ident,x,y,z,0,0)
 
 def scene_validate(raw,seq):
@@ -158,12 +174,20 @@ def scene_validate(raw,seq):
 
 def scene_response(raw,response):
     if len(response)!=RES.size: raise ValueError("session response size")
-    _,seq,op,*_=REQ.unpack(raw)
+    _,seq,op,ident,a,b,c,_,_=REQ.unpack(raw)
     magic,n,status,x,y,z=RES.unpack(response)
     if magic!=MAGIC or n!=seq or status not in (0,3,4):
         raise ValueError("session failed or uncertain")
     if status and (x or y or z): raise ValueError("invalid error response")
     if op==10 and (status or y or z or x>64): raise ValueError("invalid close response")
+    if not status:
+        row=_SCENE_ROWS[op]
+        codec=_vector_codec(row)
+        if codec:
+            if not _vector_bounds(row,(x,y,z)): raise ValueError("invalid vector response")
+            if codec[0] in row["input_types"] and (x,y,z)!=(a,b,c): raise ValueError("vector readback mismatch")
+        elif op==4 and (not 1<=x<=64 or (y,z)!=(ident,a)): raise ValueError("create readback mismatch")
+        elif op==9 and (x!=ident or y not in (1,2,3) or z>64): raise ValueError("inspect readback mismatch")
     return status,(x,y,z)
 
 def run_exchange(executor,python,*,mcp_info=None,city=False,scene=False,scene_catalog=None,scene_identity=None):

@@ -1,5 +1,6 @@
 """Persistent isolated document with native command carrier and independent save verification."""
 import json
+import math
 import os
 from pathlib import Path
 import runpy
@@ -17,6 +18,7 @@ class LiveScene:
         if self.root is None: raise RuntimeError("scene root allocation failed")
         self.doc.InsertObject(self.root)
         c4d.documents.InsertBaseDocument(self.doc)
+        c4d.documents.SetActiveDocument(self.doc)
         self.expected={}
         self.closed=False
         self.seq=0
@@ -41,6 +43,11 @@ class LiveScene:
                 if item.get("dimensions") is not None:
                     size=obj[c4d.PRIM_CUBE_LEN]
                     if (size.x,size.y,size.z)!=item["dimensions"]: raise RuntimeError("scene parameter mismatch")
+                for key,getter in (("rotation_mrad",obj.GetRelRot),("scale_permille",obj.GetRelScale)):
+                    if key in item:
+                        v=getter()
+                        if not all(math.isclose(actual,expected/1000,rel_tol=0,abs_tol=1e-8) for actual,expected in zip((v.x,v.y,v.z),item[key])):
+                            raise RuntimeError("scene rotation or scale mismatch")
                 visit(obj.GetDown(),ident)
                 obj=obj.GetNext()
         visit(root.GetDown(),0)
@@ -68,6 +75,10 @@ class LiveScene:
             elif op==7:
                 if result!=(x,y,z): raise RuntimeError("size response mismatch")
                 self.expected[ident]["dimensions"]=result
+            elif op in (12,14):
+                key,bias=("rotation_mrad",1000) if op==12 else ("scale_permille",0)
+                if result!=(x,y,z): raise RuntimeError("transform response mismatch")
+                self.expected[ident][key]=tuple(v-bias for v in result)
             elif op==10:
                 self.closed=True
                 if result!=(len(self.expected),0,0): raise RuntimeError("count mismatch")
