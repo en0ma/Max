@@ -1,6 +1,5 @@
-"""Composable MCP tools for a bounded, isolated, multi-request scene."""
+"""Generic MCP scene capability interface; no per-operation MCP endpoints."""
 import secrets
-import inspect
 import sys
 from pathlib import Path
 import runpy
@@ -8,21 +7,15 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field, ConfigDict, create_model
 
 RPC=runpy.run_path(str(Path(__file__).with_name("rpc_lab.py")))
-Position=Annotated[list[Annotated[int,Field(strict=True,ge=-10000,le=10000)]],Field(min_length=3,max_length=3)]
-Size=Annotated[list[Annotated[int,Field(strict=True,ge=1,le=10000)]],Field(min_length=3,max_length=3)]
-Kind=Literal["null","cube","sphere"]
+ROOT=str(Path(__file__).resolve().parents[2])
+if ROOT not in sys.path: sys.path.insert(0,ROOT)
+from capability_registry.scene_catalog import lab_catalog, contracts
+from capability_registry.scene_schema import compile_models
+
+TOOLS={row["name"] for row in contracts()}
+GENERIC={"search_capabilities","describe_capability","invoke_capability","invoke_batch"}
 KINDS={"null":1,"cube":2,"sphere":3}
-CATALOG=runpy.run_path(str(Path(__file__).resolve().parents[2]/"capability_registry"/"scene_catalog.py"))
-TOOLS={row["name"] for row in CATALOG["contracts"]()}
-GENERIC={"search_capabilities","describe_capability","invoke_capability"}
-class ObjectInfo(BaseModel):
-    object_id:str
-    kind:Kind
-    parent_id:str
-class PositionResult(BaseModel):
-    position:Position
-class SizeResult(BaseModel):
-    dimensions:Size
+
 class CatalogResult(BaseModel):
     capabilities:list[dict]
 class DescriptionResult(BaseModel):
@@ -32,19 +25,25 @@ class DescriptionResult(BaseModel):
 class InvocationResult(BaseModel):
     capability_id:str
     result:dict
-class SaveResult(BaseModel):
-    objects:int
-    verified:Literal[True]
+class BatchItem(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    capability_id:str
+    arguments:dict
+class BatchResult(BaseModel):
+    completed:bool
+    outcomes:list[dict]
 
-def trace(stage):
-    print("OMNI_SERVER_STAGE "+stage,file=sys.stderr,flush=True)
+class Rejected(ValueError):
+    """Native explicitly rejected before mutation; session remains usable."""
 
 def register(server,session,manifest=None):
-    rows=CATALOG["lab_catalog"](manifest)
-    operations={row["name"]:row["opcode"] for row in rows}
+    rows=lab_catalog(manifest)
+    by_id={row["id"]:row for row in rows}
+    models={row["id"]:compile_models(row) for row in rows}
     namespace=secrets.token_hex(16)
     sequence=0
     closed=False
+    # Batch and single invocations share the same serialized transport.
     def opaque(i): return namespace+":"+str(i) if i else ""
     def local(value):
         if not isinstance(value,str) or not value.startswith(namespace+":"):
@@ -53,104 +52,107 @@ def register(server,session,manifest=None):
         if not n.isascii() or not n.isdecimal() or len(n)>2 or not 1<=int(n)<=64 or str(int(n))!=n:
             raise ValueError("invalid object identity")
         return int(n)
-    def exchange(op,ident=0,x=0,y=0,z=0):
+    def prepare(capability_id,arguments):
+        row=by_id.get(capability_id)
+        if row is None: raise ValueError("unknown capability")
+        args=models[capability_id][0].model_validate(arguments,strict=True).model_dump()
+        op=row["opcode"]
+        # Encode the reviewed field types into the existing native fixed frame.
+        if op==4:
+            frame=(KINDS[args["kind"]],local(args["parent_id"]) if args["parent_id"] else 0,0,0)
+        elif op==10: frame=(0,0,0,0)
+        else:
+            ident=local(args["object_id"])
+            values=tuple(v+10000 for v in args["position"]) if "position" in args else tuple(args["dimensions"]) if "dimensions" in args else (0,0,0)
+            frame=(ident,*values)
+        return row,frame
+    def execute(prepared):
         nonlocal sequence,closed
-        trace("exchange_enter")
-        with session.lock:
-            if closed: raise ValueError("scene closed")
-            trace("frame_encode")
-            raw=RPC["scene_request"](sequence+1,op,ident,x,y,z)
-            sequence+=1
-            try:
-                trace("socket_connect")
-                if session.sock is None: session.connect()
-                trace("socket_send")
-                session.sock.sendall(raw)
-                status,result=RPC["scene_response"](raw,RPC["recv_exact"](session.sock,RPC["RES"].size))
-            except Exception:
-                closed=True
-                session.close()
-                raise
-            if status: raise ValueError("object missing or operation unsupported")
+        row,frame=prepared
+        op=row["opcode"]
+        if closed: raise ValueError("scene closed")
+        raw=RPC["scene_request"](sequence+1,op,*frame)
+        sequence+=1
+        try:
+            if session.sock is None: session.connect()
+            session.sock.sendall(raw)
+            status,result=RPC["scene_response"](raw,RPC["recv_exact"](session.sock,RPC["RES"].size))
+            if status: raise Rejected("object missing or operation unsupported")
+            if op in (4,9):
+                i,k,p=result
+                if not 1<=i<=64 or not 0<=p<=64 or k not in KINDS.values(): raise RuntimeError("invalid identity readback")
+                if op==4 and (k,p)!=(frame[0],frame[1]): raise RuntimeError("create readback mismatch")
+                if op==9 and i!=frame[0]: raise RuntimeError("inspect readback mismatch")
+                out={"object_id":opaque(i),"kind":next(name for name,v in KINDS.items() if v==k),"parent_id":opaque(p)}
+            elif op in (5,6):
+                if op==5 and result!=frame[1:]: raise RuntimeError("position readback mismatch")
+                out={"position":[n-10000 for n in result]}
+            elif op in (7,8):
+                if op==7 and result!=frame[1:]: raise RuntimeError("size readback mismatch")
+                out={"dimensions":list(result)}
+            else:
+                count,_,_=result
+                out={"objects":count,"verified":True}
+            out=models[row["id"]][1].model_validate(out,strict=True).model_dump()
             if op==10:
                 closed=True
                 session.close()
-            return result
-    def info(result):
-        i,k,p=result
-        return ObjectInfo(object_id=opaque(i),kind=next(name for name,value in KINDS.items() if value==k),parent_id=opaque(p))
-    def create_object(kind:str,parent_id:str="")->ObjectInfo:
-        """Create a reviewed null, cube or sphere; optionally parent it in this scene."""
-        trace("handler_enter")
-        try:
-            # FastMCP may JSON-decode string-valued Literal arguments (notably "null").
-            # Plain str preserves the wire value; keep the reviewed allowlist explicit.
-            if type(kind) is not str or kind not in KINDS:
-                raise ValueError("unsupported primitive kind")
-            result=info(exchange(operations["create_object"],KINDS[kind],local(parent_id) if parent_id else 0))
-            trace("handler_return")
-            return result
-        except Exception as exc:
-            print("OMNI_SERVER_ERROR "+RPC["error_type"](exc),file=sys.stderr,flush=True)
+            return out
+        except Rejected:
             raise
-    def set_position(object_id:str,position:Position)->PositionResult:
-        """Set local position (integer scene units) and return native readback."""
-        return PositionResult(position=[n-10000 for n in exchange(operations["set_position"],local(object_id),*(v+10000 for v in position))])
-    def get_position(object_id:str)->PositionResult:
-        return PositionResult(position=[n-10000 for n in exchange(operations["get_position"],local(object_id))])
-    def set_cube_dimensions(object_id:str,dimensions:Size)->SizeResult:
-        return SizeResult(dimensions=list(exchange(operations["set_cube_dimensions"],local(object_id),*dimensions)))
-    def get_cube_dimensions(object_id:str)->SizeResult:
-        return SizeResult(dimensions=list(exchange(operations["get_cube_dimensions"],local(object_id))))
-    def inspect_object(object_id:str)->ObjectInfo:
-        return info(exchange(operations["inspect_object"],local(object_id)))
-    def save_scene()->SaveResult:
-        """Save and independently reopen the managed document. Closes the session."""
-        count,_,_=exchange(operations["save_scene"])
-        return SaveResult(objects=count,verified=True)
+        except Exception:
+            closed=True
+            session.close()
+            raise
+    def budget(count):
+        if closed or sequence+count>RPC["SCENE_MAX"]: raise ValueError("scene closed or request budget exhausted")
 
-    handlers={f.__name__:f for f in (create_object,set_position,get_position,set_cube_dimensions,
-                                    get_cube_dimensions,inspect_object,save_scene)}
-    # Schema introspection is from the reviewed typed adapters, not arbitrary SDK metadata.
-    by_id={row["id"]:row for row in rows}
-    inputs={}
-    outputs={}
-    for row in rows:
-        name=row["name"]
-        fn=handlers[name]
-        sig=inspect.signature(fn)
-        fields={p.name:(p.annotation,... if p.default is inspect.Parameter.empty else p.default) for p in sig.parameters.values()}
-        inputs[name]=create_model(name+"_input",__config__=ConfigDict(extra="forbid",strict=True),**fields)
-        outputs[name]=sig.return_annotation
-        server.add_tool(fn,name=name,description=row["description"])
     @server.tool()
     def search_capabilities(query:str="")->CatalogResult:
-        """Search reviewed scene capability names, descriptions and SDK symbol hints."""
+        """Search reviewed capabilities by name, description or SDK symbol."""
         if len(query)>128: raise ValueError("query too long")
         words=query.casefold().split()
         return CatalogResult(capabilities=[r for r in rows if all(w in " ".join([r["name"],r["description"],*r["native_symbols"],*r.get("host_api_symbols",[])]).casefold() for w in words)])
     @server.tool()
     def describe_capability(capability_id:str)->DescriptionResult:
-        """Retrieve a stable capability ID and the reviewed adapter input/output schemas."""
+        """Return capability ID and schema compiled from the reviewed Genome wire contract."""
         row=by_id.get(capability_id)
         if row is None: raise ValueError("unknown capability")
-        name=row["name"]
-        return DescriptionResult(capability=row,input_schema=inputs[name].model_json_schema(),output_schema=outputs[name].model_json_schema())
+        inputs,outputs=models[capability_id]
+        return DescriptionResult(capability=row,input_schema=inputs.model_json_schema(),output_schema=outputs.model_json_schema())
     @server.tool()
     def invoke_capability(capability_id:str,arguments:dict)->InvocationResult:
-        """Invoke a reviewed isolated scene capability by ID; no arbitrary SDK calls."""
-        row=by_id.get(capability_id)
-        if row is None: raise ValueError("unknown capability")
-        name=row["name"]
-        args=inputs[name].model_validate(arguments,strict=True).model_dump()
-        return InvocationResult(capability_id=capability_id,result=handlers[name](**args).model_dump())
+        """Invoke a reviewed capability by its ID."""
+        with session.lock:
+            budget(1)
+            return InvocationResult(capability_id=capability_id,result=execute(prepare(capability_id,arguments)))
     @server.tool()
-    def list_capabilities()->CatalogResult:
-        """List reviewed lab contracts and their SDK discovery evidence; no production authorization."""
-        return CatalogResult(capabilities=rows)
+    def invoke_batch(calls:Annotated[list[BatchItem],Field(min_length=1,max_length=8)])->BatchResult:
+        """Prevalidate all calls, then execute in order. Stop on first failure; no rollback or retry."""
+        with session.lock:
+            if not 1<=len(calls)<=8: raise ValueError("batch size")
+            budget(len(calls))
+            prepared=[prepare(c.capability_id,c.arguments) for c in calls]
+            if any(row["opcode"]==10 for row,_ in prepared[:-1]): raise ValueError("save must be last")
+            outcomes=[]
+            failed=False
+            for row,frame in prepared:
+                if failed:
+                    outcomes.append({"capability_id":row["id"],"status":"not_executed"})
+                    continue
+                try:
+                    result=execute((row,frame))
+                    outcomes.append({"capability_id":row["id"],"status":"verified","result":result})
+                except Rejected:
+                    failed=True
+                    outcomes.append({"capability_id":row["id"],"status":"rejected"})
+                except Exception:
+                    failed=True
+                    outcomes.append({"capability_id":row["id"],"status":"state_uncertain"})
+            return BatchResult(completed=not failed,outcomes=outcomes)
 
 async def check(session,listed):
-    if {tool.name for tool in listed.tools}!=TOOLS|{"list_capabilities"}|GENERIC: raise ValueError("unexpected scene tool surface")
+    if {tool.name for tool in listed.tools}!=GENERIC: raise ValueError("unexpected scene tool surface")
     ids={}
     async def call(name,**args):
         r=await session.call_tool("invoke_capability",arguments={"capability_id":ids[name],"arguments":args})
@@ -167,12 +169,12 @@ async def check(session,listed):
         return r.structuredContent["result"]
     # Explicit root sentinel avoids nullable-union schema differences between SDK versions.
     print("OMNI_STAGE scene_catalog",flush=True)
-    result=await session.call_tool("list_capabilities",arguments={})
+    result=await session.call_tool("search_capabilities",arguments={"query":""})
     if result.isError or not isinstance(result.structuredContent,dict): raise ValueError("catalog discovery failed")
     observed=result.structuredContent.get("capabilities",[])
     if {row["name"] for row in observed}!=TOOLS or any(row["runtime_enabled"] is not False for row in observed): raise ValueError("unexpected catalog")
-    search=await session.call_tool("search_capabilities",arguments={"query":""})
-    if search.isError or search.structuredContent!={"capabilities":observed}: raise ValueError("capability search mismatch")
+    search=await session.call_tool("search_capabilities",arguments={"query":"GetRelPos"})
+    if search.isError or {r["name"] for r in search.structuredContent["capabilities"]}!={"get_position","set_position"}: raise ValueError("capability search mismatch")
     for row in observed:
         ids[row["name"]]=row["id"]
         desc=await session.call_tool("describe_capability",arguments={"capability_id":row["id"]})
@@ -183,7 +185,7 @@ async def check(session,listed):
     if not bad.isError: raise ValueError("extra argument accepted")
     print("OMNI_STAGE scene_create",flush=True)
     for bad_kind in ("unreviewed",None):
-        bad=await session.call_tool("create_object",arguments={"kind":bad_kind,"parent_id":""})
+        bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["create_object"],"arguments":{"kind":bad_kind,"parent_id":""}})
         if not bad.isError: raise ValueError("unsupported primitive accepted")
     group=(await call("create_object",kind="null",parent_id=""))["object_id"]
     a=(await call("create_object",kind="cube",parent_id=group))["object_id"]
@@ -192,21 +194,26 @@ async def check(session,listed):
     if len({group,a,b,s})!=4: raise ValueError("duplicate IDs")
     print("OMNI_STAGE scene_transform",flush=True)
     ax=secrets.randbelow(100)+200
-    for obj,pos in ((a,[-ax,100,0]),(b,[ax,150,0]),(s,[0,350,0])):
-        if (await call("set_position",object_id=obj,position=pos))["position"]!=pos: raise ValueError("position mismatch")
-    for obj,size in ((a,[100,200,100]),(b,[150,300,150])):
-        if (await call("set_cube_dimensions",object_id=obj,dimensions=size))["dimensions"]!=size: raise ValueError("size mismatch")
+    edits=[("set_position",{"object_id":obj,"position":pos},"position",pos) for obj,pos in ((a,[-ax,100,0]),(b,[ax,150,0]),(s,[0,350,0]))]
+    edits += [("set_cube_dimensions",{"object_id":obj,"dimensions":size},"dimensions",size) for obj,size in ((a,[100,200,100]),(b,[150,300,150]))]
+    calls=[{"capability_id":ids[name],"arguments":args} for name,args,_,_ in edits]
+    invalid=await session.call_tool("invoke_batch",arguments={"calls":[calls[0],{"capability_id":ids["set_position"],"arguments":{"object_id":a,"position":[0,0,10001]}}]})
+    if not invalid.isError: raise ValueError("invalid batch accepted")
+    batch=await session.call_tool("invoke_batch",arguments={"calls":calls})
+    expected=[{"capability_id":ids[name],"status":"verified","result":{field:value}} for name,_,field,value in edits]
+    if batch.isError or batch.structuredContent!={"completed":True,"outcomes":expected}: raise ValueError("batch readback mismatch")
     if (await call("inspect_object",object_id=b))!={"object_id":b,"kind":"cube","parent_id":group}: raise ValueError("identity mismatch")
     if (await call("get_position",object_id=a))["position"]!=[-ax,100,0]: raise ValueError("position lost")
     if (await call("get_cube_dimensions",object_id=b))["dimensions"]!=[150,300,150]: raise ValueError("size lost")
     # Valid session namespace but unallocated slot: must reach native stale rejection.
     stale=a.rsplit(":",1)[0]+":64"
-    for target in (stale,"foreign:1"):
-        bad=await session.call_tool("inspect_object",arguments={"object_id":target})
-        if not bad.isError: raise ValueError("invalid identity accepted")
-    wrong=await session.call_tool("set_cube_dimensions",arguments={"object_id":s,"dimensions":[1,2,3]})
+    failed=await session.call_tool("invoke_batch",arguments={"calls":[{"capability_id":ids["inspect_object"],"arguments":{"object_id":stale}},{"capability_id":ids["get_position"],"arguments":{"object_id":a}}]})
+    if failed.isError or failed.structuredContent!={"completed":False,"outcomes":[{"capability_id":ids["inspect_object"],"status":"rejected"},{"capability_id":ids["get_position"],"status":"not_executed"}]}: raise ValueError("batch stop mismatch")
+    bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["inspect_object"],"arguments":{"object_id":"foreign:1"}})
+    if not bad.isError: raise ValueError("invalid identity accepted")
+    wrong=await session.call_tool("invoke_capability",arguments={"capability_id":ids["set_cube_dimensions"],"arguments":{"object_id":s,"dimensions":[1,2,3]}})
     if not wrong.isError: raise ValueError("unsupported parameter accepted")
     print("OMNI_STAGE scene_save",flush=True)
     if await call("save_scene")!={"objects":4,"verified":True}: raise ValueError("save mismatch")
-    bad=await session.call_tool("get_position",arguments={"object_id":a})
+    bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["get_position"],"arguments":{"object_id":a}})
     if not bad.isError: raise ValueError("closed session accepted")

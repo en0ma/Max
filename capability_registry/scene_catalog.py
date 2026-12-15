@@ -22,19 +22,34 @@ SPECS=(
     ("inspect_object",9,"read",("GetType","GetUp"),"Inspect stable object identity, type and parent."),
     ("save_scene",10,"write",(),"Save and reopen the isolated scene; close the session."),
 )
+# The reviewed wire contract is the single source of MCP schemas and codecs.
+# Field types encode the semantic boundary, not arbitrary SDK types.
+WIRE_CONTRACTS={
+    4: ({"kind":"primitive_kind","parent_id":"root_or_object_id"},{"object_id":"object_id","kind":"primitive_kind","parent_id":"root_or_object_id"}),
+    5: ({"object_id":"object_id","position":"position3"},{"position":"position3"}),
+    6: ({"object_id":"object_id"},{"position":"position3"}),
+    7: ({"object_id":"object_id","dimensions":"size3"},{"dimensions":"size3"}),
+    8: ({"object_id":"object_id"},{"dimensions":"size3"}),
+    9: ({"object_id":"object_id"},{"object_id":"object_id","kind":"primitive_kind","parent_id":"root_or_object_id"}),
+    10: ({},{"objects":"object_count","verified":"verified_true"}),
+}
 def contracts():
     out=[]
     for name,op,effect,methods,description in SPECS:
         row={"id":REGISTRY["key_for"]("scene.lab.v1:"+name),"name":name,"opcode":op,
              "effect":effect,"native_symbols":list(methods),"description":description,
              "review_scope":"isolated_scene_lab","runtime_enabled":False}
+        inputs,outputs=WIRE_CONTRACTS[op]
+        row["input_types"]=dict(inputs)
+        row["output_types"]=dict(outputs)
         if name=="save_scene":
             # Persistence is performed by the trusted Python host adapter, not a native C++ call.
             row["host_api_symbols"]=["c4d.documents.SaveDocument","c4d.documents.LoadDocument"]
             row["host_api_verification"]="live_save_reopen_required"
-        if name=="get_position":
+        if name in ("get_position","set_position"):
             sig=REGISTRY["signature"]("BaseObject","GetRelPos","Vector",())
             row["related_signature_id"]=REGISTRY["key_for"](sig)
+            row["native_readback_signature"]=sig
         out.append(row)
     return out
 

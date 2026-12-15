@@ -70,7 +70,9 @@ class SceneTests(unittest.TestCase):
         class Server:
             def __init__(self): self.handlers={}
             def add_tool(self,fn,*,name,description): self.handlers[name]=fn
-            def tool(self): return lambda fn: fn
+            def tool(self):
+                def register(fn): self.handlers[fn.__name__]=fn; return fn
+                return register
         class Socket:
             def sendall(self,raw):
                 self.raw=raw
@@ -86,10 +88,13 @@ class SceneTests(unittest.TestCase):
             def close(self): self.sock=None
         server=Server()
         scene_mcp.register(server,Session())
+        self.assertEqual(set(server.handlers),scene_mcp.GENERIC)
+        row=next(r for r in server.handlers["search_capabilities"]("").capabilities if r["name"]=="create_object")
+        invoke=server.handlers["invoke_capability"]
         for bad in (None,"unreviewed",True):
-            with self.assertRaises(ValueError): server.handlers["create_object"](kind=bad,parent_id="")
-        result=server.handlers["create_object"](kind="null",parent_id="")
-        self.assertEqual(result.kind,"null")
-        self.assertEqual(result.parent_id,"")
-        self.assertTrue(result.object_id.endswith(":1"))
+            with self.assertRaises(ValueError): invoke(row["id"],{"kind":bad,"parent_id":""})
+        result=invoke(row["id"],{"kind":"null","parent_id":""}).result
+        self.assertEqual(result["kind"],"null")
+        self.assertEqual(result["parent_id"],"")
+        self.assertTrue(result["object_id"].endswith(":1"))
 if __name__=="__main__": unittest.main()

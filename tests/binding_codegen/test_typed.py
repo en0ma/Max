@@ -1,7 +1,11 @@
 import unittest
-from binding_codegen.typed import CONTRACTS, generate, proposed
+from pathlib import Path
+from binding_codegen.typed import CONTRACTS, generate, proposed, scene_header
 
 class TypedTests(unittest.TestCase):
+    def test_generated_scene_header_matches_compiler(self):
+        header=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source/omni_generated_scene_bindings.h"
+        self.assertEqual(header.read_text(encoding="utf-8"),scene_header())
     def test_vec3(self):
         c=next(c for c in CONTRACTS if c[1]=="GetRelPos")
         symbol,code=generate(c)

@@ -1,5 +1,6 @@
 #pragma once
 #include "omni_cinema_mailbox.h"
+#include "omni_generated_scene_bindings.h"
 #include <string>
 
 namespace omni {
@@ -77,8 +78,9 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
             if(x>20000 || y>20000 || z>20000) return reply(Code::invalid);
             object->SetRelPos(Vector(static_cast<double>(x)-10000,static_cast<double>(y)-10000,static_cast<double>(z)-10000));
         } else if(x||y||z) return reply(Code::invalid);
-        const auto p=object->GetRelPos();
-        const auto v=vector_value(p.x+10000,p.y+10000,p.z+10000);
+        std::array<double,3> position{};
+        if(!ob_scene_BaseObject_GetRelPos::omni_BaseObject_GetRelPos(object,position.data(),3)) return reply(Code::uncertain);
+        const auto v=vector_value(position[0]+10000,position[1]+10000,position[2]+10000);
         std::array<std::uint32_t,3> actual{};
         for(std::size_t i=0;i<3;++i) {
             const double n=v.numbers[i];

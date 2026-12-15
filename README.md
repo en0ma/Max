@@ -89,7 +89,7 @@ flowchart TD
     SDK[Official SDK] --> Inventory[Syntax inventory and binding research]
     Inventory --> Genome[Application Genome / canonical registry]
     Genome --> Catalog[Reviewed scene catalog]
-    Agent[Agent] --> MCP[Generic MCP search / describe / invoke]
+    Agent[Agent] --> MCP[Generic MCP search / describe / invoke / batch]
     Catalog --> MCP
     MCP --> RPC[Authenticated localhost RPC]
     RPC --> Owner[Host owner-thread capability lookup]
@@ -101,9 +101,9 @@ flowchart TD
 ```
 
 - [Scene catalog](capability_registry/scene_catalog.py): stable semantic IDs, reviewed operation contracts, actual SDK syntax name evidence, separate Python host persistence dependencies; no production authorization.
-- [Scene MCP](host/cinema4d/scene_mcp.py): `search_capabilities`, `describe_capability`, and `invoke_capability` by ID. Typed schemas derive from reviewed Python adapter annotations, not unverified C++ overloads. Existing named tools remain for compatibility.
+- [Scene MCP](host/cinema4d/scene_mcp.py): `search_capabilities`, `describe_capability`, `invoke_capability`, and `invoke_batch` by ID. Strict input/output schemas are generated from the reviewed Genome wire contracts; no per-operation scene MCP endpoints remain. The bounded batch validates every call before execution, runs in order, stops on first failure and reports per-call outcomes; it does not roll back prior writes.
 - [Scene owner](host/cinema4d/scene_owner.py): resolves the authenticated frame's reviewed opcode to the canonical capability, passes through the linker and dispatcher on the host owner thread, validates the response and closes on uncertain failure. The fixture uses explicit fictional identity; the real lab uses the actual SDK digest, host version and plugin digest.
-- Seven reviewed operations cover null/cube/sphere creation, local position, cube dimensions, object inspection and save/reopen. Production automatic native binding exposure, generic arbitrary SDK invocation, batching, rotation, scale, deletion, GUI and broader modeling remain future work. The new scene route is acceptance-only until its fresh live evidence exists.
+- Seven reviewed capabilities cover null/cube/sphere creation, local position, cube dimensions, object inspection and save/reopen. Native position readback now uses the generated typed `BaseObject::GetRelPos` wrapper, with a canonical signature ID and a drift-check regression. Production promotion, automatic bindings for other signatures, rotation, scale, deletion, GUI and broader modeling remain future work. The new scene route is acceptance-only until its fresh live evidence exists.
 
 ### 4. Native runtime and object ownership
 
@@ -153,7 +153,7 @@ The following results are observations from CI, not estimates of complete SDK co
 | Live native command and headless mailbox | PR #10 native assertions and owner-thread handoff | **Live verified; GUI pending** |
 | Authenticated RPC and external MCP | PR #10 separate client process, authentication rejection, native read/write | **Live verified** |
 | City regression | PR #10 36 editable buildings, saved and independently reopened | **Live verified** |
-| Persistent scene and Genome routing | PR #11 seven operations, generic capability discovery/invocation, owner dispatcher; prior fixture/build baseline passed | **New integration CI/live pending** |
+| Persistent scene and Genome routing | PR #11 seven capabilities, generic discovery/invocation/batch, generated readback, owner dispatcher; prior fixture/build baseline passed | **New integration CI/live pending** |
 | Houdini adapter | Planned | **Not implemented** |
 
 Counts refer to separate research cohorts and may overlap. Declaration nodes are not unique APIs; exported wrappers are not a remotely callable public ABI. No percentage of Cinema 4D feature coverage is asserted.
