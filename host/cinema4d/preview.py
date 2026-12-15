@@ -4,11 +4,18 @@ from pathlib import Path
 import struct
 import zlib
 
-def png_receipt(path,width,height):
-    if not (64<=width<=256 and 64<=height<=256): raise ValueError("preview bounds")
+MAX_PNG_BYTES=1048576
+
+def read_png(path):
     with Path(path).open("rb") as f:
-        raw=f.read(1048577)
-    if len(raw)>1048576 or raw[:8]!=b"\x89PNG\r\n\x1a\n": raise ValueError("invalid PNG")
+        return f.read(MAX_PNG_BYTES+1)
+
+def png_receipt(path,width,height):
+    return png_bytes_receipt(read_png(path),width,height)
+
+def png_bytes_receipt(raw,width,height):
+    if type(raw) is not bytes or not (64<=width<=256 and 64<=height<=256): raise ValueError("preview bounds")
+    if len(raw)>MAX_PNG_BYTES or raw[:8]!=b"\x89PNG\r\n\x1a\n": raise ValueError("invalid PNG")
     cursor=8
     chunks=[]
     while cursor+12<=len(raw):

@@ -4,6 +4,7 @@ import sys
 import threading
 import unittest
 from host.cinema4d import rpc_lab as rpc
+from tests.cinema4d.test_preview import png
 
 class SceneTests(unittest.TestCase):
     def test_composable_session(self):
@@ -107,7 +108,7 @@ class SceneTests(unittest.TestCase):
                         del objects[i]
                         result=(i,0,0)
             return rpc.RES.pack(rpc.MAGIC,seq,status,*result)
-        report=rpc.run_exchange(execute,sys.executable,mcp_info={"host":"fixture","version":1,"pid":123},scene=True)
+        report=rpc.run_exchange(execute,sys.executable,mcp_info={"host":"fixture","version":1,"pid":123},scene=True,preview_bytes=lambda:png(128,96))
         self.assertTrue(report["verified"],report)
         self.assertTrue(report["session_closed"])
         self.assertEqual(report["batches"],rpc.SCENE_CALLS)
@@ -270,7 +271,7 @@ class SceneTests(unittest.TestCase):
         invoke=server.handlers["invoke_capability"]
         for bad in (None,"unreviewed",True):
             with self.assertRaises(ValueError): invoke(row["id"],{"kind":bad,"parent_id":""})
-        result=invoke(row["id"],{"kind":"null","parent_id":""}).result
+        result=invoke(row["id"],{"kind":"null","parent_id":""}).structuredContent["result"]
         self.assertEqual(result["kind"],"null")
         self.assertEqual(result["parent_id"],"")
         self.assertTrue(result["object_id"].endswith(":1"))

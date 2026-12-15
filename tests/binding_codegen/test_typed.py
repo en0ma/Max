@@ -56,6 +56,9 @@ class TypedTests(unittest.TestCase):
     def test_reject(self):
         with self.assertRaises(ValueError):
             generate(("BaseObject","SetMg","void","f64",()))
+    def test_bare_and_qualified_declarator_candidates(self):
+        rows=[{"header":"cinema.framework/a.h","symbols":[{"kind":"function_declarator","label":s} for s in ("GetRelPos","BaseObject::GetAbsPos() const","NotGetMg","GetInt32Other","unrelated GetFloat()")]}]
+        self.assertEqual({c[1] for c in proposed(rows)},{"GetRelPos","GetAbsPos"})
     def test_proposal(self):
         rows=[{"header":"cinema.framework/a.h","symbols":[{"kind":"function_declarator","label":"GetMg() const"}]}]
         self.assertEqual([c[1] for c in proposed(rows)],["GetMg"])

@@ -228,7 +228,7 @@ def scene_response(raw,response):
             if x!=a or z or p is None or not p["minimum"]<=y<=p["maximum"] or (op==17 and y!=b): raise ValueError("scalar readback mismatch")
     return status,(x,y,z)
 
-def run_exchange(executor,python,*,mcp_info=None,city=False,scene=False,scene_catalog=None,scene_identity=None):
+def run_exchange(executor,python,*,mcp_info=None,city=False,scene=False,scene_catalog=None,scene_identity=None,preview_bytes=None):
     """Owner calls executor; worker sees only bytes, never host objects."""
     limit=120 if scene else 45 if mcp_info is not None else LIMIT
     if scene and (city or mcp_info is None): raise ValueError("invalid mode")
@@ -291,12 +291,14 @@ def run_exchange(executor,python,*,mcp_info=None,city=False,scene=False,scene_ca
                         future=Future()
                         report["broker_stage"]="owner_dispatch"
                         pending.put((raw,future),timeout=limit)
-                        response=future.result(timeout=limit)
+                        response,image=future.result(timeout=limit)
                         if scene: scene_response(raw,response)
                         elif city: city_response(raw,response)
                         else: parse_response(response,index+1)
                         report["broker_stage"]="respond"
                         sock.sendall(response)
+                        if image is not None:
+                            sock.sendall(struct.pack("<I",len(image))+image)
                         report["batches"]+=1
                         if scene and op==10:
                             report["session_closed"]=True
@@ -321,7 +323,14 @@ def run_exchange(executor,python,*,mcp_info=None,city=False,scene=False,scene_ca
                 try:
                     response=executor(raw)
                     if scene: report["routed_batches"]=owner.count
-                    future.set_result(response)
+                    image=None
+                    if scene and scene_validate(raw,owner.count)==36 and scene_response(raw,response)[0]==0:
+                        if preview_bytes is None: raise ValueError("missing preview provider")
+                        _,(width,height,_)=scene_response(raw,response)
+                        image=preview_bytes()
+                        from host.cinema4d.preview import png_bytes_receipt
+                        png_bytes_receipt(image,width,height)
+                    future.set_result((response,image))
                 except Exception: future.set_exception(RuntimeError("owner execution failed"))
             if worker.is_alive() and proc.poll() is None: return report
             stop.set()
@@ -358,7 +367,13 @@ def run_live(*,mcp=False,city=False,scene=False):
         with binaries[0].open("rb") as f: binary_hash=hashlib.file_digest(f,"sha256").hexdigest()
         identity=(manifest["sdk_archive_sha256"],str(c4d.GetC4DVersion()),binary_hash)
         executor=runpy.run_path(str(Path(__file__).with_name("persistent_scene.py")))["LiveScene"](nonce,plugin_id)
-        return run_exchange(executor.execute,os.environ["OMNI_RPC_CLIENT_PYTHON"],mcp_info={"host":"Cinema 4D","version":c4d.GetC4DVersion(),"pid":os.getpid()},scene=True,scene_catalog=manifest,scene_identity=identity)
+        from host.cinema4d.preview import read_png, png_bytes_receipt
+        def preview_bytes():
+            raw=read_png(os.environ["OMNI_PREVIEW_PNG"])
+            receipt=executor.preview
+            if receipt is None or png_bytes_receipt(raw,receipt["width"],receipt["height"])!=receipt: raise ValueError("preview changed")
+            return raw
+        return run_exchange(executor.execute,os.environ["OMNI_RPC_CLIENT_PYTHON"],mcp_info={"host":"Cinema 4D","version":c4d.GetC4DVersion(),"pid":os.getpid()},scene=True,scene_catalog=manifest,scene_identity=identity,preview_bytes=preview_bytes)
     def execute(raw):
         if city:
             import runpy

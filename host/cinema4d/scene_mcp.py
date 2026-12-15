@@ -1,16 +1,21 @@
 """Generic MCP scene capability interface; no per-operation MCP endpoints."""
+import base64
+import json
+import struct
 import secrets
 import sys
 from pathlib import Path
 import runpy
 from typing import Annotated, Literal
 from pydantic import BaseModel, Field, ConfigDict, create_model
+from mcp.types import CallToolResult, TextContent, ImageContent
 
 RPC=runpy.run_path(str(Path(__file__).with_name("rpc_lab.py")))
 ROOT=str(Path(__file__).resolve().parents[2])
 if ROOT not in sys.path: sys.path.insert(0,ROOT)
 from capability_registry.scene_catalog import lab_catalog, contracts, vector_codec, SCALAR_PARAMETERS, OBJECT_KINDS, TRANSACTION_WRITES, TRANSACTION_READS
 from capability_registry.scene_schema import compile_models
+from host.cinema4d.preview import MAX_PNG_BYTES, png_bytes_receipt
 
 TOOLS={row["name"] for row in contracts()}
 GENERIC={"search_capabilities","describe_capability","invoke_capability","invoke_batch"}
@@ -93,6 +98,9 @@ def register(server,session,manifest=None):
             values=tuple(v+codec[1]["bias"] for v in args[codec[0]]) if codec and codec[0] in args else (0,0,0)
             frame=(ident,*values)
         return row,frame
+    def tool_result(model,images):
+        data=model.model_dump()
+        return CallToolResult(structuredContent=data,content=[TextContent(type="text",text=json.dumps(data)),*images])
     def execute(prepared):
         nonlocal sequence,closed,transaction
         row,frame=prepared
@@ -106,6 +114,7 @@ def register(server,session,manifest=None):
             session.sock.sendall(raw)
             status,result=RPC["scene_response"](raw,RPC["recv_exact"](session.sock,RPC["RES"].size))
             if status: raise Rejected("object missing or operation unsupported")
+            image=None
             if op in (4,9,19,20):
                 i,k,p=result
                 if not 1<=i<=RPC["SCENE_MAX"] or not 0<=p<=RPC["SCENE_MAX"] or k not in KINDS.values(): raise RuntimeError("invalid identity readback")
@@ -115,6 +124,11 @@ def register(server,session,manifest=None):
             elif op in (31,32):
                 out={"parameter":next(k for k,p in SCALAR_PARAMETERS.items() if p["selector"]==result[0]),"frame":result[1],"value":result[2]}
             elif op==36:
+                size=struct.unpack("<I",RPC["recv_exact"](session.sock,4))[0]
+                if not 1<=size<=MAX_PNG_BYTES: raise ValueError("preview payload bounds")
+                data=RPC["recv_exact"](session.sock,size)
+                png_bytes_receipt(data,result[0],result[1])
+                image=ImageContent(type="image",mimeType="image/png",data=base64.b64encode(data).decode("ascii"))
                 out={"width":result[0],"height":result[1],"verified":True}
             elif op in (33,34,35):
                 transaction=op==33
@@ -140,7 +154,7 @@ def register(server,session,manifest=None):
             if op==10:
                 closed=True
                 session.close()
-            return out
+            return out,image
         except Rejected:
             raise
         except Exception:
@@ -164,13 +178,14 @@ def register(server,session,manifest=None):
         inputs,outputs=models[capability_id]
         return DescriptionResult(capability=row,input_schema=inputs.model_json_schema(),output_schema=outputs.model_json_schema())
     @server.tool()
-    def invoke_capability(capability_id:str,arguments:dict)->InvocationResult:
-        """Invoke a reviewed capability by its ID."""
+    def invoke_capability(capability_id:str,arguments:dict)->Annotated[CallToolResult,InvocationResult]:
+        """Invoke a reviewed capability by its ID; render results include image content."""
         with session.lock:
             budget(1)
-            return InvocationResult(capability_id=capability_id,result=execute(prepare(capability_id,arguments)))
+            result,image=execute(prepare(capability_id,arguments))
+            return tool_result(InvocationResult(capability_id=capability_id,result=result),[image] if image else [])
     @server.tool()
-    def invoke_batch(calls:Annotated[list[BatchItem],Field(min_length=1,max_length=8)])->BatchResult:
+    def invoke_batch(calls:Annotated[list[BatchItem],Field(min_length=1,max_length=8)])->Annotated[CallToolResult,BatchResult]:
         """Prevalidate all calls, then execute in order. Stop on first failure; no rollback or retry."""
         with session.lock:
             if not 1<=len(calls)<=8: raise ValueError("batch size")
@@ -178,13 +193,15 @@ def register(server,session,manifest=None):
             prepared=[prepare(c.capability_id,c.arguments) for c in calls]
             if any(row["opcode"]==10 for row,_ in prepared[:-1]): raise ValueError("save must be last")
             outcomes=[]
+            images=[]
             failed=False
             for row,frame in prepared:
                 if failed:
                     outcomes.append({"capability_id":row["id"],"status":"not_executed"})
                     continue
                 try:
-                    result=execute((row,frame))
+                    result,image=execute((row,frame))
+                    if image is not None: images.append(image)
                     outcomes.append({"capability_id":row["id"],"status":"verified","result":result})
                 except Rejected:
                     failed=True
@@ -192,7 +209,7 @@ def register(server,session,manifest=None):
                 except Exception:
                     failed=True
                     outcomes.append({"capability_id":row["id"],"status":"state_uncertain"})
-            return BatchResult(completed=not failed,outcomes=outcomes)
+            return tool_result(BatchResult(completed=not failed,outcomes=outcomes),images)
 
 async def check(session,listed):
     if {tool.name for tool in listed.tools}!=GENERIC: raise ValueError("unexpected scene tool surface")
@@ -209,6 +226,11 @@ async def check(session,listed):
             print("OMNI_TOOL_ERROR missing_structured_result",flush=True)
             raise RuntimeError("scene tool result missing")
         if r.structuredContent.get("capability_id")!=ids[name] or not isinstance(r.structuredContent.get("result"),dict): raise ValueError("capability result identity mismatch")
+        images=[c for c in r.content if c.type=="image"]
+        if name=="render_preview":
+            if len(images)!=1 or images[0].mimeType!="image/png": raise ValueError("missing MCP image")
+            png_bytes_receipt(base64.b64decode(images[0].data,validate=True),args["width"],args["height"])
+        elif images: raise ValueError("unexpected image")
         return r.structuredContent["result"]
     # Explicit root sentinel avoids nullable-union schema differences between SDK versions.
     print("OMNI_STAGE scene_catalog",flush=True)

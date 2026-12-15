@@ -43,7 +43,7 @@ def proposed(records):
                 continue
             label=sym["label"]
             for name in names:
-                if re.search(r"\b"+re.escape(name)+r"\s*\(",label):
+                if re.fullmatch(r"(?:[A-Za-z_][A-Za-z0-9_]*::)*"+re.escape(name)+r"(?:\s*\(.*)?",label.strip(),re.DOTALL):
                     labels.add(name)
     return [c for c in CONTRACTS if c[1] in labels]
 
