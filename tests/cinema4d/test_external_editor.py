@@ -188,6 +188,45 @@ def api():
         documents=SimpleNamespace(SaveDocument=save,LoadDocument=load))
 
 class ExternalEditorTests(unittest.TestCase):
+    def test_durable_preview_artifacts_are_verified_and_scoped(self):
+        import base64
+        from unittest.mock import patch
+        from host.cinema4d.agent_jobs import ExternalCheckpoints,AgentJobs
+        from host.cinema4d.job_control import JobControl
+        from host.cinema4d.preview import png_receipt
+        from tests.cinema4d.test_preview import png
+        c4d=api();c4d.Ocamera=10;c4d.BaseTime=lambda frame,fps:(frame,fps);c4d.BUILDFLAGS_NONE=0
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"source.c4d";doc=Doc();doc.InsertObject(Node(10,"camera"));save(doc,source)
+            identity=("a"*64,"fixture","b"*64)
+            editor=ExternalEditor.open(c4d,source,root/"output",rules={})
+            camera=editor.describe()["objects"][0]["object_id"]
+            cp=ExternalCheckpoints(c4d,root/"cp",identity,policy_revision="fixture",editor_options={"rules":{}})
+            service=AgentJobs(cp);control=JobControl(service,editor)
+            call={"id":"preview","capability_id":editor.by_name["render_frames"],"arguments":{"camera_id":camera,
+                "first":0,"last":1,"width":64,"height":64}}
+            write={"id":"write","capability_id":editor.by_name["set_transform"],"arguments":{"object_id":camera,
+                "position":[1,2,3],"rotation":[0,0,0],"scale":[1,1,1]}}
+            with self.assertRaisesRegex(ValueError,"read-only stage"):control.create([[call,write]])
+            job=control.create([[call]])["job_id"]
+            def fake_render(doc,camera,path,width,height):
+                Path(path).write_bytes(png(width,height))
+                return png_receipt(path,width,height)
+            with patch("host.cinema4d.job_artifacts.MAX_RENDER_BYTES",1):
+                with self.assertRaisesRegex(ValueError,"artifact quota"):control.advance(job,0)
+            self.assertEqual(control.status(job)["status"],"interrupted")
+            control.recover(job,0)
+            with patch("host.cinema4d.preview.render",side_effect=fake_render):
+                self.assertEqual(control.advance(job,0)["status"],"completed")
+            preview=control.preview(job,"preview",1)
+            self.assertEqual(base64.b64decode(preview["image_base64"]),png(64,64))
+            self.assertEqual(preview["receipt"]["frame"],1)
+            render=service.load(job)["results"]["preview"]
+            path=cp.root/("render-"+render["render_id"])/"1.png"
+            path.write_bytes(b"changed")
+            with self.assertRaises(ValueError):control.preview(job,"preview",1)
+            with self.assertRaises(ValueError):control.preview(job,"missing",0)
+
     def test_native_weight_maps_joint_references_and_rollback(self):
         from host.cinema4d.agent_jobs import ExternalCheckpoints
         from host.cinema4d.external_owner import ExternalOwner
@@ -300,7 +339,7 @@ class ExternalEditorTests(unittest.TestCase):
                     def add(fn):self.tools[fn.__name__]=fn;return fn
                     return add
             server=Server();register(server,restarted)
-            self.assertEqual(set(server.tools),{"create_job","job_status","advance_job","recover_job","cancel_job","job_result"})
+            self.assertEqual(set(server.tools),{"create_job","job_status","advance_job","recover_job","cancel_job","job_result","job_preview"})
 
     def test_generic_direct_sdk_writers_share_transaction_readback(self):
         from host.cinema4d.agent_jobs import ExternalCheckpoints

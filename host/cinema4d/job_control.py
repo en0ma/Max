@@ -4,7 +4,7 @@ A trusted embedding binds an authenticated principal, permissions and source
 editor. This module does not authenticate a network connection itself.
 No caller-selected paths, principal, permissions, or native objects.
 """
-from host.cinema4d.agent_jobs import encoded,MAX_JOURNAL
+from host.cinema4d.agent_jobs import encoded
 
 class JobControl:
     def __init__(self,service,editor):
@@ -39,6 +39,10 @@ class JobControl:
         if conflict is not None:return conflict
         self.service.cancel(job_id)
         return {**self.status(job_id),"outcome":"canceled"}
+    def preview(self,job_id,result_id,frame):
+        self._check()
+        from host.cinema4d.job_artifacts import published_preview
+        return published_preview(self.service,job_id,result_id,frame)
     def result(self,job_id,result_id):
         self._check();data=self.service.load(job_id)
         if type(result_id) is not str or result_id not in data["results"]:
@@ -67,3 +71,6 @@ def register(server,control):
     @server.tool()
     async def job_result(job_id:str,result_id:str)->dict:
         return control.result(job_id,result_id)
+    @server.tool()
+    async def job_preview(job_id:str,result_id:str,frame:int)->dict:
+        return control.preview(job_id,result_id,frame)

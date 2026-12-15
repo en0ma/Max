@@ -26,7 +26,7 @@ MAX_JOB_RESULTS=8*1024*1024
 MAX_CHECKPOINT_COUNT=4096
 MAX_CHECKPOINT_BYTES=8*1024**3
 FORBIDDEN={"begin_edit_transaction","commit_edit_transaction","rollback_edit_transaction",
-           "save_scene","package_scene","render_frames","render_multipass"}
+           "save_scene","package_scene","render_multipass"}
 
 def encoded(value):
     return json.dumps(value,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
@@ -253,7 +253,7 @@ class AgentJobs:
                     "begin_edit_transaction","commit_edit_transaction","rollback_edit_transaction")}
                 if not {"capability:"+ident for ident in transaction_ids}<=self.permissions:
                     raise ValueError("job transaction not permitted")
-            if names & {"evaluate_geometry","sample_evaluated_geometry","sample_joint_pose","observe_mograph_clones"} and any(self.rows[c["capability_id"]]["effect"]=="write" for c in stage):
+            if names & {"evaluate_geometry","sample_evaluated_geometry","sample_joint_pose","observe_mograph_clones","render_frames"} and any(self.rows[c["capability_id"]]["effect"]=="write" for c in stage):
                 raise ValueError("evaluation requires a read-only stage")
         if len(encoded(stages))>MAX_JOURNAL//2: raise ValueError("plan size limit")
         key=secrets.token_hex(16)
@@ -281,7 +281,13 @@ class AgentJobs:
             if writes: owner.invoke(editor.by_name["begin_edit_transaction"],{})
             for call in stage:
                 args=resolve(call["arguments"],results)
-                results[call["id"]]=owner.invoke(call["capability_id"],args)
+                render=self.rows[call["capability_id"]]["name"]=="render_frames"
+                if render:
+                    from host.cinema4d.job_artifacts import preflight,verify_result
+                    preflight(self.checkpoints.root,args)
+                result=owner.invoke(call["capability_id"],args)
+                if render:verify_result(self.checkpoints.root,args,result)
+                results[call["id"]]=result
                 if len(encoded(results))>MAX_JOB_RESULTS:raise ValueError("job result budget")
             # Check the prospective journal before committing and saving;
             # the new checkpoint key has the same fixed length as the old.
@@ -331,7 +337,7 @@ def primitive_factories(c4d):
         out[name]={"type":kind,"verify":verify}
     return out
 
-def verify_agent_jobs(c4d,workspace,identity,*,editor_options=None):
+def verify_agent_jobs(c4d,workspace,identity,*,editor_options=None,render_previews=False):
     """Licensed initial agent-interface workflow from a blank document."""
     root=Path(workspace)/"agent-job-conformance"
     rules=primitive_factories(c4d)
@@ -362,11 +368,16 @@ def verify_agent_jobs(c4d,workspace,identity,*,editor_options=None):
          call("assigned_base","get_material_assignment",object_id=ref("base")),
          call("finish","get_material_color",material_id=material_ref("material"))]
     ]
+    if render_previews:
+        plan[1].extend([
+            call("camera_pose","set_transform",object_id=ref("camera"),position=[0,50,-650],rotation=[0,0,0],scale=[1,1,1]),
+            call("light_pose","set_transform",object_id=ref("light"),position=[150,250,-300],rotation=[0,0,0],scale=[1,1,1])])
+        plan.append([call("preview","render_frames",camera_id=ref("camera"),first=0,last=1,width=128,height=96)])
     service=AgentJobs(checkpoints);job=service.create(editor,plan)
     service.advance(job)
     # Simulate a new service instance, with only persisted checkpoint state.
     service=AgentJobs(checkpoints)
-    service.advance(job);service.advance(job)
+    for _ in range(len(plan)-1):service.advance(job)
     result=service.load(job)
     if result["status"]!="completed" or result["results"]["geometry"]["points"]<1 or result["results"]["scene"]["total"]!=4:
         raise RuntimeError("agent job benchmark readback mismatch")
@@ -386,8 +397,12 @@ def verify_agent_jobs(c4d,workspace,identity,*,editor_options=None):
     if (len(rows)!=5 or len(info["materials"])!=1 or info["materials"][0]["material_id"]!=material or
         not all(any(r["object_id"]==outputs[key]["object_id"] for r in rows) for key in ("cube","base"))):
         raise RuntimeError("agent job checkpoint identity mismatch")
-    return {"verified":True,"stages":3,"objects":5,"evaluated_geometry":True,"resumed":True,
-            "editable_mesh":True,"material_assignment":True}
+    evidence={"verified":True,"stages":len(plan),"objects":5,"evaluated_geometry":True,"resumed":True,
+              "editable_mesh":True,"material_assignment":True}
+    if render_previews:
+        from host.cinema4d.job_artifacts import published_preview
+        evidence["preview_frames"]=[published_preview(service,job,"preview",frame)["receipt"] for frame in (0,1)]
+    return evidence
 
 
 def verify_procedural_jobs(c4d,workspace,identity,*,editor_options=None):

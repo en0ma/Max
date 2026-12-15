@@ -1239,10 +1239,7 @@ class ExternalEditor:
         c4d=self.c4d
         camera=self.locate(args["camera_id"])
         if camera.GetType()!=c4d.Ocamera: raise Rejected("camera required")
-        clone=self.doc.GetClone(c4d.COPYFLAGS_NONE)
-        if clone is None: raise RuntimeError("render clone failed")
         before=observed_state(self.doc,self.c4d)
-        clone_camera=self.locate(args["camera_id"],doc=clone)
         # The reviewed bounded preview helper uses Standard and disables
         # file and multipass outputs. Full multipass output remains separate.
         from host.cinema4d.preview import render
@@ -1251,8 +1248,12 @@ class ExternalEditor:
         target.mkdir()
         frames=[]
         for frame in range(args["first"],args["last"]+1):
+            clone=self.doc.GetClone(c4d.COPYFLAGS_NONE)
+            if clone is None:raise RuntimeError("render clone failed")
+            clone_camera=self.locate(args["camera_id"],doc=clone)
             clone.SetTime(c4d.BaseTime(frame,clone.GetFps()))
-            clone.ExecutePasses(None,True,True,True,c4d.BUILDFLAGS_NONE)
+            if clone.ExecutePasses(None,True,True,True,c4d.BUILDFLAGS_NONE) is False:
+                raise RuntimeError("preview evaluation failed")
             receipt=render(clone,clone_camera,target/(str(frame)+".png"),args["width"],args["height"])
             frames.append({"frame":frame,**receipt})
         if observed_state(self.doc,self.c4d)!=before: raise RuntimeError("render mutated source document")

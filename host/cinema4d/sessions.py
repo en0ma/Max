@@ -295,7 +295,7 @@ def verify_managed_sessions(workspace,manifest,identity,plugin_id):
     from host.cinema4d.external_editor import verify_external_editor
     external_editor=verify_external_editor(c4d,workspace)
     from host.cinema4d.agent_jobs import verify_agent_jobs,verify_procedural_jobs,verify_joint_jobs,verify_mograph_jobs
-    agent_jobs=verify_agent_jobs(c4d,workspace,identity)
+    agent_jobs=verify_agent_jobs(c4d,workspace,identity,render_previews=True)
     procedural_jobs=verify_procedural_jobs(c4d,workspace,identity)
     joint_jobs=verify_joint_jobs(c4d,workspace,identity)
     mograph_jobs=verify_mograph_jobs(c4d,workspace,identity)
