@@ -66,4 +66,46 @@ class NativeSmokeTests(unittest.TestCase):
         self.assertEqual(code,1)
         self.assertTrue(r["command_returned"])
         self.assertFalse(r["native_completion_verified"])
+class IntegrationEntryPointTests(unittest.TestCase):
+    def execute_entry(self,receipt=True,child_result=0,baseline_ok=True):
+        with tempfile.TemporaryDirectory() as d:
+            dest=Path(d)/"integration.json"
+            real_run_path=runpy.run_path
+            def child_run(path,*args,**kwargs):
+                out=Path(os.environ["OMNIBRIDGE_REPORT"])
+                if Path(path).name=="smoke.py":
+                    out.write_text(json.dumps({"evidence":"live_headless_host","cube_roundtrip":baseline_ok,
+                                               "version":2027101}),encoding="utf-8")
+                    return {}
+                def native():
+                    out.write_text(json.dumps({"evidence":"headless_native_command_probe","plugin_found":True,
+                        "command_returned":False,"native_completion_verified":receipt,
+                        "stage":"completion_readback","error_type":None}),encoding="utf-8")
+                    return child_result
+                return {"main":native}
+            env={"OMNIBRIDGE_REPORT":str(dest),"OMNI_NATIVE_NONCE":"a"*32}
+            with patch.dict(os.environ,env),patch("runpy.run_path",side_effect=child_run):
+                if receipt and child_result==0 and baseline_ok:
+                    real_run_path(str(Path(__file__).with_name("integration_smoke.py")),run_name="__main__")
+                else:
+                    with self.assertRaisesRegex(RuntimeError,"integration smoke failed"):
+                        real_run_path(str(Path(__file__).with_name("integration_smoke.py")),run_name="__main__")
+            return json.loads(dest.read_text(encoding="utf-8"))
+    def test_successful_entry_returns_without_system_exit(self):
+        report=self.execute_entry()
+        self.assertTrue(report["native_completion_verified"])
+        self.assertEqual(report["harness_result"],0)
+        self.assertEqual(report["harness_stage"],"native_complete")
+    def test_missing_receipt_fails_even_when_child_returns_zero(self):
+        report=self.execute_entry(receipt=False)
+        self.assertFalse(report["native_completion_verified"])
+        self.assertEqual(report["harness_result"],1)
+    def test_child_failure_fails_even_with_receipt(self):
+        report=self.execute_entry(child_result=1)
+        self.assertTrue(report["native_completion_verified"])
+        self.assertEqual(report["harness_result"],1)
+    def test_baseline_failure_preserves_report(self):
+        report=self.execute_entry(baseline_ok=False)
+        self.assertFalse(report["baseline_verified"])
+        self.assertEqual(report["harness_result"],1)
 if __name__=="__main__": unittest.main()

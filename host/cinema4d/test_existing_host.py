@@ -53,7 +53,7 @@ class ExistingHostTests(unittest.TestCase):
             resource=root/"resource"; resource.mkdir()
             config=resource/"config.txt"; config.write_bytes(b"original=true")
             env={"OMNI_MODULE_PATH":str(module),"OMNI_PLUGIN_ID":"1000001","MAXON_PASSWORD":"fixture"}
-            for matches,receipt in ((True,True),(False,True),(True,False)):
+            for matches,receipt,harness,process_ok in ((True,True,0,True),(False,True,0,True),(True,False,0,True),(True,True,1,True),(True,True,None,True),(True,True,0,False)):
                 def fake(exe,script,child,path,**kwargs):
                     self.assertNotIn("MAXON_PASSWORD",child)
                     self.assertEqual(Path(child["g_additionalModulePath"]),module.resolve())
@@ -61,12 +61,12 @@ class ExistingHostTests(unittest.TestCase):
                     self.assertTrue(kwargs["existing_license"])
                     self.assertEqual(kwargs["timeout"],45)
                     data={"evidence":"single_process_native_integration","baseline_verified":True,
-                          "plugin_found":True,"command_returned":False,"native_completion_verified":receipt,"host_version":2027101,
+                          "plugin_found":True,"command_returned":False,"native_completion_verified":receipt,"harness_result":harness,"host_version":2027101,
                           "pid":42,"nonce":child["OMNI_NATIVE_NONCE"] if matches else "stale"}
-                    return True,data,("\n".join(MARKERS)+"\nOmniBridge: native challenge completion passed").encode(),{"status":"exited"}
+                    return process_ok,data,("\n".join(MARKERS)+"\nOmniBridge: native challenge completion passed").encode(),{"status":"exited","return_code":0 if process_ok else 1}
                 with patch("host.cinema4d.existing_host.run_host",side_effect=fake):
                     r=run_native_app(exe,env,45,2027101)
-                self.assertEqual(r["native_sync_smoke_verified"],matches and receipt)
+                self.assertEqual(r["native_sync_smoke_verified"],matches and receipt and harness==0 and process_ok)
                 self.assertTrue(r["config_restored"])
                 self.assertEqual(config.read_bytes(),b"original=true")
 if __name__=="__main__": unittest.main()

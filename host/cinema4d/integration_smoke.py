@@ -11,7 +11,7 @@ def main():
     report={"evidence":"single_process_native_integration",
             "baseline_verified":False,"plugin_found":False,"command_returned":False,"native_completion_verified":False,
             "nonce":os.environ.get("OMNI_NATIVE_NONCE"),"pid":os.getpid(),
-            "harness_stage":"baseline","harness_error_type":None}
+            "harness_stage":"baseline","harness_error_type":None,"harness_result":1}
     try:
         with tempfile.TemporaryDirectory(prefix="omni-host-probes-") as d:
             root=Path(d)
@@ -41,8 +41,10 @@ def main():
                         report["document_disposal"]=data.get("document_disposal")
             report["harness_stage"]="native_complete"
             completed=report["native_completion_verified"] if report["nonce"] is not None else report["command_returned"]
-            return 0 if result==0 and report["plugin_found"] and completed else 1
+            report["harness_result"]=0 if result==0 and report["plugin_found"] and completed else 1
+        return report["harness_result"]
     except Exception as exc:
+        report["harness_result"]=1
         name=type(exc).__name__
         report["harness_error_type"]=name if name in ("RuntimeError","TypeError","ValueError","AttributeError","ReferenceError","OSError","SystemError","MemoryError","AssertionError","NotImplementedError","FileNotFoundError","JSONDecodeError") else "OtherException"
         return 1
@@ -51,4 +53,8 @@ def main():
         destination.write_text(json.dumps(report,indent=2),encoding="utf-8")
 
 if __name__=="__main__":
-    raise SystemExit(main())
+    # c4dpy owns process shutdown. A successful script must return normally,
+    # as runtime_proof.py does; do not throw SystemExit(0) into the host.
+    if main()!=0:
+        raise RuntimeError("OmniBridge integration smoke failed; see report")
+    print("OmniBridge: integration harness returned normally",flush=True)
