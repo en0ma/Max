@@ -8,8 +8,8 @@ namespace omni {
 // Owner-thread-only traversal; no persistent raw pointers or name supplied by
 // a client. IDs are monotonically allocated within a new isolated document.
 struct SceneNodes {
-    std::array<BaseObject*,64> nodes{};
-    std::array<std::uint32_t,64> parents{};
+    std::array<BaseObject*,96> nodes{};
+    std::array<std::uint32_t,96> parents{};
     std::size_t count=0;
     bool visit(BaseObject* first,std::uint32_t parent,std::size_t depth) {
         if(depth>16) return false;
@@ -41,10 +41,11 @@ inline std::uint32_t scene_kind(BaseObject* p) {
     if(p->GetType()==Oextrude) return 6;
     if(p->GetType()==Opolygon) return 7;
     if(p->GetType()==Ospline) return 8;
+    if(p->GetType()==Obend) return 9;
     return 0;
 }
 struct SceneMaterials {
-    std::array<BaseMaterial*,64> nodes{};
+    std::array<BaseMaterial*,96> nodes{};
     bool collect(BaseDocument* doc,std::uint32_t seq,const SceneNodes& objects) {
         for(auto* p=doc->GetFirstMaterial();p;p=p->GetNext()) {
             std::uint32_t id=0;
@@ -75,18 +76,46 @@ inline bool write_material_color(BaseMaterial* material,const std::array<std::ui
     std::array<std::uint32_t,3> actual{};
     return read_material_color(material,actual) && actual==desired;
 }
-inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wire::Request& f) {
+struct SceneTransaction {
+    bool active=false;
+    std::array<bool,96> recorded{};
+    bool remember(BaseDocument* doc,BaseObject* object,std::uint32_t id) {
+        if(!active || recorded[id-1]) return true;
+        if(!doc->AddUndo(UNDOTYPE::CHANGE,object)) return false;
+        recorded[id-1]=true;
+        return true;
+    }
+    bool changed() const { for(bool v:recorded) if(v) return true; return false; }
+};
+inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wire::Request& f,SceneTransaction& transaction) {
     using wire::Code;
     const auto seq=wire::read_u32(f,4),op=wire::read_u32(f,8),id=wire::read_u32(f,12);
     const auto x=wire::read_u32(f,16),y=wire::read_u32(f,20),z=wire::read_u32(f,24);
     const auto index=wire::read_u32(f,28);
     auto reply=[&](Code code,std::array<std::uint32_t,3> v={}) {return wire::response(seq,code,v);};
     if(!GeIsMainThread() || !doc || !root) return reply(Code::wrong_thread);
-    if(wire::read_u32(f,0)!=0x3130424f || !seq || seq>64 || (index && (op<21 || op>24)) || wire::read_u32(f,32)) return reply(Code::malformed);
+    if(wire::read_u32(f,0)!=0x3130424f || !seq || seq>96 || (index && (op<21 || op>24)) || wire::read_u32(f,32)) return reply(Code::malformed);
     SceneNodes tree;
     if(!tree.visit(root->GetDown(),0,0) || !tree.precedes(seq)) return reply(Code::uncertain);
     SceneMaterials materials;
     if(!materials.collect(doc,seq,tree)) return reply(Code::uncertain);
+    if(op==33 || op==34 || op==35) {
+        if(id||x||y||z||index) return reply(Code::invalid);
+        if(op==33) {
+            if(transaction.active) return reply(Code::invalid);
+            if(!doc->StartUndo()) return reply(Code::uncertain);
+            transaction=SceneTransaction{};
+            transaction.active=true;
+        } else {
+            if(!transaction.active) return reply(Code::invalid);
+            const bool changed=transaction.changed();
+            if(!doc->EndUndo()) return reply(Code::uncertain);
+            transaction=SceneTransaction{};
+            if(op==35 && changed && !doc->DoUndo()) return reply(Code::uncertain);
+        }
+        return reply(Code::ok,{1,0,0});
+    }
+    if(transaction.active && !(op==5 || op==7 || op==12 || op==14 || op==17 || op==6 || op==8 || op==9 || op==11 || op==13 || op==15 || op==18 || op==22 || op==24 || op==25 || op==28 || op==30 || op==32)) return reply(Code::invalid);
     if(op==10) {
         if(id||x||y||z) return reply(Code::invalid);
         return reply(Code::ok,{static_cast<std::uint32_t>(tree.count),0,0});
@@ -117,7 +146,7 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         const auto kind=op==4?id:op==19?7u:8u;
         const auto parent_id=op==4?x:id;
         if(tree.count==tree.nodes.size() || z ||
-           (op==4 && (kind<1 || kind>6 || y)) ||
+           (op==4 && ((kind<1 || (kind>6 && kind!=9)) || y)) ||
            (op==19 && (x<3 || x>16 || y<1 || y>x-2)) ||
            (op==20 && (x<2 || x>16 || y))) return reply(Code::invalid);
         if(parent_id && !tree.contains(parent_id)) return reply(Code::stale);
@@ -127,7 +156,7 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         BaseObject* object=nullptr;
         if(op==4) {
             const Int32 types[]={Onull,Ocube,Osphere,Ocamera,Olight,Oextrude};
-            object=BaseObject::Alloc(types[kind-1]);
+            object=BaseObject::Alloc(kind==9?Obend:types[kind-1]);
         } else {
             PointObject* points=nullptr;
             if(op==19) {
@@ -159,9 +188,35 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
     }
     SceneVectorCodec codec{};
     const bool vector_operation=ob_scene::codec(op,codec);
-    if(!vector_operation && op!=7 && op!=8 && op!=9 && op!=16 && op!=17 && op!=18 && (op<21 || op>25) && op!=29 && op!=30) return reply(Code::invalid);
+    if(!vector_operation && op!=7 && op!=8 && op!=9 && op!=16 && op!=17 && op!=18 && (op<21 || op>25) && op!=29 && op!=30 && op!=31 && op!=32) return reply(Code::invalid);
     if(!tree.contains(id)) return reply(Code::stale);
     auto* object=tree.nodes[id-1];
+    if(op==31 || op==32) {
+        if(x!=1 || object->GetType()!=Osphere || y>240 || (op==31 && (z<1 || z>10000)) || (op==32 && z)) return reply(Code::invalid);
+        const DescID parameter(DescLevel(PRIM_SPHERE_RAD,DTYPE_REAL,0));
+        const BaseTime time(static_cast<Int32>(y),24);
+        auto* track=object->FindCTrack(parameter);
+        if(!track) {
+            if(op==32) return reply(Code::stale);
+            track=CTrack::Alloc(object,parameter);
+            if(!track) return reply(Code::invalid);
+            object->InsertTrackSorted(track);
+        }
+        auto* curve=track->GetCurve();
+        if(!curve) return reply(Code::uncertain);
+        Int32 key_index=-1;
+        const auto* found=curve->FindKey(time,&key_index,FINDANIM::EXACT);
+        if(op==31) {
+            auto* key=found?curve->GetKey(key_index):curve->AddKey(time);
+            if(!key) return reply(Code::uncertain);
+            key->SetValue(curve,static_cast<Float>(z));
+            found=curve->FindKey(time,nullptr,FINDANIM::EXACT);
+            if(!found) return reply(Code::uncertain);
+        } else if(!found) return reply(Code::stale);
+        const double actual=found->GetValue();
+        if(!std::isfinite(actual) || actual<1 || actual>10000 || std::floor(actual)!=actual || (op==31 && actual!=z)) return reply(Code::uncertain);
+        return reply(Code::ok,{x,y,static_cast<std::uint32_t>(actual)});
+    }
     if(op==29 || op==30) {
         const auto kind=scene_kind(object);
         if(kind!=2 && kind!=3 && kind!=7) return reply(Code::invalid);
@@ -240,6 +295,7 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
            (op==17 && (y<p.minimum || y>p.maximum)) || (op==18 && y)) return reply(Code::invalid);
         const DescID parameter(DescLevel(p.id));
         if(op==17) {
+            if(!transaction.remember(doc,object,id)) return reply(Code::uncertain);
             const GeData desired=p.real?GeData(static_cast<Float>(y)/static_cast<Float>(p.factor)):GeData(static_cast<Int32>(y));
             if(!object->SetParameter(parameter,desired,DESCFLAGS_SET::NONE)) return reply(Code::uncertain);
         }
@@ -277,6 +333,7 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         if(setter) {
             std::array<double,3> decoded{};
             if(!decode_scene_vector(codec,desired,decoded)) return reply(Code::invalid);
+            if(!transaction.remember(doc,object,id)) return reply(Code::uncertain);
             (object->*setter)(Vector(decoded[0],decoded[1],decoded[2]));
         } else if(x||y||z) return reply(Code::invalid);
         std::array<double,3> value{};
@@ -289,6 +346,7 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
     const DescID parameter=ConstDescID(DescLevel(PRIM_CUBE_LEN));
     if(op==7) {
         if(x<1||x>10000||y<1||y>10000||z<1||z>10000) return reply(Code::invalid);
+        if(!transaction.remember(doc,object,id)) return reply(Code::uncertain);
         if(!object->SetParameter(parameter,GeData(Vector(x,y,z)),DESCFLAGS_SET::NONE)) return reply(Code::uncertain);
     } else if(x||y||z) return reply(Code::invalid);
     GeData value;
@@ -317,15 +375,28 @@ inline bool persistent_scene_command(BaseDocument* doc) {
         if(hi<0||lo<0) return false;
         batch.frames[0][j]=static_cast<std::uint8_t>(16*hi+lo);
     }
+    // Acceptance session only. Bind the transaction and native sequence to the
+    // document and nonce; do not dereference a previously retired document.
+    static BaseDocument* session_doc=nullptr;
+    static std::string session_nonce;
+    static std::uint32_t last_seq=0;
+    static SceneTransaction transaction;
+    const auto seq=wire::read_u32(batch.frames[0],4);
+    if(session_doc!=doc || session_nonce!=nonce) {
+        if(seq!=1 || transaction.active) return false;
+        session_doc=doc; session_nonce=nonce; last_seq=0; transaction=SceneTransaction{};
+    }
+    if(seq!=last_seq+1) return false;
     wire::BatchResult result;
     auto execute=[&](const wire::Batch& in) {
         wire::BatchResult out;
         if(in.count!=1) return out;
-        out.frames[0]=scene_dispatch(doc,root,in.frames[0]);
+        out.frames[0]=scene_dispatch(doc,root,in.frames[0],transaction);
         out.count=1; out.completed=true;
         return out;
     };
     if(!headless_mailbox_exchange_with(batch,result,execute)) return false;
+    last_seq=seq;
     std::string reply="OmniBridge Session Response "+nonce+" ";
     const char hex[]="0123456789abcdef";
     for(auto b:result.frames[0]) { reply+=hex[b>>4]; reply+=hex[b&15]; }

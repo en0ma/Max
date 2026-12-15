@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, ConfigDict, create_model
 RPC=runpy.run_path(str(Path(__file__).with_name("rpc_lab.py")))
 ROOT=str(Path(__file__).resolve().parents[2])
 if ROOT not in sys.path: sys.path.insert(0,ROOT)
-from capability_registry.scene_catalog import lab_catalog, contracts, vector_codec, SCALAR_PARAMETERS, OBJECT_KINDS
+from capability_registry.scene_catalog import lab_catalog, contracts, vector_codec, SCALAR_PARAMETERS, OBJECT_KINDS, TRANSACTION_WRITES, TRANSACTION_READS
 from capability_registry.scene_schema import compile_models
 
 TOOLS={row["name"] for row in contracts()}
@@ -43,13 +43,14 @@ def register(server,session,manifest=None):
     namespace=secrets.token_hex(16)
     sequence=0
     closed=False
+    transaction=False
     # Batch and single invocations share the same serialized transport.
     def opaque(i): return namespace+":"+str(i) if i else ""
     def local(value):
         if not isinstance(value,str) or not value.startswith(namespace+":"):
             raise ValueError("foreign scene identity")
         n=value[len(namespace)+1:]
-        if not n.isascii() or not n.isdecimal() or len(n)>2 or not 1<=int(n)<=64 or str(int(n))!=n:
+        if not n.isascii() or not n.isdecimal() or len(n)>2 or not 1<=int(n)<=RPC["SCENE_MAX"] or str(int(n))!=n:
             raise ValueError("invalid object identity")
         return int(n)
     def material_id(i): return namespace+":m"+str(i)
@@ -64,7 +65,11 @@ def register(server,session,manifest=None):
         # Encode the reviewed field types into the existing native fixed frame.
         if op==4:
             frame=(KINDS[args["kind"]],local(args["parent_id"]) if args["parent_id"] else 0,0,0)
-        elif op==10: frame=(0,0,0,0)
+        elif op in (10,33,34,35): frame=(0,0,0,0)
+        elif op in (31,32):
+            p=SCALAR_PARAMETERS[args["parameter"]]
+            if op==31 and not p["minimum"]<=args["value"]<=p["maximum"]: raise ValueError("keyframe value out of bounds")
+            frame=(local(args["object_id"]),p["selector"],args["frame"],args.get("value",0))
         elif op==26: frame=(0,*args["rgb_permille"])
         elif op in (27,28): frame=(local_material(args["material_id"]),*args.get("rgb_permille",[0,0,0]))
         elif op==29: frame=(local(args["object_id"]),local_material(args["material_id"]),0,0)
@@ -88,10 +93,11 @@ def register(server,session,manifest=None):
             frame=(ident,*values)
         return row,frame
     def execute(prepared):
-        nonlocal sequence,closed
+        nonlocal sequence,closed,transaction
         row,frame=prepared
         op=row["opcode"]
         if closed: raise ValueError("scene closed")
+        if (op==33 and transaction) or (op in (34,35) and not transaction) or (transaction and op not in TRANSACTION_WRITES|TRANSACTION_READS|{34,35}): raise Rejected("invalid transaction operation")
         raw=RPC["scene_request"](sequence+1,op,*frame)
         sequence+=1
         try:
@@ -101,10 +107,15 @@ def register(server,session,manifest=None):
             if status: raise Rejected("object missing or operation unsupported")
             if op in (4,9,19,20):
                 i,k,p=result
-                if not 1<=i<=64 or not 0<=p<=64 or k not in KINDS.values(): raise RuntimeError("invalid identity readback")
+                if not 1<=i<=RPC["SCENE_MAX"] or not 0<=p<=RPC["SCENE_MAX"] or k not in KINDS.values(): raise RuntimeError("invalid identity readback")
                 if op==4 and (k,p)!=(frame[0],frame[1]): raise RuntimeError("create readback mismatch")
                 if op==9 and i!=frame[0]: raise RuntimeError("inspect readback mismatch")
                 out={"object_id":opaque(i),"kind":next(name for name,v in KINDS.items() if v==k),"parent_id":opaque(p)}
+            elif op in (31,32):
+                out={"parameter":next(k for k,p in SCALAR_PARAMETERS.items() if p["selector"]==result[0]),"frame":result[1],"value":result[2]}
+            elif op in (33,34,35):
+                transaction=op==33
+                out={"verified":True}
             elif op in (26,29,30):
                 out={"material_id":material_id(result[0])}
             elif op in (23,24):
@@ -294,6 +305,29 @@ async def check(session,listed):
     stale_material=material.rsplit("m",1)[0]+"m64"
     bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["assign_material"],"arguments":{"object_id":mesh,"material_id":stale_material}})
     if not bad.isError: raise ValueError("stale material accepted")
+    bend=(await call("create_object",kind="bend",parent_id=mesh))["object_id"]
+    for name in ("set_scalar_parameter","get_scalar_parameter"):
+        args={"object_id":bend,"parameter":"bend.strength_mrad"}
+        if name.startswith("set"): args["value"]=500
+        if await call(name,**args)!={"parameter":"bend.strength_mrad","value":500}: raise ValueError("bend parameter")
+    for frame,value in ((0,75),(24,100)):
+        args={"object_id":s,"parameter":"sphere.radius","frame":frame}
+        if await call("set_scalar_keyframe",**args,value=value)!={"parameter":"sphere.radius","frame":frame,"value":value}: raise ValueError("keyframe write")
+        if await call("get_scalar_keyframe",**args)!={"parameter":"sphere.radius","frame":frame,"value":value}: raise ValueError("keyframe read")
+    bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["get_scalar_keyframe"],"arguments":{"object_id":s,"parameter":"sphere.radius","frame":12}})
+    if not bad.isError: raise ValueError("missing key accepted")
+    await call("begin_edit_transaction")
+    edits=[{"capability_id":ids["set_position"],"arguments":{"object_id":a,"position":[100,200,300]}},
+           {"capability_id":ids["set_cube_dimensions"],"arguments":{"object_id":b,"dimensions":[200,400,200]}}]
+    changed=await session.call_tool("invoke_batch",arguments={"calls":edits})
+    if changed.isError or not changed.structuredContent["completed"]: raise ValueError("transaction edits")
+    await call("rollback_edit_transaction")
+    if await call("get_position",object_id=a)!={"position":[-ax,100,0]}: raise ValueError("undo transform mismatch")
+    if await call("get_cube_dimensions",object_id=b)!={"dimensions":[150,300,150]}: raise ValueError("undo size mismatch")
+    await call("begin_edit_transaction")
+    await call("set_position",object_id=light,position=[0,400,-200])
+    await call("commit_edit_transaction")
+    if await call("get_position",object_id=light)!={"position":[0,400,-200]}: raise ValueError("commit mismatch")
     print("OMNI_STAGE scene_save",flush=True)
     if await call("save_scene")!={"objects":RPC["SCENE_OBJECTS"],"verified":True}: raise ValueError("save mismatch")
     bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["get_position"],"arguments":{"object_id":a}})

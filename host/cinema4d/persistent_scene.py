@@ -1,4 +1,5 @@
 """Persistent isolated document with native command carrier and independent save verification."""
+import copy
 import json
 import math
 import os
@@ -21,6 +22,8 @@ class LiveScene:
         c4d.documents.SetActiveDocument(self.doc)
         self.expected={}
         self.materials={}
+        self.transaction=None
+        self.doc.SetFps(24)
         self.closed=False
         self.seq=0
     def verify(self,doc,name):
@@ -40,7 +43,7 @@ class LiveScene:
             found_materials[ident]=material
         if set(found_materials)!=set(self.materials): raise RuntimeError("missing material")
         seen=set()
-        kinds={1:c4d.Onull,2:c4d.Ocube,3:c4d.Osphere,4:c4d.Ocamera,5:c4d.Olight,6:c4d.Oextrude,7:c4d.Opolygon,8:c4d.Ospline}
+        kinds={1:c4d.Onull,2:c4d.Ocube,3:c4d.Osphere,4:c4d.Ocamera,5:c4d.Olight,6:c4d.Oextrude,7:c4d.Opolygon,8:c4d.Ospline,9:c4d.Obend}
         def visit(obj,parent):
             while obj is not None:
                 key=obj.GetName()
@@ -63,6 +66,11 @@ class LiveScene:
                 for parameter,value in item.get("scalar_parameters",{}).items():
                     spec=RPC["_SCENE_CATALOG"]["SCALAR_PARAMETERS"][parameter]
                     if not math.isclose(obj[getattr(c4d,spec["sdk_symbol"])]*spec["factor"],value,rel_tol=0,abs_tol=1e-5): raise RuntimeError("scalar parameter persistence mismatch")
+                if "keys" in item:
+                    for frame,value in item["keys"].items():
+                        track=obj.FindCTrack(c4d.DescID(c4d.DescLevel(c4d.PRIM_SPHERE_RAD,c4d.DTYPE_REAL,0)))
+                        key=track.GetCurve().FindKey(c4d.BaseTime(frame,24)) if track else None
+                        if not key or key["key"].GetValue()!=value: raise RuntimeError("keyframe persistence mismatch")
                 tag=obj.GetTag(c4d.Ttexture)
                 assignment=item.get("material")
                 if assignment is not None:
@@ -78,6 +86,25 @@ class LiveScene:
                 obj=obj.GetNext()
         visit(root.GetDown(),0)
         if seen!=set(self.expected): raise RuntimeError("missing objects")
+    def edit_state(self):
+        c4d=self.c4d
+        def vector(v): return (v.x,v.y,v.z)
+        state={}
+        def walk(obj):
+            while obj is not None:
+                ident=int(obj.GetName()[7:])
+                row=self.expected[ident]
+                data={"position":vector(obj.GetRelPos()),"rotation":vector(obj.GetRelRot()),"scale":vector(obj.GetRelScale())}
+                if row["kind"]==2: data["dimensions"]=vector(obj[c4d.PRIM_CUBE_LEN])
+                for name,spec in RPC["_SCENE_CATALOG"]["SCALAR_PARAMETERS"].items():
+                    if obj.GetType()==getattr(c4d,spec["object_symbol"]):
+                        data[name]=obj[getattr(c4d,spec["sdk_symbol"])]
+                state[ident]=data
+                walk(obj.GetDown())
+                obj=obj.GetNext()
+        walk(self.root.GetDown())
+        return state
+
     def execute(self,raw):
         if self.closed: raise RuntimeError("closed scene")
         op=RPC["scene_validate"](raw,self.seq+1)
@@ -91,7 +118,22 @@ class LiveScene:
         response=bytes.fromhex(name[len(prefix):])
         status,result=RPC["scene_response"](raw,response)
         if not status:
-            if op==4:
+            if op==33:
+                if self.transaction is not None: raise RuntimeError("nested transaction")
+                self.transaction=(copy.deepcopy(self.expected),self.edit_state())
+            elif op==34:
+                if self.transaction is None: raise RuntimeError("missing transaction")
+                self.transaction=None
+                self.verify(self.doc,name)
+            elif op==35:
+                if self.transaction is None: raise RuntimeError("missing transaction")
+                self.expected,before=self.transaction
+                self.transaction=None
+                if self.edit_state()!=before: raise RuntimeError("undo state mismatch")
+                self.verify(self.doc,name)
+            elif op==31:
+                self.expected[ident].setdefault("keys",{})[y]=z
+            elif op==4:
                 i,k,p=result
                 if i!=self.seq or i in self.expected or (k,p)!=(ident,x): raise RuntimeError("create mismatch")
                 self.expected[i]={"kind":k,"parent":p,"position":(0,0,0),"dimensions":None}

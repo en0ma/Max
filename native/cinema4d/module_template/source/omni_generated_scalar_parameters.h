@@ -11,6 +11,7 @@ inline bool scalar_parameter(std::uint32_t selector,ScalarParameter& out) {
     case 2: out={Osphere,PRIM_SPHERE_SUB,false,4,128,1}; return true;
     case 3: out={Ocamera,CAMERA_FOCUS,true,15,300,1}; return true;
     case 4: out={Olight,LIGHT_BRIGHTNESS,true,1,1000,1000}; return true;
+    case 6: out={Obend,BENDOBJECT_STRENGTH,true,1,1000,1000}; return true;
     case 5: out={Oextrude,EXTRUDEOBJECT_EXTRUSIONOFFSET,true,1,10000,1}; return true;
     default: return false;
     }

@@ -134,9 +134,9 @@ def city_response(raw,response):
 
 # Session requests use the same fixed wire sizes, separate negotiated mode.
 # Payload: id/type, three unsigned values, two reserved zeros.
-SCENE_MAX=64
-SCENE_CALLS=60
-SCENE_OBJECTS=9
+SCENE_MAX=96
+SCENE_CALLS=79
+SCENE_OBJECTS=10
 # Read the same reviewed catalog in the isolated c4dpy and client interpreters.
 import runpy as _runpy
 _SCENE_CATALOG=_runpy.run_path(str(Path(__file__).resolve().parents[2]/"capability_registry"/"scene_catalog.py"))
@@ -152,17 +152,20 @@ def scene_request(seq,op,ident=0,x=0,y=0,z=0,index=0,reserved=0):
     if any(type(v) is not int or not 0<=v<=0xffffffff for v in values):
         raise ValueError("invalid session frame")
     row=_SCENE_ROWS.get(op)
-    if not 1<=seq<=SCENE_MAX or row is None or ident>64:
+    if not 1<=seq<=SCENE_MAX or row is None or ident>SCENE_MAX:
         raise ValueError("invalid session operation")
     if reserved or (index and op not in (21,22,23,24)): raise ValueError("reserved scene fields")
     if op==4:
-        if ident not in _SCENE_CATALOG["ALLOCATABLE_KINDS"].values() or x>64 or y or z: raise ValueError("invalid create")
-    elif op==10:
-        if ident or x or y or z: raise ValueError("invalid close")
+        if ident not in _SCENE_CATALOG["ALLOCATABLE_KINDS"].values() or x>SCENE_MAX or y or z: raise ValueError("invalid create")
+    elif op in (10,33,34,35):
+        if ident or x or y or z: raise ValueError("invalid control")
+    elif op in (31,32):
+        p=_SCENE_CATALOG["scalar_parameter"](x)
+        if not ident or x!=1 or p is None or y>240 or (op==31 and not p["minimum"]<=z<=p["maximum"]) or (op==32 and z): raise ValueError("invalid keyframe")
     elif op==26:
         if ident or max(x,y,z)>1000: raise ValueError("invalid material color")
     elif op==29:
-        if not ident or not 1<=x<=64 or y or z: raise ValueError("invalid material assignment")
+        if not ident or not 1<=x<=SCENE_MAX or y or z: raise ValueError("invalid material assignment")
     elif op==30:
         if not ident or x or y or z: raise ValueError("invalid material query")
     elif op in (19,20):
@@ -197,7 +200,7 @@ def scene_response(raw,response):
     if magic!=MAGIC or n!=seq or status not in (0,3,4):
         raise ValueError("session failed or uncertain")
     if status and (x or y or z): raise ValueError("invalid error response")
-    if op==10 and (status or y or z or x>64): raise ValueError("invalid close response")
+    if op==10 and (status or y or z or x>SCENE_MAX): raise ValueError("invalid close response")
     if not status:
         row=_SCENE_ROWS[op]
         codec=_vector_codec(row)
@@ -205,10 +208,14 @@ def scene_response(raw,response):
             if not _vector_bounds(row,(x,y,z)): raise ValueError("invalid vector response")
             if codec[0] in row["input_types"] and (x,y,z)!=(a,b,c): raise ValueError("vector readback mismatch")
         elif op==4 and (x!=seq or (y,z)!=(ident,a)): raise ValueError("create readback mismatch")
-        elif op==9 and (x!=ident or y not in _SCENE_CATALOG["OBJECT_KINDS"].values() or z>64): raise ValueError("inspect readback mismatch")
+        elif op==9 and (x!=ident or y not in _SCENE_CATALOG["OBJECT_KINDS"].values() or z>SCENE_MAX): raise ValueError("inspect readback mismatch")
+        elif op in (31,32):
+            p=_SCENE_CATALOG["scalar_parameter"](a)
+            if x!=a or y!=b or p is None or not p["minimum"]<=z<=p["maximum"] or (op==31 and z!=c): raise ValueError("keyframe readback mismatch")
+        elif op in (33,34,35) and (x,y,z)!=(1,0,0): raise ValueError("transaction readback mismatch")
         elif op==26 and (x,y,z)!=(seq,0,0): raise ValueError("material creation readback mismatch")
         elif op==29 and (x,y,z)!=(a,0,0): raise ValueError("material assignment mismatch")
-        elif op==30 and (not 1<=x<=64 or y or z): raise ValueError("material assignment readback mismatch")
+        elif op==30 and (not 1<=x<=SCENE_MAX or y or z): raise ValueError("material assignment readback mismatch")
         elif op in (19,20) and (x,y,z)!=(seq,7 if op==19 else 8,ident): raise ValueError("geometry creation readback mismatch")
         elif op in (23,24) and (max(x,y,z)>=16 or len({x,y,z})!=3 or (op==23 and (x,y,z)!=(a,b,c))): raise ValueError("triangle readback mismatch")
         elif op==25 and (not 2<=x<=16 or y>max(0,x-2) or z): raise ValueError("geometry count mismatch")

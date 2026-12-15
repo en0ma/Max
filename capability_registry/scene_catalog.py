@@ -41,6 +41,11 @@ SPECS=(
     ("get_material_color",28,"read",("GetParameter",),"Read a managed standard material RGB color in thousandths."),
     ("assign_material",29,"write",("Alloc","InsertTag","SetMaterial","GetMaterial"),"Assign a managed standard material to a mesh or primitive."),
     ("get_material_assignment",30,"read",("GetTag","GetMaterial"),"Read a managed object material assignment."),
+    ("set_scalar_keyframe",31,"write",("FindCTrack","Alloc","InsertTrackSorted","GetCurve","AddKey","FindKey","SetValue","GetValue"),"Set an exact reviewed floating-point scalar animation key at a frame (24 fps)."),
+    ("get_scalar_keyframe",32,"read",("FindCTrack","GetCurve","FindKey","GetValue"),"Read an exact reviewed floating-point scalar animation key at a frame (24 fps)."),
+    ("begin_edit_transaction",33,"write",("StartUndo",),"Begin an isolated reversible transform/parameter edit transaction."),
+    ("commit_edit_transaction",34,"write",("EndUndo",),"Commit the active reversible edit transaction."),
+    ("rollback_edit_transaction",35,"write",("EndUndo","DoUndo"),"Undo the active reversible edit transaction and independently verify its original state."),
 )
 # The reviewed wire contract is the single source of MCP schemas and codecs.
 # Field types encode the semantic boundary, not arbitrary SDK types.
@@ -72,6 +77,11 @@ WIRE_CONTRACTS={
     28: ({"material_id":"material_id"},{"rgb_permille":"color3"}),
     29: ({"object_id":"object_id","material_id":"material_id"},{"material_id":"material_id"}),
     30: ({"object_id":"object_id"},{"material_id":"material_id"}),
+    31: ({"object_id":"object_id","parameter":"animatable_parameter","frame":"animation_frame","value":"scalar_value"},{"parameter":"animatable_parameter","frame":"animation_frame","value":"scalar_value"}),
+    32: ({"object_id":"object_id","parameter":"animatable_parameter","frame":"animation_frame"},{"parameter":"animatable_parameter","frame":"animation_frame","value":"scalar_value"}),
+    33: ({},{"verified":"verified_true"}),
+    34: ({},{"verified":"verified_true"}),
+    35: ({},{"verified":"verified_true"}),
 }
 # Native value = (wire integer - bias) / factor. Bounds are reviewed semantic
 # units, not limits of the native SDK. Rotation is intentionally limited to
@@ -93,15 +103,20 @@ SCALAR_PARAMETERS={
     "sphere.segments":{"selector":2,"object_kind":"sphere","object_symbol":"Osphere","sdk_symbol":"PRIM_SPHERE_SUB","native_type":"Int32","minimum":4,"maximum":128,"factor":1},
     "camera.focal_length":{"selector":3,"object_kind":"camera","object_symbol":"Ocamera","sdk_symbol":"CAMERA_FOCUS","native_type":"Float","minimum":15,"maximum":300,"factor":1},
     "light.intensity_permille":{"selector":4,"object_kind":"light","object_symbol":"Olight","sdk_symbol":"LIGHT_BRIGHTNESS","native_type":"Float","minimum":1,"maximum":1000,"factor":1000},
+    "bend.strength_mrad":{"selector":6,"object_kind":"bend","object_symbol":"Obend","sdk_symbol":"BENDOBJECT_STRENGTH","native_type":"Float","minimum":1,"maximum":1000,"factor":1000},
     "extrude.offset":{"selector":5,"object_kind":"extrude","object_symbol":"Oextrude","sdk_symbol":"EXTRUDEOBJECT_EXTRUSIONOFFSET","native_type":"Float","minimum":1,"maximum":10000,"factor":1},
 }
+
+ANIMATABLE_PARAMETERS=("sphere.radius",)
+TRANSACTION_WRITES=frozenset({5,7,12,14,17})
+TRANSACTION_READS=frozenset({6,8,9,11,13,15,18,22,24,25,28,30,32})
 
 def scalar_parameter(selector):
     return next((p for p in SCALAR_PARAMETERS.values() if p["selector"]==selector),None)
 
 # Stable object-kind codes; geometry kinds require the sized allocation contract.
-OBJECT_KINDS={"null":1,"cube":2,"sphere":3,"camera":4,"light":5,"extrude":6,"mesh":7,"spline":8}
-ALLOCATABLE_KINDS={k:v for k,v in OBJECT_KINDS.items() if v<=6}
+OBJECT_KINDS={"null":1,"cube":2,"sphere":3,"camera":4,"light":5,"extrude":6,"mesh":7,"spline":8,"bend":9}
+ALLOCATABLE_KINDS={k:v for k,v in OBJECT_KINDS.items() if v<=6 or v==9}
 GEOMETRY_MAX=16
 def vector_codec(row):
     fields=[(name,kind) for name,kind in row["output_types"].items() if kind in VECTOR_CODECS]
@@ -124,8 +139,11 @@ def contracts():
         inputs,outputs=WIRE_CONTRACTS[op]
         row["input_types"]=dict(inputs)
         row["output_types"]=dict(outputs)
-        if op in (17,18):
-            row["scalar_parameters"]={k:dict(v) for k,v in SCALAR_PARAMETERS.items()}
+        if op in (17,18,31,32):
+            row["scalar_parameters"]={k:dict(v) for k,v in SCALAR_PARAMETERS.items() if op in (17,18) or k in ANIMATABLE_PARAMETERS}
+        if op in (33,34,35):
+            row["transaction_write_opcodes"]=sorted(TRANSACTION_WRITES)
+            row["transaction_read_opcodes"]=sorted(TRANSACTION_READS)
         if name=="save_scene":
             # Persistence is performed by the trusted Python host adapter, not a native C++ call.
             row["host_api_symbols"]=["c4d.documents.SaveDocument","c4d.documents.LoadDocument"]

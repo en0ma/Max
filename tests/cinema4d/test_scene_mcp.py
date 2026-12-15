@@ -1,4 +1,5 @@
 """Actual SDK MCP client/server and authenticated socket, fake native scene owner."""
+import copy
 import sys
 import threading
 import unittest
@@ -10,7 +11,9 @@ class SceneTests(unittest.TestCase):
         objects={}
         materials={}
         calls=[]
+        snapshot=None
         def execute(raw):
+            nonlocal snapshot
             self.assertEqual(threading.get_ident(),owner)
             _,seq,op,i,x,y,z,index,_=rpc.REQ.unpack(raw)
             calls.append(op)
@@ -18,7 +21,7 @@ class SceneTests(unittest.TestCase):
             result=(0,0,0)
             if op==4:
                 n=seq
-                objects[n]={"kind":i,"parent":x,"pos":(10000,)*3,"size":(200,)*3,"rot":(1000,)*3,"scale":(1000,)*3,"params":{1:100,2:16,3:35,4:1000,5:100}}
+                objects[n]={"kind":i,"parent":x,"pos":(10000,)*3,"size":(200,)*3,"rot":(1000,)*3,"scale":(1000,)*3,"params":{1:100,2:16,3:35,4:1000,5:100,6:0}}
                 result=(n,i,x)
             elif op in (19,20):
                 k=7 if op==19 else 8
@@ -32,6 +35,15 @@ class SceneTests(unittest.TestCase):
                 else:
                     if op==27: materials[i]=(x,y,z)
                     result=materials[i]
+            elif op==33:
+                if snapshot is not None: status=3
+                else: snapshot=copy.deepcopy(objects); result=(1,0,0)
+            elif op in (34,35):
+                if snapshot is None: status=3
+                else:
+                    if op==35: objects.clear(); objects.update(snapshot)
+                    snapshot=None
+                    result=(1,0,0)
             elif op==10: result=(len(objects),0,0)
             elif i not in objects: status=4
             else:
@@ -57,10 +69,17 @@ class SceneTests(unittest.TestCase):
                 if op in (14,15): result=obj["scale"]
                 if op==9: result=(i,obj["kind"],obj["parent"])
                 if op in (17,18):
-                    if obj["kind"]!={1:3,2:3,3:4,4:5,5:6}[x]: status=3
+                    if obj["kind"]!={1:3,2:3,3:4,4:5,5:6,6:9}[x]: status=3
                     else:
                         if op==17: obj["params"][x]=y
                         result=(x,obj["params"][x],0)
+                if op in (31,32):
+                    keys=obj.setdefault("keys",{})
+                    if obj["kind"]!=3: status=3
+                    elif op==32 and y not in keys: status=4
+                    else:
+                        if op==31: keys[y]=z
+                        result=(x,y,keys[y])
                 if op in (29,30):
                     if op==29:
                         if x not in materials: status=4
@@ -90,8 +109,8 @@ class SceneTests(unittest.TestCase):
         self.assertTrue(report["session_closed"])
         self.assertEqual(report["batches"],rpc.SCENE_CALLS)
         self.assertEqual(report["routed_batches"],rpc.SCENE_CALLS)
-        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,12,14,9,6,11,8,13,15,9,7,4,16,4,9,16,16,17,18,17,18,17,19,21,22,23,24,25,22,4,20,21,22,25,4,4,9,22,17,18,17,18,17,18,26,27,28,29,30,29,10])
-        self.assertEqual(set(objects),{1,2,3,4,32,39,40,44,45})
+        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,12,14,9,6,11,8,13,15,9,7,4,16,4,9,16,16,17,18,17,18,17,19,21,22,23,24,25,22,4,20,21,22,25,4,4,9,22,17,18,17,18,17,18,26,27,28,29,30,29,4,17,18,31,32,31,32,32,33,5,7,35,6,8,33,5,34,6,10])
+        self.assertEqual(set(objects),{1,2,3,4,32,39,40,44,45,60})
         self.assertEqual(len(objects),rpc.SCENE_OBJECTS)
         self.assertEqual(objects[32]["faces"][1],(1,2,3))
         self.assertEqual(objects[40]["parent"],39)
@@ -100,13 +119,27 @@ class SceneTests(unittest.TestCase):
         self.assertEqual(objects[44]["params"][3],50)
         self.assertEqual(objects[45]["params"][4],750)
         self.assertEqual(objects[39]["params"][5],120)
+        self.assertEqual(objects[60]["params"][6],500)
+        self.assertEqual(objects[4]["keys"],{0:75,24:100})
+        self.assertEqual(objects[45]["pos"],(10000,10400,9800))
+        self.assertEqual(objects[3]["size"],(150,300,150))
     def test_sequence_and_bounds(self):
         raw=rpc.scene_request(1,4,2)
         self.assertEqual(rpc.scene_validate(raw,1),4)
         with self.assertRaises(ValueError): rpc.scene_validate(raw,2)
-        for args in ((65,4,2),(1,5,1,20001),(1,7,1,0,1,1),(1,4,7),(1,10,1)):
+        for args in ((97,4,2),(1,5,1,20001),(1,7,1,0,1,1),(1,4,7),(1,10,1)):
             with self.assertRaises(ValueError): rpc.scene_request(*args)
         with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,6,0,0,0))
+    def test_keyframe_and_transaction_wire(self):
+        raw=rpc.scene_request(63,31,4,1,0,75)
+        self.assertEqual(rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,63,0,1,0,75)),(0,(1,0,75)))
+        with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,63,0,1,1,75))
+        for args in ((1,31,4,2,0,75),(1,31,4,1,241,75),(1,31,4,1,0,0),(1,32,4,1,0,75),(1,33,1),(1,35,0,1)):
+            with self.assertRaises(ValueError): rpc.scene_request(*args)
+        for op in (33,34,35):
+            raw=rpc.scene_request(1,op)
+            self.assertEqual(rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,0,1,0,0)),(0,(1,0,0)))
+            with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,0,0,0,0))
     def test_material_identity_and_color_wire(self):
         raw=rpc.scene_request(54,26,0,1000,0,0)
         self.assertEqual(rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,54,0,54,0,0)),(0,(54,0,0)))
@@ -187,7 +220,7 @@ class SceneTests(unittest.TestCase):
         labels=[{"kind":"function_declarator","label":s if s=="InsertObject" else s+"()"} for row in contracts() for s in row["native_symbols"]]
         records=[{"header":"frameworks/cinema.framework/source/fixture.h","symbols":labels}]
         manifest=build(records,"a"*64)
-        self.assertEqual(len(lab_catalog(manifest)),27)
+        self.assertEqual(len(lab_catalog(manifest)),32)
         self.assertFalse(manifest["runtime_enabled"])
         save=next(row for row in manifest["capabilities"] if row["name"]=="save_scene")
         self.assertEqual(save["native_symbols"],[])
