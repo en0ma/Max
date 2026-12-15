@@ -239,3 +239,7 @@ Register Function::IsPure() const as the first reviewed reflected metadata capab
 ## Licensed multi-client transport conformance
 
 Run two actual authenticated socket clients against separate managed documents, with owner-thread pumping, independent native allocation/readback/save, checkpoint publication and retirement. Replayed connection credentials must be rejected. The same conformance function is exercised by fixture CI. Reject network grants while a transaction is active.
+
+## Document-preserving external editor and GUI scope
+
+Add a separate owner-thread external document editor instead of forcing arbitrary scenes into the native synthetic-root/ordinal-name contract. Preserve the loaded document, names, FPS, unknown nodes, materials and tracks. Use scoped identities, reviewed typed transforms/geometry/material/parameter edits, whole-file rollback snapshots and independent save/reopen readback. No arbitrary code or dynamic SDK method invocation. GUI automation is optional for GUI-only workflows; owner-thread execution is mandatory but does not require UI automation. Native production promotion remains evidence-gated.

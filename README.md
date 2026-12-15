@@ -15,7 +15,7 @@ Cinema 4D first · Houdini planned · C++20 + Python · Evidence-gated developme
 
 </div>
 
-> **Research preview, December 2026.** OmniBridge is a native SDK research and runtime laboratory, not a released production MCP server. PR #10 verified actual Cinema 4D 2027.1.1 headless native execution, authenticated RPC, MCP read/write and an editable 36-building city saved and reopened. PR #11 integrates composable scene operations and generic capability-ID discovery/invocation with the owner-thread control plane. The new integration requires fresh CI and authorized live acceptance; production routes, GUI execution and full coverage remain incomplete.
+> **Research preview, December 2026.** OmniBridge is a native SDK research and runtime laboratory, not a released production MCP server. PR #10 verified actual Cinema 4D 2027.1.1 headless native execution, authenticated RPC, MCP read/write and an editable 36-building city saved and reopened. PR #11 integrates composable scene operations and generic capability-ID discovery/invocation with the owner-thread control plane. The new integration requires fresh CI and authorized live acceptance; production routes and full coverage remain incomplete. GUI automation is optional, not a core execution dependency.
 
 ## Why OmniBridge?
 
@@ -150,7 +150,7 @@ The following results are observations from CI, not estimates of complete SDK co
 | Cinema 4D host, protocol and MCP regression | 84 Python tests on the preceding PR #11 CI; new tests added in this integration | **Fixture baseline verified** |
 | Maxon account operations | MX1 login, trial start, entitlement lookup, release and logout succeeded | **Observed** |
 | Licensed Cinema 4D baseline | PR #10 stock cube readback and host identity | **Live verified** |
-| Live native command and headless mailbox | PR #10 native assertions and owner-thread handoff | **Live verified; GUI pending** |
+| Live native command and headless mailbox | PR #10 native assertions and owner-thread handoff | **Live verified; optional GUI integration unverified** |
 | Authenticated RPC and external MCP | PR #10 separate client process, authentication rejection, native read/write | **Live verified** |
 | City regression | PR #10 36 editable buildings, saved and independently reopened | **Live verified** |
 | Persistent scene and Genome routing | PR #11 thirty-five capabilities, generic discovery/invocation/batch, generated getter/setter dispatch, owner dispatcher; prior fixture/build baseline passed | **New integration CI/live pending** |
@@ -302,9 +302,9 @@ This is the primary GitHub implementation. Earlier downloadable R001–R003 prot
 | R1 — SDK research | Syntax inventory, dependency graph, compiler checks | Implemented; semantic extraction incomplete |
 | R2 — Native kernel | Scoped handles, observation, scratch mutations, wire and mailbox | Headless baseline live verified |
 | R3 — Capability control | Registry, reviewed routing, bounded dispatcher | Fixture verified; isolated scene integration added, CI/live pending |
-| R4 — Live host | Licensed baseline, plugin load, native assertions, actual event callback | Headless verified; GUI callback pending |
+| R4 — Live host | Licensed baseline, plugin load, native assertions, owner-thread handoff | Headless verified; optional GUI callback unverified |
 | R5 — Integrated transport | Authenticated local RPC, explicit tool schemas, MCP server and client integration | PR #10 live verified; generic capability-ID path added in PR #11 |
-| R6 — Expanding coverage | Persistent scene, general binding/schema generation, broader types/lifetimes, command and parameter adapters, GUI | Started; live scene acceptance and production promotion pending |
+| R6 — Expanding coverage | Persistent scene, general binding/schema generation, broader types/lifetimes, command and parameter adapters | Started; live scene acceptance and production promotion pending |
 | R7 — Multi-host | Houdini adapter and host-independent conformance suite | Planned |
 
 Full application parity is the long-term research objective, not a current release claim. The next acceptance gate is a fresh authorized live run of the existing city and the ten-object scene composed through generic MCP capability IDs, including editable geometry, transforms, deletion and stale-identity rejection, with every native request routed by the owner dispatcher. Then expand the binding and schema compiler and promote only independently verified routes.
@@ -360,3 +360,7 @@ Trusted local `.c4d` files can be loaded for bounded hierarchy/material/tag/trac
 The reviewed `verify_reflection_invocation` capability uses the actual SDK `maxon::reflection::Function::IsPure() const` member, selected by enclosing interface, simple name, const-instance kind, exact Bool return and zero explicit parameters. The receiver is the borrowed SDK metadata instance; reflected invocation is compared with its direct SDK call. The 182-request acceptance fixture now requires this operation. Missing or ambiguous reflection metadata is rejected, never substituted by a direct-call fallback. Licensed evidence is still required.
 
 The authorized managed-session conformance path additionally exercises the actual loopback broker with two client threads, independent object creation/readback, save/checkpoint/retirement and credential replay rejection. The same test runs against the fixture owner in CI.
+
+### Document-preserving external editor
+
+For external files beyond the isolated native scene subset, use the trusted owner-thread `SceneSessions.open_external_editor` API. The SDK-loaded document is kept intact: no managed root, synthetic names, frame-rate conversion or reconstruction. It exposes a separate acceptance-only catalog through the same four generic MCP tools. Floating-point transforms and names, mesh/spline point edits, triangle/quad polygon edits, standard material color and locally reviewed typed description parameters work without discarding unknown objects or tags. Writes require a whole-document snapshot transaction, and save/reopen checks observed hierarchy and edited values. Existing animation is preserved, but animated-resource writes and arbitrary unreviewed plugin mutations are rejected. External asset packaging, arbitrary plugin serialization fidelity and licensed verification are not established. GUI automation is an optional fallback for GUI-only operations; headless SDK execution is the preferred core path.

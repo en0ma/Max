@@ -83,11 +83,12 @@ class SceneSessions:
         self.manifest=manifest; self.identity=identity; self.plugin_id=plugin_id
         self.capacity=capacity; self.scene_type=scene_type; self.sessions={}
         self.bound=set()
+        self.external_editors={}
     def _check(self):
         if get_ident()!=self.owner: raise RuntimeError("wrong owner thread")
     def open(self,checkpoint=None):
         self._check()
-        if len(self.sessions)>=self.capacity: raise ValueError("session capacity exhausted")
+        if len(self.sessions)+len(self.external_editors)>=self.capacity: raise ValueError("session capacity exhausted")
         from host.cinema4d.scene_owner import SceneOwner
         key=secrets.token_hex(16)
         scene_path,receipt_path,preview_path,_=self.store.paths(key)
@@ -97,6 +98,21 @@ class SceneSessions:
         owner=SceneOwner(scene.execute,self.manifest,self.identity,start_sequence=scene.seq)
         self.sessions[key]=(scene,owner)
         return key
+    def open_external_editor(self,path,*,rules=None):
+        self._check()
+        if len(self.sessions)+len(self.external_editors)>=self.capacity: raise ValueError("session capacity exhausted")
+        import c4d
+        from host.cinema4d.external_editor import ExternalEditor
+        editor=ExternalEditor.open(c4d,path,self.store.root,rules=rules)
+        self.external_editors[editor.namespace]=editor
+        return editor.namespace
+    def external_editor(self,key):
+        self._check()
+        return self.external_editors[key]
+    def close_external_editor(self,key):
+        self._check()
+        self.external_editors[key].close()
+        del self.external_editors[key]
     def inspect_external(self,path):
         self._check()
         import c4d
@@ -104,7 +120,7 @@ class SceneSessions:
         return inspect_external(c4d,path)
     def import_external(self,path):
         self._check()
-        if len(self.sessions)>=self.capacity: raise ValueError("session capacity exhausted")
+        if len(self.sessions)+len(self.external_editors)>=self.capacity: raise ValueError("session capacity exhausted")
         from host.cinema4d.scene_owner import SceneOwner
         key=secrets.token_hex(16)
         scene_path,receipt_path,preview_path,_=self.store.paths(key)

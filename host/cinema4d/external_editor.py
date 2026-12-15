@@ -1,0 +1,378 @@
+"""Owner-thread document-preserving external scene editing.
+
+Keep the SDK-loaded document intact: no synthetic root, renaming, topology
+reconstruction, frame-rate conversion or execution of arbitrary SDK names.
+Unknown nodes remain in the document. Only explicit reviewed edit families
+are exposed; plugin-specific semantics and external assets are not certified.
+"""
+import hashlib
+import json
+import math
+from pathlib import Path
+import secrets
+import tempfile
+from threading import get_ident
+from capability_registry.registry import key_for
+from capability_registry.scene_catalog import PARAMETERS
+from host.cinema4d.external_document import load_external,inventory,matrix
+from host.cinema4d.sessions import digest,canonical
+
+class Rejected(ValueError): pass
+
+MAX_GEOMETRY=1_000_000
+VECTOR={"type":"array","items":{"type":"number","minimum":-1e9,"maximum":1e9},"minItems":3,"maxItems":3}
+IDENT={"type":"string","minLength":1,"maxLength":80}
+NAME={"type":"string","minLength":1,"maxLength":256}
+INDEX={"type":"integer","minimum":0,"maximum":MAX_GEOMETRY-1}
+VALUE={"anyOf":[{"type":"number"},{"type":"boolean"},{"type":"string"},VECTOR]}
+SCHEMAS={
+    "inventory":("read",{}, "Inspect complete loaded object and material inventory with scoped IDs."),
+    "get_transform":("read",{"object_id":IDENT},"Read floating-point relative position, rotation and scale."),
+    "set_transform":("write",{"object_id":IDENT,"position":VECTOR,"rotation":VECTOR,"scale":VECTOR},"Set relative transform on an unanimated object; verify readback."),
+    "rename_object":("write",{"object_id":IDENT,"name":NAME},"Rename one object without changing its hierarchy."),
+    "get_geometry":("read",{"object_id":IDENT},"Read editable point and polygon counts."),
+    "get_point":("read",{"object_id":IDENT,"index":INDEX},"Read one mesh or spline point."),
+    "set_point":("write",{"object_id":IDENT,"index":INDEX,"value":VECTOR},"Edit one point without changing geometry topology."),
+    "get_polygon":("read",{"object_id":IDENT,"index":INDEX},"Read a triangle or quadrilateral polygon."),
+    "set_polygon":("write",{"object_id":IDENT,"index":INDEX,"indices":{"type":"array","minItems":3,"maxItems":4,"items":INDEX}},"Replace one polygon without resizing the mesh."),
+    "get_material_color":("read",{"material_id":IDENT},"Read standard material base color."),
+    "set_material_color":("write",{"material_id":IDENT,"value":VECTOR},"Edit standard material base color without rebuilding shaders or tags."),
+    "discover_parameters":("read",{"object_id":IDENT},"List reviewed parameters supported on the actual receiver."),
+    "get_parameter":("read",{"object_id":IDENT,"parameter":IDENT},"Read one locally reviewed parameter."),
+    "set_parameter":("write",{"object_id":IDENT,"parameter":IDENT,"value":VALUE},"Set a reviewed parameter with native type, metadata and readback checks."),
+    "begin_edit_transaction":("write",{},"Create a verified whole-document rollback snapshot."),
+    "commit_edit_transaction":("write",{},"Commit the active edit transaction."),
+    "rollback_edit_transaction":("write",{},"Restore the entire loaded document from its verified snapshot."),
+    "save_scene":("write",{},"Save a separate native C4D copy and reopen to verify observed content."),
+}
+
+def contracts():
+    return [{"id":key_for("external.document.v1:"+name),"name":name,"effect":effect,"description":description,
+             "review_scope":"isolated_external_document","runtime_enabled":False,"adapter":"cinema_python_sdk",
+             "input_schema":{"type":"object","properties":fields,"required":list(fields),"additionalProperties":False},
+             "output_schema":{"type":"object"}} for name,(effect,fields,description) in SCHEMAS.items()]
+
+def validate_value(value,schema):
+    if "anyOf" in schema:
+        for sub in schema["anyOf"]:
+            try: return validate_value(value,sub)
+            except Rejected: pass
+        raise Rejected("invalid parameter value")
+    t=schema["type"]
+    if t=="number":
+        if type(value) not in (int,float) or not math.isfinite(value) or not schema.get("minimum",-1e9)<=value<=schema.get("maximum",1e9): raise Rejected("invalid numeric value")
+        return float(value)
+    if t=="integer":
+        if type(value) is not int or not schema["minimum"]<=value<=schema["maximum"]: raise Rejected("invalid integer")
+    elif t=="boolean":
+        if type(value) is not bool: raise Rejected("invalid Boolean")
+    elif t=="string":
+        if not isinstance(value,str) or not schema.get("minLength",0)<=len(value)<=schema.get("maxLength",4096) or "\0" in value: raise Rejected("invalid text")
+    elif t=="array":
+        if type(value) is not list or not schema["minItems"]<=len(value)<=schema["maxItems"]: raise Rejected("invalid array")
+        return [validate_value(v,schema["items"]) for v in value]
+    else:
+        raise Rejected("unsupported schema")
+    return value
+
+def vec(v): return [float(v.x),float(v.y),float(v.z)]
+def close(a,b):
+    if isinstance(a,list) and isinstance(b,list): return len(a)==len(b) and all(close(x,y) for x,y in zip(a,b))
+    if type(a) in (int,float) and type(b) in (int,float): return math.isclose(a,b,rel_tol=1e-9,abs_tol=1e-7)
+    return type(a)==type(b) and a==b
+
+def topology(doc):
+    rows,_,materials=inventory(doc)
+    return [(r["id"],r["parent"],r["type"],r["tags"],r["tracks"]) for _,r in rows],[(r["type"],r["name"]) for r in materials]
+
+def observed_state(doc):
+    rows,_,materials=inventory(doc)
+    return canonical({"fps":doc.GetFps(),"objects":[{**r,"matrix":matrix(obj.GetMg())} for obj,r in rows],
+                      "materials":materials})
+
+def parameter_rules(c4d):
+    """Default explicit reviewed fields, in native units rather than wire quantization."""
+    return {name:{"type":getattr(c4d,p["object_symbol"]),"path":((getattr(c4d,p["sdk_symbol"]),
+            getattr(c4d,{"Float":"DTYPE_REAL","Int32":"DTYPE_LONG","Vector":"DTYPE_VECTOR","Bool":"DTYPE_BOOL"}[p["native_type"]]),-1),),
+            "codec":p["native_type"],"minimum":p["minimum"]/p["factor"],"maximum":p["maximum"]/p["factor"]}
+            for name,p in PARAMETERS.items()}
+
+class ExternalEditor:
+    def __init__(self,c4d,doc,workspace,source_hash,*,rules=None,source_path=None):
+        self.c4d=c4d; self.doc=doc; self.workspace=Path(workspace).resolve()
+        self.workspace.mkdir(parents=True,exist_ok=True)
+        self.source_hash=source_hash; self.source_path=source_path
+        self.namespace=secrets.token_hex(16); self.owner=get_ident()
+        self.rules=parameter_rules(c4d) if rules is None else dict(rules)
+        self.rows={r["id"]:r for r in contracts()}
+        self.by_name={r["name"]:r["id"] for r in self.rows.values()}
+        self.initial_topology=topology(doc)
+        self.edited={}; self.transaction=None; self.uncertain=False; self.closed=False
+
+    @classmethod
+    def open(cls,c4d,path,workspace,**kwargs):
+        doc,sha=load_external(c4d,path)
+        return cls(c4d,doc,workspace,sha,source_path=Path(path).resolve(),**kwargs)
+
+    def check(self):
+        if get_ident()!=self.owner: raise RuntimeError("external document owner thread required")
+        if self.closed: raise Rejected("external scene closed")
+    def oid(self,i,material=False): return self.namespace+(":m" if material else ":")+str(i)
+    def locate(self,ident,material=False,doc=None):
+        if not isinstance(ident,str): raise Rejected("invalid resource identity")
+        prefix=self.namespace+(":m" if material else ":")
+        if not ident.startswith(prefix) or not ident[len(prefix):].isdigit(): raise Rejected("foreign resource identity")
+        n=int(ident[len(prefix):])
+        doc=self.doc if doc is None else doc
+        if topology(doc)!=self.initial_topology: raise RuntimeError("external scene topology changed")
+        nodes=doc.GetMaterials() if material else [obj for obj,_ in inventory(doc)[0]]
+        if not 1<=n<=len(nodes) or ident!=self.oid(n,material): raise Rejected("stale resource identity")
+        return nodes[n-1]
+
+    def describe(self):
+        self.check()
+        rows,_,materials=inventory(self.doc)
+        return {"session_id":self.namespace,"source_sha256":self.source_hash,"fps":self.doc.GetFps(),
+                "objects":[{**r,"object_id":self.oid(r["id"]),"parent_id":self.oid(r["parent"]) if r["parent"] else ""} for _,r in rows],
+                "materials":[{**r,"material_id":self.oid(i,True)} for i,r in enumerate(materials,1)]}
+
+    def _parameter(self,obj,name,write):
+        rule=self.rules.get(name)
+        if rule is None or obj.GetType()!=rule["type"]: raise Rejected("parameter not reviewed for receiver")
+        path=rule["path"]
+        if not 1<=len(path)<=16: raise Rejected("invalid reviewed path")
+        matches=[]
+        for bc,descid,_ in obj.GetDescription(self.c4d.DESCFLAGS_DESC_NONE):
+            if descid.GetDepth()!=len(path): continue
+            if all(descid[i].id==n and descid[i].dtype==t and (creator==-1 or descid[i].creator==creator)
+                   for i,(n,t,creator) in enumerate(path)):
+                if bc is not None and not bc.GetBool(self.c4d.DESC_HIDE):
+                    matches.append((bc,descid))
+        if len(matches)!=1: raise Rejected("missing or ambiguous reviewed parameter")
+        bc,descid=matches[0]
+        if write and (bc.GetBool(self.c4d.DESC_READONLY) or not obj.GetEnabling(descid,obj.GetParameter(descid,self.c4d.DESCFLAGS_GET_NONE),self.c4d.DESCFLAGS_ENABLE_NONE,None)):
+            raise Rejected("parameter not editable")
+        return rule,descid
+
+    def _param_value(self,rule,value,*,write=False):
+        codec=rule["codec"]
+        if codec=="Vector":
+            values=validate_value(value,VECTOR) if write else vec(value)
+            if write and any(not rule["minimum"]<=x<=rule["maximum"] for x in values): raise Rejected("parameter bounds")
+            return values
+        if codec=="Bool":
+            if type(value) is not bool and (write or type(value) is not int or value not in (0,1)): raise Rejected("invalid native Boolean")
+            return bool(value)
+        if codec in ("Float","Int32"):
+            if type(value) not in ((int,) if codec=="Int32" else (int,float)) or not math.isfinite(value): raise Rejected("invalid native scalar")
+            if write and not rule["minimum"]<=value<=rule["maximum"]: raise Rejected("parameter bounds")
+            return value
+        if codec=="String": return validate_value(value,{"type":"string","maxLength":4096})
+        raise Rejected("unsupported parameter codec")
+
+    def _read(self,name,args,doc=None):
+        doc=self.doc if doc is None else doc
+        if name=="inventory": return self.describe()
+        material="material_id" in args
+        obj=self.locate(args["material_id"] if material else args["object_id"],material,doc)
+        c4d=self.c4d
+        if name=="get_transform": return {"position":vec(obj.GetRelPos()),"rotation":vec(obj.GetRelRot()),"scale":vec(obj.GetRelScale())}
+        if name=="get_name": return {"name":obj.GetName()}
+        if name=="get_geometry":
+            if not isinstance(obj,c4d.PointObject): raise Rejected("not an editable point object")
+            points=obj.GetPointCount()
+            polygons=obj.GetPolygonCount() if isinstance(obj,c4d.PolygonObject) else 0
+            if not 0<=points<=MAX_GEOMETRY or not 0<=polygons<=MAX_GEOMETRY: raise Rejected("geometry exceeds limits")
+            return {"points":points,"polygons":polygons}
+        if name in ("get_point","get_polygon"):
+            geometry=self._read("get_geometry",args,doc)
+            i=args["index"]
+            if name=="get_point":
+                if i>=geometry["points"]: raise Rejected("point index")
+                return {"value":vec(obj.GetPoint(i))}
+            if i>=geometry["polygons"]: raise Rejected("polygon index")
+            p=obj.GetPolygon(i)
+            return {"indices":[p.a,p.b,p.c] if p.c==p.d else [p.a,p.b,p.c,p.d]}
+        if name=="get_material_color":
+            if obj.GetType()!=c4d.Mmaterial: raise Rejected("not a standard material")
+            return {"value":vec(obj[c4d.MATERIAL_COLOR_COLOR])}
+        if name=="discover_parameters":
+            found=[]
+            for key in sorted(self.rules):
+                try: rule,_=self._parameter(obj,key,False)
+                except Rejected: continue
+                try: self._parameter(obj,key,True); writable=not bool(obj.GetCTracks())
+                except Rejected: writable=False
+                found.append({"parameter":key,"codec":rule["codec"],"writable":writable})
+            return {"parameters":found}
+        if name=="get_parameter":
+            rule,descid=self._parameter(obj,args["parameter"],False)
+            return {"value":self._param_value(rule,obj.GetParameter(descid,c4d.DESCFLAGS_GET_NONE))}
+        raise Rejected("unknown read")
+
+    def _prepare_write(self,name,args):
+        material="material_id" in args
+        obj=self.locate(args["material_id"] if material else args["object_id"],material)
+        if name!="rename_object" and obj.GetCTracks(): raise Rejected("animated resource requires a reviewed animation edit")
+        c4d=self.c4d
+        base={k:v for k,v in args.items() if k in ("object_id","material_id","index","parameter")}
+        reader={"set_transform":"get_transform","rename_object":"get_name","set_point":"get_point",
+                "set_polygon":"get_polygon","set_material_color":"get_material_color","set_parameter":"get_parameter"}[name]
+        self._read(reader,base)
+        desired={k:v for k,v in args.items() if k not in base}
+        if name=="set_transform":
+            if any(not 1e-6<=v<=1e6 for v in args["scale"]): raise Rejected("unsupported scale")
+            def mutate():
+                obj.SetRelPos(c4d.Vector(*args["position"]))
+                obj.SetRelRot(c4d.Vector(*args["rotation"]))
+                obj.SetRelScale(c4d.Vector(*args["scale"]))
+        elif name=="rename_object":
+            def mutate(): obj.SetName(args["name"])
+        elif name=="set_point":
+            def mutate(): obj.SetPoint(args["index"],c4d.Vector(*args["value"])); obj.Message(c4d.MSG_UPDATE)
+        elif name=="set_polygon":
+            indices=args["indices"]
+            if len(set(indices))!=len(indices) or max(indices)>=obj.GetPointCount(): raise Rejected("invalid polygon indices")
+            values=indices if len(indices)==4 else indices+[indices[-1]]
+            def mutate(): obj.SetPolygon(args["index"],c4d.CPolygon(*values)); obj.Message(c4d.MSG_UPDATE)
+        elif name=="set_material_color":
+            if any(not 0<=x<=1 for x in args["value"]): raise Rejected("color bounds")
+            def mutate(): obj[c4d.MATERIAL_COLOR_COLOR]=c4d.Vector(*args["value"])
+        else:
+            rule,descid=self._parameter(obj,args["parameter"],True)
+            value=self._param_value(rule,args["value"],write=True)
+            desired={"value":value}
+            native=c4d.Vector(*value) if rule["codec"]=="Vector" else value
+            def mutate():
+                if not obj.SetParameter(descid,native,c4d.DESCFLAGS_SET_NONE): raise RuntimeError("SDK parameter write failed")
+        return reader,base,desired,mutate
+
+    def _save_verified(self,path):
+        c4d=self.c4d
+        if path.exists() or path.is_symlink(): raise Rejected("output already exists")
+        before=observed_state(self.doc)
+        if not c4d.documents.SaveDocument(self.doc,str(path),c4d.SAVEDOCUMENTFLAGS_DONTADDTORECENTLIST,c4d.FORMAT_C4DEXPORT):
+            raise RuntimeError("external scene save failed")
+        loaded,_=load_external(c4d,path)
+        if observed_state(loaded)!=before or topology(loaded)!=self.initial_topology: raise RuntimeError("saved scene observed structure mismatch")
+        for reader,args,expected in self.edited.values():
+            actual=self._read(reader,args,loaded)
+            if actual.keys()!=expected.keys() or any(not close(actual[k],v) for k,v in expected.items()):
+                raise RuntimeError("saved edit readback mismatch")
+        if self.source_path is not None and digest(self.source_path)!=self.source_hash: raise RuntimeError("source changed")
+        return loaded
+
+    def _control(self,name):
+        if name=="begin_edit_transaction":
+            if self.transaction is not None: raise Rejected("transaction already active")
+            temp=tempfile.TemporaryDirectory(prefix="external-undo-",dir=self.workspace)
+            path=Path(temp.name)/"snapshot.c4d"
+            try:
+                self._save_verified(path)
+                self.transaction=(temp,path,digest(path),dict(self.edited),observed_state(self.doc))
+            except Exception:
+                temp.cleanup(); raise
+            return {"active":True}
+        if name in ("commit_edit_transaction","rollback_edit_transaction"):
+            if self.transaction is None: raise Rejected("no transaction")
+            temp,path,sha,edits,state=self.transaction
+            if name=="rollback_edit_transaction":
+                if digest(path)!=sha: raise RuntimeError("rollback snapshot changed")
+                restored,_=load_external(self.c4d,path)
+                if observed_state(restored)!=state or topology(restored)!=self.initial_topology:
+                    raise RuntimeError("rollback state mismatch")
+                for reader,args,expected in edits.values():
+                    actual=self._read(reader,args,restored)
+                    if any(not close(actual[k],v) for k,v in expected.items()): raise RuntimeError("rollback edit mismatch")
+                self.doc=restored; self.edited=edits; self.uncertain=False
+            elif self.uncertain: raise Rejected("uncertain transaction must roll back")
+            self.transaction=None; temp.cleanup()
+            return {"active":False}
+        if self.transaction is not None: raise Rejected("commit or roll back before saving")
+        key=secrets.token_hex(16)
+        path=self.workspace/(key+".c4d")
+        self._save_verified(path)
+        return {"checkpoint_id":key,"sha256":digest(path),"verified":True}
+
+    def prepare(self,capability_id,arguments):
+        self.check()
+        row=self.rows.get(capability_id)
+        if row is None or type(arguments) is not dict: raise Rejected("unknown capability or invalid arguments")
+        fields=SCHEMAS[row["name"]][1]
+        if set(fields)!=set(arguments): raise Rejected("invalid argument fields")
+        return row,{key:validate_value(arguments[key],schema) for key,schema in fields.items()}
+
+    def invoke(self,capability_id,arguments):
+        row,args=self.prepare(capability_id,arguments)
+        name=row["name"]
+        if self.uncertain and name!="rollback_edit_transaction": raise Rejected("external session quarantined")
+        if row["effect"]=="read": return self._read(name,args)
+        if name in ("begin_edit_transaction","commit_edit_transaction","rollback_edit_transaction","save_scene"):
+            try: return self._control(name)
+            except Rejected: raise
+            except Exception:
+                self.uncertain=True; raise
+        if self.transaction is None: raise Rejected("external writes require an active transaction")
+        reader,base,desired,mutate=self._prepare_write(name,args)
+        try:
+            mutate()
+            actual=self._read(reader,base)
+            if actual.keys()!=desired.keys() or any(not close(actual[k],v) for k,v in desired.items()):
+                raise RuntimeError("external edit readback mismatch")
+            self.edited[(reader,json.dumps(base,sort_keys=True))]=(reader,base,actual)
+            return actual
+        except Exception:
+            self.uncertain=True; raise
+
+    def close(self):
+        self.check()
+        if self.transaction is not None: raise Rejected("active transaction")
+        self.closed=True; self.doc=None
+
+def register(server,editor):
+    """The same four generic MCP tools, scoped to a trusted external editor.
+    Run the server on the owner event loop; no worker invokes SDK objects.
+    """
+    @server.tool()
+    async def search_capabilities(query:str="")->dict:
+        editor.check()
+        if len(query)>128: raise Rejected("query too long")
+        return {"capabilities":[r for r in editor.rows.values() if query==r["id"] or all(
+            w in (r["name"]+" "+r["description"]).casefold() for w in query.casefold().split())]}
+    @server.tool()
+    async def describe_capability(capability_id:str)->dict:
+        editor.check()
+        row=editor.rows.get(capability_id)
+        if row is None: raise Rejected("unknown capability")
+        return {"capability":row,"input_schema":row["input_schema"],"output_schema":row["output_schema"]}
+    @server.tool()
+    async def invoke_capability(capability_id:str,arguments:dict)->dict:
+        return {"capability_id":capability_id,"result":editor.invoke(capability_id,arguments)}
+    @server.tool()
+    async def invoke_batch(calls:list[dict])->dict:
+        if not 1<=len(calls)<=8: raise Rejected("batch limit")
+        prepared=[]
+        for call in calls:
+            if set(call)!={"capability_id","arguments"}: raise Rejected("invalid batch item")
+            prepared.append(editor.prepare(call["capability_id"],call["arguments"]))
+        active=editor.transaction is not None
+        for row,_ in prepared:
+            name=row["name"]
+            if name=="begin_edit_transaction":
+                if active: raise Rejected("nested transaction")
+                active=True
+            elif name in ("commit_edit_transaction","rollback_edit_transaction"):
+                if not active: raise Rejected("no transaction")
+                active=False
+            elif name=="save_scene":
+                if active: raise Rejected("transaction active")
+            elif row["effect"]=="write" and not active: raise Rejected("external writes require transaction")
+        outcomes=[]; failed=False
+        for row,args in prepared:
+            if failed: outcomes.append({"capability_id":row["id"],"status":"not_executed"}); continue
+            try: outcomes.append({"capability_id":row["id"],"status":"verified","result":editor.invoke(row["id"],args)})
+            except Rejected:
+                failed=True; outcomes.append({"capability_id":row["id"],"status":"rejected"})
+            except Exception:
+                failed=True; outcomes.append({"capability_id":row["id"],"status":"state_uncertain"})
+        return {"completed":not failed,"outcomes":outcomes}
