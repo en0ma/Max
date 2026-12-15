@@ -271,3 +271,7 @@ Add deterministic quad splitting on the reviewed tagless non-n-gon mesh subset, 
 ## Reviewed subtree and resource policies, UV remap and transform curves
 
 Add trusted reference-policy hooks for subtree clone/delete, SDK alias translation, explicit reviewed plugin object allocation and stable IDs. Add UVW-only triangulation remap, synchronized transform XYZ keys and reviewed manual spline tangent offsets. Reject missing reference policy and unsupported tags; preserve snapshot recovery. Tests cover subtree clone/delete and restored identities.
+
+## External graph topology, n-gon modeling, isolated packaging and frame rendering
+
+Add installed graph recipes with exact pre/post node/edge inventories and SDK graph transactions, native untriangulate with n-gon count verification, strict resolved asset containment and bounded standard-render frame sequences using a disposable clone. Review renderer, range and multipass settings separately from actual multipass artifact output. No arbitrary graph templates or external destinations are accepted from the caller. Add fixture isolation tests and preserve licensed conformance gates.

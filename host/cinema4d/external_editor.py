@@ -45,11 +45,14 @@ SCHEMAS={
     "replace_mesh":("write",{"object_id":IDENT,"points":{"type":"array","minItems":3,"maxItems":4096,"items":VECTOR},"polygons":{"type":"array","minItems":1,"maxItems":4096,"items":{"type":"array","minItems":3,"maxItems":4,"items":INDEX}}},"Resize and replace a tagless non-n-gon polygon mesh."),
     "triangulate_mesh":("write",{"object_id":IDENT},"Split quads into triangles using a deterministic diagonal on a tagless non-n-gon mesh."),
     "triangulate_uv_mesh":("write",{"object_id":IDENT},"Triangulate a non-n-gon mesh and remap its sole UVW tag."),
+    "create_ngons":("write",{"object_id":IDENT,"expected_ngons":{"type":"integer","minimum":1,"maximum":4096}},"Run SDK untriangulate with n-gons on a tagless static mesh; verify expected count."),
     "get_ngons":("read",{"object_id":IDENT},"Inspect SDK polygon-to-n-gon grouping."),
     "get_uv":("read",{"object_id":IDENT,"index":INDEX},"Read four corners of an existing unambiguous UVW tag."),
     "set_uv":("write",{"object_id":IDENT,"index":INDEX,"corners":{"type":"array","minItems":4,"maxItems":4,"items":VECTOR}},"Edit existing UVW polygon corners."),
     "inspect_shaders":("read",{"material_id":IDENT},"Inventory classic shader hierarchy and known bitmap filename labels."),
     "inspect_node_material":("read",{"material_id":IDENT},"Inspect nodes in known Standard and Redshift material spaces."),
+    "get_reviewed_graph":("read",{"material_id":IDENT,"graph":IDENT},"Read nodes and explicit connections of a locally reviewed graph space."),
+    "edit_reviewed_graph":("write",{"material_id":IDENT,"graph":IDENT,"recipe":IDENT},"Apply a locally installed graph topology recipe with exact before/after graph checks."),
     "get_node_port":("read",{"material_id":IDENT,"port":IDENT},"Read a locally reviewed numeric node port."),
     "set_node_port":("write",{"material_id":IDENT,"port":IDENT,"value":{"type":"number"}},"Change a locally reviewed numeric node port default."),
     "inspect_description":("read",{"object_id":IDENT},"Inspect visible SDK description metadata, without invoking unreviewed getters."),
@@ -60,6 +63,9 @@ SCHEMAS={
 
     "get_render_settings":("read",{},"Read active render output size and renderer ID."),
     "set_render_size":("write",{"width":{"type":"integer","minimum":16,"maximum":8192},"height":{"type":"integer","minimum":16,"maximum":8192}},"Edit active render dimensions, retaining renderer and other settings."),
+    "get_render_options":("read",{},"Inspect current render engine, multipass switch and frame range."),
+    "set_render_options":("write",{"engine":{"type":"string","enum":["standard","redshift"]},"multipass":{"type":"boolean"},"first":{"type":"integer","minimum":-100000,"maximum":100000},"last":{"type":"integer","minimum":-100000,"maximum":100000}},"Set reviewed renderer and range; require an installed renderer."),
+    "render_frames":("read",{"camera_id":IDENT,"first":{"type":"integer","minimum":-100000,"maximum":100000},"last":{"type":"integer","minimum":-100000,"maximum":100000},"width":{"type":"integer","minimum":64,"maximum":256},"height":{"type":"integer","minimum":64,"maximum":256}},"Render up to eight independent PNG frames from a disposable document copy."),
     "get_material_color":("read",{"material_id":IDENT},"Read standard material base color."),
     "set_material_color":("write",{"material_id":IDENT,"value":VECTOR},"Edit standard material base color without rebuilding shaders or tags."),
     "discover_parameters":("read",{"object_id":IDENT},"List reviewed parameters supported on the actual receiver."),
@@ -138,6 +144,9 @@ def observed_state(doc):
             polygons=obj.GetAllPolygons()
             if len(polygons)!=count: raise RuntimeError("polygon count changed")
             state["polygon_sha256"]=hashlib.sha256(json.dumps([(p.a,p.b,p.c,p.d) for p in polygons],separators=(",",":")).encode()).hexdigest()
+            if callable(getattr(obj,"GetPolygonTranslationMap",None)):
+                count,groups=obj.GetPolygonTranslationMap()
+                state["ngon_groups"]=[count,list(groups)]
         objects.append(state)
     return canonical({"fps":doc.GetFps(),"objects":objects,"materials":materials})
 
@@ -426,6 +435,14 @@ class ExternalEditor:
         if name=="inventory": return self.describe()
         if name=="inspect_assets":
             return self._inspect_assets(doc)
+        if name=="render_frames":
+            return self._render_frames(args)
+        if name=="get_render_options":
+            c4d=self.c4d
+            rd=doc.GetActiveRenderData()
+            if rd is None: raise Rejected("no active render settings")
+            return {"engine":int(rd[c4d.RDATA_RENDERENGINE]),"multipass":bool(rd[c4d.RDATA_MULTIPASS_ENABLE]),
+                    "first":rd[c4d.RDATA_FRAMEFROM].GetFrame(doc.GetFps()),"last":rd[c4d.RDATA_FRAMETO].GetFrame(doc.GetFps())}
         if name=="get_render_settings":
             rd=doc.GetActiveRenderData()
             if rd is None: raise Rejected("no active render settings")
@@ -490,6 +507,9 @@ class ExternalEditor:
                     if len(rows)>=4096: raise Rejected("node inventory limit")
                     rows.append({"space":space,"path":str(node.GetPath()),"id":str(node.GetId())})
             return {"nodes":rows}
+        if name=="get_reviewed_graph":
+            graph,_=self._reviewed_graph(obj,args["graph"])
+            return self._graph_state(graph)
         if name=="get_node_port":
             _,port,rule=self._node_port(obj,args["port"])
             value=port.GetPortValue()
@@ -554,12 +574,98 @@ class ExternalEditor:
         port=node.GetInputs().FindChild(rule["port_id"])
         if not port.IsValid(): raise Rejected("port unavailable")
         return graph,port,rule
-    def _inspect_assets(self,doc):
+    def _reviewed_graph(self,material,token):
+        rule=self.node_rules.get(token)
+        if rule is None or material.GetType()!=rule.get("material_type") or "recipes" not in rule:
+            raise Rejected("unreviewed graph space")
+        nm=material.GetNodeMaterialReference()
+        if not nm.HasSpace(rule["space"]): raise Rejected("missing node space")
+        graph=nm.GetGraph(rule["space"])
+        if graph.IsNullValue(): raise Rejected("empty graph")
+        return graph,rule
+
+    def _graph_state(self,graph):
+        import maxon
+        root=graph.GetViewRoot()
+        nodes=[]; edges=[]
+        for node in root.GetInnerNodes(mask=maxon.NODE_KIND.NODE,includeThis=False):
+            if len(nodes)>=4096: raise Rejected("graph node budget")
+            nodes.append([str(node.GetPath()),str(node.GetValue("net.maxon.node.attribute.assetid")[0])])
+        for port in root.GetInnerNodes(mask=maxon.NODE_KIND.OUTPORT,includeThis=False):
+            for target,wires in port.GetConnections(maxon.PORT_DIR.OUTPUT):
+                if len(edges)>=16384: raise Rejected("graph edge budget")
+                edges.append([str(port.GetPath()),str(target.GetPath())])
+        return {"nodes":sorted(nodes),"edges":sorted(edges)}
+
+    def _edit_graph(self,args):
+        import maxon
+        material=self.locate(args["material_id"],True)
+        graph,rule=self._reviewed_graph(material,args["graph"])
+        recipe=rule["recipes"].get(args["recipe"])
+        if not isinstance(recipe,dict) or not 1<=len(recipe.get("steps",[]))<=32:
+            raise Rejected("unreviewed graph recipe")
+        before=self._graph_state(graph)
+        if before!=recipe["before"]: raise Rejected("graph precondition mismatch")
+        try:
+            with graph.BeginTransaction() as transaction:
+                for step in recipe["steps"]:
+                    op=step["op"]
+                    if op=="add":
+                        node=graph.AddChild(maxon.Id(step["id"]),maxon.Id(step["asset"]))
+                        if not node.IsValid(): raise RuntimeError("node creation failed")
+                    elif op=="remove":
+                        node=graph.GetNode(maxon.NodePath(step["path"]))
+                        if not node.IsValid() or node.IsRoot(): raise RuntimeError("node deletion target")
+                        node.Remove()
+                    elif op in ("connect","replace_input"):
+                        src=graph.GetNode(maxon.NodePath(step["source"]))
+                        dst=graph.GetNode(maxon.NodePath(step["target"]))
+                        if not src.IsValid() or not dst.IsValid() or src.GetKind()!=maxon.NODE_KIND.OUTPORT or dst.GetKind()!=maxon.NODE_KIND.INPORT:
+                            raise RuntimeError("graph port identity mismatch")
+                        if op=="replace_input": dst.RemoveConnections(maxon.PORT_DIR.INPUT,maxon.Wires.All())
+                        if not src.IsConnectable(dst): raise RuntimeError("incompatible graph connection")
+                        src.Connect(dst)
+                    else: raise RuntimeError("invalid installed graph recipe")
+                if self._graph_state(graph)!=recipe["after"]: raise RuntimeError("graph topology verification failed")
+                transaction.Commit()
+            base={k:args[k] for k in ("material_id","graph")}
+            actual=self._read("get_reviewed_graph",base)
+            if actual!=recipe["after"]: raise RuntimeError("committed graph readback mismatch")
+            self.edited[("get_reviewed_graph",json.dumps(base,sort_keys=True))]=("get_reviewed_graph",base,actual)
+            # Numeric port expectations may no longer exist after graph edits.
+            for key,record in list(self.edited.items()):
+                if record[0]=="get_node_port" and record[1]["material_id"]==args["material_id"]:
+                    self.edited.pop(key)
+            return actual
+        except Exception:
+            self.uncertain=True; raise
+
+    def _asset_rows(self,doc):
         c4d=self.c4d
         rows=[]
         flags=c4d.ASSETDATA_FLAG_NODOCUMENT|c4d.ASSETDATA_FLAG_COLLECT_NODES_ASSETS
         status=c4d.documents.GetAllAssetsNew(doc,False,"",flags,rows)
         if status not in (c4d.GETALLASSETSRESULT_OK,c4d.GETALLASSETSRESULT_MISSING) or len(rows)>4096: raise Rejected("asset inventory unavailable or exceeds limit")
+        return status,rows
+
+    def _isolated_assets(self,doc,target):
+        # Refuse repository URLs, external absolute paths and ambiguous
+        # basename-only resolution. SDK existence alone is not isolation.
+        status,rows=self._asset_rows(doc)
+        if status!=self.c4d.GETALLASSETSRESULT_OK: raise RuntimeError("packaged assets missing")
+        root=target.resolve()
+        for row in rows:
+            name=str(row.get("filename",""))
+            path=Path(name)
+            if not name or "://" in name or not path.is_absolute() or not row.get("exists"):
+                raise RuntimeError("unproven packaged asset location")
+            real=path.resolve(strict=True)
+            if not real.is_relative_to(root) or not real.is_file(): raise RuntimeError("asset escapes package")
+        return len(rows)
+
+    def _inspect_assets(self,doc):
+        c4d=self.c4d
+        status,rows=self._asset_rows(doc)
         return {"complete":status==c4d.GETALLASSETSRESULT_OK,"assets":[{"name":Path(str(r.get("filename",""))).name,"exists":bool(r.get("exists"))} for r in rows]}
 
     def _interpolations(self):
@@ -572,6 +678,22 @@ class ExternalEditor:
         return tags[0]
 
     def _prepare_write(self,name,args):
+        if name=="set_render_options":
+            c4d=self.c4d
+            if args["first"]>args["last"]: raise Rejected("invalid render range")
+            engine=getattr(c4d,"RDATA_RENDERENGINE_"+args["engine"].upper(),None)
+            if engine is None: raise Rejected("renderer unavailable")
+            if args["engine"]!="standard" and c4d.plugins.FindPlugin(engine,c4d.PLUGINTYPE_VIDEOPOST) is None:
+                raise Rejected("renderer not installed")
+            rd=self.doc.GetActiveRenderData()
+            before=self._read("get_render_options",{})
+            desired={**args,"engine":engine}
+            def mutate():
+                rd[c4d.RDATA_RENDERENGINE]=engine
+                rd[c4d.RDATA_MULTIPASS_ENABLE]=args["multipass"]
+                rd[c4d.RDATA_FRAMEFROM]=c4d.BaseTime(args["first"],self.doc.GetFps())
+                rd[c4d.RDATA_FRAMETO]=c4d.BaseTime(args["last"],self.doc.GetFps())
+            return "get_render_options",{},before,desired,mutate
         if name=="set_render_size":
             before=self._read("get_render_settings",{})
             desired={**before,**args}
@@ -750,6 +872,58 @@ class ExternalEditor:
         except Exception:
             self.uncertain=True; raise
 
+    def _create_ngons(self,args):
+        obj=self.locate(args["object_id"])
+        c4d=self.c4d
+        mesh=self._read("get_mesh",{"object_id":args["object_id"]})
+        if obj.GetTags() or obj.GetCTracks() or obj.GetNgonCount(): raise Rejected("tagless static non-n-gon mesh required")
+        if any(len(p)!=3 for p in mesh["polygons"]): raise Rejected("triangulated source required")
+        settings=c4d.BaseContainer()
+        settings[c4d.MDATA_UNTRIANGULATE_NGONS]=True
+        settings[c4d.MDATA_UNTRIANGULATE_ANGLE_RAD]=0.0001
+        try:
+            result=c4d.utils.SendModelingCommand(command=c4d.MCOMMAND_UNTRIANGULATE,list=[obj],
+                mode=c4d.MODELINGCOMMANDMODE_ALL,bc=settings,doc=self.doc)
+            if result is not True: raise RuntimeError("in-place n-gon modeling failed")
+            obj.Message(c4d.MSG_UPDATE)
+            base={"object_id":args["object_id"]}
+            actual=self._read("get_ngons",base)
+            if actual["ngon_count"]!=args["expected_ngons"]: raise RuntimeError("n-gon count mismatch")
+            for key,record in list(self.edited.items()):
+                if record[1].get("object_id")==args["object_id"] and record[0] in ("get_mesh","get_point","get_polygon","get_ngons"):
+                    del self.edited[key]
+            self.edited[("get_ngons",json.dumps(base,sort_keys=True))]=("get_ngons",base,actual)
+            self.edited[("get_mesh",json.dumps(base,sort_keys=True))]=("get_mesh",base,self._read("get_mesh",base))
+            return actual
+        except Exception:
+            self.uncertain=True; raise
+
+    def _render_frames(self,args):
+        if self.transaction is not None: raise Rejected("commit or roll back before rendering")
+        if not 1<=args["last"]-args["first"]+1<=8: raise Rejected("render frame limit")
+        c4d=self.c4d
+        camera=self.locate(args["camera_id"])
+        if camera.GetType()!=c4d.Ocamera: raise Rejected("camera required")
+        clone=self.doc.GetClone(c4d.COPYFLAGS_NONE)
+        if clone is None: raise RuntimeError("render clone failed")
+        before=observed_state(self.doc)
+        clone_camera=self.locate(args["camera_id"],doc=clone)
+        # The reviewed bounded preview helper uses Standard and disables
+        # file and multipass outputs. Full multipass output remains separate.
+        from host.cinema4d.preview import render
+        key=secrets.token_hex(16)
+        target=self.workspace/("render-"+key)
+        target.mkdir()
+        frames=[]
+        for frame in range(args["first"],args["last"]+1):
+            clone.SetTime(c4d.BaseTime(frame,clone.GetFps()))
+            clone.ExecutePasses(None,True,True,True,c4d.BUILDFLAGS_NONE)
+            receipt=render(clone,clone_camera,target/(str(frame)+".png"),args["width"],args["height"])
+            frames.append({"frame":frame,**receipt})
+        if observed_state(self.doc)!=before: raise RuntimeError("render mutated source document")
+        if self.source_path is not None and digest(self.source_path)!=self.source_hash: raise RuntimeError("source changed")
+        return {"render_id":key,"frames":frames}
+
     def _save_verified(self,path):
         c4d=self.c4d
         if path.exists() or path.is_symlink(): raise Rejected("output already exists")
@@ -811,7 +985,7 @@ class ExternalEditor:
         if target.exists(): raise Rejected("project destination exists")
         before=observed_state(self.doc)
         assets=[];missing=[]
-        flags=c4d.SAVEPROJECT_ASSETS|c4d.SAVEPROJECT_SCENEFILE|c4d.SAVEPROJECT_DONTTOUCHDOCUMENT
+        flags=c4d.SAVEPROJECT_ASSETS|c4d.SAVEPROJECT_SCENEFILE|c4d.SAVEPROJECT_DONTTOUCHDOCUMENT|c4d.SAVEPROJECT_ASSETLINKS_COPY_FILEASSETS|c4d.SAVEPROJECT_ASSETLINKS_COPY_NODEASSETS
         if not c4d.documents.SaveProject(self.doc,flags,str(target),assets,missing) or missing:
             raise RuntimeError("project packaging failed")
         files=[]
@@ -825,10 +999,11 @@ class ExternalEditor:
         scenes=[p for p in target.glob("*.c4d") if p.is_file()]
         if len(scenes)!=1: raise RuntimeError("expected one packaged scene")
         reopened,_=load_external(c4d,scenes[0])
-        if observed_state(reopened)!=before or observed_state(self.doc)!=before or not self._inspect_assets(reopened)["complete"]:
+        if observed_state(reopened)!=before or observed_state(self.doc)!=before:
             raise RuntimeError("package readback mismatch")
         if self.source_path is not None and digest(self.source_path)!=self.source_hash: raise RuntimeError("source changed")
-        return {"project_id":key,"files":sorted(files,key=lambda x:x["name"]),"verified":True}
+        isolated_count=self._isolated_assets(reopened,target)
+        return {"project_id":key,"files":sorted(files,key=lambda x:x["name"]),"isolated_assets":isolated_count,"verified":True}
 
     def prepare(self,capability_id,arguments):
         self.check()
@@ -854,6 +1029,8 @@ class ExternalEditor:
         if name in ("duplicate_subtree","delete_subtree","create_reviewed_object"):
             return self._reviewed_structure(name,args)
         if name=="triangulate_uv_mesh": return self._triangulate_uv(args)
+        if name=="create_ngons": return self._create_ngons(args)
+        if name=="edit_reviewed_graph": return self._edit_graph(args)
         if name=="upsert_vector_keyframe": return self._vector_key(args)
         if name=="upsert_keyframe":
             return self._upsert_key(args)

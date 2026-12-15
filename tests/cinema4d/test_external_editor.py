@@ -136,6 +136,18 @@ class ExternalEditorTests(unittest.TestCase):
             self.assertEqual([r["object_id"] for r in call("inventory")["objects"]],[animated])
             call("rollback_edit_transaction")
             self.assertEqual([r["object_id"] for r in call("inventory")["objects"]],[root,mesh,animated])
+    def test_package_isolation_rejects_external_and_unresolved_assets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); source=root/"source.c4d";save(Doc(),source)
+            editor=ExternalEditor.open(api(),source,root/"output",rules={})
+            editor.c4d.GETALLASSETSRESULT_OK=1
+            package=root/"package";package.mkdir(); local=package/"texture.png";local.write_bytes(b"image")
+            editor._asset_rows=lambda doc:(1,[{"filename":str(local),"exists":True}])
+            self.assertEqual(editor._isolated_assets(editor.doc,package),1)
+            for bad in ("texture.png","asset:///example",str(source)):
+                editor._asset_rows=lambda doc,bad=bad:(1,[{"filename":bad,"exists":True}])
+                with self.assertRaises(RuntimeError):editor._isolated_assets(editor.doc,package)
+
     def test_structural_identity_resize_and_render_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/"source.c4d";save(Doc(),path)
