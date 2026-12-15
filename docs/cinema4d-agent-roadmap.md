@@ -87,3 +87,7 @@ Benchmarks are specifications to implement, not evidence of success. Define quan
 6. **Production readiness.** Independently validate and sign routes, establish authenticated session lifecycle, isolate assets/artifacts, measure performance and fault recovery, and promote only evidenced capabilities. A benchmark passing in the lab does not automatically grant production access.
 
 No additional application integration is scheduled. No desktop automation milestone is required. This document supersedes older multi-host and interactive delivery targets; historical experiment evidence remains unchanged.
+
+### P1 integration increment
+
+The canonical operational inventory now includes managed native contracts, compositions and external SDK contracts with scoped identities and contract digests. External MCP bindings use the same Linker/Dispatcher and session context model as native requests. Direct reviewed Python SDK execution is explicitly labelled `sdk_python` rather than falsely classified as generated C++ or registered commands. No production routes are enabled. Identical names with different units or effects remain separate contracts until semantic equivalence is independently reviewed. The two document adapters and their transaction semantics remain distinct; a single cross-mode resource model is still outstanding.

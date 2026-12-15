@@ -29,6 +29,16 @@ class GenomeTests(unittest.TestCase):
         self.assertEqual(next(r for r in rows if r["name"]=="create_object")["resource_policy"]["action"],"allocate_insert")
         for row in generated.values():
             self.assertNotEqual(row["id"],key_for("scene.lab.v1:"+row["name"]))
+    def test_unified_catalog_distinct_contracts_and_no_authority(self):
+        graph=build_genome({"capabilities":[]},contracts())
+        rows=graph["operational_inventory"]["capabilities"]
+        self.assertEqual(len(rows),len({r["id"] for r in rows}))
+        self.assertEqual({r["document_mode"] for r in rows},{"managed","external"})
+        saves=[r for r in rows if r["name"]=="save_scene"]
+        self.assertEqual(len(saves),2)
+        self.assertNotEqual(saves[0]["contract_sha256"],saves[1]["contract_sha256"])
+        self.assertTrue(all(r["runtime_enabled"] is False for r in rows))
+
     def test_reject_mismatched_identity_and_write_alias(self):
         rows=contracts()
         read=next(r for r in rows if r["opcode"]==6)

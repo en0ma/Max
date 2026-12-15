@@ -117,6 +117,25 @@ class ExternalEditorTests(unittest.TestCase):
         self.assertIs(type(validate_value(True,VALUE)),bool)
         with self.assertRaises(Rejected):validate_value(float("nan"),VALUE)
 
+    def test_external_owner_dispatch_and_permission_boundary(self):
+        from host.cinema4d.external_owner import ExternalOwner
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); source=root/"source.c4d"; save(Doc(),source)
+            editor=ExternalEditor.open(api(),source,root/"output",rules={})
+            identity=("a"*64,"fixture","b"*64)
+            denied=ExternalOwner(editor,identity,permissions=[])
+            with self.assertRaises(Rejected):denied.invoke(editor.by_name["inventory"],{})
+            denied.close()
+            owner=ExternalOwner(editor,identity)
+            call=lambda operation,**args:owner.invoke(editor.by_name[operation],args)
+            obj=call("inventory")["objects"][0]["object_id"]
+            with self.assertRaises(Rejected):call("rename_object",object_id=obj,name="outside")
+            call("begin_edit_transaction")
+            call("rename_object",object_id=obj,name="inside")
+            call("rollback_edit_transaction")
+            self.assertEqual(call("inventory")["objects"][0]["name"],"unknown plugin")
+            owner.close()
+
     def test_reviewed_subtree_contract_and_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/"source.c4d";save(Doc(),path)

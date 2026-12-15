@@ -10,7 +10,7 @@ import re
 
 ID = re.compile(r"^ob:[0-9a-f]{32}$")
 HASH = re.compile(r"^[0-9a-fA-F]{64}$")
-STRATEGIES = ("generated_cpp","dynamic_parameter","reflection","registered_command","composition")
+STRATEGIES = ("generated_cpp","dynamic_parameter","reflection","registered_command","composition","sdk_python")
 EFFECTS = ("read","write","interactive")
 PRIORITY = {s:i for i,s in enumerate(STRATEGIES)}
 

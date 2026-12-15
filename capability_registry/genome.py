@@ -92,7 +92,8 @@ def build_genome(research,rows,syntax_records=(),compiler_observations=None):
             edges.append({"from":declaration["id"],"to":key_for(hypothesis),"kind":"lexical_signature_match"})
     # Retain reviewed operational resource policies with the capability rows;
     # research evidence never establishes ownership, permissions or readiness.
-    return {"schema_version":2,"sdk_archive_sha256":research.get("sdk_archive_sha256"),
+    from capability_registry.unified import catalog
+    return {"operational_inventory":catalog(rows),"schema_version":2,"sdk_archive_sha256":research.get("sdk_archive_sha256"),
             "input_sha256":research.get("input_sha256",{}),"runtime_enabled":False,
             "signature_nodes":[nodes[k] for k in sorted(nodes)],"parameter_nodes":parameter_nodes,
             "relationships":sorted(edges,key=lambda r:(r["from"],r["to"],r["kind"])),

@@ -23,7 +23,7 @@ def _pairs(pairs):
         out[k]=v
     return out
 def _constant(_): raise ProtocolError("nonfinite")
-def check_value(v,depth=0):
+def check_value(v,depth=0,*,max_array=128):
     if depth>8: raise ProtocolError("depth_limit")
     if v is None or type(v) is bool: return
     if type(v) is int:
@@ -33,13 +33,13 @@ def check_value(v,depth=0):
     elif type(v) is str:
         if len(v.encode("utf-8"))>4096: raise ProtocolError("string_limit")
     elif type(v) is list:
-        if len(v)>128: raise ProtocolError("array_limit")
-        for item in v: check_value(item,depth+1)
+        if len(v)>max_array: raise ProtocolError("array_limit")
+        for item in v: check_value(item,depth+1,max_array=max_array)
     elif type(v) is dict:
         if len(v)>64: raise ProtocolError("object_limit")
         for k,item in v.items():
             if type(k) is not str: raise ProtocolError("invalid_key")
-            check_value(k,depth+1); check_value(item,depth+1)
+            check_value(k,depth+1,max_array=max_array); check_value(item,depth+1,max_array=max_array)
     else: raise ProtocolError("unsupported_type")
 
 @dataclass(frozen=True)
@@ -48,11 +48,11 @@ class Request:
     capability: str
     effect: str
     arguments_json: str
-def parse_request(raw):
-    if not isinstance(raw,bytes) or len(raw)>MAX_BYTES: raise ProtocolError("message_limit")
+def parse_request(raw,*,max_bytes=MAX_BYTES,max_array=128):
+    if not isinstance(raw,bytes) or len(raw)>max_bytes: raise ProtocolError("message_limit")
     try:
         obj=json.loads(raw.decode("utf-8"),object_pairs_hook=_pairs,parse_constant=_constant)
-        check_value(obj)
+        check_value(obj,max_array=max_array)
     except (UnicodeError, ValueError, RecursionError, OverflowError) as exc:
         raise ProtocolError("invalid_json") from exc
     if type(obj) is not dict or set(obj)!={"id","capability","effect","arguments"}:
@@ -71,6 +71,7 @@ class Handler:
     validate: object
     execute: object
     verify: object
+    recovery: bool=False
 
 @dataclass
 class Session:
@@ -84,8 +85,10 @@ class Dispatcher:
     submit() can be called by trusted transport threads. No callbacks under lock.
     Session IDs are internal transport-bound keys, NOT authentication tokens.
     """
-    def __init__(self,linker,handlers,capacity=32,session_budget=1024):
+    def __init__(self,linker,handlers,capacity=32,session_budget=1024,*,max_bytes=MAX_BYTES,max_array=128):
         if not 1<=capacity<=256 or not 1<=session_budget<=4096: raise ValueError("limits")
+        if not 1<=max_bytes<=2*1024*1024 or not 1<=max_array<=16384: raise ValueError("message limits")
+        self.max_bytes=max_bytes; self.max_array=max_array
         self.owner=get_ident()
         self.linker=linker
         self.handlers=dict(handlers)
@@ -120,7 +123,7 @@ class Dispatcher:
     @staticmethod
     def _response(r,status,**extra): return {"id":r.id,"status":status,**extra}
     def submit(self,session_id,raw):
-        r=parse_request(raw)
+        r=parse_request(raw,max_bytes=self.max_bytes,max_array=self.max_array)
         f=Future()
         reason=None
         with self.lock:
@@ -155,16 +158,16 @@ class Dispatcher:
             self.running=False
         return count
     def _dispatch(self,sid,s,r):
-        if s.uncertain: return self._response(r,"session_quarantined")
         try:
             ctx=s.context_provider()
             if not isinstance(ctx,Context) or ctx.session_id!=sid or not ctx.owner_thread:
                 return self._response(r,"invalid_host_context")
             decision=self.linker.resolve(r.capability,ctx,r.effect)
             if decision.status!="resolved":
-                return self._response(r,decision.status)
+                return self._response(r,"session_quarantined" if s.uncertain else decision.status)
             h=self.handlers.get(decision.route_id)
             if not isinstance(h,Handler): return self._response(r,"handler_unavailable")
+            if s.uncertain and not h.recovery: return self._response(r,"session_quarantined")
             args=json.loads(r.arguments_json)
             if not h.validate(args): return self._response(r,"invalid_arguments")
         except Exception:
@@ -172,9 +175,10 @@ class Dispatcher:
         try:
             result=h.execute(args)
             if not h.verify(args,result): raise RuntimeError("verification_failed")
-            check_value(result)
+            check_value(result,max_array=self.max_array)
             encoded=json.dumps(result,allow_nan=False).encode("utf-8")
-            if len(encoded)>MAX_BYTES: raise ProtocolError("result_limit")
+            if len(encoded)>self.max_bytes: raise ProtocolError("result_limit")
+            if h.recovery: s.uncertain=False
             return self._response(r,"verified",result=json.loads(encoded),route=decision.route_id)
         except Exception:
             # After execution starts, no automatic retry or alternate route.

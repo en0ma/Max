@@ -7,6 +7,7 @@ import json
 import secrets
 from capability_registry.scene_catalog import lab_catalog
 from capability_registry.genome import generated_routes
+from capability_registry.unified import catalog
 from capability_registry.linker import Context, Linker, Route
 from capability_registry.dispatcher import Dispatcher, Handler
 from capability_registry.scene_evidence import report
@@ -38,7 +39,7 @@ class SceneOwner:
             routes.append(Route(row["id"],route_id,strategy,row["effect"],sdk,host,binary,
                 "","scene.lab.v1",scope,frozenset(),acceptance_only=True))
             handlers[route_id]=self.handler(executor,row)
-        self.dispatcher=Dispatcher(Linker({"capabilities":rows},routes,acceptance_mode=True),handlers,session_budget=rpc.SCENE_MAX-start_sequence)
+        self.dispatcher=Dispatcher(Linker(catalog(rows),routes,acceptance_mode=True),handlers,session_budget=rpc.SCENE_MAX-start_sequence)
         self.dispatcher.open_session(self.session,lambda: Context(sdk,host,binary,self.session,scope,permissions,True))
 
     def handler(self,executor,row):

@@ -84,6 +84,7 @@ class SceneSessions:
         self.capacity=capacity; self.scene_type=scene_type; self.sessions={}
         self.bound=set()
         self.external_editors={}
+        self.external_owners={}
     def _check(self):
         if get_ident()!=self.owner: raise RuntimeError("wrong owner thread")
     def open(self,checkpoint=None):
@@ -104,6 +105,8 @@ class SceneSessions:
         import c4d
         from host.cinema4d.external_editor import ExternalEditor
         editor=ExternalEditor.open(c4d,path,self.store.root,rules=rules,node_rules=node_rules,assets=assets,resource_rules=resource_rules)
+        from host.cinema4d.external_owner import ExternalOwner
+        self.external_owners[editor.namespace]=ExternalOwner(editor,self.identity)
         self.external_editors[editor.namespace]=editor
         return editor.namespace
     def external_editor(self,key):
@@ -112,7 +115,9 @@ class SceneSessions:
     def close_external_editor(self,key):
         self._check()
         self.external_editors[key].close()
+        self.external_owners.pop(key).close()
         del self.external_editors[key]
+        self.bound.discard(key)
     def inspect_external(self,path):
         self._check()
         import c4d
@@ -150,6 +155,11 @@ class SceneSessions:
         """One local trusted MCP binding; use only on the document owner thread."""
         self._check()
         if key in self.bound: raise ValueError("session already bound")
+        if key in self.external_editors:
+            from host.cinema4d.external_editor import register
+            register(server,self.external_editors[key],self.external_owners[key])
+            self.bound.add(key)
+            return
         scene,owner=self.sessions[key]
         if owner.closed or scene.transaction is not None: raise ValueError("invalid binding context")
         from host.cinema4d.scene_mcp import register

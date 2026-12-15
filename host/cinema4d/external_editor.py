@@ -12,84 +12,13 @@ from pathlib import Path
 import secrets
 import tempfile
 from threading import get_ident
-from capability_registry.registry import key_for
 from capability_registry.scene_catalog import PARAMETERS
 from host.cinema4d.external_document import load_external,inventory,matrix
 from host.cinema4d.sessions import digest,canonical
 
 class Rejected(ValueError): pass
 
-MAX_GEOMETRY=1_000_000
-VECTOR={"type":"array","items":{"type":"number","minimum":-1e9,"maximum":1e9},"minItems":3,"maxItems":3}
-IDENT={"type":"string","minLength":1,"maxLength":80}
-NAME={"type":"string","minLength":1,"maxLength":256}
-INDEX={"type":"integer","minimum":0,"maximum":MAX_GEOMETRY-1}
-VALUE={"anyOf":[{"type":"number"},{"type":"boolean"},{"type":"string"},VECTOR]}
-SCHEMAS={
-    "inventory":("read",{}, "Inspect complete loaded object and material inventory with scoped IDs."),
-    "get_transform":("read",{"object_id":IDENT},"Read floating-point relative position, rotation and scale."),
-    "set_transform":("write",{"object_id":IDENT,"position":VECTOR,"rotation":VECTOR,"scale":VECTOR},"Set relative transform on an unanimated object; verify readback."),
-    "rename_object":("write",{"object_id":IDENT,"name":NAME},"Rename one object without changing its hierarchy."),
-    "reparent_object":("write",{"object_id":IDENT,"parent_id":{"type":"string","maxLength":80}},"Move a static object hierarchy while retaining world transform; empty parent means document root."),
-    "duplicate_object":("write",{"object_id":IDENT,"name":NAME},"Clone a static leaf object and allocate a new stable identity."),
-    "delete_object":("write",{"object_id":IDENT},"Delete an explicitly selected static leaf; other document links are not certified."),
-    "duplicate_subtree":("write",{"object_id":IDENT,"name":NAME},"Clone a reviewed subtree using the SDK alias translator."),
-    "delete_subtree":("write",{"object_id":IDENT,"expected_count":{"type":"integer","minimum":1,"maximum":4096}},"Delete a subtree only under a locally reviewed reference-integrity contract."),
-    "create_reviewed_object":("write",{"factory":IDENT,"parent_id":{"type":"string","maxLength":80},"name":NAME},"Allocate and insert an object through a locally reviewed factory."),
-    "get_geometry":("read",{"object_id":IDENT},"Read editable point and polygon counts."),
-    "get_point":("read",{"object_id":IDENT,"index":INDEX},"Read one mesh or spline point."),
-    "set_point":("write",{"object_id":IDENT,"index":INDEX,"value":VECTOR},"Edit one point without changing geometry topology."),
-    "get_polygon":("read",{"object_id":IDENT,"index":INDEX},"Read a triangle or quadrilateral polygon."),
-    "set_polygon":("write",{"object_id":IDENT,"index":INDEX,"indices":{"type":"array","minItems":3,"maxItems":4,"items":INDEX}},"Replace one polygon without resizing the mesh."),
-    "get_mesh":("read",{"object_id":IDENT},"Read bounded mesh point and triangle/quad arrays."),
-    "replace_mesh":("write",{"object_id":IDENT,"points":{"type":"array","minItems":3,"maxItems":4096,"items":VECTOR},"polygons":{"type":"array","minItems":1,"maxItems":4096,"items":{"type":"array","minItems":3,"maxItems":4,"items":INDEX}}},"Resize and replace a tagless non-n-gon polygon mesh."),
-    "triangulate_mesh":("write",{"object_id":IDENT},"Split quads into triangles using a deterministic diagonal on a tagless non-n-gon mesh."),
-    "triangulate_uv_mesh":("write",{"object_id":IDENT},"Triangulate a non-n-gon mesh and remap its sole UVW tag."),
-    "create_ngons":("write",{"object_id":IDENT,"expected_ngons":{"type":"integer","minimum":1,"maximum":4096}},"Run SDK untriangulate with n-gons on a tagless static mesh; verify expected count."),
-    "get_ngons":("read",{"object_id":IDENT},"Inspect SDK polygon-to-n-gon grouping."),
-    "get_uv":("read",{"object_id":IDENT,"index":INDEX},"Read four corners of an existing unambiguous UVW tag."),
-    "set_uv":("write",{"object_id":IDENT,"index":INDEX,"corners":{"type":"array","minItems":4,"maxItems":4,"items":VECTOR}},"Edit existing UVW polygon corners."),
-    "inspect_shaders":("read",{"material_id":IDENT},"Inventory classic shader hierarchy and known bitmap filename labels."),
-    "inspect_node_material":("read",{"material_id":IDENT},"Inspect nodes in known Standard and Redshift material spaces."),
-    "get_reviewed_graph":("read",{"material_id":IDENT,"graph":IDENT},"Read nodes and explicit connections of a locally reviewed graph space."),
-    "edit_reviewed_graph":("write",{"material_id":IDENT,"graph":IDENT,"recipe":IDENT},"Apply a locally installed graph topology recipe with exact before/after graph checks."),
-    "get_node_port":("read",{"material_id":IDENT,"port":IDENT},"Read a locally reviewed numeric node port."),
-    "set_node_port":("write",{"material_id":IDENT,"port":IDENT,"value":{"type":"number"}},"Change a locally reviewed numeric node port default."),
-    "inspect_description":("read",{"object_id":IDENT},"Inspect visible SDK description metadata, without invoking unreviewed getters."),
-    "inspect_assets":("read",{},"Resolve document asset references without dialogs; report basename and availability."),
-    "get_bitmap_asset":("read",{"material_id":IDENT,"shader":INDEX},"Read a classic bitmap shader asset name."),
-    "set_bitmap_asset":("write",{"material_id":IDENT,"shader":INDEX,"asset":IDENT},"Set an existing bitmap shader to a locally provisioned asset token."),
-    "package_scene":("write",{},"Package the scene and SDK-resolved assets into a separate verified project."),
-
-    "get_render_settings":("read",{},"Read active render output size and renderer ID."),
-    "set_render_size":("write",{"width":{"type":"integer","minimum":16,"maximum":8192},"height":{"type":"integer","minimum":16,"maximum":8192}},"Edit active render dimensions, retaining renderer and other settings."),
-    "get_render_options":("read",{},"Inspect current render engine, multipass switch and frame range."),
-    "set_render_options":("write",{"engine":{"type":"string","enum":["standard","redshift"]},"multipass":{"type":"boolean"},"first":{"type":"integer","minimum":-100000,"maximum":100000},"last":{"type":"integer","minimum":-100000,"maximum":100000}},"Set reviewed renderer and range; require an installed renderer."),
-    "render_frames":("read",{"camera_id":IDENT,"first":{"type":"integer","minimum":-100000,"maximum":100000},"last":{"type":"integer","minimum":-100000,"maximum":100000},"width":{"type":"integer","minimum":64,"maximum":256},"height":{"type":"integer","minimum":64,"maximum":256}},"Render up to eight independent PNG frames from a disposable document copy."),
-    "render_multipass":("read",{"camera_id":IDENT,"frame":{"type":"integer","minimum":-100000,"maximum":100000},"width":{"type":"integer","minimum":64,"maximum":256},"height":{"type":"integer","minimum":64,"maximum":256}},"Render current reviewed engine and configured multipass layers to separate verified PNG files."),
-    "get_material_color":("read",{"material_id":IDENT},"Read standard material base color."),
-    "set_material_color":("write",{"material_id":IDENT,"value":VECTOR},"Edit standard material base color without rebuilding shaders or tags."),
-    "discover_parameters":("read",{"object_id":IDENT},"List reviewed parameters supported on the actual receiver."),
-    "get_parameter":("read",{"object_id":IDENT,"parameter":IDENT},"Read one locally reviewed parameter."),
-    "set_parameter":("write",{"object_id":IDENT,"parameter":IDENT,"value":VALUE},"Set a reviewed parameter with native type, metadata and readback checks."),
-    "get_keyframe":("read",{"object_id":IDENT,"parameter":IDENT,"frame":{"type":"integer","minimum":-100000,"maximum":100000}},"Read an existing exact reviewed scalar animation key at the document FPS."),
-    "set_keyframe":("write",{"object_id":IDENT,"parameter":IDENT,"frame":{"type":"integer","minimum":-100000,"maximum":100000},"value":{"type":"number"}},"Edit an existing reviewed scalar key without creating or replacing animation tracks."),
-    "upsert_keyframe":("write",{"object_id":IDENT,"parameter":IDENT,"frame":{"type":"integer","minimum":-100000,"maximum":100000},"value":{"type":"number"},"interpolation":{"type":"string","enum":["linear","step","spline"]}},"Create or update a reviewed scalar value track/key with explicit interpolation."),
-    "get_keyframe_interpolation":("read",{"object_id":IDENT,"parameter":IDENT,"frame":{"type":"integer","minimum":-100000,"maximum":100000}},"Read existing reviewed scalar key value and interpolation."),
-    "upsert_vector_keyframe":("write",{"object_id":IDENT,"channel":{"type":"string","enum":["position","rotation","scale"]},"frame":{"type":"integer","minimum":-100000,"maximum":100000},"value":VECTOR,"interpolation":{"type":"string","enum":["linear","step","spline"]}},"Insert synchronized XYZ value keys for a reviewed transform channel."),
-    "get_keyframe_tangents":("read",{"object_id":IDENT,"parameter":IDENT,"frame":{"type":"integer","minimum":-100000,"maximum":100000}},"Read exact scalar key tangent times and values."),
-    "set_keyframe_tangents":("write",{"object_id":IDENT,"parameter":IDENT,"frame":{"type":"integer","minimum":-100000,"maximum":100000},"left_time":{"type":"number","minimum":-1000,"maximum":0},"right_time":{"type":"number","minimum":0,"maximum":1000},"left_value":{"type":"number"},"right_value":{"type":"number"}},"Set manual spline tangent offsets in seconds and native value units."),
-    "begin_edit_transaction":("write",{},"Create a verified whole-document rollback snapshot."),
-    "commit_edit_transaction":("write",{},"Commit the active edit transaction."),
-    "rollback_edit_transaction":("write",{},"Restore the entire loaded document from its verified snapshot."),
-    "save_scene":("write",{},"Save a separate native C4D copy and reopen to verify observed content."),
-}
-
-def contracts():
-    return [{"id":key_for("external.document.v1:"+name),"name":name,"effect":effect,"description":description,
-             "review_scope":"isolated_external_document","runtime_enabled":False,"adapter":"cinema_python_sdk",
-             "input_schema":{"type":"object","properties":fields,"required":list(fields),"additionalProperties":False},
-             "output_schema":{"type":"object"}} for name,(effect,fields,description) in SCHEMAS.items()]
+from capability_registry.external_catalog import MAX_GEOMETRY,VECTOR,VALUE,SCHEMAS,contracts
 
 def validate_value(value,schema):
     if "anyOf" in schema:
@@ -1195,25 +1124,26 @@ class ExternalEditor:
         if self.transaction is not None: raise Rejected("active transaction")
         self.closed=True; self.doc=None
 
-def register(server,editor):
+def register(server,editor,owner):
     """The same four generic MCP tools, scoped to a trusted external editor.
     Run the server on the owner event loop; no worker invokes SDK objects.
     """
+    if owner.editor is not editor: raise ValueError("external owner mismatch")
     @server.tool()
     async def search_capabilities(query:str="")->dict:
         editor.check()
         if len(query)>128: raise Rejected("query too long")
-        return {"capabilities":[r for r in editor.rows.values() if query==r["id"] or all(
+        return {"capabilities":[r for r in owner.rows.values() if query==r["id"] or all(
             w in (r["name"]+" "+r["description"]).casefold() for w in query.casefold().split())]}
     @server.tool()
     async def describe_capability(capability_id:str)->dict:
         editor.check()
-        row=editor.rows.get(capability_id)
+        row=owner.rows.get(capability_id)
         if row is None: raise Rejected("unknown capability")
         return {"capability":row,"input_schema":row["input_schema"],"output_schema":row["output_schema"]}
     @server.tool()
     async def invoke_capability(capability_id:str,arguments:dict)->dict:
-        return {"capability_id":capability_id,"result":editor.invoke(capability_id,arguments)}
+        return {"capability_id":capability_id,"result":owner.invoke(capability_id,arguments)}
     @server.tool()
     async def invoke_batch(calls:list[dict])->dict:
         if not 1<=len(calls)<=8: raise Rejected("batch limit")
@@ -1236,7 +1166,7 @@ def register(server,editor):
         outcomes=[]; failed=False
         for row,args in prepared:
             if failed: outcomes.append({"capability_id":row["id"],"status":"not_executed"}); continue
-            try: outcomes.append({"capability_id":row["id"],"status":"verified","result":editor.invoke(row["id"],args)})
+            try: outcomes.append({"capability_id":row["id"],"status":"verified","result":owner.invoke(row["id"],args)})
             except Rejected:
                 failed=True; outcomes.append({"capability_id":row["id"],"status":"rejected"})
             except Exception:
