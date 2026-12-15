@@ -1,6 +1,11 @@
 name: Local Cinema 4D build entrypoint
 on:
   workflow_dispatch:
+    inputs:
+      force_rebuild:
+        description: Ignore cached evidence and repeat full SDK build and discovery
+        type: boolean
+        default: false
   push:
     branches: [main]
   pull_request:
@@ -13,11 +18,355 @@ jobs:
     timeout-minutes: 40
     env:
       INSTALLER_URL: https://mx-app-blob-prod.maxon.net/mx-package-production/installer/windows/maxon/cinema4d/releases/2027.1.1/Cinema4D_2027_2027.1.1_Win.exe
+      EXPECTED_SDK_SHA256: CB837C3F758EA1042952B084564F3583BC4A704E61942E62A8392AD2CDBF4DD5
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Fingerprint regression inputs and runner
+        id: fingerprint
+        shell: pwsh
+        env:
+          NATIVE_INPUTS: ${{ hashFiles('native/**', 'scripts/**', 'sdk_compiler/**', 'binding_codegen/**', '.github/workflows/local-cinema4d-build.yml') }}
+          DISCOVERY_INPUTS: ${{ hashFiles('research_sdk/**', 'dependency_engine/**', 'capability_registry/**', 'parameter_synthesis/**', 'auto_discovery/**', '.github/workflows/local-cinema4d-build.yml') }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:NATIVE_INPUTS -notmatch '^[a-f0-9]{64}        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $root = Join-Path $env:RUNNER_TEMP 'c4d-lab'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          $exe = Join-Path $root 'installer.exe'
+          curl.exe --fail --location --retry 3 --output $exe $env:INSTALLER_URL
+          if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
+          $sig = Get-AuthenticodeSignature $exe
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Maxon') { throw 'Installer signature verification failed' }
+          $sha = (Get-FileHash $exe -Algorithm SHA256).Hash
+          $prefix = Join-Path $root 'app'
+          $p = Start-Process -FilePath $exe -ArgumentList @('--prefix', ('"' + $prefix + '"'), '--mode', 'unattended', '--unattendedmodeui', 'none') -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installer returned $($p.ExitCode)" }
+          Remove-Item $exe
+          $hostExe = Get-ChildItem $prefix -Recurse -Filter c4dpy.exe | Select-Object -First 1
+          if (-not $hostExe) { throw 'c4dpy.exe not found' }
+          $sdk = Get-ChildItem $prefix -Recurse -Filter sdk.zip | Select-Object -First 1
+          @{
+            evidence = 'installation_only'
+            installer_sha256 = $sha
+            c4dpy_file_version = $hostExe.VersionInfo.FileVersion
+            c4dpy_present = $true
+            bundled_sdk_present = [bool]$sdk
+            free_gb = [math]::Round((Get-PSDrive C).Free / 1GB,2)
+          } | ConvertTo-Json | Set-Content install-report.json
+          "C4D_ROOT=$prefix" >> $env:GITHUB_ENV
+          "OMNI_C4DPY=$($hostExe.FullName)" >> $env:GITHUB_ENV
+          if (-not $sdk) { throw "Bundled official SDK archive missing" }
+          $sdkDigest = (Get-FileHash -LiteralPath $sdk.FullName -Algorithm SHA256).Hash
+          if ($sdkDigest -ne $env:EXPECTED_SDK_SHA256) { throw "SDK fingerprint changed; review and update the pinned hash" }
+          "C4D_SDK_ARCHIVE=$($sdk.FullName)" >> $env:GITHUB_ENV
+      - name: Compile and link native module using actual installed SDK (no license)
+        if: steps.plan.outputs.build_needed == 'true'
+        env:
+          BUILD_KEY: ${{ steps.fingerprint.outputs.build_key }}
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'local-omni-build'
+          ./scripts/build-and-test-cinema4d.ps1 -Cinema4D (Split-Path $env:OMNI_C4DPY) -SdkArchive $env:C4D_SDK_ARCHIVE -OutputDirectory $out -BuildOnly
+          Copy-Item (Join-Path $out 'build-summary.json') local-build-summary.json
+          $report = Get-Content local-build-summary.json -Raw | ConvertFrom-Json
+          if (-not $report.native_build_ok -or $report.live_requested -ne $false -or $report.sdk_sha256 -notmatch "^[a-fA-F0-9]{64}$" -or $report.native_sha256 -notmatch "^[a-fA-F0-9]{64}$") { throw "Native build evidence missing or invalid" }
+          if ($report.sdk_sha256 -ne $env:EXPECTED_SDK_SHA256) { throw 'Unexpected compiled SDK identity' }
+          $report | Add-Member -NotePropertyName cache_key -NotePropertyValue $env:BUILD_KEY
+          $cache = Join-Path $env:RUNNER_TEMP 'omni-build-evidence'
+          New-Item -ItemType Directory -Force $cache | Out-Null
+          $report | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 local-build-summary.json
+          Copy-Item local-build-summary.json (Join-Path $cache 'build-summary.json') -Force
+          Get-Content local-build-summary.json
+      - name: Cache successful native build evidence
+        if: steps.plan.outputs.build_needed == 'true' && steps.build_cache.outputs.cache-hit != 'true' && inputs.force_rebuild != true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/omni-build-evidence
+          key: ${{ steps.fingerprint.outputs.build_key }}
+      - name: Verify real SDK discovery for reviewed scene contracts
+        if: steps.plan.outputs.discovery_needed == 'true'
+        env:
+          DISCOVERY_KEY: ${{ steps.fingerprint.outputs.discovery_key }}
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary=:all: tree-sitter==0.25.2 tree-sitter-cpp==0.23.4
+          if ($LASTEXITCODE -ne 0) { throw 'SDK discovery dependency installation failed' }
+          $index = Join-Path $env:RUNNER_TEMP 'omni-regression-syntax'
+          python research_sdk/inventory.py --archive $env:C4D_SDK_ARCHIVE --out $index
+          if ($LASTEXITCODE -ne 0) { throw 'Real SDK inventory failed' }
+          $catalog = Join-Path $env:RUNNER_TEMP 'omni-regression-catalog.json'
+          python -m capability_registry.scene_catalog --index (Join-Path $index 'syntax-index.private.json') --archive $env:C4D_SDK_ARCHIVE --out $catalog
+          if ($LASTEXITCODE -ne 0) { throw 'Reviewed scene capability discovery failed' }
+          $manifest = Get-Content $catalog -Raw | ConvertFrom-Json
+          if ($manifest.sdk_archive_sha256 -ne $env:EXPECTED_SDK_SHA256) { throw 'Unexpected discovery SDK identity' }
+          $manifest | Add-Member -NotePropertyName cache_key -NotePropertyValue $env:DISCOVERY_KEY
+          $cache = Join-Path $env:RUNNER_TEMP 'omni-discovery-evidence'
+          New-Item -ItemType Directory -Force $cache | Out-Null
+          $manifest | ConvertTo-Json -Depth 12 | Set-Content -Encoding utf8 (Join-Path $cache 'catalog.json')
+      - name: Cache successful reviewed discovery evidence
+        if: steps.plan.outputs.discovery_needed == 'true' && steps.discovery_cache.outputs.cache-hit != 'true' && inputs.force_rebuild != true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/omni-discovery-evidence
+          key: ${{ steps.fingerprint.outputs.discovery_key }}
+      - name: Summarize regression evidence
+        shell: pwsh
+        env:
+          BUILD_NEEDED: ${{ steps.plan.outputs.build_needed }}
+          DISCOVERY_NEEDED: ${{ steps.plan.outputs.discovery_needed }}
+        run: |
+          if (-not (Test-Path local-build-summary.json)) { throw 'Native build evidence absent' }
+          if (-not (Test-Path (Join-Path $env:RUNNER_TEMP 'omni-discovery-evidence/catalog.json'))) { throw 'Reviewed discovery evidence absent' }
+          "Native compilation required: $env:BUILD_NEEDED" >> $env:GITHUB_STEP_SUMMARY
+          "SDK discovery required: $env:DISCOVERY_NEEDED" >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: local-build-summary
+          path: |
+            local-build-summary.json
+            install-report.json
+          if-no-files-found: ignore
+ -or $env:DISCOVERY_INPUTS -notmatch '^[a-f0-9]{64}        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $root = Join-Path $env:RUNNER_TEMP 'c4d-lab'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          $exe = Join-Path $root 'installer.exe'
+          curl.exe --fail --location --retry 3 --output $exe $env:INSTALLER_URL
+          if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
+          $sig = Get-AuthenticodeSignature $exe
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Maxon') { throw 'Installer signature verification failed' }
+          $sha = (Get-FileHash $exe -Algorithm SHA256).Hash
+          $prefix = Join-Path $root 'app'
+          $p = Start-Process -FilePath $exe -ArgumentList @('--prefix', ('"' + $prefix + '"'), '--mode', 'unattended', '--unattendedmodeui', 'none') -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installer returned $($p.ExitCode)" }
+          Remove-Item $exe
+          $hostExe = Get-ChildItem $prefix -Recurse -Filter c4dpy.exe | Select-Object -First 1
+          if (-not $hostExe) { throw 'c4dpy.exe not found' }
+          $sdk = Get-ChildItem $prefix -Recurse -Filter sdk.zip | Select-Object -First 1
+          @{
+            evidence = 'installation_only'
+            installer_sha256 = $sha
+            c4dpy_file_version = $hostExe.VersionInfo.FileVersion
+            c4dpy_present = $true
+            bundled_sdk_present = [bool]$sdk
+            free_gb = [math]::Round((Get-PSDrive C).Free / 1GB,2)
+          } | ConvertTo-Json | Set-Content install-report.json
+          "C4D_ROOT=$prefix" >> $env:GITHUB_ENV
+          "OMNI_C4DPY=$($hostExe.FullName)" >> $env:GITHUB_ENV
+          if (-not $sdk) { throw "Bundled official SDK archive missing" }
+          "C4D_SDK_ARCHIVE=$($sdk.FullName)" >> $env:GITHUB_ENV
+      - name: Compile and link native module using actual installed SDK (no license)
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'local-omni-build'
+          ./scripts/build-and-test-cinema4d.ps1 -Cinema4D (Split-Path $env:OMNI_C4DPY) -SdkArchive $env:C4D_SDK_ARCHIVE -OutputDirectory $out -BuildOnly
+          Copy-Item (Join-Path $out 'build-summary.json') local-build-summary.json
+          $report = Get-Content local-build-summary.json -Raw | ConvertFrom-Json
+          if (-not $report.native_build_ok -or $report.live_requested -ne $false -or $report.sdk_sha256 -notmatch "^[a-fA-F0-9]{64}$" -or $report.native_sha256 -notmatch "^[a-fA-F0-9]{64}$") { throw "Native build evidence missing or invalid" }
+          Get-Content local-build-summary.json
+      - name: Verify real SDK discovery for reviewed scene contracts
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary=:all: tree-sitter==0.25.2 tree-sitter-cpp==0.23.4
+          if ($LASTEXITCODE -ne 0) { throw 'SDK discovery dependency installation failed' }
+          $index = Join-Path $env:RUNNER_TEMP 'omni-regression-syntax'
+          python research_sdk/inventory.py --archive $env:C4D_SDK_ARCHIVE --out $index
+          if ($LASTEXITCODE -ne 0) { throw 'Real SDK inventory failed' }
+          $catalog = Join-Path $env:RUNNER_TEMP 'omni-regression-catalog.json'
+          python -m capability_registry.scene_catalog --index (Join-Path $index 'syntax-index.private.json') --archive $env:C4D_SDK_ARCHIVE --out $catalog
+          if ($LASTEXITCODE -ne 0) { throw 'Reviewed scene capability discovery failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: local-build-summary
+          path: |
+            local-build-summary.json
+            install-report.json
+          if-no-files-found: ignore
+) { throw 'Missing input digest' }
+          $image = "$env:ImageOS-$env:ImageVersion-$env:RUNNER_ARCH"
+          if (-not $env:ImageOS -or -not $env:ImageVersion) { $image = "unknown-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" }
+          $python = (python -c "import sys; print('.'.join(map(str,sys.version_info[:3])))").Trim()
+          if ($LASTEXITCODE -ne 0 -or $python -notmatch '^\d+\.\d+\.\d+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $root = Join-Path $env:RUNNER_TEMP 'c4d-lab'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          $exe = Join-Path $root 'installer.exe'
+          curl.exe --fail --location --retry 3 --output $exe $env:INSTALLER_URL
+          if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
+          $sig = Get-AuthenticodeSignature $exe
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Maxon') { throw 'Installer signature verification failed' }
+          $sha = (Get-FileHash $exe -Algorithm SHA256).Hash
+          $prefix = Join-Path $root 'app'
+          $p = Start-Process -FilePath $exe -ArgumentList @('--prefix', ('"' + $prefix + '"'), '--mode', 'unattended', '--unattendedmodeui', 'none') -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installer returned $($p.ExitCode)" }
+          Remove-Item $exe
+          $hostExe = Get-ChildItem $prefix -Recurse -Filter c4dpy.exe | Select-Object -First 1
+          if (-not $hostExe) { throw 'c4dpy.exe not found' }
+          $sdk = Get-ChildItem $prefix -Recurse -Filter sdk.zip | Select-Object -First 1
+          @{
+            evidence = 'installation_only'
+            installer_sha256 = $sha
+            c4dpy_file_version = $hostExe.VersionInfo.FileVersion
+            c4dpy_present = $true
+            bundled_sdk_present = [bool]$sdk
+            free_gb = [math]::Round((Get-PSDrive C).Free / 1GB,2)
+          } | ConvertTo-Json | Set-Content install-report.json
+          "C4D_ROOT=$prefix" >> $env:GITHUB_ENV
+          "OMNI_C4DPY=$($hostExe.FullName)" >> $env:GITHUB_ENV
+          if (-not $sdk) { throw "Bundled official SDK archive missing" }
+          "C4D_SDK_ARCHIVE=$($sdk.FullName)" >> $env:GITHUB_ENV
+      - name: Compile and link native module using actual installed SDK (no license)
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'local-omni-build'
+          ./scripts/build-and-test-cinema4d.ps1 -Cinema4D (Split-Path $env:OMNI_C4DPY) -SdkArchive $env:C4D_SDK_ARCHIVE -OutputDirectory $out -BuildOnly
+          Copy-Item (Join-Path $out 'build-summary.json') local-build-summary.json
+          $report = Get-Content local-build-summary.json -Raw | ConvertFrom-Json
+          if (-not $report.native_build_ok -or $report.live_requested -ne $false -or $report.sdk_sha256 -notmatch "^[a-fA-F0-9]{64}$" -or $report.native_sha256 -notmatch "^[a-fA-F0-9]{64}$") { throw "Native build evidence missing or invalid" }
+          Get-Content local-build-summary.json
+      - name: Verify real SDK discovery for reviewed scene contracts
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary=:all: tree-sitter==0.25.2 tree-sitter-cpp==0.23.4
+          if ($LASTEXITCODE -ne 0) { throw 'SDK discovery dependency installation failed' }
+          $index = Join-Path $env:RUNNER_TEMP 'omni-regression-syntax'
+          python research_sdk/inventory.py --archive $env:C4D_SDK_ARCHIVE --out $index
+          if ($LASTEXITCODE -ne 0) { throw 'Real SDK inventory failed' }
+          $catalog = Join-Path $env:RUNNER_TEMP 'omni-regression-catalog.json'
+          python -m capability_registry.scene_catalog --index (Join-Path $index 'syntax-index.private.json') --archive $env:C4D_SDK_ARCHIVE --out $catalog
+          if ($LASTEXITCODE -ne 0) { throw 'Reviewed scene capability discovery failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: local-build-summary
+          path: |
+            local-build-summary.json
+            install-report.json
+          if-no-files-found: ignore
+) { throw 'Python version unavailable' }
+          "build_key=omni-build-v1-$image-$env:EXPECTED_SDK_SHA256-$env:NATIVE_INPUTS" >> $env:GITHUB_OUTPUT
+          "discovery_key=omni-discovery-v1-$image-$python-$env:EXPECTED_SDK_SHA256-$env:DISCOVERY_INPUTS" >> $env:GITHUB_OUTPUT
+      - name: Restore exact native build evidence
+        id: build_cache
+        if: inputs.force_rebuild != true
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/omni-build-evidence
+          key: ${{ steps.fingerprint.outputs.build_key }}
+      - name: Restore exact SDK discovery evidence
+        id: discovery_cache
+        if: inputs.force_rebuild != true
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/omni-discovery-evidence
+          key: ${{ steps.fingerprint.outputs.discovery_key }}
+      - name: Validate exact cached evidence
+        id: plan
+        shell: pwsh
+        env:
+          BUILD_HIT: ${{ steps.build_cache.outputs.cache-hit }}
+          DISCOVERY_HIT: ${{ steps.discovery_cache.outputs.cache-hit }}
+          BUILD_KEY: ${{ steps.fingerprint.outputs.build_key }}
+          DISCOVERY_KEY: ${{ steps.fingerprint.outputs.discovery_key }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $buildOk = $false
+          $discoveryOk = $false
+          $buildPath = Join-Path $env:RUNNER_TEMP 'omni-build-evidence/build-summary.json'
+          $catalogPath = Join-Path $env:RUNNER_TEMP 'omni-discovery-evidence/catalog.json'
+          if ($env:BUILD_HIT -eq 'true' -and (Test-Path $buildPath)) {
+            try {
+              $b = Get-Content $buildPath -Raw | ConvertFrom-Json
+              $buildOk = ($b.evidence -eq 'local_native_build' -and $b.native_build_ok -eq $true -and $b.live_requested -eq $false -and $b.sdk_sha256 -eq $env:EXPECTED_SDK_SHA256 -and $b.native_sha256 -match '^[a-fA-F0-9]{64}        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $root = Join-Path $env:RUNNER_TEMP 'c4d-lab'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          $exe = Join-Path $root 'installer.exe'
+          curl.exe --fail --location --retry 3 --output $exe $env:INSTALLER_URL
+          if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
+          $sig = Get-AuthenticodeSignature $exe
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Maxon') { throw 'Installer signature verification failed' }
+          $sha = (Get-FileHash $exe -Algorithm SHA256).Hash
+          $prefix = Join-Path $root 'app'
+          $p = Start-Process -FilePath $exe -ArgumentList @('--prefix', ('"' + $prefix + '"'), '--mode', 'unattended', '--unattendedmodeui', 'none') -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installer returned $($p.ExitCode)" }
+          Remove-Item $exe
+          $hostExe = Get-ChildItem $prefix -Recurse -Filter c4dpy.exe | Select-Object -First 1
+          if (-not $hostExe) { throw 'c4dpy.exe not found' }
+          $sdk = Get-ChildItem $prefix -Recurse -Filter sdk.zip | Select-Object -First 1
+          @{
+            evidence = 'installation_only'
+            installer_sha256 = $sha
+            c4dpy_file_version = $hostExe.VersionInfo.FileVersion
+            c4dpy_present = $true
+            bundled_sdk_present = [bool]$sdk
+            free_gb = [math]::Round((Get-PSDrive C).Free / 1GB,2)
+          } | ConvertTo-Json | Set-Content install-report.json
+          "C4D_ROOT=$prefix" >> $env:GITHUB_ENV
+          "OMNI_C4DPY=$($hostExe.FullName)" >> $env:GITHUB_ENV
+          if (-not $sdk) { throw "Bundled official SDK archive missing" }
+          "C4D_SDK_ARCHIVE=$($sdk.FullName)" >> $env:GITHUB_ENV
+      - name: Compile and link native module using actual installed SDK (no license)
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'local-omni-build'
+          ./scripts/build-and-test-cinema4d.ps1 -Cinema4D (Split-Path $env:OMNI_C4DPY) -SdkArchive $env:C4D_SDK_ARCHIVE -OutputDirectory $out -BuildOnly
+          Copy-Item (Join-Path $out 'build-summary.json') local-build-summary.json
+          $report = Get-Content local-build-summary.json -Raw | ConvertFrom-Json
+          if (-not $report.native_build_ok -or $report.live_requested -ne $false -or $report.sdk_sha256 -notmatch "^[a-fA-F0-9]{64}$" -or $report.native_sha256 -notmatch "^[a-fA-F0-9]{64}$") { throw "Native build evidence missing or invalid" }
+          Get-Content local-build-summary.json
+      - name: Verify real SDK discovery for reviewed scene contracts
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary=:all: tree-sitter==0.25.2 tree-sitter-cpp==0.23.4
+          if ($LASTEXITCODE -ne 0) { throw 'SDK discovery dependency installation failed' }
+          $index = Join-Path $env:RUNNER_TEMP 'omni-regression-syntax'
+          python research_sdk/inventory.py --archive $env:C4D_SDK_ARCHIVE --out $index
+          if ($LASTEXITCODE -ne 0) { throw 'Real SDK inventory failed' }
+          $catalog = Join-Path $env:RUNNER_TEMP 'omni-regression-catalog.json'
+          python -m capability_registry.scene_catalog --index (Join-Path $index 'syntax-index.private.json') --archive $env:C4D_SDK_ARCHIVE --out $catalog
+          if ($LASTEXITCODE -ne 0) { throw 'Reviewed scene capability discovery failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: local-build-summary
+          path: |
+            local-build-summary.json
+            install-report.json
+          if-no-files-found: ignore
+ -and $b.cache_key -ceq $env:BUILD_KEY)
+            } catch { $buildOk = $false }
+          }
+          if ($env:DISCOVERY_HIT -eq 'true' -and (Test-Path $catalogPath)) {
+            try {
+              $env:OMNI_CACHED_CATALOG = $catalogPath
+              python -c "import json,os; from pathlib import Path; from capability_registry.scene_catalog import lab_catalog; m=json.loads(Path(os.environ['OMNI_CACHED_CATALOG']).read_text(encoding='utf-8-sig')); assert m['cache_key']==os.environ['DISCOVERY_KEY']; assert m['sdk_archive_sha256'].lower()==os.environ['EXPECTED_SDK_SHA256'].lower(); lab_catalog(m)"
+              $discoveryOk = ($LASTEXITCODE -eq 0)
+            } catch { $discoveryOk = $false }
+          }
+          if ($buildOk) {
+            Copy-Item $buildPath local-build-summary.json
+            Write-Host 'Exact prior native build evidence restored.'
+          }
+          if ($discoveryOk) { Write-Host 'Exact prior SDK discovery evidence restored.' }
+          "build_needed=$((-not $buildOk).ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "discovery_needed=$((-not $discoveryOk).ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "install_needed=$(((-not $buildOk) -or (-not $discoveryOk)).ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
       - name: Download and install official Cinema 4D
+        if: steps.plan.outputs.install_needed == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
