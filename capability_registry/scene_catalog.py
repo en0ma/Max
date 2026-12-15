@@ -43,7 +43,7 @@ SPECS=(
     ("get_material_assignment",30,"read",("GetTag","GetMaterial"),"Read a managed object material assignment."),
     ("set_scalar_keyframe",31,"write",("FindCTrack","Alloc","InsertTrackSorted","GetCurve","AddKey","FindKey","SetValue","GetValue"),"Set an exact reviewed floating-point scalar animation key at a frame (24 fps)."),
     ("get_scalar_keyframe",32,"read",("FindCTrack","GetCurve","FindKey","GetValue"),"Read an exact reviewed floating-point scalar animation key at a frame (24 fps)."),
-    ("begin_edit_transaction",33,"write",("StartUndo",),"Begin an isolated reversible transform/parameter edit transaction."),
+    ("begin_edit_transaction",33,"write",("StartUndo","AddUndo"),"Begin an isolated reversible transform/parameter edit transaction."),
     ("commit_edit_transaction",34,"write",("EndUndo",),"Commit the active reversible edit transaction."),
     ("rollback_edit_transaction",35,"write",("EndUndo","DoUndo"),"Undo the active reversible edit transaction and independently verify its original state."),
 )

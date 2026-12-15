@@ -14,7 +14,7 @@ TYPES={
     "material_id":Annotated[str,Field(pattern=r"^[a-f0-9]{32}:m[1-9][0-9]?$",max_length=36)],
     "object_id":Annotated[str,Field(pattern=r"^[a-f0-9]{32}:[1-9][0-9]?$",max_length=35)],
     "root_or_object_id":Annotated[str,Field(pattern=r"^(?:[a-f0-9]{32}:[1-9][0-9]?)?$",max_length=35)],
-    "object_count":Annotated[int,Field(strict=True,ge=0,le=64)],
+    "object_count":Annotated[int,Field(strict=True,ge=0,le=96)],
     "verified_true":Literal[True],
     "animatable_parameter":Literal[ANIMATABLE_PARAMETERS],
     "animation_frame":Annotated[int,Field(strict=True,ge=0,le=240)],
