@@ -61,7 +61,7 @@ class ParameterNode(Node):
     def __init__(self,kind,fields):
         super().__init__(kind,"");self.fields=fields;self.cache=None
     def GetDescription(self,flags):
-        return [(SimpleNamespace(GetBool=lambda key:False),DescriptionPath([SimpleNamespace(id=ident,dtype=dtype,creator=0)]),None)
+        return [(SimpleNamespace(GetBool=lambda key:False,GetString=lambda key:"fixture property"),DescriptionPath([SimpleNamespace(id=ident,dtype=dtype,creator=0)]),None)
                 for ident,(dtype,value) in self.fields.items()]
     def GetEnabling(self,path):return True
     def GetParameter(self,path,flags):return self.fields[path[0].id][1]
@@ -165,6 +165,55 @@ def api():
         documents=SimpleNamespace(SaveDocument=save,LoadDocument=load))
 
 class ExternalEditorTests(unittest.TestCase):
+    def test_direct_discovered_sdk_properties_and_policy_checkpoint(self):
+        from host.cinema4d.agent_jobs import ExternalCheckpoints,AgentJobs
+        from host.cinema4d.external_owner import ExternalOwner
+        from host.cinema4d.sdk_properties import compile_symbolic_rules
+        c4d=api()
+        for k,v in {"DTYPE_REAL":1,"DTYPE_LONG":2,"DTYPE_VECTOR":3,"DTYPE_BOOL":4,"DESCFLAGS_DESC_NONE":0,
+            "DESCFLAGS_GET_NONE":0,"DESCFLAGS_SET_NONE":0,"DESC_HIDE":1,"DESC_READONLY":2,"DESC_NAME":3,
+            "Oextrude":40,"EXTRUDEOBJECT_EXTRUSIONOFFSET":50}.items():setattr(c4d,k,v)
+        rules,missing=compile_symbolic_rules(c4d,[
+            ("extrude.offset","Oextrude","EXTRUDEOBJECT_EXTRUSIONOFFSET","Float",1,100,()),
+            ("missing","Oextrude","NO_SUCH_PROPERTY","Float",0,1,())])
+        self.assertEqual(missing,["missing"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"source.c4d";doc=Doc()
+            node=ParameterNode(40,{50:(1,10.),51:(2,7),52:(3,Vec(1,2,3)),53:(99,"unsupported")})
+            doc.InsertObject(node);save(doc,source)
+            identity=("a"*64,"fixture","b"*64)
+            editor=ExternalEditor.open(c4d,source,root/"output",rules=rules,description_read_types=(40,))
+            owner=ExternalOwner(editor,identity)
+            def call(operation,**args):return owner.invoke(editor.by_name[operation],args)
+            ident=call("inventory")["objects"][0]["object_id"]
+            entries=call("inspect_description",object_id=ident)["parameters"]
+            ids={e["path"][0][0]:e for e in entries}
+            self.assertTrue(ids[50]["writable"]);self.assertTrue(ids[51]["readable"])
+            self.assertFalse(ids[51]["writable"]);self.assertFalse(ids[53]["readable"])
+            self.assertEqual(call("get_parameter",object_id=ident,parameter=ids[51]["property_id"]),{"value":7})
+            self.assertEqual(call("get_parameter",object_id=ident,parameter=ids[52]["property_id"]),{"value":[1.,2.,3.]})
+            with self.assertRaises(Rejected):call("get_parameter",object_id=ident,parameter=ids[53]["property_id"])
+            call("begin_edit_transaction")
+            with self.assertRaises(Rejected):call("set_parameter",object_id=ident,parameter=ids[51]["property_id"],value=8)
+            call("set_parameter",object_id=ident,parameter=ids[50]["property_id"],value=25.)
+            call("set_parameter",object_id=ident,parameter="extrude.offset",value=30.)
+            call("commit_edit_transaction")
+            self.assertEqual(call("get_parameter",object_id=ident,parameter=ids[50]["property_id"]),{"value":30.})
+            options={"rules":rules,"description_read_types":(40,)}
+            cp=ExternalCheckpoints(c4d,root/"cp",identity,policy_revision="fixture",editor_options=options)
+            key=cp.save(editor)
+            changed=ExternalCheckpoints(c4d,root/"cp",identity,policy_revision="fixture",editor_options={"rules":rules})
+            with self.assertRaisesRegex(ValueError,"property policy mismatch"):changed.restore(key)
+            restored=cp.restore(key)
+            self.assertEqual(restored.invoke(restored.by_name["get_parameter"],{"object_id":ident,"parameter":ids[51]["property_id"]}),{"value":7})
+            jobs=AgentJobs(cp)
+            def step(ident,operation,**args):return {"id":ident,"capability_id":editor.by_name[operation],"arguments":args}
+            job=jobs.create(editor,[[step("discover","discover_parameters",object_id=ident)],
+                [step("write","set_parameter",object_id=ident,parameter={"$result":["discover","by_name","extrude.offset"]},value=40.)]])
+            jobs.advance(job);self.assertEqual(jobs.advance(job)["status"],"completed")
+            self.assertEqual(jobs.load(job)["results"]["write"],{"value":40.})
+            owner.close()
+
     def test_parameter_value_preserves_integer_and_boolean(self):
         self.assertIs(type(validate_value(12,VALUE)),int)
         self.assertIs(type(validate_value(True,VALUE)),bool)

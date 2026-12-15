@@ -13,6 +13,8 @@ import secrets
 import tempfile
 from threading import get_ident
 from capability_registry.scene_catalog import PARAMETERS
+from host.cinema4d.sdk_properties import (PREFIX as PROPERTY_PREFIX,property_id,description_rows,
+    reviewed_names,direct_read_rule,compile_symbolic_rules)
 from host.cinema4d.external_document import load_external,inventory,matrix
 from host.cinema4d.sessions import digest,canonical
 
@@ -177,24 +179,19 @@ def creative_parameter_rules(c4d):
         ("light.type","Olight","LIGHT_TYPE","Int32",0,2147483647,
             ("LIGHT_TYPE_OMNI","LIGHT_TYPE_SPOT","LIGHT_TYPE_AREA","LIGHT_TYPE_DISTANT")),
     )
-    rules={}
-    for name,receiver,field,codec,minimum,maximum,enums in fields:
-        symbols=[receiver,field,{"Float":"DTYPE_REAL","Int32":"DTYPE_LONG","Vector":"DTYPE_VECTOR"}[codec],*enums]
-        values=[getattr(c4d,s,None) for s in symbols]
-        if any(type(v) is not int for v in values):continue
-        kind,ident,dtype,*choices=values
-        rule={"type":kind,"path":((ident,dtype,-1),),"codec":codec,"minimum":minimum,"maximum":maximum}
-        if enums:rule["choices"]=dict(zip(enums,choices))
-        rules[name]=rule
+    rules,_=compile_symbolic_rules(c4d,fields)
     return rules
 
 class ExternalEditor:
-    def __init__(self,c4d,doc,workspace,source_hash,*,rules=None,node_rules=None,assets=None,resource_rules=None,source_path=None):
+    def __init__(self,c4d,doc,workspace,source_hash,*,rules=None,node_rules=None,assets=None,resource_rules=None,source_path=None,description_read_types=()):
         self.c4d=c4d; self.doc=doc; self.workspace=Path(workspace).resolve()
         self.workspace.mkdir(parents=True,exist_ok=True)
         self.source_hash=source_hash; self.source_path=source_path
         self.namespace=secrets.token_hex(16); self.owner=get_ident()
         self.rules=parameter_rules(c4d) if rules is None else dict(rules)
+        self.description_read_types=frozenset(description_read_types)
+        if any(type(kind) is not int for kind in self.description_read_types):
+            raise ValueError("invalid trusted description receiver policy")
         self.node_rules=dict(node_rules or {})
         # Trusted embedding installs reviewed resource and reference policy.
         # The caller never provides a plugin ID or a Python callback.
@@ -532,7 +529,32 @@ class ExternalEditor:
         except Exception:
             self.uncertain=True; raise
 
+    def _property_entries(self,obj):
+        try:return description_rows(self.c4d,obj)
+        except ValueError as exc:raise Rejected(str(exc)) from exc
+
+    def _property_token(self,obj,token,write):
+        receiver=obj.GetType()
+        matches=[(bc,descid,path,unique) for bc,descid,path,unique in self._property_entries(obj)
+                 if property_id(receiver,path)==token]
+        if len(matches)!=1 or not matches[0][3]:raise Rejected("unknown or ambiguous SDK property identity")
+        bc,descid,path,_=matches[0]
+        names=reviewed_names(self.rules,receiver,path)
+        if len(names)>1:raise Rejected("ambiguous reviewed property policy")
+        if names:
+            rule,resolved=self._parameter(obj,names[0],write)
+            exact=tuple((resolved[i].id,resolved[i].dtype,resolved[i].creator) for i in range(resolved.GetDepth()))
+            if exact!=path:raise Rejected("SDK property path changed")
+            return names[0],rule,resolved
+        if write:raise Rejected("discovered SDK property is not reviewed for writes")
+        rule=direct_read_rule(self.c4d,receiver,path,self.description_read_types)
+        if rule is None:raise Rejected("SDK property read not authorized")
+        return None,rule,descid
+
     def _parameter(self,obj,name,write):
+        if name.startswith(PROPERTY_PREFIX):
+            _,rule,descid=self._property_token(obj,name,write)
+            return rule,descid
         rule=self.rules.get(name)
         if rule is None or obj.GetType()!=rule["type"]: raise Rejected("parameter not reviewed for receiver")
         path=rule["path"]
@@ -566,6 +588,7 @@ class ExternalEditor:
         codec=rule["codec"]
         if codec=="Vector":
             values=validate_value(value,VECTOR) if write else vec(value)
+            if any(not math.isfinite(v) for v in values):raise Rejected("invalid native vector")
             if write and any(not rule["minimum"]<=x<=rule["maximum"] for x in values): raise Rejected("parameter bounds")
             return values
         if codec=="Bool":
@@ -696,14 +719,26 @@ class ExternalEditor:
             data=tag.GetSlow(args["index"])
             return {"corners":[vec(data[k]) for k in ("a","b","c","d")]}
         if name=="inspect_description":
-            rows=[]
-            for i,(bc,descid,_) in enumerate(obj.GetDescription(c4d.DESCFLAGS_DESC_NONE)):
-                if i>=4096: raise Rejected("description limit")
-                depth=descid.GetDepth()
-                if bc is None or bc.GetBool(c4d.DESC_HIDE) or not 1<=depth<=16: continue
-                rows.append({"path":[[descid[j].id,descid[j].dtype,descid[j].creator] for j in range(depth)],
-                             "name":bc.GetString(c4d.DESC_NAME),"readonly":bc.GetBool(c4d.DESC_READONLY)})
-            return {"parameters":rows}
+            rows=[];receiver=obj.GetType()
+            for bc,descid,path,unique in self._property_entries(obj):
+                token=property_id(receiver,path)
+                names=reviewed_names(self.rules,receiver,path)
+                direct=direct_read_rule(c4d,receiver,path,self.description_read_types)
+                readable=writable=False;codec=None
+                if unique and len(names)<=1:
+                    if names:
+                        try:
+                            rule,resolved=self._parameter(obj,names[0],False)
+                            exact=tuple((resolved[i].id,resolved[i].dtype,resolved[i].creator) for i in range(resolved.GetDepth()))
+                            readable=exact==path;codec=rule["codec"]
+                            if readable and not obj.GetCTracks():
+                                self._parameter(obj,names[0],True);writable=True
+                        except Rejected:pass
+                    elif direct is not None:readable=True;codec=direct["codec"]
+                rows.append({"path":[list(level) for level in path],"property_id":token,
+                    "name":bc.GetString(c4d.DESC_NAME),"readonly":bc.GetBool(c4d.DESC_READONLY),
+                    "readable":readable,"writable":writable,"codec":codec,"reviewed_parameter":names[0] if len(names)==1 else None})
+            return {"parameters":rows,"receiver_type":receiver,"direct_read_policy":receiver in self.description_read_types}
         if name=="inspect_shaders":
             return {"shaders":[row for _,row in self._shaders(obj)]}
         if name=="get_color_bitmap":
@@ -756,16 +791,17 @@ class ExternalEditor:
         if name=="discover_parameters":
             found=[]
             for key in sorted(self.rules):
-                try: rule,_=self._parameter(obj,key,False)
+                try: rule,descid=self._parameter(obj,key,False)
                 except Rejected: continue
                 try: self._parameter(obj,key,True); writable=not bool(obj.GetCTracks())
                 except Rejected: writable=False
-                item={"parameter":key,"codec":rule["codec"],"writable":writable}
+                path=tuple((descid[i].id,descid[i].dtype,descid[i].creator) for i in range(descid.GetDepth()))
+                item={"parameter":key,"property_id":property_id(obj.GetType(),path),"codec":rule["codec"],"writable":writable}
                 if "choices" in rule:item["choices"]=rule["choices"]
                 if rule["codec"] in ("Float","Int32","Vector"):
                     item.update(minimum=rule["minimum"],maximum=rule["maximum"])
                 found.append(item)
-            return {"parameters":found}
+            return {"parameters":found,"by_name":{item["parameter"]:item["property_id"] for item in found}}
         if name=="get_parameter":
             rule,descid=self._parameter(obj,args["parameter"],False)
             return {"value":self._param_value(rule,obj.GetParameter(descid,c4d.DESCFLAGS_GET_NONE))}
@@ -1339,6 +1375,11 @@ class ExternalEditor:
         row,args=self.prepare(capability_id,arguments)
         name=row["name"]
         if self.uncertain and name!="rollback_edit_transaction": raise Rejected("external session quarantined")
+        # Canonicalize reviewed aliases before journaling edits. Read-only
+        # discovered IDs remain exact native description identities.
+        if name in ("get_parameter","set_parameter") and args["parameter"].startswith(PROPERTY_PREFIX):
+            canonical_name,_,_=self._property_token(self.locate(args["object_id"]),args["parameter"],name=="set_parameter")
+            if canonical_name is not None:args={**args,"parameter":canonical_name}
         if row["effect"]=="read": return self._read(name,args)
         if name in ("begin_edit_transaction","commit_edit_transaction","rollback_edit_transaction","save_scene","package_scene"):
             try: return self._control(name)

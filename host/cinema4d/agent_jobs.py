@@ -101,6 +101,7 @@ class ExternalCheckpoints:
                   "sha256":digest(path),"namespace":editor.namespace,"order":editor.object_order,
                   "next_id":editor.next_object_id,"material_order":editor.material_order,
                   "next_material_id":editor.next_material_id,"state_sha256":fingerprint(observed_state(editor.doc,self.c4d)),
+                  "property_policy_sha256":fingerprint({"rules":editor.rules,"read_types":sorted(editor.description_read_types)}),
                   "edits":list(editor.edited.values()),"source_sha256":editor.source_hash,
                   "source_path":str(source_path) if source_path is not None else None}
             if used+path.stat().st_size+len(encoded(data))>MAX_CHECKPOINT_BYTES:
@@ -143,6 +144,8 @@ class ExternalCheckpoints:
                 raise ValueError("original source unavailable") from exc
         doc,_=load_external(self.c4d,path)
         editor=ExternalEditor(self.c4d,doc,self.root,source_hash,source_path=source_path,**self.options)
+        if data.get("property_policy_sha256")!=fingerprint({"rules":editor.rules,"read_types":sorted(editor.description_read_types)}):
+            raise ValueError("checkpoint property policy mismatch")
         order=data["order"];next_id=data["next_id"]
         if (type(order) is not list or len(order)!=len(editor.object_order) or
             any(type(i) is not int or i<1 for i in order) or len(set(order))!=len(order) or
