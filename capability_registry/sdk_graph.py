@@ -37,6 +37,11 @@ def build_sdk_graph(records):
     for method in methods:
         owner=types.get(method["scope"])
         if owner is not None: edges.append((owner["id"],method["id"],"declares"))
+        for kind,spelling in [("returns",method.get("return_type"))]+[("parameter_type",x) for x in method.get("parameter_types",[])]:
+            if not spelling: continue
+            name=spelling.removeprefix("const ").rstrip("*&")
+            target=resolve(name,method["scope"])
+            if target is not None: edges.append((method["id"],target["id"],kind))
     unique={m["id"]:m for m in methods}
     return {"evidence":"unpreprocessed_lexical_semantics","runtime_enabled":False,
             "types":sorted(types.values(),key=lambda x:x["id"]),

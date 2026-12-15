@@ -16,8 +16,12 @@ class SynthesisTests(unittest.TestCase):
         self.assertEqual([r["return"] for r in rows],["const Matrix&"])
         self.assertIn("using Ret = const cinema::Matrix&",generate(rows[0]))
         self.assertIn("Ret value = ",generate(rows[0]))
-    def test_other_class(self):
-        self.assertEqual(self.parse("struct Other { Int32 GetCount() const; };"),[])
+    def test_sdk_class_expansion(self):
+        rows=self.parse("struct Other { UInt64 GetCount() const; struct Nested { Int32 GetN() const; }; }; namespace other { struct Foreign { Int32 GetX() const; }; }")
+        self.assertEqual([(r["class"],r["return"]) for r in rows],[("Other","UInt64")])
+        self.assertIn("cinema::Other",generate(rows[0]))
+        self.assertEqual(select(rows,5),rows)
+        with self.assertRaises(ValueError): generate({"class":"Bad;","method":"GetX","return":"Int32"})
     def test_conditional_access(self):
         rows=self.parse("class BaseObject { public:\n#if FOO\nprivate:\n#endif\nInt32 GetHidden() const;\npublic: Int32 GetPublic() const; };")
         self.assertEqual([r["method"] for r in rows],["GetPublic"])

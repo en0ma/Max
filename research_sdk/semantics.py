@@ -22,6 +22,30 @@ def qualified(raw,node):
         node=node.parent
     return "::".join(reversed(names))
 
+TYPE_NAME=re.compile(r"^(?:::)?[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*$")
+def simple_type(raw,node):
+    """Preserve a narrow exact spelling, excluding complex declarators."""
+    typ=node.child_by_field_name("type")
+    if typ is None: return None
+    name=spelling(raw,typ).strip()
+    if not TYPE_NAME.fullmatch(name): return None
+    quals=[spelling(raw,x).strip() for x in node.named_children if x.type=="type_qualifier"]
+    if quals not in ([],["const"]): return None
+    decl=node.child_by_field_name("declarator")
+    suffix=""
+    if decl is not None and decl.type in ("reference_declarator","abstract_reference_declarator","pointer_declarator","abstract_pointer_declarator"):
+        text=spelling(raw,decl).lstrip()
+        if text.startswith("&&"): suffix="&&"
+        elif text.startswith("&"): suffix="&"
+        elif text.startswith("*"): suffix="*"
+        else: return None
+        # Reject additional indirection or cv-qualified pointer syntax.
+        rest=text[len(suffix):].lstrip()
+        if rest.startswith(("*","&","const","volatile")): return None
+    elif decl is not None and decl.type not in ("identifier","field_identifier","function_declarator"):
+        return None
+    return ("const " if quals else "")+name+suffix
+
 def semantic_records(raw,root):
     """Keep declared bases, aliases and method shapes with source locations."""
     types=[]; methods=[]
@@ -72,7 +96,19 @@ def semantic_records(raw,root):
             if "*" in prefix: hint="allocation_candidate" if method in ("Alloc","Create","GetClone") else "pointer_lifetime_unknown"
             elif "&" in prefix: hint="reference_lifetime_unknown"
             elif result is not None: hint="value_or_alias_unknown"
+            return_type=simple_type(raw,declaration) if result is not None else None
+            parameter_types=[simple_type(raw,p) for p in parameters.named_children]
+            # Canonical hypotheses only for the supported direct Cinema member
+            # spelling. No namespace or typedef equivalence is inferred.
+            canonical=None
+            owner=scope.removeprefix("cinema::")
+            if (IDENT.fullmatch(owner) and return_type and all(parameter_types) and
+                tail in ("const","const noexcept") and not declaration.has_error and
+                not any(x.type in ("storage_class_specifier","attribute_declaration","attribute_specifier") for x in declaration.named_children)):
+                normalize=lambda t:t.replace("cinema::","")
+                canonical=owner+"::"+method+"("+",".join(normalize(t) for t in parameter_types)+") const -> "+normalize(return_type)
             methods.append({"scope":scope,"name":method,"line":node.start_point.row+1,
+                            "return_type":return_type,"parameter_types":parameter_types,"canonical_hypothesis":canonical,
                             "return_spelling":prefix,"parameter_spelling":spelling(raw,parameters),
                             "qualifiers":tail,"ownership_hint":hint,
                             "syntax_uncertain":declaration.has_error,"runtime_enabled":False})

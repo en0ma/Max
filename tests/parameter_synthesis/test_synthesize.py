@@ -7,6 +7,12 @@ class ParameterTests(unittest.TestCase):
     def parse(self,text):
         raw=text.encode()
         return list(records(raw,Parser(Language(tree_sitter_cpp.language())).parse(raw).root_node,"fixture.h"))
+    def test_unlisted_class_and_unsigned_argument(self):
+        rows=self.parse("struct Extra { UInt64 GetValue(UInt32 i) const; };")
+        self.assertEqual(rows[0]["class"],"Extra")
+        self.assertEqual(schema(rows[0])["parameters"][0]["wire_element"],"std::uint32_t")
+        self.assertIn("cinema::Extra",generate(rows[0]))
+        self.assertFalse(schema(rows[0])["runtime_enabled"])
     def test_scalar(self):
         rows=self.parse("struct BaseContainer { Int32 GetValue(Int32 id, Int32 fallback=0) const; };")
         self.assertEqual(rows[0]["args"],["Int32","Int32"])

@@ -13,11 +13,12 @@ import subprocess
 import tempfile
 import zipfile
 
-from auto_discovery.synthesize import CLASSES, TYPES, NAME, HEADER, spelling, result_declarator, native_type
+from auto_discovery.synthesize import IDENT, TYPES, NAME, HEADER, spelling, result_declarator, native_type, candidate_class, class_priority
 
 INPUTS = {
     "Bool": ("std::uint8_t",1), "bool": ("std::uint8_t",1),
     "Int32": ("std::int32_t",1), "Int64": ("std::int64_t",1),
+    "UInt32": ("std::uint32_t",1), "UInt64": ("std::uint64_t",1),
     "Float": ("double",1), "Float64": ("double",1), "Float32": ("float",1),
     "Vector": ("double",3), "const Vector&": ("double",3),
     "Matrix": ("double",12), "const Matrix&": ("double",12),
@@ -55,7 +56,7 @@ def records(raw,root,header):
         if not n or not b:
             continue
         cls=spelling(raw,n)
-        if cls not in CLASSES:
+        if not candidate_class(raw,node,cls):
             continue
         access="private" if node.type=="class_specifier" else "public"
         for child in b.named_children:
@@ -103,8 +104,6 @@ def discover(archive):
             if "cinema.framework" not in path.parts or path.suffix.lower() not in (".h",".hpp",".hxx",".inl"):
                 continue
             raw=z.read(name)
-            if not any(re.search(rb"\b"+c.encode()+rb"\b",raw) for c in CLASSES):
-                continue
             for r in records(raw,parser.parse(raw).root_node,name):
                 grouped[key(r)].append(r)
     # Different argument signatures are valid overload candidates; duplicate
@@ -113,7 +112,7 @@ def discover(archive):
 
 def schema(row):
     cls,m,ret,args=row["class"],row["method"],row["return"],row["args"]
-    if cls not in CLASSES or not NAME.fullmatch(m) or ret not in TYPES or not 1<=len(args)<=3 or any(a not in INPUTS for a in args):
+    if not IDENT.fullmatch(cls) or not NAME.fullmatch(m) or ret not in TYPES or not 1<=len(args)<=3 or any(a not in INPUTS for a in args):
         raise ValueError("unsupported signature")
     signature=cls+"::"+m+"("+",".join(args)+") const -> "+ret
     sid=hashlib.sha256(signature.encode()).hexdigest()[:24]
@@ -168,7 +167,7 @@ def select(rows,limit):
         groups[(r["class"],len(r["args"]))].append(r)
     result=[]
     while len(result)<limit and any(groups.values()):
-        for k in sorted(groups):
+        for k in sorted(groups,key=lambda k:(class_priority(k[0]),k[1])):
             if groups[k] and len(result)<limit:
                 result.append(groups[k].pop(0))
     return result

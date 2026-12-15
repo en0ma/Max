@@ -261,6 +261,8 @@ jobs:
           if ($scanExit -ne 0) { Write-Warning 'Clang semantic analysis incomplete; MSVC results are independent' }
           if ($autoExit -ne 0) { throw 'Automatic signature synthesis did not compile any candidates' }
           if ($parameterExit -ne 0) { throw 'Parameterized signature synthesis did not compile any candidates' }
+          python -m capability_registry.registry --run-dir "$workspace" --out "$workspace/genome-report" --syntax-index "$workspace/syntax-report/syntax-index.private.json"
+          if ($LASTEXITCODE -ne 0) { throw 'Application Genome generation failed' }
           exit 0
       - uses: actions/upload-artifact@v4
         if: always()
@@ -280,6 +282,18 @@ jobs:
           name: sdk-archive-report
           path: sdk-archive-report.json
           if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: application-genome-summary
+          path: genome-report/capability-summary.json
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event.repository.private == true
+        with:
+          name: application-genome-private
+          path: genome-report/*.private.json
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
         with:

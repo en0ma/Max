@@ -186,3 +186,8 @@ Replace sequence-only recipes with reviewed typed dependency graphs. Topological
 ## Ordered overlapping resource undo
 
 Replace the one-bit-per-resource rejection rule with an explicit lifetime event journal. Record one initial CHANGE or NEWOBJ plus a subsequent DELETEOBJ where applicable. Permit material deletion after detaching all managed references. Extend acceptance to edit/delete subtree, create/delete object and material, and detach/delete material followed by undo. Independent host state must match the original snapshot. 173 native requests in the cumulative fixture; real SDK and licensed undo evidence are separate gates.
+
+
+## SDK-wide compile-candidate discovery and evidence pipeline
+
+Remove the ten-class discovery limit for public const method candidates in Cinema framework headers; retain core-class prioritization and bounded compile trials. Add unsigned integer codecs, lexical return/parameter type relationships and exact-match edges to the canonical signature graph. Generate the private Genome in SDK discovery/build workflows, publishing only aggregate counts unless the repository is private. Consolidate the README's current-state descriptions. Compilation remains distinct from semantic review, runtime ABI and licensed acceptance.

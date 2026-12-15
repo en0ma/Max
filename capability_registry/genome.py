@@ -82,6 +82,12 @@ def build_genome(research,rows,syntax_records=()):
             edges.append({"from":row["id"],"to":dependency,"kind":"composition_dependency"})
     from capability_registry.sdk_graph import build_sdk_graph
     sdk_graph=build_sdk_graph(syntax_records)
+    # A lexical match is an observation edge, never equivalent to compiler
+    # evidence or a new invocation route.
+    for declaration in sdk_graph["declarations"]:
+        hypothesis=declaration.get("canonical_hypothesis")
+        if hypothesis is not None and key_for(hypothesis) in nodes:
+            edges.append({"from":declaration["id"],"to":key_for(hypothesis),"kind":"lexical_signature_match"})
     # Retain reviewed operational resource policies with the capability rows;
     # research evidence never establishes ownership, permissions or readiness.
     return {"schema_version":2,"sdk_archive_sha256":research.get("sdk_archive_sha256"),

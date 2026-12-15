@@ -140,8 +140,6 @@ def main():
     from binding_codegen.typed import CONTRACTS
     registry,summary=build(a.run_dir,CONTRACTS)
     a.out.mkdir(parents=True,exist_ok=True)
-    (a.out/"capability-registry.private.json").write_text(json.dumps(registry,indent=2),encoding="utf-8")
-    (a.out/"capability-summary.json").write_text(json.dumps(summary,indent=2),encoding="utf-8")
     from capability_registry.genome import build_genome
     from capability_registry.scene_catalog import contracts as scene_contracts
     index=a.syntax_index or a.run_dir/"syntax-report/syntax-index.private.json"
@@ -152,6 +150,12 @@ def main():
         if not isinstance(syntax,list): raise ValueError("invalid syntax index")
         registry["input_sha256"]["syntax-index.private.json"]=digest(raw)
     genome=build_genome(registry,scene_contracts(),syntax)
+    sdk_graph=genome["sdk_semantics"]
+    summary["semantic_counts"]={"types":len(sdk_graph["types"]),"declarations":len(sdk_graph["declarations"]),
+                                "type_relationships":len(sdk_graph["relationships"]),
+                                "lexical_signature_matches":sum(e["kind"]=="lexical_signature_match" for e in genome["relationships"])}
+    (a.out/"capability-registry.private.json").write_text(json.dumps(registry,indent=2),encoding="utf-8")
+    (a.out/"capability-summary.json").write_text(json.dumps(summary,indent=2),encoding="utf-8")
     (a.out/"application-genome.private.json").write_text(json.dumps(genome,indent=2),encoding="utf-8")
     print(json.dumps(summary,indent=2))
 if __name__=="__main__":

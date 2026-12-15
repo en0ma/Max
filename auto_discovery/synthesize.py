@@ -1,6 +1,6 @@
-"""R005.6: class-scoped automatic candidate synthesis (compile-only).
+"""Automatic Cinema SDK candidate synthesis (compile-only).
 
-No method allowlist is used. The class allowlist limits the experiment.
+No class or method allowlist is used; supported grammar and a trial budget bound compilation.
 Unpreprocessed syntax is a hypothesis; C++ compilation validates type and
 signature, not semantics. Never link or expose these unreviewed candidates.
 """
@@ -14,14 +14,19 @@ import subprocess
 import tempfile
 import zipfile
 
-CLASSES = ("BaseTime","PointObject","PolygonObject","BaseDocument","BaseObject",
-           "BaseDraw","BaseList2D","BaseContainer","GeData","BaseMaterial")
+# Core receivers get first trials, but this is not an allowlist.
+CORE_PRIORITY = ("BaseTime","PointObject","PolygonObject","BaseDocument","BaseObject",
+                 "BaseDraw","BaseList2D","BaseContainer","GeData","BaseMaterial")
+def class_priority(name):
+    return (CORE_PRIORITY.index(name) if name in CORE_PRIORITY else len(CORE_PRIORITY),name)
 # Native name -> (transport element type, component expressions).
 TYPES = {
     "Bool": ("std::uint8_t", ("value",)),
     "bool": ("std::uint8_t", ("value",)),
     "Int32": ("std::int32_t", ("value",)),
     "Int64": ("std::int64_t", ("value",)),
+    "UInt32": ("std::uint32_t", ("value",)),
+    "UInt64": ("std::uint64_t", ("value",)),
     "Float": ("double", ("value",)),
     "Float64": ("double", ("value",)),
     "Float32": ("float", ("value",)),
@@ -56,6 +61,19 @@ IDENT = re.compile(r"^[A-Za-z_][A-Za-z_0-9]*$")
 HEADER = '#include "c4d.h"\n#include <cstdint>\n#include <type_traits>\n#include <utility>\n'
 def spelling(source,node):
     return source[node.start_byte:node.end_byte].decode("utf-8","replace")
+def candidate_class(raw,node,name):
+    # The emitter targets cinema::Name. Skip nested classes and explicit
+    # foreign namespaces; macro-defined scopes remain compiler hypotheses.
+    if not IDENT.fullmatch(name): return False
+    parent=node.parent
+    while parent is not None:
+        if parent.type in ("class_specifier","struct_specifier","union_specifier"): return False
+        if parent.type=="namespace_definition":
+            ns=parent.child_by_field_name("name")
+            if ns is None or spelling(raw,ns)!="cinema": return False
+        parent=parent.parent
+    return True
+
 def class_records(source,root,header):
     """Extract only direct, error-free members with visible access labels."""
     stack=[root]
@@ -69,7 +87,7 @@ def class_records(source,root,header):
         if not name or not body:
             continue
         cls=spelling(source,name)
-        if cls not in CLASSES:
+        if not candidate_class(source,node,cls):
             continue
         access="private" if node.type=="class_specifier" else "public"
         # A conditional access label cannot be interpreted without preprocessing.
@@ -118,9 +136,6 @@ def discover(archive):
             if "cinema.framework" not in path.parts or path.suffix.lower() not in (".h",".hpp",".hxx",".inl"):
                 continue
             raw=z.read(name)
-            # Only parse headers mentioning one of the target class names.
-            if not any(re.search(rb"\b"+c.encode()+rb"\b",raw) for c in CLASSES):
-                continue
             for row in class_records(raw,parser.parse(raw).root_node,name):
                 found[(row["class"],row["method"])].append(row)
     # Ambiguous declarations (including preprocessor alternatives) are excluded.
@@ -128,7 +143,7 @@ def discover(archive):
     return rows,sum(len(v)>1 for v in found.values())
 def generate(row):
     cls,method,ret=(row[k] for k in ("class","method","return"))
-    if cls not in CLASSES or not NAME.fullmatch(method) or ret not in TYPES:
+    if not IDENT.fullmatch(cls) or not NAME.fullmatch(method) or ret not in TYPES:
         raise ValueError("candidate outside supported grammar")
     ctype,fields=TYPES[ret]
     native=native_type(ret)
@@ -154,7 +169,7 @@ def select(rows,limit):
         groups[row["class"]].append(row)
     out=[]
     while len(out)<limit and any(groups.values()):
-        for cls in CLASSES:
+        for cls in sorted(groups,key=class_priority):
             if groups[cls] and len(out)<limit:
                 out.append(groups[cls].pop(0))
     return out
@@ -168,7 +183,7 @@ def main():
     a=p.parse_args()
     a.out.mkdir(parents=True,exist_ok=True)
     report={"evidence":"real_sdk_automatic_signature_hypotheses","runtime_tested":False,
-            "linked":False,"reviewed_for_invocation":False,"classes_scoped":len(CLASSES),
+            "linked":False,"reviewed_for_invocation":False,"class_allowlist":False,"classes_scoped":0,
             "discovered":0,"attempted":0,"compiled":0,"status":"started"}
     details=[]
     try:
@@ -177,6 +192,7 @@ def main():
             report["archive_sha256"]=hashlib.file_digest(f,"sha256").hexdigest()
         rows,duplicates=discover(a.archive)
         report["discovered"]=len(rows)
+        report["classes_scoped"]=len({r["class"] for r in rows})
         report["ambiguous_excluded"]=duplicates
         report["discovered_by_type"]=dict(Counter(x["return"] for x in rows))
         report["discovered_by_class"]=dict(Counter(x["class"] for x in rows))
