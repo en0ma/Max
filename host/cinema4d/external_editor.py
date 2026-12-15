@@ -166,6 +166,12 @@ def creative_parameter_rules(c4d):
         ("extrude.offset","Oextrude","EXTRUDEOBJECT_EXTRUSIONOFFSET","Float",0.01,100000,()),
         ("extrude.direction","Oextrude","EXTRUDEOBJECT_DIRECTION","Int32",0,2147483647,
             ("EXTRUDEOBJECT_DIRECTION_X","EXTRUDEOBJECT_DIRECTION_Y","EXTRUDEOBJECT_DIRECTION_Z")),
+        ("mograph.mode","Omgcloner","ID_MG_MOTIONGENERATOR_MODE","Int32",0,2147483647,
+            ("ID_MG_MOTIONGENERATOR_MODE_LINEAR",)),
+        ("mograph.count","Omgcloner","MG_LINEAR_COUNT","Int32",1,128,()),
+        ("mograph.step_mode","Omgcloner","MG_LINEAR_MODE","Int32",0,2147483647,
+            ("MG_LINEAR_MODE_STEP",)),
+        ("mograph.position","Omgcloner","MG_LINEAR_OBJECT_POSITION","Vector",-100000,100000,()),
         ("light.color","Olight","LIGHT_COLOR","Vector",0,1,()),
         ("light.intensity_permille","Olight","LIGHT_BRIGHTNESS","Float",.001,1,()),
         ("light.type","Olight","LIGHT_TYPE","Int32",0,2147483647,
@@ -625,6 +631,9 @@ class ExternalEditor:
         if name=="sample_evaluated_geometry":
             from host.cinema4d.observation import sample_evaluated_geometry
             return sample_evaluated_geometry(self,args["object_id"],args["frames"])
+        if name=="observe_mograph_clones":
+            from host.cinema4d.observation import observe_mograph_clones
+            return observe_mograph_clones(self,args["object_id"],args["frame"],args["offset"],args["limit"])
         if name=="sample_joint_pose":
             from host.cinema4d.observation import sample_joint_pose
             return sample_joint_pose(self,args["object_id"],args["frames"])

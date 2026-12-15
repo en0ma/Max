@@ -154,3 +154,45 @@ def sample_joint_pose(editor,ident,frames):
     if observed_state(editor.doc,c4d)!=before:raise RuntimeError("joint observation changed source scene")
     return {"object_id":ident,"fps":fps,"joint_count":len(selected),"samples":samples,
             "evaluation_mode":"independent_document_clones","skin_deformation_verified":False}
+
+
+MAX_MOGRAPH_CLONES=4096
+
+def observe_mograph_clones(editor,ident,frame,offset,limit):
+    """Observe native MoData, not persistent clone IDs or world-space bounds."""
+    editor.check()
+    if editor.transaction is not None:raise Rejected("evaluate at a committed boundary")
+    if (type(frame) is not int or not -100000<=frame<=100000 or type(offset) is not int or
+        not 0<=offset<=MAX_MOGRAPH_CLONES or type(limit) is not int or not 1<=limit<=128):
+        raise Rejected("invalid MoGraph observation bounds")
+    c4d=editor.c4d
+    source=editor.locate(ident)
+    if source.GetType()!=getattr(c4d,"Omgcloner",None):raise Rejected("reviewed cloner required")
+    before=observed_state(editor.doc,c4d)
+    clone=editor.doc.GetClone(c4d.COPYFLAGS_NONE)
+    if clone is None:raise RuntimeError("MoGraph clone failed")
+    cloner=editor.locate(ident,doc=clone)
+    fps=clone.GetFps()
+    if not 1<=fps<=1000:raise Rejected("invalid document FPS")
+    clone.SetTime(c4d.BaseTime(frame,fps))
+    if clone.ExecutePasses(None,True,True,True,c4d.BUILDFLAGS_NONE) is False:
+        raise RuntimeError("MoGraph evaluation failed")
+    mograph=getattr(getattr(c4d,"modules",None),"mograph",None)
+    if mograph is None:
+        from c4d.modules import mograph
+    data=mograph.GeGetMoData(cloner)
+    if data is None:raise Rejected("evaluated MoData unavailable")
+    count=data.GetCount()
+    if type(count) is not int or not 0<=count<=MAX_MOGRAPH_CLONES:raise Rejected("MoGraph clone budget")
+    native=data.GetArray(c4d.MODATA_MATRIX)
+    if native is None or len(native)!=count:raise RuntimeError("MoGraph matrix count mismatch")
+    matrices=[list(matrix(item)) for item in native]
+    if any(len(item)!=12 or any(not math.isfinite(v) for v in item) for item in matrices):
+        raise RuntimeError("invalid MoGraph clone matrix")
+    if observed_state(editor.doc,c4d)!=before:raise RuntimeError("MoGraph observation changed source scene")
+    return {"object_id":ident,"frame":frame,"fps":fps,"count":count,
+            "matrix_sha256":hashlib.sha256(json.dumps(matrices,separators=(",",":"),allow_nan=False).encode()).hexdigest(),
+            "clones":[{"index":i,"matrix":matrices[i]} for i in range(offset,min(offset+limit,count))],
+            "next_offset":offset+limit if offset+limit<count else None,
+            "coordinate_space":"native_modata_matrix","persistent_clone_handles":False,
+            "simulation_replay_verified":False}

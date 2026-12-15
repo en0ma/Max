@@ -377,6 +377,32 @@ class ExternalEditorTests(unittest.TestCase):
             self.assertIsNone(load(source).materials[0].GetFirstShader())
             owner.close()
 
+    def test_mograph_job_rules_and_native_data_observation_contract(self):
+        from host.cinema4d.agent_jobs import verify_mograph_jobs
+        from host.cinema4d.external_editor import creative_parameter_rules
+        c4d=api()
+        constants={"Omgcloner":40,"Ocube":3,"ID_MG_MOTIONGENERATOR_MODE":50,"ID_MG_MOTIONGENERATOR_MODE_LINEAR":1,
+            "MG_LINEAR_MODE":51,"MG_LINEAR_MODE_STEP":1,"MG_LINEAR_COUNT":52,"MG_LINEAR_OBJECT_POSITION":53,
+            "DTYPE_REAL":1,"DTYPE_LONG":2,"DTYPE_VECTOR":3,"DESCFLAGS_DESC_NONE":0,"DESCFLAGS_GET_NONE":0,
+            "DESCFLAGS_SET_NONE":0,"DESC_HIDE":1,"DESC_READONLY":2,"BUILDFLAGS_NONE":0,"MODATA_MATRIX":1}
+        for key,value in constants.items():setattr(c4d,key,value)
+        c4d.BaseTime=lambda frame,fps:(frame,fps)
+        def blank():
+            doc=Doc();doc.root=None;doc.materials=[];return doc
+        c4d.documents.BaseDocument=blank
+        c4d.BaseObject=lambda kind:ParameterNode(kind,{50:(2,0),51:(2,0),52:(2,3),53:(3,Vec(0,50,0))}) if kind==40 else Mesh()
+        def fake_modata(node):
+            # Synthetic data tests the API path, not Maxon MoGraph itself.
+            count=node.fields[52][1];step=node.fields[53][1]
+            matrices=[SimpleNamespace(off=Vec(i*step.x,i*step.y,i*step.z),v1=Vec(1,0,0),v2=Vec(0,1,0),v3=Vec(0,0,1))
+                      for i in range(count)]
+            return SimpleNamespace(GetCount=lambda:count,GetArray=lambda kind:matrices)
+        c4d.modules=SimpleNamespace(mograph=SimpleNamespace(GeGetMoData=fake_modata))
+        rules=creative_parameter_rules(c4d)
+        with tempfile.TemporaryDirectory() as tmp:
+            result=verify_mograph_jobs(c4d,tmp,("a"*64,"fixture","b"*64),editor_options={"rules":rules})
+            self.assertEqual(result,{"verified":True,"initial_clones":4,"revised_clones":6,"editable_source":True,"resumed":True})
+
     def test_joint_pose_sampling_preserves_scoped_hierarchy(self):
         from unittest.mock import patch
         from host.cinema4d.external_owner import ExternalOwner

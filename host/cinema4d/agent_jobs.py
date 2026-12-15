@@ -237,7 +237,7 @@ class AgentJobs:
                     preflight_value(call["arguments"][field],schema,ids)
                 ids.add(ident)
             names={self.rows[c["capability_id"]]["name"] for c in stage}
-            if names & {"evaluate_geometry","sample_evaluated_geometry","sample_joint_pose"} and any(self.rows[c["capability_id"]]["effect"]=="write" for c in stage):
+            if names & {"evaluate_geometry","sample_evaluated_geometry","sample_joint_pose","observe_mograph_clones"} and any(self.rows[c["capability_id"]]["effect"]=="write" for c in stage):
                 raise ValueError("evaluation requires a read-only stage")
         if len(encoded(stages))>MAX_JOURNAL//2: raise ValueError("plan size limit")
         key=secrets.token_hex(16)
@@ -305,7 +305,7 @@ def primitive_factories(c4d):
     """
     out={}
     for name,symbol in (("null","Onull"),("cube","Ocube"),("sphere","Osphere"),("camera","Ocamera"),
-                        ("light","Olight"),("extrude","Oextrude"),("bend","Obend"),("joint","Ojoint")):
+                        ("light","Olight"),("extrude","Oextrude"),("bend","Obend"),("joint","Ojoint"),("cloner","Omgcloner")):
         kind=getattr(c4d,symbol,None)
         if type(kind) is not int:continue
         def verify(doc,obj,kind=kind):
@@ -451,3 +451,39 @@ def verify_joint_jobs(c4d,workspace,identity):
         close(samples[0]["global_matrix"][:3],samples[-1]["global_matrix"][:3])):
         raise RuntimeError("joint pose conformance mismatch")
     return {"verified":True,"joints":3,"animated_pose":True,"resumed":True,"skin_deformation_verified":False}
+
+
+def verify_mograph_jobs(c4d,workspace,identity,*,editor_options=None):
+    """Licensed linear cloner count and transform observation benchmark."""
+    root=Path(workspace)/"mograph-job-conformance"
+    options={**(editor_options or {}),"resource_rules":primitive_factories(c4d)}
+    checkpoints=ExternalCheckpoints(c4d,root,identity,policy_revision="linear-mograph-v1",editor_options=options)
+    editor=ExternalEditor.new(c4d,root,**options)
+    def call(ident,operation,**args):return {"id":ident,"capability_id":editor.by_name[operation],"arguments":args}
+    ref=lambda ident:{"$result":[ident,"object_id"]}
+    plan=[
+        [call("cloner","create_reviewed_object",factory="cloner",parent_id="",name="Linear cloner"),
+         call("cube","create_reviewed_object",factory="cube",parent_id=ref("cloner"),name="Source cube"),
+         call("mode","set_parameter",object_id=ref("cloner"),parameter="mograph.mode",value=c4d.ID_MG_MOTIONGENERATOR_MODE_LINEAR),
+         call("step","set_parameter",object_id=ref("cloner"),parameter="mograph.step_mode",value=c4d.MG_LINEAR_MODE_STEP),
+         call("count","set_parameter",object_id=ref("cloner"),parameter="mograph.count",value=4),
+         call("position","set_parameter",object_id=ref("cloner"),parameter="mograph.position",value=[150,0,0])],
+        [call("first","observe_mograph_clones",object_id=ref("cloner"),frame=0,offset=0,limit=8)],
+        [call("revision","set_parameter",object_id=ref("cloner"),parameter="mograph.count",value=6)],
+        [call("second","observe_mograph_clones",object_id=ref("cloner"),frame=0,offset=0,limit=8)]
+    ]
+    service=AgentJobs(checkpoints);job=service.create(editor,plan)
+    service.advance(job);service=AgentJobs(checkpoints)
+    for _ in range(3):service.advance(job)
+    result=service.load(job);out=result["results"]
+    first,second=out["first"],out["second"]
+    if (result["status"]!="completed" or first["count"]!=4 or second["count"]!=6 or
+        first["matrix_sha256"]==second["matrix_sha256"] or
+        len({tuple(row["matrix"][:3]) for row in second["clones"]})!=6):
+        raise RuntimeError("MoGraph observation mismatch")
+    restored=checkpoints.restore(result["checkpoint"])
+    rows=restored.describe()["objects"]
+    if len(rows)!=2 or not any(row["object_id"]==out["cube"]["object_id"] and
+        row["parent_id"]==out["cloner"]["object_id"] for row in rows):
+        raise RuntimeError("MoGraph source hierarchy mismatch")
+    return {"verified":True,"initial_clones":4,"revised_clones":6,"editable_source":True,"resumed":True}
