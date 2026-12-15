@@ -53,10 +53,10 @@ def run_runtime(c4dpy,env):
         raise ValueError("runtime artifact already exists")
     config=c4dpy.parent/"resource"/"config.txt"
     original=config.read_bytes()
-    updated=re.sub(rb"(?mi)^[ \t]*g_licenseModel[ \t]*=.*$",b"",original)
+    updated=re.sub(rb"(?mi)^[ \t]*(?:g_licenseModel|g_disableConsoleOutput)[ \t]*=.*$",b"",original)
     result={"runtime_verified":False,"config_restored":False}
     try:
-        config.write_bytes(updated+b"\r\ng_licenseModel=LICENSEMODEL::MAXONAPP\r\n")
+        config.write_bytes(updated+b"\r\ng_licenseModel=LICENSEMODEL::MAXONAPP\r\ng_disableConsoleOutput=false\r\n")
         with tempfile.TemporaryDirectory(prefix="omni-runtime-") as tmp:
             root=Path(tmp)
             scene=root/"proof.c4d"

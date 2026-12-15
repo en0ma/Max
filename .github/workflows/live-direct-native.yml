@@ -53,6 +53,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Select latest official Cinema 4D for trial runtime
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'trial_runtime'
+        shell: pwsh
+        run: |
+          "INSTALLER_URL=https://mx-app-blob-prod.maxon.net/mx-package-production/installer/windows/maxon/cinema4d/releases/2027.1.1/Cinema4D_2027_2027.1.1_Win.exe" >> $env:GITHUB_ENV
       - name: Download and install official Cinema 4D
         shell: pwsh
         run: |
@@ -83,6 +88,7 @@ jobs:
           } | ConvertTo-Json | Set-Content install-report.json
           "C4D_ROOT=$prefix" >> $env:GITHUB_ENV
           "OMNI_C4DPY=$($hostExe.FullName)" >> $env:GITHUB_ENV
+          Write-Host "Installed c4dpy file version: $($hostExe.VersionInfo.FileVersion)"
           if ($sdk) { "C4D_SDK_ARCHIVE=$($sdk.FullName)" >> $env:GITHUB_ENV }
       - name: Select installed Windows SDK
         if: github.ref == 'refs/heads/main' || inputs.runtime_method == 'interactive_native'
