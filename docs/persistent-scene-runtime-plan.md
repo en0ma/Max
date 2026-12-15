@@ -134,3 +134,8 @@ Join the research registry to the semantic scene catalog by exact canonical sign
 ## Single canonical identity and generated Int32 reads
 
 Remove compatibility aliases for generated operations. Transform getters and setters use their exact canonical signature IDs. Replace the redundant combined geometry count with canonical PointObject::GetPointCount and PolygonObject::GetPolygonCount, and add BaseDocument::GetFps. The reviewed scalar family generates typed receiver dispatch and output bounds, rejects wrong receivers and validates native results independently using the trusted Python host. The scene request limit is generated from the catalog and the cumulative conformance suite grows to 98 calls. No production routes or license changes. Fresh native SDK and licensed evidence are pending.
+
+
+## Complete floating-point and matrix result transport
+
+Extend the native mailbox result with an optional bounded 96-byte numeric payload. Keep existing fixed response headers for ordinary operations; generated wide reads carry a count and a complete little-endian binary64 payload. Validate sequence, result length, finite values, bounds and independent Python host readback. Generate BaseObject global/local/relative matrix reads and BaseTime::Get from the reviewed value receiver (frame at 24 fps). No per-component opcodes or integer quantization. Expand the conformance suite to 102 native requests, allowing three-digit scoped object identities; no new MCP endpoints or production authorization. Real SDK and licensed verification remain required.

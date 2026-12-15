@@ -63,7 +63,7 @@ def register(server,session,manifest=None):
         if not isinstance(value,str) or not value.startswith(namespace+":"):
             raise ValueError("foreign scene identity")
         n=value[len(namespace)+1:]
-        if not n.isascii() or not n.isdecimal() or len(n)>2 or not 1<=int(n)<=RPC["SCENE_MAX"] or str(int(n))!=n:
+        if not n.isascii() or not n.isdecimal() or len(n)>len(str(RPC["SCENE_MAX"])) or not 1<=int(n)<=RPC["SCENE_MAX"] or str(int(n))!=n:
             raise ValueError("invalid object identity")
         return int(n)
     def material_id(i): return namespace+":m"+str(i)
@@ -76,7 +76,9 @@ def register(server,session,manifest=None):
         args=models[capability_id][0].model_validate(arguments,strict=True).model_dump()
         op=row["opcode"]
         # Encode the reviewed field types into the existing native fixed frame.
-        if "native_scalar_read" in row:
+        if "native_numeric_read" in row:
+            frame=(local(args["object_id"]) if "object_id" in args else 0,args.get("frame",0),0,0)
+        elif "native_scalar_read" in row:
             frame=(local(args["object_id"]) if "object_id" in args else 0,0,0,0)
         elif op==4:
             frame=(KINDS[args["kind"]],local(args["parent_id"]) if args["parent_id"] else 0,0,0)
@@ -122,7 +124,10 @@ def register(server,session,manifest=None):
         try:
             if session.sock is None: session.connect()
             session.sock.sendall(raw)
-            status,result=RPC["scene_response"](raw,RPC["recv_exact"](session.sock,RPC["RES"].size))
+            header=RPC["recv_exact"](session.sock,RPC["RES"].size)
+            size=RPC["scene_payload_size"](raw,header)
+            payload=RPC["recv_exact"](session.sock,size) if size else b""
+            status,result=RPC["scene_response"](raw,header+payload)
             if status: raise Rejected("object missing or operation unsupported")
             image=None
             if op in (4,9,19,20):
@@ -147,6 +152,9 @@ def register(server,session,manifest=None):
                 out={"material_id":material_id(result[0])}
             elif op in (23,24):
                 out={"vertices":list(result)}
+            elif "native_numeric_read" in row:
+                meta=row["native_numeric_read"]
+                out={meta["field"]:result[0] if meta["count"]==1 else list(result)}
             elif "native_scalar_read" in row:
                 out={row["native_scalar_read"]["field"]:result[0]}
             elif op in (17,18):
@@ -399,6 +407,12 @@ async def check(session,listed):
     if await call("get_point",object_id=mesh,index=3)!={"position":[30,100,20]}: raise ValueError("geometry rollback mismatch")
     if await call("get_polygon_count",object_id=mesh)!={"faces":2}: raise ValueError("polygon count mismatch")
     if await call("get_document_fps")!={"fps":24}: raise ValueError("document fps mismatch")
+    basis=[1.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,1.0]
+    for name,offset in (("get_global_matrix",[-ax+40,100,0]),("get_local_matrix",[-ax,100,0]),("get_relative_matrix",[-ax,100,0])):
+        matrix=(await call(name,object_id=a))["matrix"]
+        if matrix!=offset+basis: raise ValueError("native matrix mismatch")
+    seconds=(await call("get_time_seconds",frame=1))["seconds"]
+    if abs(seconds-1/24)>1e-12: raise ValueError("native time mismatch")
     await call("set_position",object_id=camera,position=[0,180,-950])
     if await call("render_preview",object_id=camera,width=96,height=64)!={"width":96,"height":64,"verified":True}: raise ValueError("first preview mismatch")
     if await call("render_preview",object_id=camera,width=128,height=96)!={"width":128,"height":96,"verified":True}: raise ValueError("second preview mismatch")

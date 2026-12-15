@@ -29,9 +29,18 @@ int main() {
     result.count=1;
     result.completed=true;
     assert(box.complete(id+1,result)==MailStatus::stale);
+    auto invalid=result;
+    invalid.payloads[0].size=97;
+    assert(box.complete(id,invalid)==MailStatus::invalid);
+    invalid.payloads[0].size=8;
+    assert(box.complete(id,invalid)==MailStatus::invalid);
+    result.frames[0]=response(1,Code::ok,{1,0,0});
+    result.payloads[0].size=8;
+    result.payloads[0].bytes[7]=0x3f;
     assert(box.complete(id,result)==MailStatus::ok);
     BatchResult output;
     assert(box.collect(id,output)==MailStatus::ok && output.frames[0]==result.frames[0]);
+    assert(output.payloads[0].size==8 && output.payloads[0].bytes==result.payloads[0].bytes);
     assert(box.collect(id,output)==MailStatus::stale);
     assert(box.submit(input,id)==MailStatus::ok && id!=ticket);
     assert(box.collect(ticket,output)==MailStatus::stale);

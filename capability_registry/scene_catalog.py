@@ -54,9 +54,19 @@ SCALAR_READS={
     37: ("get_polygon_count","PolygonObject","GetPolygonCount",(7,),0,14,"faces"),
     38: ("get_document_fps","BaseDocument","GetFps",None,1,240,"fps"),
 }
-SCENE_LIMIT=98
+# Wide numeric results are transported as complete little-endian IEEE binary64
+# arrays, not lossy integer vectors or separate component requests.
+NUMERIC_READS={
+    39: ("get_global_matrix","BaseObject","GetMg","Matrix","mat12","matrix",12,-1000000000,1000000000,"object"),
+    40: ("get_local_matrix","BaseObject","GetMl","Matrix","mat12","matrix",12,-1000000000,1000000000,"object"),
+    41: ("get_relative_matrix","BaseObject","GetRelMl","Matrix","mat12","matrix",12,-1000000000,1000000000,"object"),
+    42: ("get_time_seconds","BaseTime","Get","Float","f64","seconds",1,0,10,"frame24"),
+}
+SCENE_LIMIT=102
 SPECS=tuple(sorted(SPECS+tuple((name,op,"read",(method,),f"Read reviewed {cls}::{method}.")
-    for op,(name,cls,method,kinds,lo,hi,field) in SCALAR_READS.items()),key=lambda r:r[1]))
+    for op,(name,cls,method,kinds,lo,hi,field) in SCALAR_READS.items())+
+    tuple((name,op,"read",(method,),f"Read reviewed {cls}::{method}; complete native numeric result.")
+    for op,(name,cls,method,ret,wire,field,count,lo,hi,receiver) in NUMERIC_READS.items()),key=lambda r:r[1]))
 # The reviewed wire contract is the single source of MCP schemas and codecs.
 # Field types encode the semantic boundary, not arbitrary SDK types.
 WIRE_CONTRACTS={
@@ -119,7 +129,7 @@ SCALAR_PARAMETERS={
 
 ANIMATABLE_PARAMETERS=("sphere.radius",)
 TRANSACTION_WRITES=frozenset({4,5,7,12,14,16,17,19,20,21,23,26,27,29,31})
-TRANSACTION_READS=frozenset({6,8,9,11,13,15,18,22,24,28,30,32})|frozenset(SCALAR_READS)
+TRANSACTION_READS=frozenset({6,8,9,11,13,15,18,22,24,28,30,32})|frozenset(SCALAR_READS)|frozenset(NUMERIC_READS)
 
 def scalar_parameter(selector):
     return next((p for p in SCALAR_PARAMETERS.values() if p["selector"]==selector),None)
@@ -156,6 +166,16 @@ def contracts():
             # JSON manifests must roundtrip without tuple/list drift.
             if kinds is not None: row["native_scalar_read"]["kinds"]=list(kinds)
             inputs,outputs=({"object_id":"object_id"} if kinds is not None else {}),{field:"native_i32"}
+        elif op in NUMERIC_READS:
+            _,cls,method,ret,wire,field,count,lo,hi,receiver=NUMERIC_READS[op]
+            sig=REGISTRY["signature"](cls,method,ret,())
+            ident=REGISTRY["key_for"](sig)
+            row.update(id=ident,execution_strategy="generated_cpp",related_signature_id=ident,
+                       native_readback_signature=sig,
+                       native_numeric_read={"receiver":receiver,"wire":wire,"field":field,
+                                            "count":count,"minimum":lo,"maximum":hi})
+            inputs=({"object_id":"object_id"} if receiver=="object" else {"frame":"animation_frame"})
+            outputs={field:"native_numeric"}
         else:
             inputs,outputs=WIRE_CONTRACTS[op]
         row["input_types"]=dict(inputs)

@@ -4,6 +4,8 @@
 #include "omni_generated_scalar_parameters.h"
 #include "omni_generated_transaction_policy.h"
 #include <string>
+#include <bit>
+#include <limits>
 
 namespace omni {
 // Owner-thread-only traversal; no persistent raw pointers or name supplied by
@@ -100,7 +102,7 @@ struct SceneTransaction {
     }
     bool changed() const { for(bool v:recorded) if(v) return true; return false; }
 };
-inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wire::Request& f,SceneTransaction& transaction) {
+inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wire::Request& f,SceneTransaction& transaction,wire::NumericPayload& payload) {
     using wire::Code;
     const auto seq=wire::read_u32(f,4),op=wire::read_u32(f,8),id=wire::read_u32(f,12);
     const auto x=wire::read_u32(f,16),y=wire::read_u32(f,20),z=wire::read_u32(f,24);
@@ -201,6 +203,26 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         if(!transaction.added(doc,object,seq)) return reply(Code::uncertain);
         if(object->GetUp()!=parent || scene_kind(object)!=kind) return reply(Code::uncertain);
         return reply(Code::ok,{next,kind,parent_id});
+    }
+    if(ob_scene::numeric_operation(op)) {
+        if(y||z||index) return reply(Code::invalid);
+        const auto* object=tree.contains(id)?tree.nodes[id-1]:nullptr;
+        std::array<double,12> values{};
+        std::uint32_t count=0;
+        switch(ob_scene::numeric_read(op,object,id,x,values,count)) {
+        case ob_scene::ScalarReadStatus::ok: break;
+        case ob_scene::ScalarReadStatus::stale: return reply(Code::stale);
+        case ob_scene::ScalarReadStatus::invalid: return reply(Code::invalid);
+        default: return reply(Code::uncertain);
+        }
+        static_assert(sizeof(double)==8 && std::numeric_limits<double>::is_iec559);
+        if(!count || count>values.size()) return reply(Code::uncertain);
+        payload.size=static_cast<std::size_t>(count)*8;
+        for(std::size_t i=0;i<count;++i) {
+            const auto bits=std::bit_cast<std::uint64_t>(values[i]);
+            for(std::size_t j=0;j<8;++j) payload.bytes[i*8+j]=static_cast<std::uint8_t>(bits>>(8*j));
+        }
+        return reply(Code::ok,{count,0,0});
     }
     if(ob_scene::scalar_operation(op)) {
         if(x||y||z||index) return reply(Code::invalid);
@@ -426,7 +448,7 @@ inline bool persistent_scene_command(BaseDocument* doc) {
     auto execute=[&](const wire::Batch& in) {
         wire::BatchResult out;
         if(in.count!=1) return out;
-        out.frames[0]=scene_dispatch(doc,root,in.frames[0],transaction);
+        out.frames[0]=scene_dispatch(doc,root,in.frames[0],transaction,out.payloads[0]);
         out.count=1; out.completed=true;
         return out;
     };
@@ -435,6 +457,10 @@ inline bool persistent_scene_command(BaseDocument* doc) {
     std::string reply="OmniBridge Session Response "+nonce+" ";
     const char hex[]="0123456789abcdef";
     for(auto b:result.frames[0]) { reply+=hex[b>>4]; reply+=hex[b&15]; }
+    const auto& payload=result.payloads[0];
+    for(std::size_t i=0;i<payload.size;++i) {
+        const auto b=payload.bytes[i]; reply+=hex[b>>4]; reply+=hex[b&15];
+    }
     maxon::String receipt;
     if(receipt.SetCString(reply.c_str())==maxon::FAILED) return false;
     root->SetName(receipt);

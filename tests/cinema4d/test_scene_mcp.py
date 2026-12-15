@@ -1,5 +1,6 @@
 """Actual SDK MCP client/server and authenticated socket, fake native scene owner."""
 import copy
+import struct
 import sys
 import threading
 import unittest
@@ -50,9 +51,21 @@ class SceneTests(unittest.TestCase):
                     result=(1,0,0)
             elif op==10: result=(len(objects),0,0)
             elif op==38: result=(24,0,0)
+            elif op==42:
+                return rpc.RES.pack(rpc.MAGIC,seq,0,1,0,0)+struct.pack("<d",x/24)
             elif i not in objects: status=4
             else:
                 obj=objects[i]
+                if op in (39,40,41):
+                    pos=[v-10000 for v in obj["pos"]]
+                    if op==39:
+                        parent=obj["parent"]
+                        while parent:
+                            p=objects[parent]
+                            pos=[a+b-10000 for a,b in zip(pos,p["pos"])]
+                            parent=p["parent"]
+                    matrix=pos+[1,0,0,0,1,0,0,0,1]
+                    return rpc.RES.pack(rpc.MAGIC,seq,0,12,0,0)+struct.pack("<12d",*matrix)
                 if op==5: obj["pos"]=(x,y,z)
                 if op in (5,6): result=obj["pos"]
                 if op==11:
@@ -126,7 +139,7 @@ class SceneTests(unittest.TestCase):
         self.assertTrue(validate(report["capability_execution"],("a"*64,"fixture","b"*64),rpc.SCENE_CALLS,fixture=True))
         self.assertFalse(validate(report["capability_execution"],("a"*64,"fixture","b"*64),rpc.SCENE_CALLS))
         self.assertTrue(all(r["success"]>0 for r in report["capability_execution"]["capabilities"]))
-        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,12,14,9,6,11,8,13,15,9,7,4,16,4,9,16,16,17,18,17,18,17,19,21,22,23,24,25,22,4,20,21,22,25,4,4,9,22,17,18,17,18,17,18,26,27,28,29,30,29,4,17,18,31,32,31,32,32,33,5,7,35,6,8,33,5,34,6,33,4,26,29,21,23,27,31,16,35,9,28,32,9,22,37,38,5,36,36,10])
+        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,12,14,9,6,11,8,13,15,9,7,4,16,4,9,16,16,17,18,17,18,17,19,21,22,23,24,25,22,4,20,21,22,25,4,4,9,22,17,18,17,18,17,18,26,27,28,29,30,29,4,17,18,31,32,31,32,32,33,5,7,35,6,8,33,5,34,6,33,4,26,29,21,23,27,31,16,35,9,28,32,9,22,37,38,39,40,41,42,5,36,36,10])
         self.assertEqual(set(objects),{1,2,3,4,32,39,40,44,45,60})
         self.assertEqual(len(objects),rpc.SCENE_OBJECTS)
         self.assertEqual(objects[32]["faces"][1],(1,2,3))
@@ -178,7 +191,7 @@ class SceneTests(unittest.TestCase):
         raw=rpc.scene_request(1,4,2)
         self.assertEqual(rpc.scene_validate(raw,1),4)
         with self.assertRaises(ValueError): rpc.scene_validate(raw,2)
-        for args in ((99,4,2),(1,5,1,20001),(1,7,1,0,1,1),(1,4,7),(1,10,1)):
+        for args in ((103,4,2),(1,5,1,20001),(1,7,1,0,1,1),(1,4,7),(1,10,1)):
             with self.assertRaises(ValueError): rpc.scene_request(*args)
         with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,6,0,0,0))
     def test_preview_wire(self):
@@ -215,6 +228,27 @@ class SceneTests(unittest.TestCase):
         self.assertEqual(model.model_validate({"object_id":oid,"material_id":mid}).material_id,mid)
         with self.assertRaises(ValueError): model.model_validate({"object_id":oid,"material_id":oid})
         with self.assertRaises(ValueError): model.model_validate({"object_id":mid,"material_id":mid})
+    def test_wide_numeric_wire_and_schema(self):
+        from capability_registry.scene_catalog import contracts
+        from capability_registry.scene_schema import compile_models
+        for op,ident,frame,values,field in ((39,1,0,tuple(float(i) for i in range(12)),"matrix"),(42,0,1,(1/24,),"seconds")):
+            row=next(r for r in contracts() if r["opcode"]==op)
+            inputs,outputs=compile_models(row)
+            inputs.model_validate({"object_id":"a"*32+":101"} if ident else {"frame":frame})
+            raw=rpc.scene_request(1,op,ident,frame)
+            head=rpc.RES.pack(rpc.MAGIC,1,0,len(values),0,0)
+            payload=struct.pack("<"+"d"*len(values),*values)
+            self.assertEqual(rpc.scene_payload_size(raw,head),len(payload))
+            self.assertEqual(rpc.scene_response(raw,head+payload),(0,values))
+            result=values[0] if len(values)==1 else list(values)
+            self.assertEqual(outputs.model_validate({field:result}).model_dump(),{field:result})
+            for corrupt in (head+payload[:-1],head+payload+b"0",head+struct.pack("<d",float("nan"))+payload[8:],rpc.RES.pack(rpc.MAGIC,1,0,3,0,0)+payload):
+                with self.assertRaises(ValueError): rpc.scene_response(raw,corrupt)
+            stale=rpc.RES.pack(rpc.MAGIC,1,4,0,0,0)
+            self.assertEqual(rpc.scene_response(raw,stale),(4,(0,0,0)))
+        with self.assertRaises(ValueError): rpc.scene_request(1,39,0)
+        with self.assertRaises(ValueError): rpc.scene_request(1,42,0,241)
+
     def test_generated_scalar_wire_and_schema(self):
         from capability_registry.scene_catalog import contracts
         from capability_registry.scene_schema import compile_models
@@ -290,7 +324,7 @@ class SceneTests(unittest.TestCase):
         labels=[{"kind":"function_declarator","label":s if s=="InsertObject" else s+"()"} for row in contracts() for s in row["native_symbols"]]
         records=[{"header":"frameworks/cinema.framework/source/fixture.h","symbols":labels}]
         manifest=build(records,"a"*64)
-        self.assertEqual(len(lab_catalog(manifest)),35)
+        self.assertEqual(len(lab_catalog(manifest)),39)
         self.assertFalse(manifest["runtime_enabled"])
         save=next(row for row in manifest["capabilities"] if row["name"]=="save_scene")
         self.assertEqual(save["native_symbols"],[])

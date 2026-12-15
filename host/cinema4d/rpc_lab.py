@@ -1,6 +1,7 @@
 """One-shot authenticated localhost RPC lab. Not a production network service."""
 import hmac
 import json
+import math
 import os
 from pathlib import Path
 import queue
@@ -134,7 +135,7 @@ def city_response(raw,response):
 
 # Session requests use the same fixed wire sizes, separate negotiated mode.
 # Payload: id/type, three unsigned values, two reserved zeros.
-SCENE_CALLS=98
+SCENE_CALLS=102
 SCENE_OBJECTS=10
 # Read the same reviewed catalog in the isolated c4dpy and client interpreters.
 import runpy as _runpy
@@ -155,7 +156,11 @@ def scene_request(seq,op,ident=0,x=0,y=0,z=0,index=0,reserved=0):
     if not 1<=seq<=SCENE_MAX or row is None or ident>SCENE_MAX:
         raise ValueError("invalid session operation")
     if reserved or (index and op not in (21,22,23,24)): raise ValueError("reserved scene fields")
-    if "native_scalar_read" in row:
+    if "native_numeric_read" in row:
+        meta=row["native_numeric_read"]
+        if y or z or (meta["receiver"]=="object" and (not ident or x)) or (meta["receiver"]=="frame24" and (ident or x>240)):
+            raise ValueError("invalid native numeric read")
+    elif "native_scalar_read" in row:
         if bool(ident)!=("object_id" in row["input_types"]) or x or y or z: raise ValueError("invalid native scalar read")
     elif op==4:
         if ident not in _SCENE_CATALOG["ALLOCATABLE_KINDS"].values() or x>SCENE_MAX or y or z: raise ValueError("invalid create")
@@ -197,13 +202,32 @@ def scene_validate(raw,seq):
         raise ValueError("invalid session request")
     return op
 
-def scene_response(raw,response):
-    if len(response)!=RES.size: raise ValueError("session response size")
-    _,seq,op,ident,a,b,c,_,_=REQ.unpack(raw)
-    magic,n,status,x,y,z=RES.unpack(response)
+def scene_payload_size(raw,header):
+    if len(header)!=RES.size: raise ValueError("session response header size")
+    _,seq,op,*_=REQ.unpack(raw)
+    magic,n,status,x,y,z=RES.unpack(header)
     if magic!=MAGIC or n!=seq or status not in (0,3,4):
         raise ValueError("session failed or uncertain")
-    if status and (x or y or z): raise ValueError("invalid error response")
+    if status:
+        if x or y or z: raise ValueError("invalid error response")
+        return 0
+    numeric=_SCENE_ROWS[op].get("native_numeric_read")
+    if numeric is None: return 0
+    if (x,y,z)!=(numeric["count"],0,0): raise ValueError("invalid numeric payload header")
+    return x*8
+
+def scene_response(raw,response):
+    header=response[:RES.size]
+    size=scene_payload_size(raw,header)
+    if len(response)!=RES.size+size: raise ValueError("session response size")
+    _,seq,op,ident,a,b,c,_,_=REQ.unpack(raw)
+    magic,n,status,x,y,z=RES.unpack(header)
+    if size:
+        numeric=_SCENE_ROWS[op]["native_numeric_read"]
+        values=struct.unpack("<"+"d"*numeric["count"],response[RES.size:])
+        if any(not math.isfinite(v) or not numeric["minimum"]<=v<=numeric["maximum"] for v in values):
+            raise ValueError("invalid native numeric result")
+        return status,values
     if op==10 and (status or y or z or x>SCENE_MAX): raise ValueError("invalid close response")
     if not status:
         row=_SCENE_ROWS[op]

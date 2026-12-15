@@ -8,8 +8,8 @@ from capability_registry.registry import key_for, signature
 
 def generated_routes(rows):
     """Validate the sole canonical identity for every generated route."""
-    from binding_codegen.typed import scene_bindings, scene_scalar_bindings, scene_setters
-    reads={**dict(scene_bindings()),**dict(scene_scalar_bindings())}
+    from binding_codegen.typed import scene_bindings, scene_scalar_bindings, scene_numeric_bindings, scene_setters
+    reads={**dict(scene_bindings()),**dict(scene_scalar_bindings()),**dict(scene_numeric_bindings())}
     setters=dict(scene_setters())
     result={}
     for row in rows:

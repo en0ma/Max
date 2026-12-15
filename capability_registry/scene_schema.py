@@ -11,9 +11,9 @@ TYPES={
     "face_count":Annotated[int,Field(strict=True,ge=0,le=GEOMETRY_MAX-2)],
     "geometry_index":Annotated[int,Field(strict=True,ge=0,lt=GEOMETRY_MAX)],
     "triangle3":Annotated[list[Annotated[int,Field(strict=True,ge=0,lt=GEOMETRY_MAX)]],Field(min_length=3,max_length=3)],
-    "material_id":Annotated[str,Field(pattern=r"^[a-f0-9]{32}:m[1-9][0-9]?$",max_length=36)],
-    "object_id":Annotated[str,Field(pattern=r"^[a-f0-9]{32}:[1-9][0-9]?$",max_length=35)],
-    "root_or_object_id":Annotated[str,Field(pattern=r"^(?:[a-f0-9]{32}:[1-9][0-9]?)?$",max_length=35)],
+    "material_id":Annotated[str,Field(pattern=rf"^[a-f0-9]{{32}}:m[1-9][0-9]{{0,{len(str(SCENE_LIMIT))-1}}}$",max_length=34+len(str(SCENE_LIMIT)))],
+    "object_id":Annotated[str,Field(pattern=rf"^[a-f0-9]{{32}}:[1-9][0-9]{{0,{len(str(SCENE_LIMIT))-1}}}$",max_length=33+len(str(SCENE_LIMIT)))],
+    "root_or_object_id":Annotated[str,Field(pattern=rf"^(?:[a-f0-9]{{32}}:[1-9][0-9]{{0,{len(str(SCENE_LIMIT))-1}}})?$",max_length=33+len(str(SCENE_LIMIT)))],
     "object_count":Annotated[int,Field(strict=True,ge=0,le=SCENE_LIMIT)],
     "verified_true":Literal[True],
     "animatable_parameter":Literal[ANIMATABLE_PARAMETERS],
@@ -29,6 +29,16 @@ def compile_models(row):
     config=ConfigDict(extra="forbid",strict=True)
     inputs={name:(TYPES[kind],"" if kind=="root_or_object_id" else ...) for name,kind in row["input_types"].items()}
     output_types=dict(row["output_types"])
+    numeric=row.get("native_numeric_read")
+    if numeric is not None:
+        from binding_codegen.typed import scene_numeric_bindings
+        if row["opcode"] not in dict(scene_numeric_bindings()) or output_types!={numeric["field"]:"native_numeric"}:
+            raise ValueError("unsupported numeric signature codec")
+        value=Annotated[float,Field(strict=True,allow_inf_nan=False,ge=numeric["minimum"],le=numeric["maximum"])]
+        count=numeric["count"]
+        output=value if count==1 else Annotated[list[value],Field(min_length=count,max_length=count)]
+        return (create_model(row["name"]+"_input",__config__=config,**inputs),
+                create_model(row["name"]+"_output",__config__=config,**{numeric["field"]:(output,...)}))
     scalar=row.get("native_scalar_read")
     if scalar is not None:
         from binding_codegen.typed import scene_scalar_bindings

@@ -117,6 +117,16 @@ class LiveScene:
         materials={m.GetName():vector(m[c4d.MATERIAL_COLOR_COLOR]) for m in self.doc.GetMaterials()}
         return state,materials
 
+    def find_object(self,ident):
+        def find(node):
+            while node is not None:
+                if node.GetName()=="Object "+str(ident): return node
+                child=find(node.GetDown())
+                if child is not None: return child
+                node=node.GetNext()
+            return None
+        return find(self.root.GetDown())
+
     def execute(self,raw):
         if self.closed: raise RuntimeError("closed scene")
         op=RPC["scene_validate"](raw,self.seq+1)
@@ -126,34 +136,31 @@ class LiveScene:
         self.c4d.CallCommand(self.plugin_id)
         name=self.root.GetName()
         prefix="OmniBridge Session Response "+self.nonce+" "
-        if not name.startswith(prefix) or len(name)!=len(prefix)+48: raise RuntimeError("native session receipt missing")
+        if not name.startswith(prefix) or not 48<=len(name)-len(prefix)<=240: raise RuntimeError("native session receipt missing")
         response=bytes.fromhex(name[len(prefix):])
         status,result=RPC["scene_response"](raw,response)
         if not status:
-            if op in RPC["_SCENE_CATALOG"]["SCALAR_READS"]:
+            if op in RPC["_SCENE_CATALOG"]["NUMERIC_READS"]:
+                _,cls,method,ret,wire,field,count,lo,hi,receiver=RPC["_SCENE_CATALOG"]["NUMERIC_READS"][op]
+                if receiver=="frame24":
+                    expected=(self.c4d.BaseTime(x,24).Get(),)
+                else:
+                    obj=self.find_object(ident)
+                    if obj is None: raise RuntimeError("missing numeric receiver")
+                    matrix=getattr(obj,method)()
+                    expected=tuple(value for v in (matrix.off,matrix.v1,matrix.v2,matrix.v3) for value in (v.x,v.y,v.z))
+                if len(expected)!=len(result) or any(not math.isclose(a,b,rel_tol=1e-12,abs_tol=1e-12) for a,b in zip(expected,result)):
+                    raise RuntimeError("independent native numeric readback mismatch")
+            elif op in RPC["_SCENE_CATALOG"]["SCALAR_READS"]:
                 _,cls,method,kinds,_,_,_=RPC["_SCENE_CATALOG"]["SCALAR_READS"][op]
                 if kinds is None:
                     receiver=self.doc
                 else:
-                    def find(node):
-                        while node is not None:
-                            if node.GetName()=="Object "+str(ident): return node
-                            child=find(node.GetDown())
-                            if child is not None: return child
-                            node=node.GetNext()
-                        return None
-                    receiver=find(self.root.GetDown())
+                    receiver=self.find_object(ident)
                 if receiver is None or result!=(getattr(receiver,method)(),0,0):
                     raise RuntimeError("independent native scalar readback mismatch")
             elif op==36:
-                def find(obj):
-                    while obj is not None:
-                        if obj.GetName()=="Object "+str(ident): return obj
-                        child=find(obj.GetDown())
-                        if child is not None: return child
-                        obj=obj.GetNext()
-                    return None
-                camera=find(self.root.GetDown())
+                camera=self.find_object(ident)
                 if camera is None: raise RuntimeError("missing preview camera")
                 self.preview=PREVIEW["render_latest"](self.doc,camera,os.environ["OMNI_PREVIEW_PNG"],x,y,self.preview)
                 self.verify(self.doc,name)

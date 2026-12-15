@@ -3,6 +3,7 @@
 #include "c4d.h"
 #include <cstdint>
 #include "omni_scene_vector_codec.h"
+#include <cmath>
 namespace ob_scene_BaseObject_GetRelPos {
 using Obj = cinema::BaseObject;
 using Ret = cinema::Vector;
@@ -95,8 +96,89 @@ inline int omni_BaseDocument_GetFps(const Obj* obj, std::int32_t* out, std::uint
     return 1;
 }
 }
+namespace ob_scene_BaseObject_GetMg {
+using Obj = cinema::BaseObject;
+using Ret = cinema::Matrix;
+using Signature = Ret (Obj::*)() const;
+constexpr Signature native_method = static_cast<Signature>(&Obj::GetMg);
+inline int omni_BaseObject_GetMg(const Obj* obj, double* out, std::uint32_t capacity) {
+    if (!obj || !out || capacity < 12) return 0;
+    const Ret value = (obj->*native_method)();
+    out[0] = static_cast<double>(value.off.x);
+    out[1] = static_cast<double>(value.off.y);
+    out[2] = static_cast<double>(value.off.z);
+    out[3] = static_cast<double>(value.sqmat.v1.x);
+    out[4] = static_cast<double>(value.sqmat.v1.y);
+    out[5] = static_cast<double>(value.sqmat.v1.z);
+    out[6] = static_cast<double>(value.sqmat.v2.x);
+    out[7] = static_cast<double>(value.sqmat.v2.y);
+    out[8] = static_cast<double>(value.sqmat.v2.z);
+    out[9] = static_cast<double>(value.sqmat.v3.x);
+    out[10] = static_cast<double>(value.sqmat.v3.y);
+    out[11] = static_cast<double>(value.sqmat.v3.z);
+    return 1;
+}
+}
+namespace ob_scene_BaseObject_GetMl {
+using Obj = cinema::BaseObject;
+using Ret = cinema::Matrix;
+using Signature = Ret (Obj::*)() const;
+constexpr Signature native_method = static_cast<Signature>(&Obj::GetMl);
+inline int omni_BaseObject_GetMl(const Obj* obj, double* out, std::uint32_t capacity) {
+    if (!obj || !out || capacity < 12) return 0;
+    const Ret value = (obj->*native_method)();
+    out[0] = static_cast<double>(value.off.x);
+    out[1] = static_cast<double>(value.off.y);
+    out[2] = static_cast<double>(value.off.z);
+    out[3] = static_cast<double>(value.sqmat.v1.x);
+    out[4] = static_cast<double>(value.sqmat.v1.y);
+    out[5] = static_cast<double>(value.sqmat.v1.z);
+    out[6] = static_cast<double>(value.sqmat.v2.x);
+    out[7] = static_cast<double>(value.sqmat.v2.y);
+    out[8] = static_cast<double>(value.sqmat.v2.z);
+    out[9] = static_cast<double>(value.sqmat.v3.x);
+    out[10] = static_cast<double>(value.sqmat.v3.y);
+    out[11] = static_cast<double>(value.sqmat.v3.z);
+    return 1;
+}
+}
+namespace ob_scene_BaseObject_GetRelMl {
+using Obj = cinema::BaseObject;
+using Ret = cinema::Matrix;
+using Signature = Ret (Obj::*)() const;
+constexpr Signature native_method = static_cast<Signature>(&Obj::GetRelMl);
+inline int omni_BaseObject_GetRelMl(const Obj* obj, double* out, std::uint32_t capacity) {
+    if (!obj || !out || capacity < 12) return 0;
+    const Ret value = (obj->*native_method)();
+    out[0] = static_cast<double>(value.off.x);
+    out[1] = static_cast<double>(value.off.y);
+    out[2] = static_cast<double>(value.off.z);
+    out[3] = static_cast<double>(value.sqmat.v1.x);
+    out[4] = static_cast<double>(value.sqmat.v1.y);
+    out[5] = static_cast<double>(value.sqmat.v1.z);
+    out[6] = static_cast<double>(value.sqmat.v2.x);
+    out[7] = static_cast<double>(value.sqmat.v2.y);
+    out[8] = static_cast<double>(value.sqmat.v2.z);
+    out[9] = static_cast<double>(value.sqmat.v3.x);
+    out[10] = static_cast<double>(value.sqmat.v3.y);
+    out[11] = static_cast<double>(value.sqmat.v3.z);
+    return 1;
+}
+}
+namespace ob_scene_BaseTime_Get {
+using Obj = cinema::BaseTime;
+using Ret = cinema::Float;
+using Signature = Ret (Obj::*)() const;
+constexpr Signature native_method = static_cast<Signature>(&Obj::Get);
+inline int omni_BaseTime_Get(const Obj* obj, double* out, std::uint32_t capacity) {
+    if (!obj || !out || capacity < 1) return 0;
+    const Ret value = (obj->*native_method)();
+    out[0] = static_cast<double>(value);
+    return 1;
+}
+}
 namespace ob_scene {
-constexpr std::uint32_t scene_limit = 98;
+constexpr std::uint32_t scene_limit = 102;
 inline bool readback(std::uint32_t opcode,const cinema::BaseObject* object,double* out) {
     switch(opcode) {
     case 5: return ob_scene_BaseObject_GetRelPos::omni_BaseObject_GetRelPos(object,out,3)!=0;
@@ -163,5 +245,52 @@ inline ScalarReadStatus scalar_read(std::uint32_t opcode,const cinema::BaseDocum
     }
     out=static_cast<std::uint32_t>(value);
     return ScalarReadStatus::ok;
+}
+inline bool numeric_operation(std::uint32_t opcode) {
+    switch(opcode) {
+    case 39:
+    case 40:
+    case 41:
+    case 42:
+        return true;
+    default: return false;
+    }
+}
+inline ScalarReadStatus numeric_read(std::uint32_t opcode,const cinema::BaseObject* object,std::uint32_t id,std::uint32_t frame,std::array<double,12>& values,std::uint32_t& count) {
+    switch(opcode) {
+    case 39: {
+        if(!id || frame) return ScalarReadStatus::invalid;
+        if(!object) return ScalarReadStatus::stale;
+        count=12;
+        if(!ob_scene_BaseObject_GetMg::omni_BaseObject_GetMg(object,values.data(),count)) return ScalarReadStatus::uncertain;
+        for(std::uint32_t i=0;i<count;++i) if(!std::isfinite(values[i]) || values[i]<-1000000000 || values[i]>1000000000) return ScalarReadStatus::uncertain;
+        return ScalarReadStatus::ok;
+    }
+    case 40: {
+        if(!id || frame) return ScalarReadStatus::invalid;
+        if(!object) return ScalarReadStatus::stale;
+        count=12;
+        if(!ob_scene_BaseObject_GetMl::omni_BaseObject_GetMl(object,values.data(),count)) return ScalarReadStatus::uncertain;
+        for(std::uint32_t i=0;i<count;++i) if(!std::isfinite(values[i]) || values[i]<-1000000000 || values[i]>1000000000) return ScalarReadStatus::uncertain;
+        return ScalarReadStatus::ok;
+    }
+    case 41: {
+        if(!id || frame) return ScalarReadStatus::invalid;
+        if(!object) return ScalarReadStatus::stale;
+        count=12;
+        if(!ob_scene_BaseObject_GetRelMl::omni_BaseObject_GetRelMl(object,values.data(),count)) return ScalarReadStatus::uncertain;
+        for(std::uint32_t i=0;i<count;++i) if(!std::isfinite(values[i]) || values[i]<-1000000000 || values[i]>1000000000) return ScalarReadStatus::uncertain;
+        return ScalarReadStatus::ok;
+    }
+    case 42: {
+        if(id || frame>240) return ScalarReadStatus::invalid;
+        const cinema::BaseTime time(static_cast<cinema::Int32>(frame),24);
+        count=1;
+        if(!ob_scene_BaseTime_Get::omni_BaseTime_Get(&time,values.data(),count)) return ScalarReadStatus::uncertain;
+        for(std::uint32_t i=0;i<count;++i) if(!std::isfinite(values[i]) || values[i]<0 || values[i]>10) return ScalarReadStatus::uncertain;
+        return ScalarReadStatus::ok;
+    }
+    default: return ScalarReadStatus::invalid;
+    }
 }
 }
