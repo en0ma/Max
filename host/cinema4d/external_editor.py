@@ -68,6 +68,12 @@ def observed_state(doc,c4d=None):
             points=obj.GetAllPoints()
             if len(points)!=count: raise RuntimeError("point count changed")
             state["point_sha256"]=hashlib.sha256(json.dumps([vec(v) for v in points],allow_nan=False,separators=(",",":")).encode()).hexdigest()
+        if c4d is not None and hasattr(c4d,"SplineObject") and isinstance(obj,c4d.SplineObject):
+            segment_count=obj.GetSegmentCount()
+            total+=segment_count
+            if segment_count<0 or total>MAX_GEOMETRY:raise Rejected("observed spline segment budget")
+            state["spline"]={"interpolation":obj.GetInterpolationType(),"closed":bool(obj.IsClosed()),
+                "segments":[obj.GetSegment(i) for i in range(segment_count)]}
         if callable(getattr(obj,"GetAllPolygons",None)):
             count=obj.GetPolygonCount()
             total+=count
@@ -228,6 +234,37 @@ class ExternalEditor:
             nodes.extend(self._branch(child))
             child=child.GetNext()
         return nodes
+
+    def _create_linear_spline(self,args):
+        points,closed=args["points"],args["closed"]
+        if closed and len(points)<3:raise Rejected("closed spline needs at least three points")
+        if any(a==b for a,b in zip(points,points[1:])) or (closed and points[0]==points[-1]):
+            raise Rejected("duplicate consecutive spline points")
+        parent=self.locate(args["parent_id"]) if args["parent_id"] else None
+        previous=list(zip(self.object_order,[o for o,_ in inventory(self.doc)[0]]))
+        if len(previous)>=4096:raise Rejected("object limit")
+        c4d=self.c4d
+        spline=c4d.SplineObject(len(points),c4d.SPLINETYPE_LINEAR)
+        if (spline is None or spline.GetDocument() is not None or spline.GetDown() is not None or
+            spline.GetPointCount()!=len(points) or spline.GetInterpolationType()!=c4d.SPLINETYPE_LINEAR):
+            raise Rejected("spline allocation failed")
+        spline.SetName(args["name"])
+        spline.SetAllPoints([c4d.Vector(*p) for p in points])
+        spline[c4d.SPLINEOBJECT_CLOSED]=closed
+        spline.Message(c4d.MSG_UPDATE)
+        try:
+            self.doc.InsertObject(spline,parent=parent)
+            ident=self.next_object_id;self.next_object_id+=1
+            self._refresh_order([*previous,(ident,spline)])
+            base={"object_id":self.oid(ident)}
+            actual=self._read("get_linear_spline",base)
+            if (spline.GetName()!=args["name"] or spline.GetDocument()!=self.doc or spline.GetUp()!=parent or
+                not close(actual["points"],points) or actual["closed"]!=closed):
+                raise RuntimeError("spline creation readback mismatch")
+            self.edited[("get_linear_spline",json.dumps(base,sort_keys=True))]=("get_linear_spline",base,actual)
+            return base
+        except Exception:
+            self.uncertain=True;raise
 
     def _create_polygon_mesh(self,args):
         points,faces=args["points"],args["polygons"]
@@ -545,6 +582,14 @@ class ExternalEditor:
         c4d=self.c4d
         if name=="get_transform": return {"position":vec(obj.GetRelPos()),"rotation":vec(obj.GetRelRot()),"scale":vec(obj.GetRelScale())}
         if name=="get_name": return {"name":obj.GetName()}
+        if name=="get_linear_spline":
+            if (not isinstance(obj,c4d.SplineObject) or obj.GetInterpolationType()!=c4d.SPLINETYPE_LINEAR or
+                obj.GetSegmentCount()!=0 or not 2<=obj.GetPointCount()<=4096):
+                raise Rejected("bounded implicit single-segment linear spline required")
+            points=[vec(p) for p in obj.GetAllPoints()]
+            if len(points)!=obj.GetPointCount() or any(not math.isfinite(v) for p in points for v in p):
+                raise RuntimeError("invalid spline points")
+            return {"points":points,"closed":bool(obj.IsClosed())}
         if name=="get_geometry":
             if not isinstance(obj,c4d.PointObject): raise Rejected("not an editable point object")
             points=obj.GetPointCount()
@@ -829,7 +874,7 @@ class ExternalEditor:
         c4d=self.c4d
         base={k:v for k,v in args.items() if k in ("object_id","material_id","index","parameter","frame","shader","port")}
         reader={"set_transform":"get_transform","rename_object":"get_name","set_point":"get_point",
-                "set_polygon":"get_polygon","replace_mesh":"get_mesh","set_uv":"get_uv","set_node_port":"get_node_port","set_bitmap_asset":"get_bitmap_asset","set_material_color":"get_material_color","set_parameter":"get_parameter","set_keyframe":"get_keyframe","set_keyframe_tangents":"get_keyframe_tangents"}[name]
+                "set_polygon":"get_polygon","replace_mesh":"get_mesh","set_linear_spline_closed":"get_linear_spline","set_uv":"get_uv","set_node_port":"get_node_port","set_bitmap_asset":"get_bitmap_asset","set_material_color":"get_material_color","set_parameter":"get_parameter","set_keyframe":"get_keyframe","set_keyframe_tangents":"get_keyframe_tangents"}[name]
         before=self._read(reader,base)
         desired={k:v for k,v in args.items() if k not in base}
         if name=="set_transform":
@@ -840,6 +885,14 @@ class ExternalEditor:
                 obj.SetRelScale(c4d.Vector(*args["scale"]))
         elif name=="rename_object":
             def mutate(): obj.SetName(args["name"])
+        elif name=="set_linear_spline_closed":
+            if obj.GetTags():raise Rejected("tagless spline required")
+            if args["closed"] and (len(before["points"])<3 or before["points"][0]==before["points"][-1]):
+                raise Rejected("invalid closed spline")
+            desired={**before,"closed":args["closed"]}
+            def mutate():
+                obj[c4d.SPLINEOBJECT_CLOSED]=args["closed"]
+                obj.Message(c4d.MSG_UPDATE)
         elif name=="set_point":
             def mutate(): obj.SetPoint(args["index"],c4d.Vector(*args["value"])); obj.Message(c4d.MSG_UPDATE)
         elif name=="set_polygon":
@@ -1201,6 +1254,8 @@ class ExternalEditor:
             except Exception:
                 self.uncertain=True; raise
         if self.transaction is None: raise Rejected("external writes require an active transaction")
+        if name=="create_linear_spline":
+            return self._create_linear_spline(args)
         if name=="create_polygon_mesh":
             return self._create_polygon_mesh(args)
         if name in ("create_standard_material","assign_standard_material"):
@@ -1252,6 +1307,8 @@ class ExternalEditor:
                 mesh_args={"object_id":args["object_id"]}
                 full=("get_mesh",json.dumps(mesh_args,sort_keys=True))
                 if full in self.edited: self.edited[full]=("get_mesh",mesh_args,self._read("get_mesh",mesh_args))
+                spline=("get_linear_spline",json.dumps(mesh_args,sort_keys=True))
+                if spline in self.edited:self.edited[spline]=("get_linear_spline",mesh_args,self._read("get_linear_spline",mesh_args))
             return actual
         except Exception:
             self.uncertain=True; raise

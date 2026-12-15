@@ -271,7 +271,7 @@ def primitive_factories(c4d):
     """
     out={}
     for name,symbol in (("null","Onull"),("cube","Ocube"),("sphere","Osphere"),("camera","Ocamera"),
-                        ("light","Olight"),("extrude","Oextrude"),("bend","Obend")):
+                        ("light","Olight"),("extrude","Oextrude"),("bend","Obend"),("joint","Ojoint")):
         kind=getattr(c4d,symbol,None)
         if type(kind) is not int:continue
         def verify(doc,obj,kind=kind):

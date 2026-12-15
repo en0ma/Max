@@ -121,3 +121,7 @@ External standard materials now have monotonic scoped identities with an explici
 ### P4/P7 editable mesh creation through agent jobs
 
 The external editor now allocates bounded triangle/quad meshes directly from typed point/face arrays, validates topology indices before allocation, verifies geometry/hierarchy readback and preserves monotonic identities across rollback. The staged product skeleton now creates a five-object assembly including a separate editable base mesh, a standard finish material and two verified assignments. Read-only observations verify the mesh, material, and links after checkpoint resumption. This remains a small acceptance-only product skeleton, not a studio-rendered product benchmark or general procedural modeling engine. Fixture and authorized live conformance entrypoints exercise the same job plan.
+
+### P4 editable spline profiles
+
+Added acceptance-only single-segment linear spline creation, readback and closure editing using native SplineObject. Creation validates point arrays, minimum closed-profile size and consecutive duplicates. Scene observations include spline interpolation, closure and segment metadata; save/reopen and transaction rollback verify the edited geometry. Existing point edits update the recorded whole-spline readback. The local reviewed object factory also recognizes the native joint symbol when installed, which is allocation only, not skinning or rig verification. Multi-segment and Bezier editing, general generators and rigging remain pending.

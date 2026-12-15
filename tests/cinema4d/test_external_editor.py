@@ -65,6 +65,15 @@ class Point(Node):
     def GetAllPoints(self):return self.points
     def SetPoint(self,i,v):self.points[i]=v
     def Message(self,x):pass
+class Spline(Point):
+    def __init__(self,count,kind):
+        super().__init__(30,"spline");self.points=[Vec(0,0,0) for _ in range(count)]
+        self.interpolation=kind;self.closed=False
+    def GetInterpolationType(self):return self.interpolation
+    def GetSegmentCount(self):return 0
+    def IsClosed(self):return self.closed
+    def SetAllPoints(self,p):self.points=list(p)
+    def __setitem__(self,key,value):self.closed=value
 class Polygon:
     def __init__(self,a,b,c,d):self.a=a;self.b=b;self.c=c;self.d=d
 class Mesh(Point):
@@ -125,6 +134,7 @@ def save(doc,path,*args):Path(path).write_bytes(pickle.dumps(doc));return True
 def load(path,*args):return pickle.loads(Path(path).read_bytes())
 def api():
     return SimpleNamespace(Vector=Vec,PointObject=Point,PolygonObject=Mesh,CPolygon=Polygon,
+        SplineObject=Spline,SPLINETYPE_LINEAR=0,SPLINEOBJECT_CLOSED=31,
         Mmaterial=4,MATERIAL_COLOR_COLOR=1,Ttexture=20,TEXTURETAG_RESTRICTION=21,
         TextureTag=Texture,BaseMaterial=lambda kind:Material(),MSG_UPDATE=1,SAVEDOCUMENTFLAGS_DONTADDTORECENTLIST=0,
         FORMAT_C4DEXPORT=0,SCENEFILTER_OBJECTS=1,SCENEFILTER_MATERIALS=2,
@@ -311,6 +321,35 @@ class ExternalEditorTests(unittest.TestCase):
             job=jobs.create(editor,[[first],[valid]])
             self.assertEqual(jobs.advance(job)["status"],"ready")
             self.assertEqual(jobs.advance(job)["status"],"completed")
+
+    def test_linear_spline_creation_closure_and_restore(self):
+        from host.cinema4d.external_owner import ExternalOwner
+        from host.cinema4d.agent_jobs import ExternalCheckpoints
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"source.c4d";save(Doc(),source)
+            c4d=api();identity=("a"*64,"fixture","b"*64)
+            editor=ExternalEditor.open(c4d,source,root/"output",rules={})
+            owner=ExternalOwner(editor,identity)
+            def call(operation,**args):return owner.invoke(editor.by_name[operation],args)
+            args={"name":"Profile","parent_id":"","points":[[0,0,0],[5,0,0],[5,5,0]],"closed":True}
+            with self.assertRaises(Rejected):call("create_linear_spline",**args)
+            call("begin_edit_transaction")
+            with self.assertRaises(Rejected):call("create_linear_spline",**{**args,"points":[[0,0,0],[1,0,0]]})
+            with self.assertRaises(Rejected):call("create_linear_spline",**{**args,"points":[[0,0,0],[0,0,0],[1,0,0]]})
+            ident=call("create_linear_spline",**args)["object_id"]
+            self.assertEqual(call("get_linear_spline",object_id=ident),{"points":args["points"],"closed":True})
+            call("set_linear_spline_closed",object_id=ident,closed=False)
+            call("set_point",object_id=ident,index=2,value=[5,6,0])
+            call("commit_edit_transaction")
+            expected={"points":[[0,0,0],[5,0,0],[5,6,0]],"closed":False}
+            cp=ExternalCheckpoints(c4d,root/"checkpoints",identity,policy_revision="fixture",editor_options={"rules":{}})
+            restored=cp.restore(cp.save(editor))
+            self.assertEqual(restored.invoke(restored.by_name["get_linear_spline"],{"object_id":ident}),expected)
+            call("begin_edit_transaction")
+            call("set_linear_spline_closed",object_id=ident,closed=True)
+            call("rollback_edit_transaction")
+            self.assertEqual(call("get_linear_spline",object_id=ident),expected)
+            owner.close()
 
     def test_create_polygon_mesh_validation_and_rollback(self):
         from host.cinema4d.external_owner import ExternalOwner
