@@ -1,10 +1,11 @@
 """Composable MCP tools for a bounded, isolated, multi-request scene."""
 import secrets
+import inspect
 import sys
 from pathlib import Path
 import runpy
 from typing import Annotated, Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict, create_model
 
 RPC=runpy.run_path(str(Path(__file__).with_name("rpc_lab.py")))
 Position=Annotated[list[Annotated[int,Field(strict=True,ge=-10000,le=10000)]],Field(min_length=3,max_length=3)]
@@ -13,6 +14,7 @@ Kind=Literal["null","cube","sphere"]
 KINDS={"null":1,"cube":2,"sphere":3}
 CATALOG=runpy.run_path(str(Path(__file__).resolve().parents[2]/"capability_registry"/"scene_catalog.py"))
 TOOLS={row["name"] for row in CATALOG["contracts"]()}
+GENERIC={"search_capabilities","describe_capability","invoke_capability"}
 class ObjectInfo(BaseModel):
     object_id:str
     kind:Kind
@@ -23,6 +25,13 @@ class SizeResult(BaseModel):
     dimensions:Size
 class CatalogResult(BaseModel):
     capabilities:list[dict]
+class DescriptionResult(BaseModel):
+    capability:dict
+    input_schema:dict
+    output_schema:dict
+class InvocationResult(BaseModel):
+    capability_id:str
+    result:dict
 class SaveResult(BaseModel):
     objects:int
     verified:Literal[True]
@@ -102,17 +111,49 @@ def register(server,session,manifest=None):
 
     handlers={f.__name__:f for f in (create_object,set_position,get_position,set_cube_dimensions,
                                     get_cube_dimensions,inspect_object,save_scene)}
+    # Schema introspection is from the reviewed typed adapters, not arbitrary SDK metadata.
+    by_id={row["id"]:row for row in rows}
+    inputs={}
+    outputs={}
     for row in rows:
-        server.add_tool(handlers[row["name"]],name=row["name"],description=row["description"])
+        name=row["name"]
+        fn=handlers[name]
+        sig=inspect.signature(fn)
+        fields={p.name:(p.annotation,... if p.default is inspect.Parameter.empty else p.default) for p in sig.parameters.values()}
+        inputs[name]=create_model(name+"_input",__config__=ConfigDict(extra="forbid",strict=True),**fields)
+        outputs[name]=sig.return_annotation
+        server.add_tool(fn,name=name,description=row["description"])
+    @server.tool()
+    def search_capabilities(query:str="")->CatalogResult:
+        """Search reviewed scene capability names, descriptions and SDK symbol hints."""
+        if len(query)>128: raise ValueError("query too long")
+        words=query.casefold().split()
+        return CatalogResult(capabilities=[r for r in rows if all(w in " ".join([r["name"],r["description"],*r["native_symbols"],*r.get("host_api_symbols",[])]).casefold() for w in words)])
+    @server.tool()
+    def describe_capability(capability_id:str)->DescriptionResult:
+        """Retrieve a stable capability ID and the reviewed adapter input/output schemas."""
+        row=by_id.get(capability_id)
+        if row is None: raise ValueError("unknown capability")
+        name=row["name"]
+        return DescriptionResult(capability=row,input_schema=inputs[name].model_json_schema(),output_schema=outputs[name].model_json_schema())
+    @server.tool()
+    def invoke_capability(capability_id:str,arguments:dict)->InvocationResult:
+        """Invoke a reviewed isolated scene capability by ID; no arbitrary SDK calls."""
+        row=by_id.get(capability_id)
+        if row is None: raise ValueError("unknown capability")
+        name=row["name"]
+        args=inputs[name].model_validate(arguments,strict=True).model_dump()
+        return InvocationResult(capability_id=capability_id,result=handlers[name](**args).model_dump())
     @server.tool()
     def list_capabilities()->CatalogResult:
         """List reviewed lab contracts and their SDK discovery evidence; no production authorization."""
         return CatalogResult(capabilities=rows)
 
 async def check(session,listed):
-    if {tool.name for tool in listed.tools}!=TOOLS|{"list_capabilities"}: raise ValueError("unexpected scene tool surface")
+    if {tool.name for tool in listed.tools}!=TOOLS|{"list_capabilities"}|GENERIC: raise ValueError("unexpected scene tool surface")
+    ids={}
     async def call(name,**args):
-        r=await session.call_tool(name,arguments=args)
+        r=await session.call_tool("invoke_capability",arguments={"capability_id":ids[name],"arguments":args})
         if r.isError:
             # Emit only fixed diagnostic categories, never the SDK error text.
             details=" ".join(getattr(c,"text","") for c in r.content).lower()
@@ -122,13 +163,24 @@ async def check(session,listed):
         if not isinstance(r.structuredContent,dict):
             print("OMNI_TOOL_ERROR missing_structured_result",flush=True)
             raise RuntimeError("scene tool result missing")
-        return r.structuredContent
+        if r.structuredContent.get("capability_id")!=ids[name] or not isinstance(r.structuredContent.get("result"),dict): raise ValueError("capability result identity mismatch")
+        return r.structuredContent["result"]
     # Explicit root sentinel avoids nullable-union schema differences between SDK versions.
     print("OMNI_STAGE scene_catalog",flush=True)
     result=await session.call_tool("list_capabilities",arguments={})
     if result.isError or not isinstance(result.structuredContent,dict): raise ValueError("catalog discovery failed")
     observed=result.structuredContent.get("capabilities",[])
     if {row["name"] for row in observed}!=TOOLS or any(row["runtime_enabled"] is not False for row in observed): raise ValueError("unexpected catalog")
+    search=await session.call_tool("search_capabilities",arguments={"query":""})
+    if search.isError or search.structuredContent!={"capabilities":observed}: raise ValueError("capability search mismatch")
+    for row in observed:
+        ids[row["name"]]=row["id"]
+        desc=await session.call_tool("describe_capability",arguments={"capability_id":row["id"]})
+        if desc.isError or desc.structuredContent.get("capability")!=row or desc.structuredContent["input_schema"].get("type")!="object" or desc.structuredContent["output_schema"].get("type")!="object": raise ValueError("capability schema mismatch")
+    bad=await session.call_tool("invoke_capability",arguments={"capability_id":"ob:"+"0"*32,"arguments":{}})
+    if not bad.isError: raise ValueError("unknown capability accepted")
+    bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["create_object"],"arguments":{"kind":"cube","unexpected":1}})
+    if not bad.isError: raise ValueError("extra argument accepted")
     print("OMNI_STAGE scene_create",flush=True)
     for bad_kind in ("unreviewed",None):
         bad=await session.call_tool("create_object",arguments={"kind":bad_kind,"parent_id":""})

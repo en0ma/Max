@@ -166,7 +166,7 @@ def scene_response(raw,response):
     if op==10 and (status or y or z or x>64): raise ValueError("invalid close response")
     return status,(x,y,z)
 
-def run_exchange(executor,python,*,mcp_info=None,city=False,scene=False,scene_catalog=None):
+def run_exchange(executor,python,*,mcp_info=None,city=False,scene=False,scene_catalog=None,scene_identity=None):
     """Owner calls executor; worker sees only bytes, never host objects."""
     limit=45 if mcp_info is not None else LIMIT
     if scene and (city or mcp_info is None): raise ValueError("invalid mode")
@@ -176,6 +176,17 @@ def run_exchange(executor,python,*,mcp_info=None,city=False,scene=False,scene_ca
     report={"verified":False,"auth_rejected":False,"batches":0,"client_pid":None,
             "client_exit_code":None,"client_stage":None,"client_error_type":None,
             "broker_stage":"listen","broker_error_type":None}
+    if scene:
+        # c4dpy and isolated subprocess entrypoints do not guarantee repo sys.path.
+        root=str(Path(__file__).resolve().parents[2])
+        if root not in sys.path: sys.path.insert(0,root)
+        from host.cinema4d.scene_owner import SceneOwner
+        if scene_identity is None:
+            if scene_catalog is not None or mcp_info.get("host")!="fixture": raise ValueError("scene identity required")
+            scene_identity=("a"*64,"fixture","b"*64)
+        owner=SceneOwner(executor,scene_catalog,scene_identity)
+        executor=owner.execute
+        report["routed_batches"]=0
     token=secrets.token_bytes(32)
     proc=None
     worker=None
@@ -245,13 +256,16 @@ def run_exchange(executor,python,*,mcp_info=None,city=False,scene=False,scene_ca
                 if proc.poll() is not None: break
                 try: raw,future=pending.get(timeout=.1)
                 except queue.Empty: continue
-                try: future.set_result(executor(raw))
+                try:
+                    response=executor(raw)
+                    if scene: report["routed_batches"]=owner.count
+                    future.set_result(response)
                 except Exception: future.set_exception(RuntimeError("owner execution failed"))
             if worker.is_alive() and proc.poll() is None: return report
             stop.set()
             worker.join(timeout=2)
             code=proc.wait(timeout=max(.1,deadline-time.monotonic()))
-            report["verified"]=code==0 and not worker.is_alive() and report["auth_rejected"] and (report.get("session_closed") is True if scene else report["batches"]==batch_count)
+            report["verified"]=code==0 and not worker.is_alive() and report["auth_rejected"] and ((report.get("session_closed") is True and report["routed_batches"]==report["batches"]) if scene else report["batches"]==batch_count)
         except Exception as exc:
             report["client_error_type"]=error_type(exc)
         finally:
@@ -276,8 +290,13 @@ def run_live(*,mcp=False,city=False,scene=False):
     if scene:
         import runpy
         manifest=json.loads(Path(os.environ["OMNI_SCENE_CATALOG"]).read_text(encoding="utf-8"))
+        import hashlib
+        binaries=list(Path(os.environ["OMNI_MODULE_PATH"]).rglob("omnibridge_probe*.xdl64"))
+        if len(binaries)!=1: raise ValueError("ambiguous module identity")
+        with binaries[0].open("rb") as f: binary_hash=hashlib.file_digest(f,"sha256").hexdigest()
+        identity=(manifest["sdk_archive_sha256"],str(c4d.GetC4DVersion()),binary_hash)
         executor=runpy.run_path(str(Path(__file__).with_name("persistent_scene.py")))["LiveScene"](nonce,plugin_id)
-        return run_exchange(executor.execute,os.environ["OMNI_RPC_CLIENT_PYTHON"],mcp_info={"host":"Cinema 4D","version":c4d.GetC4DVersion(),"pid":os.getpid()},scene=True,scene_catalog=manifest)
+        return run_exchange(executor.execute,os.environ["OMNI_RPC_CLIENT_PYTHON"],mcp_info={"host":"Cinema 4D","version":c4d.GetC4DVersion(),"pid":os.getpid()},scene=True,scene_catalog=manifest,scene_identity=identity)
     def execute(raw):
         if city:
             import runpy

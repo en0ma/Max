@@ -21,4 +21,4 @@ Download the corresponding raw `.excalidraw` file, open [Excalidraw](https://exc
 - Slate / dashed connectors: planned or unconnected integration.
 - Neutral: evidence, trust or execution boundary.
 
-Do not infer production integration from a connector between implemented components. Refer to the [evidence table in the project README](../../README.md#implementation--evidence) for the actual verification stage. No live Cinema 4D native-plugin proof has been obtained yet.
+Do not infer production integration from a connector between implemented components. Refer to the [evidence table in the project README](../../README.md#implementation--evidence) for the actual verification stage. The diagrams preserve the original architecture and historical verification annotations. PR #10 subsequently proved live headless Cinema 4D native execution, mailbox, RPC, MCP and city persistence. PR #11 adds the isolated scene owner routing and generic MCP interface; refer to the updated README for current evidence. The editable diagrams and SVGs themselves have not yet been redrawn.

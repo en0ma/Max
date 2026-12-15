@@ -15,7 +15,7 @@ Cinema 4D first · Houdini planned · C++20 + Python · Evidence-gated developme
 
 </div>
 
-> **Research preview, December 2026.** OmniBridge is a native SDK research and runtime laboratory, not a released MCP server. Actual Cinema 4D SDK compilation and isolated runtime fixtures have passed. Licensed host execution, end-to-end transport and full application coverage remain unverified.
+> **Research preview, December 2026.** OmniBridge is a native SDK research and runtime laboratory, not a released production MCP server. PR #10 verified actual Cinema 4D 2027.1.1 headless native execution, authenticated RPC, MCP read/write and an editable 36-building city saved and reopened. PR #11 integrates composable scene operations and generic capability-ID discovery/invocation with the owner-thread control plane. The new integration requires fresh CI and authorized live acceptance; production routes, GUI execution and full coverage remain incomplete.
 
 ## Why OmniBridge?
 
@@ -44,7 +44,7 @@ The project is independent of Maxon and SideFX. It uses public, supported SDK in
 
 The architecture separates the **offline discovery plane** from the **runtime request plane**. The research pipeline can produce more candidates than the runtime is allowed to execute. A capability registry describes what is known; a reviewed route defines what is actually permitted.
 
-The control-plane components and bounded native protocol exist as implementations and fixtures. They are not yet connected as a production external MCP transport. The Cinema 4D native module compiles against the real SDK; the Houdini adapter is a future target.
+The diagrams show the original target architecture; their evidence annotations predate PR #10. The headless external MCP/RPC transport was live-verified in PR #10. PR #11 connects the isolated scene acceptance path to the linker and dispatcher, using explicitly scoped acceptance-only routes that never masquerade as production runtime verification. The Cinema 4D native module compiles against the real SDK; the Houdini adapter remains a future target.
 
 ### 1. SDK discovery and binding compiler
 
@@ -76,11 +76,36 @@ The **Application Genome** is the proposed capability knowledge layer. Its imple
 
 The [registry](capability_registry/registry.py) distinguishes discovered, object-compiled and linked-export evidence. The [linker](capability_registry/linker.py) independently evaluates reviewed route objects, checking host and binary identity, session, effect, permission, owner-thread requirements and explicit semantic equivalence.
 
-The strategy model defines deterministic precedence: generated C++ → dynamic parameter → reflection → registered command → composition. This is a selection policy, not a claim that all five strategies are connected to live handlers.
+The strategy model defines deterministic precedence: generated C++ → dynamic parameter → reflection → registered command → composition. This is a selection policy, not a claim that all five strategies are connected to live handlers. The production linker still requires reviewed, runtime-verified routes. The isolated acceptance mode permits only separately scoped, disabled/unverified acceptance contracts in a trusted lab context; it cannot resolve them in production mode.
 
 The [dispatcher](capability_registry/dispatcher.py) implements bounded JSON parsing, duplicate prevention, session and queue constraints, execution-time permission checks and result verification. It rejects unknown or unauthorized operations, and quarantines ambiguous mutation outcomes.
 
-### 3. Native runtime and object ownership
+### 3. Genome-to-MCP integration (PR #11)
+
+The current path is:
+
+```mermaid
+flowchart TD
+    SDK[Official SDK] --> Inventory[Syntax inventory and binding research]
+    Inventory --> Genome[Application Genome / canonical registry]
+    Genome --> Catalog[Reviewed scene catalog]
+    Agent[Agent] --> MCP[Generic MCP search / describe / invoke]
+    Catalog --> MCP
+    MCP --> RPC[Authenticated localhost RPC]
+    RPC --> Owner[Host owner-thread capability lookup]
+    Catalog --> Owner
+    Owner --> Linker[Capability linker: acceptance scope]
+    Linker --> Dispatcher[Bounded dispatcher and verified response]
+    Dispatcher --> Mailbox[Native command and mailbox]
+    Mailbox --> Host[Cinema 4D C++ SDK]
+```
+
+- [Scene catalog](capability_registry/scene_catalog.py): stable semantic IDs, reviewed operation contracts, actual SDK syntax name evidence, separate Python host persistence dependencies; no production authorization.
+- [Scene MCP](host/cinema4d/scene_mcp.py): `search_capabilities`, `describe_capability`, and `invoke_capability` by ID. Typed schemas derive from reviewed Python adapter annotations, not unverified C++ overloads. Existing named tools remain for compatibility.
+- [Scene owner](host/cinema4d/scene_owner.py): resolves the authenticated frame's reviewed opcode to the canonical capability, passes through the linker and dispatcher on the host owner thread, validates the response and closes on uncertain failure. The fixture uses explicit fictional identity; the real lab uses the actual SDK digest, host version and plugin digest.
+- Seven reviewed operations cover null/cube/sphere creation, local position, cube dimensions, object inspection and save/reopen. Production automatic native binding exposure, generic arbitrary SDK invocation, batching, rotation, scale, deletion, GUI and broader modeling remain future work. The new scene route is acceptance-only until its fresh live evidence exists.
+
+### 4. Native runtime and object ownership
 
 ![Native runtime: fixed messages, thread-safe mailbox, owner-thread callback, scoped handles and guarded writes](docs/architecture/04-native-runtime.svg)
 
@@ -98,9 +123,9 @@ The native plugin deliberately isolates host-dependent operations behind bounded
 | Wire format | [OB01 scratch protocol](native/cinema4d/module_template/source/omni_scratch_wire.h) uses fixed little-endian frames with monotonic sequence and typed status. |
 | Thread handoff | [Main-thread mailbox](native/cinema4d/module_template/source/omni_main_mailbox.h) uses bounded fixed-frame batches and explicit ticket/state transitions. |
 
-The [scratch IPC harness](capability_registry/scratch_ipc.py) executes a trusted local compiled fixture subprocess. It is not an authenticated network endpoint. The Cinema 4D callback adapter compiles, but its in-host event delivery and native smoke assertions still require a licensed live test.
+The [scratch IPC harness](capability_registry/scratch_ipc.py) executes a trusted local compiled fixture subprocess. It is not an authenticated network endpoint. The Cinema 4D command, native smoke assertions and headless mailbox worker-to-owner execution were live verified in PR #10. The separate GUI CoreMessage event-delivery path remains unverified.
 
-### 4. Verification and lifecycle
+### 5. Verification and lifecycle
 
 ![CI lifecycle: fixture tests, signed SDK installation, native compile, host baseline, native assertions and cleanup](docs/architecture/05-validation-lifecycle.svg)
 
@@ -116,17 +141,20 @@ The following results are observations from CI, not estimates of complete SDK co
 
 | Milestone | Evidence | Status |
 | --- | --- | --- |
-| Official Cinema 4D 2027.0 installer and SDK | Signed installer, bundled SDK and native target build | **Verified** |
+| Official Cinema 4D 2027.1.1 installer and SDK | Signed installer, bundled SDK and native target build | **Verified** |
 | SDK syntax inventory | 2,777 files; 2,073 headers; 24 frameworks; 36,641 function-declarator syntax nodes | **Research evidence** |
 | Reviewed typed native bindings | 11 compiled and linked exports | **Build verified** |
 | Automatic const candidates | 11 compiled candidates | **Compile verified** |
 | Parameterized candidate | 1 compiled candidate | **Compile verified** |
 | Registry, dispatcher, scratch IPC and mailbox | 38 passing Python fixture tests and native mailbox fixture | **Fixture verified** |
-| Licensing and startup diagnostics | 22 consolidated regression tests | **Fixture verified** |
+| Cinema 4D host, protocol and MCP regression | 84 Python tests on the preceding PR #11 CI; new tests added in this integration | **Fixture baseline verified** |
 | Maxon account operations | MX1 login, trial start, entitlement lookup, release and logout succeeded | **Observed** |
-| Licensed Cinema 4D baseline | Latest direct-account launch timed out at licensing prompt; no host report | **Not verified** |
-| Live native command / callback | Baseline gate not reached | **Not verified** |
-| External MCP server and Houdini adapter | Planned | **Not implemented** |
+| Licensed Cinema 4D baseline | PR #10 stock cube readback and host identity | **Live verified** |
+| Live native command and headless mailbox | PR #10 native assertions and owner-thread handoff | **Live verified; GUI pending** |
+| Authenticated RPC and external MCP | PR #10 separate client process, authentication rejection, native read/write | **Live verified** |
+| City regression | PR #10 36 editable buildings, saved and independently reopened | **Live verified** |
+| Persistent scene and Genome routing | PR #11 seven operations, generic capability discovery/invocation, owner dispatcher; prior fixture/build baseline passed | **New integration CI/live pending** |
+| Houdini adapter | Planned | **Not implemented** |
 
 Counts refer to separate research cohorts and may overlap. Declaration nodes are not unique APIs; exported wrappers are not a remotely callable public ABI. No percentage of Cinema 4D feature coverage is asserted.
 
@@ -141,7 +169,15 @@ Counts refer to separate research cohorts and may overlap. Declaration nodes are
 | [Consolidated licensing regression tests](https://github.com/en0ma/Max/actions/runs/49331924974) | 22 tests passed |
 | [Latest direct-account evaluation](https://github.com/en0ma/Max/actions/runs/49330996404) | Native compile and MX1 login passed; c4dpy timed out after 180.08 seconds at a licensing prompt; release and logout returned success |
 
-The latest experiment confirms that account authentication and license-management command success alone do not prove a usable Cinema 4D runtime session. It does not establish trial transfer eligibility.
+Additional evidence:
+
+| Run | Observation |
+| --- | --- |
+| [PR #10 live acceptance](https://github.com/en0ma/Max/actions/runs/49543593736) | Cinema 4D 2027.1.1, native assertions, headless mailbox, RPC, MCP and editable city save/reopen passed |
+| [PR #11 real SDK build and Genome discovery](https://github.com/en0ma/Max/actions/runs/49559533632) | Actual native compile/link and reviewed SDK syntax gate passed |
+| [PR #11 artifact-cache cold build](https://github.com/en0ma/Max/actions/runs/49561749087) | SDK preflight completed successfully; cache-hit path still needs observation |
+
+Account and release command success alone never establishes trial transfer eligibility. GUI CoreMessage and license release verification remain separate from the verified headless results.
 
 ## Getting started
 
@@ -186,7 +222,7 @@ python -m unittest tests.cinema4d.test_license_lab \
   tests.cinema4d.test_direct_account -v
 ```
 
-See the [capability registry workflow](.github/workflows/capability-registry.yml) and [startup regression workflow](.github/workflows/headless-startup-tests.yml) for the CI reference commands.
+All regression tests live in [tests/](tests/). Every PR runs [capability registry fixtures](.github/workflows/capability-registry.yml), [host and MCP diagnostics](.github/workflows/headless-startup-tests.yml), and [actual SDK preflight](.github/workflows/local-cinema4d-build.yml). New tests are discovered automatically. The SDK preflight reuses an exact cached signed installer and compiled OmniBridge binary where possible, checks the SDK and plugin fingerprints, and rescans actual SDK discovery; a changed native input or runner triggers recompilation. Licensed live acceptance remains manual.
 
 ### Build the real native candidate
 
@@ -201,7 +237,7 @@ Open **Actions → [Cinema 4D native lab](https://github.com/en0ma/Max/actions/w
 | `C4DPY_PATH` | Installed headless executable on a dedicated authorized host |
 | `C4D_MODULE_PATH` | Locally built plugin directory for direct-account native testing |
 
-The public CI publishes aggregate evidence, not vendor SDK contents or proprietary native binaries. See the workflow for private-artifact conditions.
+CI uploads aggregate verification reports. The build workflow caches the signed downloadable installer and our compiled plugin for CI reuse, not credentials, licensing state or private syntax indexes.
 
 ### Live runtime workflows
 
@@ -229,10 +265,9 @@ Max/
 ├── auto_discovery/        Automatic constrained candidate synthesis
 ├── parameter_synthesis/   Parameterized signature research
 ├── capability_registry/   Evidence, routing, dispatcher, scratch IPC
-├── native/
-│   ├── cinema4d/           Native C++ module template and adapters
-│   └── tests/              C++ fixture executables
-├── host/cinema4d/          Licensing, launchers and live smoke tests
+├── native/cinema4d/        Native C++ module template and adapters
+├── host/cinema4d/          Host launchers, RPC, MCP, scene owner bridge
+├── tests/                  Centralized Python and native C++ regression suites
 ├── .github/workflows/      CI and explicit live evaluation workflows
 └── docs/
     ├── architecture/      Editable Excalidraw diagrams + SVG previews
@@ -248,21 +283,21 @@ This is the primary GitHub implementation. Earlier downloadable R001–R003 prot
 - **Mutations are verified.** Scratch writes validate preconditions and readback, use undo where supported and report uncertainty rather than retry automatically.
 - **Evidence is bounded.** Research snapshots have capacity limits and report truncation; aggregate counts are not coverage claims.
 - **Licensing is separate.** Use official mechanisms and authorized entitlements. No trial resets, device spoofing or binary modifications.
-- **Publication is controlled.** Keep credentials, vendor binaries and detailed restricted SDK-derived artifacts out of the public repository.
+- **Publication is controlled.** Do not commit credentials, vendor binaries or restricted SDK-derived artifacts to source control. CI caches the signed downloadable installer and our build output separately from the repository.
 
 ## Roadmap
 
 | Stage | Deliverable | State |
 | --- | --- | --- |
 | R1 — SDK research | Syntax inventory, dependency graph, compiler checks | Implemented; semantic extraction incomplete |
-| R2 — Native kernel | Scoped handles, observation, scratch mutations, wire and mailbox | Compiled; fixtures verified |
-| R3 — Capability control | Registry, reviewed routing, bounded dispatcher | Fixture verified |
-| R4 — Live host | Licensed baseline, plugin load, native assertions, actual event callback | In progress; licensing prompt blocker |
-| R5 — Integrated transport | Authenticated local RPC, explicit tool schemas, MCP server and client integration | Planned |
-| R6 — Expanding coverage | Live contract verification, broader types/lifetimes, command and parameter adapters, GUI-dependent operations | Planned |
+| R2 — Native kernel | Scoped handles, observation, scratch mutations, wire and mailbox | Headless baseline live verified |
+| R3 — Capability control | Registry, reviewed routing, bounded dispatcher | Fixture verified; isolated scene integration added, CI/live pending |
+| R4 — Live host | Licensed baseline, plugin load, native assertions, actual event callback | Headless verified; GUI callback pending |
+| R5 — Integrated transport | Authenticated local RPC, explicit tool schemas, MCP server and client integration | PR #10 live verified; generic capability-ID path added in PR #11 |
+| R6 — Expanding coverage | Persistent scene, general binding/schema generation, broader types/lifetimes, command and parameter adapters, GUI | Started; live scene acceptance and production promotion pending |
 | R7 — Multi-host | Houdini adapter and host-independent conformance suite | Planned |
 
-Full application parity is the long-term research objective, not a current release claim. The next acceptance gate is a successful licensed Cinema 4D baseline followed by verified native plugin execution.
+Full application parity is the long-term research objective, not a current release claim. The next acceptance gate is a fresh authorized live run of the existing city and the four-object scene composed through generic MCP capability IDs, with every native request routed by the owner dispatcher. Then expand the binding and schema compiler and promote only independently verified routes.
 
 ## Documentation and contribution
 

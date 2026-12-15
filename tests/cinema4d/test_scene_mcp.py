@@ -36,6 +36,7 @@ class SceneTests(unittest.TestCase):
         self.assertTrue(report["verified"],report)
         self.assertTrue(report["session_closed"])
         self.assertEqual(report["batches"],15)
+        self.assertEqual(report["routed_batches"],15)
         self.assertEqual(calls,[4,4,4,4,5,5,5,7,7,9,6,8,9,7,10])
         self.assertEqual(len(objects),4)
     def test_sequence_and_bounds(self):

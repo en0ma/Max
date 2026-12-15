@@ -50,7 +50,7 @@ def assess(ok,data,console,diagnostics):
                    b"OmniBridge: native city generated and verified" in console and b"OmniBridge: city scene saved and reopened" in console)
     composed=data.get("composed_result") if isinstance(data.get("composed_result"),dict) else {}
     composed_pid=composed.get("client_pid")
-    composed_verified=(city_verified and composed.get("verified") is True and composed.get("session_closed") is True and composed.get("auth_rejected") is True and composed.get("batches")==15 and type(composed_pid) is int and composed_pid>0 and composed_pid not in (data.get("pid"),rpc_pid,mcp_pid,city_pid) and console.count(b"OmniBridge: persistent native operation completed")>=15 and b"OmniBridge: composed scene saved and reopened" in console)
+    composed_verified=(city_verified and composed.get("verified") is True and composed.get("session_closed") is True and composed.get("auth_rejected") is True and composed.get("batches")==15 and composed.get("routed_batches")==15 and type(composed_pid) is int and composed_pid>0 and composed_pid not in (data.get("pid"),rpc_pid,mcp_pid,city_pid) and console.count(b"OmniBridge: persistent native operation completed")>=15 and b"OmniBridge: composed scene saved and reopened" in console)
     return {"composed_mcp_verified":bool(composed_verified),
             "composed_client_stage":composed.get("client_stage") if composed.get("client_stage") in STAGES else None,
             "composed_client_error_type":composed.get("client_error_type") if composed.get("client_error_type") in ERROR_TYPES else None,

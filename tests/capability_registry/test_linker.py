@@ -42,6 +42,14 @@ class LinkerTests(unittest.TestCase):
     def test_unknown_and_duplicate(self):
         self.assertEqual(Linker(INV).resolve("missing",CTX).status,"unknown_capability")
         with self.assertRaises(ValueError): Linker(INV,[R,R])
+    def test_acceptance_routes_cannot_escape_lab(self):
+        lab=replace(R,enabled=False,runtime_verified=False,verification_id="",acceptance_only=True)
+        ctx=replace(CTX,available_context=CTX.available_context|{"isolated_scene_lab"})
+        self.assertEqual(Linker(INV,[lab]).resolve(CAP,ctx).status,"no_verified_route")
+        self.assertEqual(Linker(INV,[lab],acceptance_mode=True).resolve(CAP,CTX).status,"no_verified_route")
+        self.assertEqual(Linker(INV,[lab],acceptance_mode=True).resolve(CAP,ctx).status,"resolved")
+        self.assertEqual(Linker(INV,[replace(lab,enabled=True)],acceptance_mode=True).resolve(CAP,ctx).status,"no_verified_route")
+        self.assertEqual(Linker(INV,[lab],acceptance_mode=True).resolve(CAP,replace(ctx,binary_hash="d"*64)).status,"no_verified_route")
     def test_missing_review(self):
         self.assertEqual(Linker(INV,[replace(R,review_id="")]).resolve(CAP,CTX).status,"no_verified_route")
 if __name__=="__main__":
