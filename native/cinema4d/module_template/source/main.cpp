@@ -26,6 +26,11 @@ public:
     Bool Execute(BaseDocument* doc, GeDialog* parentManager) override
     {
         if (!doc || !GeIsMainThread()) return false;
+        if (doc->GetFirstObject() && doc->GetFirstObject()->GetName().StartsWith(maxon::String("OmniBridge City Challenge ")))
+            return omni::city_command(doc);
+        // The RPC lab carrier is separate from the original one-shot smoke.
+        if (doc->GetFirstObject() && doc->GetFirstObject()->GetName().StartsWith(maxon::String("OmniBridge RPC Challenge ")))
+            return omni::rpc_scratch_command(doc);
         if (!omni::enqueue_mailbox_smoke(@MESSAGE_ID@)) return false;
         GePrint(maxon::String("OmniBridge: main-thread mailbox probe queued"));
         if (!omni::reflection_smoke()) {
@@ -78,6 +83,23 @@ public:
             GePrint(maxon::String("OmniBridge: parameter observation truncated"));
         if (snapshot.status == omni::SnapshotStatus::truncated)
             GePrint(maxon::String("OmniBridge: snapshot truncated at bounded capacity"));
+        // Only the dedicated lab's freshly tagged cube is eligible for this
+        // completion receipt. Never change an ordinary scene object's name.
+        const maxon::String challengePrefix("OmniBridge Native Challenge ");
+        const maxon::String challengeName = object->GetName();
+        if (challengeName.StartsWith(challengePrefix) &&
+            challengeName.GetLength() == challengePrefix.GetLength() + 32)
+        {
+            const maxon::String completedName = challengeName + maxon::String(" [native completed]");
+            object->SetName(completedName);
+            if (object->GetName() != completedName) return false;
+            GePrint(maxon::String("OmniBridge: native challenge completion passed"));
+            // Separate headless owner-pump evidence from the GUI CoreMessage.
+            if (omni::headless_mailbox_roundtrip())
+                GePrint(maxon::String("OmniBridge: headless worker owner mailbox roundtrip passed"));
+            else
+                GePrint(maxon::String("OmniBridge: headless worker owner mailbox roundtrip failed"));
+        }
         return true;
     }
 };

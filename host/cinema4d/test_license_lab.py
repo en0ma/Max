@@ -45,7 +45,7 @@ class LicenseLifecycleTests(unittest.TestCase):
             try:
                 os.chdir(root)
                 output=io.StringIO()
-                with patch.dict(os.environ,env,clear=True),patch.object(lab,"MX1",mx1),patch.object(lab,"call",side_effect=fake),patch("host.cinema4d.trial_lab.run_host",side_effect=fake_host),contextlib.redirect_stdout(output):
+                with patch.dict(os.environ,env,clear=True),patch.object(lab,"MX1",mx1),patch.object(lab,"call",side_effect=fake),patch.object(lab,"run_runtime",return_value={"runtime_verified":host_result,"config_restored":True}),patch("host.cinema4d.trial_lab.run_host",side_effect=fake_host),contextlib.redirect_stdout(output):
                     code=lab.main()
                 report=json.loads((root/"maxon-license-summary.json").read_text())
                 self.assertEqual(json.loads(output.getvalue()),report)
@@ -119,4 +119,29 @@ class LicenseLifecycleTests(unittest.TestCase):
         self.assertFalse(lab.listed_license((LICENSE+"-other").encode(),LICENSE))
         self.assertFalse(lab.listed_license(("prefix."+LICENSE).encode(),LICENSE))
         self.assertTrue(lab.listed_license(('["'+LICENSE+'"]').encode(),LICENSE))
+    def test_runtime_requires_assignment_and_real_runtime_evidence(self):
+        code,r,c=self.simulate(mode="commercial_runtime",confirm="true")
+        self.assertEqual(code,0)
+        self.assertTrue(r["runtime_verified"])
+        self.assertEqual(c,[( "user","login"),("license","list"),("service","info"),("license","assign"),("license","release"),("user","logout")])
+        code,r,c=self.simulate(mode="commercial_runtime",confirm="true",host_result=False)
+        self.assertEqual(code,1)
+        self.assertFalse(r["runtime_verified"])
+        self.assertEqual(c[-2:],[("license","release"),("user","logout")])
+    def test_runtime_proof_requires_matching_nonce_and_scene(self):
+        with tempfile.TemporaryDirectory() as d:
+            scene=Path(d)/"proof.c4d"
+            data={"evidence":"live_cinema4d_runtime","nonce":"challenge","version":2027000,
+                  "pid":123,"cube_roundtrip":True,"scene_saved":True}
+            self.assertFalse(lab.runtime_evidence_valid(True,data,"challenge",scene))
+            scene.write_bytes(b"fixture")
+            self.assertTrue(lab.runtime_evidence_valid(True,data,"challenge",scene))
+            self.assertFalse(lab.runtime_evidence_valid(True,data,"wrong",scene))
+            self.assertFalse(lab.runtime_evidence_valid(False,data,"challenge",scene))
+            self.assertFalse(lab.runtime_evidence_valid(True,{**data,"version":True},"challenge",scene))
+    def test_runtime_rejects_trial_or_unrelated_product(self):
+        for selected in (LICENSE.replace("commercial","trial"),"net.maxon.license.app.zbrush~commercial"):
+            code,r,c=self.simulate(mode="commercial_runtime",confirm="true",selected=selected)
+            self.assertEqual(code,1)
+            self.assertEqual(c,[])
 if __name__=="__main__": unittest.main()

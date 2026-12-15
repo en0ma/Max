@@ -1,0 +1,258 @@
+"""One-shot authenticated localhost RPC lab. Not a production network service."""
+import hmac
+import json
+import os
+from pathlib import Path
+import queue
+import secrets
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import tempfile
+import time
+from concurrent.futures import Future
+
+REQ=struct.Struct("<4sII6I")
+RES=struct.Struct("<4sII3I")
+MAGIC=b"OB01"
+LIMIT=12
+ENV_KEYS={"SYSTEMROOT","WINDIR","PATH","TEMP","TMP","SYSTEMDRIVE","HOME","USERPROFILE",
+          "LD_LIBRARY_PATH","COMSPEC","PATHEXT","APPDATA","LOCALAPPDATA","PROGRAMDATA",
+          "PROGRAMFILES","PROGRAMFILES(X86)","PROGRAMW6432","COMMONPROGRAMFILES",
+          "COMMONPROGRAMFILES(X86)","HOMEDRIVE","HOMEPATH","ALLUSERSPROFILE","USERNAME",
+          "PROCESSOR_ARCHITECTURE","NUMBER_OF_PROCESSORS","OS"}
+STAGES={"configuration","sdk_import","stdio_connect","initialize","list_tools","host_info",
+        "capabilities","invalid_arguments","native_read","native_write","replay_rejection",
+        "session_close","complete","raw_client","city_generate"}
+ERROR_TYPES={"RuntimeError","ValueError","TypeError","AttributeError","ImportError",
+             "ModuleNotFoundError","OSError","FileNotFoundError","PermissionError",
+             "TimeoutError","EOFError","ConnectionError","ConnectionResetError",
+             "BrokenPipeError","ExceptionGroup","ValidationError","McpError",
+             "JSONDecodeError","CancelledError","AssertionError","OtherException"}
+BROKER_STAGES={"listen","reject_auth","accept_auth","read_batch","owner_dispatch","respond","complete"}
+
+def child_environment(source):
+    return {k:v for k,v in source.items() if k.upper() in ENV_KEYS}
+
+def error_type(exc):
+    name=type(exc).__name__
+    return name if name in ERROR_TYPES else "OtherException"
+
+def child_diagnostics(raw):
+    report={"client_stage":None,"client_error_type":None}
+    for line in raw.splitlines():
+        if line.startswith(b"OMNI_STAGE "):
+            stage=line[len(b"OMNI_STAGE "):].decode("ascii",errors="ignore")
+            if stage in STAGES: report["client_stage"]=stage
+        elif line.startswith(b"OMNI_ERROR "):
+            name=line[len(b"OMNI_ERROR "):].decode("ascii",errors="ignore")
+            if name in ERROR_TYPES: report["client_error_type"]=name
+    return report
+
+
+def recv_exact(sock,n):
+    out=bytearray()
+    while len(out)<n:
+        part=sock.recv(n-len(out))
+        if not part: raise EOFError("short frame")
+        out.extend(part)
+    return bytes(out)
+
+def read(seq):
+    return REQ.pack(MAGIC,seq,1,0,0,0,0,0,0)
+
+def dims(v):
+    return len(v)==3 and all(type(x) is int and 1<=x<=10000 for x in v)
+
+def validate_batch(raw,index):
+    if len(raw)!=(index+1)*REQ.size: raise ValueError("batch length")
+    if index==0:
+        if raw!=read(1): raise ValueError("read only")
+    else:
+        magic,seq,op,*values=REQ.unpack(raw[:REQ.size])
+        if (magic,seq,op)!=(MAGIC,1,2) or not dims(values[:3]) or not dims(values[3:]) or raw[REQ.size:]!=read(2):
+            raise ValueError("invalid write batch")
+
+def parse_response(raw,count):
+    if len(raw)!=count*RES.size: raise ValueError("response length")
+    result=[]
+    for i,(magic,seq,status,*value) in enumerate(RES.iter_unpack(raw),1):
+        if magic!=MAGIC or seq!=i or status!=0 or not dims(value):
+            raise ValueError("native response rejected")
+        result.append(tuple(value))
+    return result
+
+def client(port,token):
+    with socket.create_connection(("127.0.0.1",port),timeout=LIMIT) as sock:
+        sock.sendall(bytes([token[0]^1])+token[1:])
+        if recv_exact(sock,1)!=b"\0": raise ValueError("invalid token accepted")
+    with socket.create_connection(("127.0.0.1",port),timeout=LIMIT) as sock:
+        sock.sendall(token)
+        if recv_exact(sock,1)!=b"\1": raise ValueError("valid token rejected")
+        sock.sendall(read(1))
+        before=parse_response(recv_exact(sock,RES.size),1)[0]
+        desired=tuple(secrets.randbelow(900)+101 for _ in range(3))
+        if desired==before: desired=(1,2,3) if before!=(1,2,3) else (4,5,6)
+        sock.sendall(REQ.pack(MAGIC,1,2,*before,*desired)+read(2))
+        if parse_response(recv_exact(sock,2*RES.size),2)!=[desired,desired]:
+            raise ValueError("write readback mismatch")
+
+def city_request(rows,cols,spacing,base,variation,seed):
+    values=(rows,cols,spacing,base,variation,seed)
+    ranges=((1,8),(1,8),(100,500),(50,500),(1,500),(0,65535))
+    if any(type(v) is not int or not lo<=v<=hi for v,(lo,hi) in zip(values,ranges)):
+        raise ValueError("invalid city parameters")
+    return REQ.pack(MAGIC,1,3,*values)
+
+def city_layout(raw):
+    if len(raw)!=REQ.size: raise ValueError("invalid city frame")
+    magic,seq,op,rows,cols,spacing,base,variation,seed=REQ.unpack(raw)
+    if (magic,seq,op)!=(MAGIC,1,3) or raw!=city_request(rows,cols,spacing,base,variation,seed):
+        raise ValueError("invalid city frame")
+    return [(i%cols*spacing,base+(seed+i*73+i//cols*19)%variation,i//cols*spacing,spacing*3//5)
+            for i in range(rows*cols)]
+
+def city_response(raw,response):
+    layout=city_layout(raw)
+    expected=(len(layout),sum(h for _,h,_,_ in layout),max(h for _,h,_,_ in layout))
+    if len(response)!=RES.size or RES.unpack(response)!=(MAGIC,1,0,*expected):
+        raise ValueError("city response mismatch")
+    return expected
+
+def run_exchange(executor,python,*,mcp_info=None,city=False):
+    """Owner calls executor; worker sees only bytes, never host objects."""
+    limit=45 if mcp_info is not None else LIMIT
+    batch_count=1 if city else 2
+    pending=queue.Queue(maxsize=1)
+    stop=threading.Event()
+    report={"verified":False,"auth_rejected":False,"batches":0,"client_pid":None,
+            "client_exit_code":None,"client_stage":None,"client_error_type":None,
+            "broker_stage":"listen","broker_error_type":None}
+    token=secrets.token_bytes(32)
+    proc=None
+    worker=None
+    with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as listener, tempfile.TemporaryFile() as trace:
+        listener.bind(("127.0.0.1",0))
+        listener.listen(2)
+        listener.settimeout(.2)
+        port=listener.getsockname()[1]
+        deadline=time.monotonic()+limit
+        def accept():
+            while not stop.is_set() and time.monotonic()<deadline:
+                try: return listener.accept()
+                except socket.timeout: continue
+            raise TimeoutError("accept stopped")
+        def serve():
+            try:
+                report["broker_stage"]="reject_auth"
+                sock,_=accept()
+                with sock:
+                    sock.settimeout(limit)
+                    if hmac.compare_digest(recv_exact(sock,32),token):
+                        raise ValueError("expected rejection probe")
+                    sock.sendall(b"\0")
+                    report["auth_rejected"]=True
+                report["broker_stage"]="accept_auth"
+                sock,_=accept()
+                with sock:
+                    sock.settimeout(limit)
+                    if not hmac.compare_digest(recv_exact(sock,32),token):
+                        sock.sendall(b"\0")
+                        return
+                    sock.sendall(b"\1")
+                    for index in range(batch_count):
+                        report["broker_stage"]="read_batch"
+                        raw=recv_exact(sock,(index+1)*REQ.size)
+                        if city: city_layout(raw)
+                        else: validate_batch(raw,index)
+                        future=Future()
+                        report["broker_stage"]="owner_dispatch"
+                        pending.put((raw,future),timeout=limit)
+                        response=future.result(timeout=limit)
+                        if city: city_response(raw,response)
+                        else: parse_response(response,index+1)
+                        report["broker_stage"]="respond"
+                        sock.sendall(response)
+                        report["batches"]+=1
+                report["broker_stage"]="complete"
+            except Exception as exc:
+                report["broker_error_type"]=error_type(exc)
+        try:
+            # Explicitly avoid inheriting account or GitHub credentials.
+            env=child_environment(os.environ)
+            proc=subprocess.Popen([str(Path(python).resolve(strict=True)),"-I",str(Path(__file__).resolve()),"--client"],
+                stdin=subprocess.PIPE,stdout=trace,stderr=subprocess.DEVNULL,env=env)
+            report["client_pid"]=proc.pid
+            proc.stdin.write(json.dumps({"port":port,"token":token.hex(),"mcp_info":mcp_info,"city":city}).encode())
+            proc.stdin.close()
+            worker=threading.Thread(target=serve,daemon=True)
+            worker.start()
+            while worker.is_alive() and time.monotonic()<deadline:
+                if proc.poll() is not None: break
+                try: raw,future=pending.get(timeout=.1)
+                except queue.Empty: continue
+                try: future.set_result(executor(raw))
+                except Exception: future.set_exception(RuntimeError("owner execution failed"))
+            if worker.is_alive() and proc.poll() is None: return report
+            stop.set()
+            worker.join(timeout=2)
+            code=proc.wait(timeout=max(.1,deadline-time.monotonic()))
+            report["verified"]=code==0 and not worker.is_alive() and report["auth_rejected"] and report["batches"]==batch_count
+        except Exception as exc:
+            report["client_error_type"]=error_type(exc)
+        finally:
+            stop.set()
+            if proc is not None and proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=2)
+            if proc is not None: report["client_exit_code"]=proc.returncode
+            if worker is not None and worker.is_alive():
+                worker.join(timeout=2)
+            trace.seek(0)
+            details=child_diagnostics(trace.read(8192))
+            report.update({k:v for k,v in details.items() if v is not None})
+    return report
+
+def run_live(*,mcp=False,city=False):
+    import c4d
+    nonce=os.environ["OMNI_NATIVE_NONCE"]
+    if len(nonce)!=32 or any(ch not in "0123456789abcdef" for ch in nonce):
+        raise ValueError("invalid challenge")
+    plugin_id=int(os.environ["OMNI_PLUGIN_ID"])
+    def execute(raw):
+        if city:
+            import runpy
+            return runpy.run_path(str(Path(__file__).with_name("city_scene.py")))["execute"](raw,nonce,plugin_id)
+        # No scene objects cross the thread boundary. This document is disposable.
+        doc=c4d.documents.BaseDocument()
+        cube=c4d.BaseObject(c4d.Ocube)
+        if cube is None: raise RuntimeError("cube allocation failed")
+        tag="OmniBridge RPC Challenge "+nonce+" "+raw.hex()
+        cube.SetName(tag)
+        doc.InsertObject(cube)
+        c4d.documents.InsertBaseDocument(doc)
+        c4d.CallCommand(plugin_id)
+        name=cube.GetName()
+        prefix="OmniBridge RPC Response "+nonce+" "
+        if not name.startswith(prefix) or len(name)!=len(prefix)+2*(len(raw)//REQ.size)*RES.size:
+            raise RuntimeError("missing native response")
+        return bytes.fromhex(name[len(prefix):])
+    info={"host":"Cinema 4D","version":c4d.GetC4DVersion(),"pid":os.getpid()} if mcp else None
+    return run_exchange(execute,os.environ["OMNI_RPC_CLIENT_PYTHON"],mcp_info=info,city=city)
+
+if __name__=="__main__" and sys.argv[1:]==["--client"]:
+    try:
+        print("OMNI_STAGE configuration",flush=True)
+        config=json.loads(sys.stdin.buffer.read(1024))
+        if config.get("mcp_info") is not None:
+            import runpy
+            runpy.run_path(str(Path(__file__).with_name("mcp_lab.py")))["run_client"](config)
+        else:
+            print("OMNI_STAGE raw_client",flush=True)
+            client(config["port"],bytes.fromhex(config["token"]))
+        print("OMNI_STAGE complete",flush=True)
+    except Exception as exc:
+        print("OMNI_ERROR "+error_type(exc),flush=True)
+        raise SystemExit(1)

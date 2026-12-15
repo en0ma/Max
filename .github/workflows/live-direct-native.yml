@@ -2,8 +2,37 @@ name: Live direct Maxon Account native evaluation
 on:
   workflow_dispatch:
     inputs:
+      runtime_method:
+        description: Trial native integration, stock runtime, or previous interactive native experiment
+        type: choice
+        options:
+          - trial_native
+          - trial_runtime
+          - mx1_runtime
+          - interactive_native
+        default: trial_native
+      start_trial:
+        description: One-time first activation only; leave off if an existing trial is listed
+        type: boolean
+        default: false
+      commercial_license:
+        description: Select the available transferable Cinema 4D or Maxon One commercial seat for mx1_runtime
+        type: choice
+        options:
+          - net.maxon.license.app.cinema4d-release~commercial
+          - net.maxon.license.app.bundle_maxonone-release~commercial
+        default: net.maxon.license.app.bundle_maxonone-release~commercial
+      host_timeout_seconds:
+        description: Cinema 4D process timeout on the acceptance branch
+        type: choice
+        options:
+          - '300'
+          - '600'
+          - '900'
+          - '1800'
+        default: '1800'
       confirm_authorized_license:
-        description: Confirm the selected account license permits use on this Windows runner
+        description: Confirm license permits this runner; a trial may bind permanently to this device
         type: boolean
         default: false
 permissions:
@@ -13,18 +42,39 @@ concurrency:
   cancel-in-progress: false
 jobs:
   evaluation:
-    if: github.ref == 'refs/heads/main' && github.repository == 'en0ma/Max' && github.actor == 'en0ma' && inputs.confirm_authorized_license && github.run_attempt == 1
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/interactive-cinema4d-acceptance') && github.repository == 'en0ma/Max' && github.actor == 'en0ma' && github.run_attempt == 1
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       INSTALLER_URL: https://mx-app-blob-prod.maxon.net/mx-package-production/installer/windows/maxon/cinema4d/releases/2027.0.0/Cinema4D_2027_2027.0_Win.exe
       PLUGIN_ID: ${{ vars.C4D_PLUGIN_ID || '1000001' }}
       MESSAGE_ID: ${{ vars.C4D_MESSAGE_ID || '1000002' }}
       MODULE_ID: ${{ vars.C4D_MODULE_ID || 'io.github.en0ma.omnibridge_probe' }}
     steps:
+      - name: Validate manual authorization
+        shell: pwsh
+        env:
+          CONFIRMED: ${{ inputs.confirm_authorized_license }}
+        run: |
+          if ($env:CONFIRMED -ne 'true') { throw 'License authorization confirmation is required; no login or activation attempted.' }
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Install pinned MCP SDK before licensed operations
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'trial_native'
+        run: |
+          python -m pip install --disable-pip-version-check -r host/cinema4d/requirements-mcp.txt
+          if ($LASTEXITCODE -ne 0) { throw 'MCP SDK installation failed' }
+          python -I -c "import mcp; from mcp.server.fastmcp import FastMCP"
+          if ($LASTEXITCODE -ne 0) { throw 'MCP SDK unavailable to isolated Python' }
+      - name: Verify trial and native launcher regressions before installation
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'trial_native'
+        run: python -m unittest host.cinema4d.test_existing_host host.cinema4d.test_trial_runtime host.cinema4d.test_trial_host host.cinema4d.test_native_smoke host.cinema4d.test_rpc_lab host.cinema4d.test_mcp_lab -v
+      - name: Select latest official Cinema 4D for trial runtime
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && (inputs.runtime_method == 'trial_runtime' || inputs.runtime_method == 'trial_native')
+        shell: pwsh
+        run: |
+          "INSTALLER_URL=https://mx-app-blob-prod.maxon.net/mx-package-production/installer/windows/maxon/cinema4d/releases/2027.1.1/Cinema4D_2027_2027.1.1_Win.exe" >> $env:GITHUB_ENV
       - name: Download and install official Cinema 4D
         shell: pwsh
         run: |
@@ -55,8 +105,10 @@ jobs:
           } | ConvertTo-Json | Set-Content install-report.json
           "C4D_ROOT=$prefix" >> $env:GITHUB_ENV
           "OMNI_C4DPY=$($hostExe.FullName)" >> $env:GITHUB_ENV
+          Write-Host "Installed c4dpy file version: $($hostExe.VersionInfo.FileVersion)"
           if ($sdk) { "C4D_SDK_ARCHIVE=$($sdk.FullName)" >> $env:GITHUB_ENV }
       - name: Select installed Windows SDK
+        if: github.ref == 'refs/heads/main' || inputs.runtime_method == 'interactive_native' || inputs.runtime_method == 'trial_native'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -70,6 +122,7 @@ jobs:
           "OMNI_WINSDK=$chosen" >> $env:GITHUB_ENV
           @{ selected=$chosen; maxon_reference='10.0.20348.0'; reference_match=[bool]$exact } | ConvertTo-Json | Set-Content toolchain-report.json
       - name: Compile native module before consuming trial
+        if: github.ref == 'refs/heads/main' || inputs.runtime_method == 'interactive_native' || inputs.runtime_method == 'trial_native'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -143,16 +196,95 @@ jobs:
           if ($p.ExitCode -ne 0) { throw 'Maxon App installation failed' }
           Remove-Item $exe
           if (-not (Test-Path (Join-Path $env:ProgramFiles 'Maxon/Tools/mx1.exe'))) { throw 'MX1 not found' }
-      - name: Direct login and native evaluation with release
+      - name: Prepare interactive console on acceptance branch
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'interactive_native'
+        run: |
+          python -m unittest host.cinema4d.test_interactive_login -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install --disable-pip-version-check --only-binary=:all: --no-deps pywinpty==3.1.2
+      - name: Legacy main-only direct login (not used in trial mode)
+        if: github.ref == 'refs/heads/main'
         timeout-minutes: 20
         env:
           MAXON_EMAIL: ${{ secrets.MAXON_EMAIL }}
           MAXON_PASSWORD: ${{ secrets.MAXON_PASSWORD }}
         run: python -m host.cinema4d.live_direct
+      - name: Legacy interactive login (not used in trial mode)
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'interactive_native'
+        timeout-minutes: 40
+        env:
+          MAXON_EMAIL: ${{ secrets.MAXON_EMAIL }}
+          MAXON_PASSWORD: ${{ secrets.MAXON_PASSWORD }}
+          OMNI_AUTHORIZED_DEVICE: 'true'
+          OMNI_RUN_NATIVE: 'true'
+          OMNI_HOST_TIMEOUT_SECONDS: ${{ inputs.host_timeout_seconds || '1800' }}
+        run: python -m host.cinema4d.interactive_login
+      - name: MX1 trial login, stock runtime, native execution and cleanup
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && (inputs.runtime_method == 'trial_runtime' || inputs.runtime_method == 'trial_native')
+        timeout-minutes: 45
+        env:
+          MAXON_EMAIL: ${{ secrets.MAXON_EMAIL }}
+          MAXON_PASSWORD: ${{ secrets.MAXON_PASSWORD }}
+          OMNI_CONFIRM_TRIAL: 'true'
+          OMNI_START_TRIAL: ${{ inputs.start_trial }}
+          OMNI_RUN_TRIAL_NATIVE: ${{ inputs.runtime_method == 'trial_native' }}
+          OMNI_HOST_TIMEOUT_SECONDS: ${{ inputs.host_timeout_seconds || '1800' }}
+        run: python -m host.cinema4d.trial_runtime
+      - name: Verify actual Cinema 4D runtime via assigned Maxon App license
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'mx1_runtime'
+        timeout-minutes: 40
+        env:
+          MAXON_EMAIL: ${{ secrets.MAXON_EMAIL }}
+          MAXON_PASSWORD: ${{ secrets.MAXON_PASSWORD }}
+          OMNI_LICENSE_MODE: commercial_runtime
+          OMNI_LICENSE_ID: ${{ inputs.commercial_license }}
+          OMNI_CONFIRM_AVAILABLE: 'true'
+          OMNI_HOST_TIMEOUT_SECONDS: ${{ inputs.host_timeout_seconds || '1800' }}
+        run: python -m host.cinema4d.license_lab
+      - name: Require actual native acceptance report
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'trial_native'
+        shell: pwsh
+        run: |
+          $report = Get-Content maxon-trial-runtime-summary.json -Raw -ErrorAction Stop | ConvertFrom-Json
+          if (-not ($report.runtime_verified -and $report.native_attempted -and $report.native_sync_smoke_verified)) { throw 'Live native execution was not verified.' }
+      - name: Require live headless worker-owner mailbox roundtrip
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'trial_native'
+        shell: pwsh
+        run: |
+          $report = Get-Content maxon-trial-runtime-summary.json -Raw -ErrorAction Stop | ConvertFrom-Json
+          if (-not $report.headless_mailbox_roundtrip_verified) { throw 'Headless worker-owner mailbox roundtrip not verified; synchronous evidence retained.' }
+      - name: Require authenticated cross-process native RPC
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'trial_native'
+        shell: pwsh
+        run: |
+          $report = Get-Content maxon-trial-runtime-summary.json -Raw -ErrorAction Stop | ConvertFrom-Json
+          if (-not $report.external_rpc_verified) { throw 'Cross-process native RPC was not verified; native and mailbox evidence retained.' }
+      - name: Require MCP client through actual native RPC
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'trial_native'
+        shell: pwsh
+        run: |
+          $report = Get-Content maxon-trial-runtime-summary.json -Raw -ErrorAction Stop | ConvertFrom-Json
+          if (-not $report.mcp_roundtrip_verified) { throw 'MCP native roundtrip was not verified; prior evidence retained.' }
+      - name: Require editable city generated through MCP and reopened
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'trial_native'
+        shell: pwsh
+        run: |
+          $report = Get-Content maxon-trial-runtime-summary.json -Raw -ErrorAction Stop | ConvertFrom-Json
+          if (-not $report.city_mcp_verified) { throw 'Native city MCP acceptance failed; previous evidence retained.' }
+          $scene = Get-Item omnibridge-city.c4d -ErrorAction Stop
+          if ($scene.Length -ne $report.native_result.city_scene_bytes -or (Get-FileHash $scene.FullName -Algorithm SHA256).Hash.ToLower() -ne $report.native_result.city_scene_sha256) { throw 'City artifact fingerprint mismatch.' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: live-direct-summary
-          path: live-direct-summary.json
+          path: |
+            live-direct-summary.json
+            interactive-login-summary.json
+            maxon-license-summary.json
+            maxon-trial-runtime-summary.json
+            cinema4d-runtime-proof.c4d
+            omnibridge-city.c4d
+            install-report.json
+            toolchain-report.json
           if-no-files-found: ignore
           retention-days: 3

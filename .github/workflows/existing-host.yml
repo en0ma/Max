@@ -1,0 +1,53 @@
+name: Existing licensed Cinema 4D integration
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'host/cinema4d/existing_host.py'
+      - 'host/cinema4d/integration_smoke.py'
+      - 'host/cinema4d/test_existing_host.py'
+      - 'host/cinema4d/trial_lab.py'
+      - '.github/workflows/existing-host.yml'
+  workflow_dispatch:
+    inputs:
+      confirm_authorized_device:
+        description: Confirm the dedicated host already has a valid license and prebuilt module
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python -m unittest host.cinema4d.test_existing_host host.cinema4d.test_trial_host host.cinema4d.test_direct_account host.cinema4d.test_license_lab -v
+  live-host:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'en0ma' && github.event.repository.private && inputs.confirm_authorized_device
+    needs: fixture
+    runs-on: [self-hosted, Windows, X64, cinema4d-licensed]
+    timeout-minutes: 10
+    concurrency:
+      group: maxon-licensed-host
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Single-process native integration on existing license
+        env:
+          OMNI_AUTHORIZED_DEVICE: 'true'
+          OMNI_C4DPY: ${{ vars.C4DPY_PATH }}
+          OMNI_MODULE_PATH: ${{ vars.C4D_MODULE_PATH }}
+          OMNI_PLUGIN_ID: ${{ vars.C4D_PLUGIN_ID || '1000001' }}
+        run: python -m host.cinema4d.existing_host
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: existing-host-summary
+          path: existing-host-summary.json
+          if-no-files-found: ignore
+          retention-days: 3
