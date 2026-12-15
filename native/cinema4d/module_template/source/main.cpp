@@ -78,6 +78,18 @@ public:
             GePrint(maxon::String("OmniBridge: parameter observation truncated"));
         if (snapshot.status == omni::SnapshotStatus::truncated)
             GePrint(maxon::String("OmniBridge: snapshot truncated at bounded capacity"));
+        // Only the dedicated lab's freshly tagged cube is eligible for this
+        // completion receipt. Never change an ordinary scene object's name.
+        const maxon::String challengePrefix("OmniBridge Native Challenge ");
+        const maxon::String challengeName = object->GetName();
+        if (challengeName.StartsWith(challengePrefix) &&
+            challengeName.GetLength() == challengePrefix.GetLength() + 32)
+        {
+            const maxon::String completedName = challengeName + maxon::String(" [native completed]");
+            object->SetName(completedName);
+            if (object->GetName() != completedName) return false;
+            GePrint(maxon::String("OmniBridge: native challenge completion passed"));
+        }
         return true;
     }
 };

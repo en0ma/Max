@@ -20,13 +20,17 @@ def assess(ok,data,console,diagnostics):
     baseline=evidence and data.get("baseline_verified") is True
     plugin=evidence and data.get("plugin_found") is True
     command=evidence and data.get("command_returned") is True
+    completion=evidence and data.get("native_completion_verified") is True and b"OmniBridge: native challenge completion passed" in console
+    completed=completion if data.get("nonce") is not None else command
     mailbox=b"OmniBridge: worker-to-main-thread mailbox probe passed" in console
     return {"baseline_verified":baseline,"native_plugin_found":plugin,
-            "native_command_returned":command,"native_markers":markers,
-            "native_sync_smoke_verified":bool(ok and baseline and plugin and command and all(markers.values())),
+            "native_command_returned":command,"native_completion_verified":bool(completion),
+            "dispatcher_result_type":data.get("dispatcher_result_type") if data.get("dispatcher_result_type") in ("bool","NoneType","int","other") else None,
+            "native_markers":markers,
+            "native_sync_smoke_verified":bool(ok and baseline and plugin and completed and all(markers.values())),
             "mailbox_event_verified":bool(evidence and mailbox),
             "harness_stage":data.get("harness_stage") if data.get("harness_stage") in ("baseline","native_command","native_complete") else None,
-            "native_stage":data.get("native_stage") if data.get("native_stage") in ("plugin_lookup","document_create","document_insert","command_dispatch","command_complete") else None,
+            "native_stage":data.get("native_stage") if data.get("native_stage") in ("plugin_lookup","document_create","document_insert","command_dispatch","command_complete","completion_readback") else None,
             "harness_error_type":safe_error(data.get("harness_error_type")),
             "native_error_type":safe_error(data.get("native_error_type")),
             "diagnostics":diagnostics}
@@ -62,7 +66,7 @@ def run_native_app(exe,env,timeout,expected_version):
                and type(expected_version) is int and expected_version>0
                and type(data.get("host_version")) is int and data["host_version"]==expected_version)
         result["fresh_native_report"]=fresh
-        result["native_sync_smoke_verified"]=bool(fresh and result["native_sync_smoke_verified"])
+        result["native_sync_smoke_verified"]=bool(fresh and result["native_completion_verified"] and result["native_sync_smoke_verified"])
         result["mailbox_event_verified"]=bool(fresh and result["mailbox_event_verified"])
         if fresh:
             result["native_host_pid"]=data["pid"]

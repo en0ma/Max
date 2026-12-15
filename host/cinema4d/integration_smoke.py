@@ -9,7 +9,7 @@ def main():
     destination=Path(os.environ["OMNIBRIDGE_REPORT"]).resolve()
     here=Path(__file__).resolve().parent
     report={"evidence":"single_process_native_integration",
-            "baseline_verified":False,"plugin_found":False,"command_returned":False,
+            "baseline_verified":False,"plugin_found":False,"command_returned":False,"native_completion_verified":False,
             "nonce":os.environ.get("OMNI_NATIVE_NONCE"),"pid":os.getpid(),
             "harness_stage":"baseline","harness_error_type":None}
     try:
@@ -34,11 +34,14 @@ def main():
                     if data.get("evidence")=="headless_native_command_probe":
                         report["plugin_found"]=data.get("plugin_found") is True
                         report["command_returned"]=data.get("command_returned") is True
+                        report["native_completion_verified"]=data.get("native_completion_verified") is True
+                        report["dispatcher_result_type"]=data.get("dispatcher_result_type")
                         report["native_stage"]=data.get("stage")
                         report["native_error_type"]=data.get("error_type")
                         report["document_disposal"]=data.get("document_disposal")
             report["harness_stage"]="native_complete"
-            return 0 if result==0 and report["plugin_found"] and report["command_returned"] else 1
+            completed=report["native_completion_verified"] if report["nonce"] is not None else report["command_returned"]
+            return 0 if result==0 and report["plugin_found"] and completed else 1
     except Exception as exc:
         name=type(exc).__name__
         report["harness_error_type"]=name if name in ("RuntimeError","TypeError","ValueError","AttributeError","ReferenceError","OSError","SystemError","MemoryError","AssertionError","NotImplementedError","FileNotFoundError","JSONDecodeError") else "OtherException"
