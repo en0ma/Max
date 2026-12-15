@@ -3,12 +3,17 @@ on:
   workflow_dispatch:
     inputs:
       runtime_method:
-        description: Stock runtime via an available commercial seat, or previous interactive native experiment
+        description: Stock runtime using a trial or commercial seat, or previous interactive native experiment
         type: choice
         options:
+          - trial_runtime
           - mx1_runtime
           - interactive_native
-        default: mx1_runtime
+        default: trial_runtime
+      start_trial:
+        description: One-time first activation only; leave off if an existing trial is listed
+        type: boolean
+        default: false
       commercial_license:
         description: Select the available transferable Cinema 4D or Maxon One commercial seat for mx1_runtime
         type: choice
@@ -26,7 +31,7 @@ on:
           - '1800'
         default: '1800'
       confirm_authorized_license:
-        description: Confirm license permits this runner; for mx1_runtime confirm selected commercial seat is free and transferable
+        description: Confirm license permits this runner; a trial may bind permanently to this device
         type: boolean
         default: false
 permissions:
@@ -191,6 +196,16 @@ jobs:
           OMNI_RUN_NATIVE: 'true'
           OMNI_HOST_TIMEOUT_SECONDS: ${{ inputs.host_timeout_seconds || '1800' }}
         run: python -m host.cinema4d.interactive_login
+      - name: Verify actual Cinema 4D runtime in trial mode
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'trial_runtime'
+        timeout-minutes: 45
+        env:
+          MAXON_EMAIL: ${{ secrets.MAXON_EMAIL }}
+          MAXON_PASSWORD: ${{ secrets.MAXON_PASSWORD }}
+          OMNI_CONFIRM_TRIAL: 'true'
+          OMNI_START_TRIAL: ${{ inputs.start_trial }}
+          OMNI_HOST_TIMEOUT_SECONDS: ${{ inputs.host_timeout_seconds || '1800' }}
+        run: python -m host.cinema4d.trial_runtime
       - name: Verify actual Cinema 4D runtime via assigned Maxon App license
         if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'mx1_runtime'
         timeout-minutes: 40
@@ -210,6 +225,7 @@ jobs:
             live-direct-summary.json
             interactive-login-summary.json
             maxon-license-summary.json
+            maxon-trial-runtime-summary.json
             cinema4d-runtime-proof.c4d
           if-no-files-found: ignore
           retention-days: 3

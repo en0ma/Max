@@ -1,0 +1,69 @@
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+from host.cinema4d import trial_runtime as lab
+from host.cinema4d.trial_lab import TRIAL_IDS
+
+class TrialRuntimeTests(unittest.TestCase):
+    def simulate(self,existing=True,start=False,fail=None,host_ok=True):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d); exe=root/"c4dpy.exe"; mx=root/"mx1.exe"
+            exe.touch(); mx.touch()
+            env={"MAXON_EMAIL":"fixture@example.invalid","MAXON_PASSWORD":"fixture",
+                 "OMNI_C4DPY":str(exe),"OMNI_CONFIRM_TRIAL":"true",
+                 "OMNI_START_TRIAL":str(start).lower()}
+            commands=[]
+            active=existing
+            def call(args,child,timeout=90):
+                nonlocal active
+                self.assertNotIn("MAXON_PASSWORD",child)
+                op=tuple(args[1:]); op=op[:2] if op[:1]==("user",) else op
+                commands.append(op)
+                if op==fail: return False,b""
+                if op==("license","trial","start"): active=True
+                return True,TRIAL_IDS[0].encode() if active and op==("license","list") else b""
+            old=Path.cwd()
+            try:
+                os.chdir(root)
+                with patch.dict(os.environ,env,clear=True),patch.object(lab,"MX1",mx),patch.object(lab,"call",side_effect=call),patch.object(lab,"run_runtime",return_value={"runtime_verified":host_ok,"config_restored":True}) as runtime,contextlib.redirect_stdout(io.StringIO()):
+                    code=lab.main()
+                report=json.loads((root/"maxon-trial-runtime-summary.json").read_text())
+                return code,report,commands,runtime.call_count
+            finally: os.chdir(old)
+    def test_existing_trial_normal_launch_no_assignment_or_release(self):
+        code,r,c,n=self.simulate()
+        self.assertEqual(code,0)
+        self.assertTrue(r["runtime_verified"])
+        self.assertEqual(n,1)
+        self.assertFalse(any(x[:2] in (("license","assign"),("license","release")) for x in c))
+        self.assertNotIn(("license","trial","start"),c)
+    def test_existing_trial_not_restarted(self):
+        code,r,c,n=self.simulate(start=True)
+        self.assertEqual(code,1)
+        self.assertEqual(n,0)
+        self.assertNotIn(("license","trial","start"),c)
+    def test_first_activation_explicit_only(self):
+        code,r,c,n=self.simulate(existing=False,start=True)
+        self.assertEqual(code,0)
+        self.assertEqual(c.count(("license","trial","start")),1)
+        self.assertEqual(n,1)
+        code,r,c,n=self.simulate(existing=False)
+        self.assertEqual(code,1)
+        self.assertEqual(n,0)
+        self.assertNotIn(("license","trial","start"),c)
+    def test_failed_activation_no_retry(self):
+        code,r,c,n=self.simulate(existing=False,start=True,fail=("license","trial","start"))
+        self.assertEqual(code,1)
+        self.assertEqual(c.count(("license","trial","start")),1)
+        self.assertEqual(n,0)
+    def test_runtime_failure_not_success(self):
+        code,r,c,n=self.simulate(host_ok=False)
+        self.assertEqual(code,1)
+        self.assertFalse(r["runtime_verified"])
+        self.assertEqual(c[-1],("user","logout"))
+if __name__=="__main__": unittest.main()

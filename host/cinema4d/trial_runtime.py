@@ -1,0 +1,77 @@
+"""One authorized trial-device runtime check using Maxon's official MX1 commands.
+
+No assignment, transfer, release, device identity changes or trial reset.
+An existing trial is never restarted; vendor licensing decides usability.
+"""
+import json
+import os
+from pathlib import Path
+from host.cinema4d.license_lab import MX1, call, listed_license, run_runtime
+from host.cinema4d.trial_lab import TRIAL_IDS
+
+def main():
+    env=os.environ.copy()
+    account=tuple(env.pop(k,"") for k in ("MAXON_EMAIL","MAXON_PASSWORD"))
+    for k in ("MAXON_EMAIL","MAXON_PASSWORD"): os.environ.pop(k,None)
+    report={"evidence":"maxon_trial_runtime","runtime_verified":False,
+            "login_ok":False,"trial_query_ok":False,"trial_identifier_listed":False,
+            "trial_start_attempted":False,"trial_start_ok":False,
+            "assignment_attempted":False,"transfer_attempted":False,
+            "release_attempted":False,"logout_ok":None,"status":"preflight"}
+    login_attempted=False
+    success=False
+    try:
+        if env.get("OMNI_CONFIRM_TRIAL")!="true" or not all(account):
+            raise ValueError("authorized trial device required")
+        exe=Path(env["OMNI_C4DPY"]).resolve(strict=True)
+        if not (MX1.is_file() and exe.is_file()):
+            raise ValueError("installed tools required")
+        login_attempted=True
+        report["status"]="login"
+        report["login_ok"],_=call([str(MX1),"user","login","-u",account[0],"-p",account[1]],env)
+        if not report["login_ok"]: raise ValueError("login failed")
+        report["status"]="trial_query"
+        report["trial_query_ok"],_=call([str(MX1),"license","trial","query"],env)
+        ok,raw=call([str(MX1),"license","list"],env)
+        report["list_ok"]=ok
+        if not ok: raise ValueError("license list failed")
+        existing=[x for x in TRIAL_IDS if listed_license(raw,x)]
+        report["trial_identifier_listed"]=bool(existing)
+        if len(existing)>1:
+            report["status"]="ambiguous_trial"
+            raise ValueError("ambiguous trial")
+        if not existing:
+            if env.get("OMNI_START_TRIAL")!="true" or not report["trial_query_ok"]:
+                report["status"]="no_trial_or_activation_not_confirmed"
+                raise ValueError("no authorized first activation")
+            report["status"]="trial_start"
+            report["trial_start_attempted"]=True
+            report["trial_start_ok"],_=call([str(MX1),"license","trial","start"],env)
+            if not report["trial_start_ok"]: raise ValueError("vendor refused trial; no retry")
+        elif env.get("OMNI_START_TRIAL")=="true":
+            report["status"]="existing_trial_not_restarted"
+            raise ValueError("existing trial must not be restarted")
+        report["status"]="refresh"
+        report["refresh_ok"],_=call([str(MX1),"user","refresh"],env)
+        if not report["refresh_ok"]: raise ValueError("refresh failed")
+        ok,raw=call([str(MX1),"license","list"],env)
+        report["post_refresh_list_ok"]=ok
+        existing=[x for x in TRIAL_IDS if listed_license(raw,x)] if ok else []
+        report["trial_identifier_listed"]=len(existing)==1
+        if not report["trial_identifier_listed"]: raise ValueError("trial unavailable")
+        report["status"]="host_runtime"
+        report.update(run_runtime(exe,env))
+        success=report["runtime_verified"] and report["config_restored"]
+        report["status"]="runtime_verified" if success else "host_runtime_unverified"
+    except Exception:
+        success=False
+    finally:
+        if login_attempted:
+            report["logout_ok"],_=call([str(MX1),"user","logout"],env)
+            success=success and report["logout_ok"]
+        print(json.dumps(report,indent=2))
+        Path("maxon-trial-runtime-summary.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
+    return 0 if success else 1
+
+if __name__=="__main__":
+    raise SystemExit(main())
