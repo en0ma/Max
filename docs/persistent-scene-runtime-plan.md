@@ -2,7 +2,7 @@
 
 ## Verified baseline
 
-PR #10 is merged into main at `319029f38cc5e7c0c56f8ae5a78d9d71ca368219`. [Live run 49543593736](https://github.com/en0ma/Max/actions/runs/49543593736) verified Cinema 4D 2027.1.1, native C++ execution, headless worker-owner mailbox, authenticated cross-process RPC, MCP discovery and read/write, and creation of a 36-building editable city with save/reopen and artifact integrity checks. All 80 regression tests and four PR checks passed. Automatic GUI event delivery and license release remain unverified.
+PR #10 is merged into main at `319029f38cc5e7c0c56f8ae5a78d9d71ca368219`. [Live run 49543593736](https://github.com/en0ma/Max/actions/runs/49543593736) verified Cinema 4D 2027.1.1, native C++ execution, headless worker-owner mailbox, authenticated cross-process RPC, MCP discovery and read/write, and creation of a 36-building editable city with save/reopen and artifact integrity checks. All 80 regression tests and four PR checks passed. License release remains unverified. Historical experiment notes below describe their original evidence scope; the current roadmap is defined in [Cinema 4D agent execution](cinema4d-agent-roadmap.md).
 
 ## Goal
 
@@ -22,7 +22,7 @@ Use a real SDK MCP client to compose a scene from multiple individual primitive 
 
 ## Subsequent work
 
-Dynamic capability search/description from the Application Genome; reviewed mesh and spline construction; generators, deformers and modelling operations; materials, lights, cameras and animation; visual preview and iterative agent feedback. Persistent GUI service and production security need separate validation. Licensing behavior is not changed in this planning commit. A subsequent implementation must explicitly configure the branch-scoped live workflow without weakening its authorization restrictions.
+Dynamic capability search/description from the Application Genome; reviewed mesh and spline construction; generators, deformers and modelling operations; materials, lights, cameras and animation; visual preview and iterative agent feedback. Persistent headless service and production security need separate validation. Licensing behavior is not changed in this planning commit. A subsequent implementation must explicitly configure the branch-scoped live workflow without weakening its authorization restrictions.
 
 ## First implementation slice
 
@@ -86,7 +86,7 @@ Add generic `set_scalar_parameter` and `get_scalar_parameter` Genome capabilitie
 
 ## Editable geometry and additional object kinds
 
-Add seven reviewed Genome capabilities for mesh and linear spline allocation, point and triangle reads/writes and topology counts, plus camera/light/extrude object types through the existing create capability. Meshes allocate 3–16 points and 1–(points−2) triangle faces; splines allocate 2–16 points. Initial topology is valid and editable; native type, index, count, and response verification apply before/after mutation. The existing fixed-size scene wire uses its first reserved word only for geometry indices; all other reserved values fail closed. The session request budget increases to 64; identities remain monotonic and bounded. The existing 32-call composition regression grows to 48 requests and nine saved objects, including native geometry, an editable spline under an extrude generator, camera and light. Actual geometry is independently checked after save/reopen; generator output evaluation, closed spline/caps, general mesh topology resizing, materials, animation, rendering, transactional undo and GUI remain pending. No new MCP endpoint or licensed run. New fixture/SDK verification pending.
+Add seven reviewed Genome capabilities for mesh and linear spline allocation, point and triangle reads/writes and topology counts, plus camera/light/extrude object types through the existing create capability. Meshes allocate 3–16 points and 1–(points−2) triangle faces; splines allocate 2–16 points. Initial topology is valid and editable; native type, index, count, and response verification apply before/after mutation. The existing fixed-size scene wire uses its first reserved word only for geometry indices; all other reserved values fail closed. The session request budget increases to 64; identities remain monotonic and bounded. The existing 32-call composition regression grows to 48 requests and nine saved objects, including native geometry, an editable spline under an extrude generator, camera and light. Actual geometry is independently checked after save/reopen; generator output evaluation, closed spline/caps, general mesh topology resizing, materials, animation, rendering, and transactional undo remain pending. No new MCP endpoint or licensed run. New fixture/SDK verification pending.
 
 ## Managed materials and parameter expansion
 
@@ -100,7 +100,7 @@ Add a bend object and reviewed strength parameter; exact scalar sphere-radius ke
 
 ## Verified preview artifact
 
-The generic render_preview capability selects a managed camera and bounded 64–256 pixel dimensions. The C++ command validates camera/type/bounds, then the owner calls the trusted Cinema 4D Python RenderDocument API, saves an isolated PNG, reopens it and requires nonuniform pixels. The runner independently verifies PNG chunk CRC, dimensions and hash against the fresh receipt and uploads the PNG alongside the composed scene. It returns dimensions via MCP, not inline image content. Regression extends to 80 native requests (camera placement and preview added) and includes PNG fingerprint/corruption tests. The bounded scene timeout is increased for rendering; actual rendering is unverified until authorized live acceptance. Full render settings, animated render output, broader deformers, all-resource transactions, production runtime and Houdini remain pending.
+The generic render_preview capability selects a managed camera and bounded 64–256 pixel dimensions. The C++ command validates camera/type/bounds, then the owner calls the trusted Cinema 4D Python RenderDocument API, saves an isolated PNG, reopens it and requires nonuniform pixels. The runner independently verifies PNG chunk CRC, dimensions and hash against the fresh receipt and uploads the PNG alongside the composed scene. It returns dimensions via MCP, not inline image content. Regression extends to 80 native requests (camera placement and preview added) and includes PNG fingerprint/corruption tests. The bounded scene timeout is increased for rendering; actual rendering is unverified until authorized live acceptance. Full render settings, animated render output, broader deformers, all-resource transactions, and production runtime remain pending.
 
 SDK preflight 49575032124 rejected both one-argument DescID constructors (C2665). Cinema 4D 2027 documents DescID::Create for runtime levels; use that factory for both scalar selectors and animation track IDs. The compile gate remains mandatory; source regression checks both sites, but fresh SDK verification is required.
 
@@ -240,9 +240,9 @@ Register Function::IsPure() const as the first reviewed reflected metadata capab
 
 Run two actual authenticated socket clients against separate managed documents, with owner-thread pumping, independent native allocation/readback/save, checkpoint publication and retirement. Replayed connection credentials must be rejected. The same conformance function is exercised by fixture CI. Reject network grants while a transaction is active.
 
-## Document-preserving external editor and GUI scope
+## Document-preserving external editor
 
-Add a separate owner-thread external document editor instead of forcing arbitrary scenes into the native synthetic-root/ordinal-name contract. Preserve the loaded document, names, FPS, unknown nodes, materials and tracks. Use scoped identities, reviewed typed transforms/geometry/material/parameter edits, whole-file rollback snapshots and independent save/reopen readback. No arbitrary code or dynamic SDK method invocation. GUI automation is optional for GUI-only workflows; owner-thread execution is mandatory but does not require UI automation. Native production promotion remains evidence-gated.
+Add a separate owner-thread external document editor instead of forcing arbitrary scenes into the native synthetic-root/ordinal-name contract. Preserve the loaded document, names, FPS, unknown nodes, materials and tracks. Use scoped identities, reviewed typed transforms/geometry/material/parameter edits, whole-file rollback snapshots and independent save/reopen readback. No arbitrary code or dynamic SDK method invocation. Owner-thread SDK execution is mandatory and does not require desktop interaction. Native production promotion remains evidence-gated.
 
 ## External existing animation key editing
 
@@ -283,3 +283,7 @@ Fingerprint supported value-track keys/tangents, UVW data, n-gon grouping and re
 ## Asset and ownership conformance
 
 Add a real-host generated texture/bitmap-shader package test with independent source and copied-texture hashes and strict resolved path containment. Record original graph topology for rollback and reject direct polygon edits on n-gon topology. Exercise reviewed factory allocation and unknown-factory rejection in fixtures. Preserve the distinction between code, fixture, compilation and licensed evidence.
+
+## Current roadmap direction
+
+The sole planned host is Cinema 4D. The project no longer schedules additional hosts or desktop automation. Future implementation and acceptance priorities are defined in [Cinema 4D agent execution](cinema4d-agent-roadmap.md). Historical verification statements are not retroactively upgraded.

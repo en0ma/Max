@@ -1,0 +1,89 @@
+# Cinema 4D agent execution roadmap
+
+## Mission and scope
+
+OmniBridge should allow an AI agent to build, modify, evaluate, render and hand off complex Cinema 4D projects as native editable documents. Cinema 4D is the sole planned application. Use official SDKs, documented commands and description APIs inside the owner thread. Desktop interaction is not an execution requirement. Do not treat pixel-only output, a flat mesh export, a demo script, or a successful wrapper compile as proof of a completed editable workflow.
+
+The initial live baseline is PR #10's 36-building city on Cinema 4D 2027.1.1. PR #11 adds a managed runtime, an external document editor, five strategy families, 50 native primitives, five compositions and 56 external operations. These are overlapping acceptance-only catalogs, not a count of distinct Cinema 4D features or production-enabled operations. The preceding revision 38dd3c9 passed the registry, headless and local SDK build workflows; licensed verification of the cumulative expanded path is pending.
+
+## Architecture required for complex agent work
+
+```text
+Agent: intent → decomposition → capability discovery → plan
+                  ↑                                   ↓
+       observations + previews               typed DAG / batches
+                  ↑                                   ↓
+           verified results ← session owner ← policy + dispatcher
+                                  ↓
+                 generated C++ / dynamic parameter / reflection
+                    / registered command / composition
+                                  ↓
+                   Cinema 4D native editable document
+                                  ↓
+            evaluate → verify → checkpoint → render → package
+```
+
+The agent owns the creative plan, not arbitrary host execution authority. OmniBridge supplies discoverable contracts, state observations, execution, verification and recovery. The core need not embed a particular LLM or orchestration vendor.
+
+| Layer | Required architecture | Current gap |
+| --- | --- | --- |
+| Genome | One canonical semantic capability graph with types, units, roles, effects, preconditions, related operations, result schemas and evidence provenance | Separate managed/external catalogs and research candidates; compiler-resolved SDK coverage is partial |
+| Compiler | General signature-family generation with typed argument/return codecs, resource references, ownership, mutation/undo and independent verification contracts | Selected reviewed families; lexical discovery alone cannot prove semantics or lifetime |
+| Routing | Five strategies selected by semantic equivalence, actual host availability and signed scope; no arbitrary caller-selected SDK symbols | Existing strategy paths are bounded; external Python SDK editor is not yet unified under the production dispatcher |
+| Resources | Durable opaque IDs, relationship graph, references, scene revisions, deletion/remap rules and owned/borrowed lifetimes for objects, materials, shaders, tracks, tags, caches and assets | Managed identities and external stable object handles exist; not general across resource families |
+| Execution | Long-lived owner-thread service, typed DAGs with dependencies, bounded chunks, cancellation at safe points, checkpoints, atomic scopes, recovery and idempotency | Local broker and composition fixtures exist; fixed request and identity budgets, no general durable job protocol |
+| Observation | Searchable scene graph, resource descriptions, evaluated geometry and caches, bounds, topology, animation/curve samples, render configuration, artifact receipts and image previews | Partial readback; evaluated scene and visual feedback need systematic integration |
+| Persistence | Native document save/reopen, explicit asset dependencies, immutable checkpoints, resumption and provenance across versions and clients | Managed checkpoint and external save paths exist; general external resumption and recovery not established |
+| Production | Capability-level permission and evidence bound to SDK/build/binary, user-approved assets/output locations, quotas, audit records and quarantine on ambiguity | Signed gate exists; no production routes approved or deployed |
+
+### Design invariants
+
+- Keep four generic MCP tool families (search, describe, invoke, batch) as the creative capability interface. Session/job lifecycle may use a separate authenticated control plane; do not expose thousands of individually named tools.
+- Generate schemas and wrappers from SDK evidence and reviewed semantic contracts where possible. Use hand-written adapters for unsupported signatures, host operations or semantic verification, not as the primary scaling mechanism.
+- Do not authorize discovery, successful compilation or a reported success flag by itself. Review effects, lifetime, context, permissions and independent native readback. Preserve actual host identity and version boundaries.
+- Keep raw SDK pointers and host objects on the owner thread. Agents exchange typed values, scoped handles, revisions and artifact receipts. No arbitrary source code, dynamic command IDs or file paths from untrusted callers.
+- Separate operation limits from workflow limits: long tasks must compose many bounded batches and checkpoints without changing object identities or silently losing state. Measure memory, time, scene size and artifact sizes; reject unsupported work explicitly.
+- Preserve artist-editable procedural structure and existing document content. Unsupported plugin-owned data is not assumed safe to mutate, clone, delete or serialize losslessly.
+- Make writes transactional at the appropriate scope. Verify before/after state and actual evaluated results, not only setter return values. Unknown outcomes are quarantined; recovery and retry rules must be explicit.
+- Provide intermediate render/geometry observations for iterative agent decisions. Visual quality and physical correctness are separate from API conformance.
+
+## Creative capability coverage targets
+
+| Family | Target capabilities and outcomes |
+| --- | --- |
+| Scene and references | Native hierarchy, layers, instances, selections, naming, tags, links, reference-safe cloning/deletion, imported document preservation |
+| Modeling | Editable meshes/splines, n-gons, UVs, normals, selections, modeling operations, procedural primitives and topology-aware tag remapping |
+| Procedural and MoGraph | Generators, deformers, fields, effectors, cloners, instance distribution, evaluated caches and procedural dependency relationships |
+| Materials and lighting | Classic shaders and node graphs, textures, UV mapping, material assignments, lights, cameras, reviewed Standard/Redshift renderer setup |
+| Animation and rigging | Tracks and curves, transform synchronization, constraints, joints, skin/weights, pose controls, retiming and timeline evaluation |
+| Simulation | Reviewed rigid/soft-body, cloth and particle setup, deterministic evaluation where supported, cache management, reproducible bake/export |
+| Rendering | Preview and final output, camera sequences, animation ranges, multipass/AOV, color and output configuration, artifact verification |
+| Assets and delivery | Dependency resolution, trusted asset access, package containment, editable scene handoff, image/sequence export and independent reopen |
+
+These are target families, not completed features. Prefer general typed bindings and evaluated observation over dozens of narrowly named wrappers. Plugin-specific ownership, node-space semantics and simulations require their own review and live evidence.
+
+## Workflow-based acceptance suite
+
+Use repeatable reference projects with explicit requirements, permitted assets, SDK/renderer versions and measurable invariants. Build each project through the public generic agent interface; fixture or direct SDK setup may prepare inputs but must not construct the final scene on the agent's behalf.
+
+| Benchmark | Required workflow | Independent checks |
+| --- | --- | --- |
+| Product visualization | Model a multi-part product, UV/material graph, studio lights, multiple cameras, render and package | Editable hierarchy and geometry; assigned materials; evaluated bounds; camera renders; packaged assets; reopen |
+| Procedural motion design | Cloners, fields/effectors, generators/deformers, animated controls, camera and sequence | Live evaluated instance transforms/counts, frame-dependent output, preserved procedural controls and reproducible keyframes |
+| Architectural environment | Modular multi-building scene, roads/terrain, instances, lighting, assets, selective revision | Reference integrity, repeatable placements, scalable memory/time, checkpoint/resume, independent reopen and preview |
+| Character/rig workflow | Import mesh, build reviewed rig/weights, pose and animate, evaluate deformation and render | Joint/weight relationships, sampled pose and deformed vertices, timeline, editable rig and save/reopen |
+| Simulation shot | Set up reviewed dynamics, animate drivers, evaluate/cache selected frames, render | Cache identity, expected sampled state, replay with defined tolerances, recoverable checkpoints and saved artifacts |
+| Existing complex scene revision | Inspect an artist document, edit targeted resources, preserve unrelated content, roll back and reapply changes | Source hash unchanged; unaffected observed state; dependency/asset containment; recovery after interruption |
+
+Benchmarks are specifications to implement, not evidence of success. Define quantitative tolerances, budgets and expected outputs per fixture before running; do not invent numerical targets unsupported by a baseline. Record capability coverage by successful workflow requirement and SDK signature family, not raw operation count.
+
+## Ordered implementation and release gates
+
+1. **Establish the live baseline.** Run the authorized licensed PR #11 acceptance suite: 182 managed calls, external mixed-document edits, asset packaging, multi-session transport and checkpoints. Fix failures against real SDK behavior. Record exact build/host identities. No license policy changes.
+2. **Unify the execution model.** Move external document contracts and handlers into the canonical Genome and reviewed owner dispatcher; use the same identity, evidence, permissions and transaction model across managed and external documents. Eliminate redundant interfaces where they do not serve distinct host constraints.
+3. **Scale agent workflows.** Add durable jobs, scene revisions, resource relations, checkpoint/resume across bounded batches, cancellation, progress, audit and recovery. Test interrupted and long-running work, stale IDs, dependencies and resource exhaustion.
+4. **Generalize the compiler and observations.** Expand compiler-resolved type and lifetime contracts, generated codecs/dispatch, dynamic parameter support, evaluated geometry/animation caches, scene search and visual feedback. Use existing reviewed operations as regression examples, not as the final catalog.
+5. **Deliver creative benchmarks.** Start with product visualization and procedural motion design, then environment, character/rig, simulation and complex document revision. Add missing SDK capability families as benchmark requirements reveal them. Verify actual editable native artifacts and quality criteria.
+6. **Production readiness.** Independently validate and sign routes, establish authenticated session lifecycle, isolate assets/artifacts, measure performance and fault recovery, and promote only evidenced capabilities. A benchmark passing in the lab does not automatically grant production access.
+
+No additional application integration is scheduled. No desktop automation milestone is required. This document supersedes older multi-host and interactive delivery targets; historical experiment evidence remains unchanged.

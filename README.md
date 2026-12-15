@@ -2,11 +2,11 @@
 
 # OmniBridge
 
-**Native automation infrastructure for digital content creation applications**
+**Native Cinema 4D execution infrastructure for AI agents**
 
 *Discover the SDK. Compile typed capabilities. Route only verified operations. Execute inside the host.*
 
-Cinema 4D first · Houdini planned · C++20 + Python · Evidence-gated development
+Cinema 4D · C++20 + Python · Headless SDK execution · Evidence-gated development
 
 [Architecture](#architecture) · [Current evidence](#implementation--evidence) · [Getting started](#getting-started) · [Roadmap](#roadmap)
 
@@ -15,15 +15,15 @@ Cinema 4D first · Houdini planned · C++20 + Python · Evidence-gated developme
 
 </div>
 
-> **Research preview, December 2026.** OmniBridge is a native SDK research and runtime laboratory, not a released production MCP server. PR #10 verified actual Cinema 4D 2027.1.1 headless native execution, authenticated RPC, MCP read/write and an editable 36-building city saved and reopened. PR #11 integrates composable scene operations and generic capability-ID discovery/invocation with the owner-thread control plane. The new integration requires fresh CI and authorized live acceptance; production routes and full coverage remain incomplete. GUI automation is optional, not a core execution dependency.
+> **Research preview, December 2026.** OmniBridge is a native SDK research and runtime laboratory, not a released production MCP server. PR #10 verified actual Cinema 4D 2027.1.1 headless native execution, authenticated RPC, MCP read/write and an editable 36-building city saved and reopened. PR #11 integrates composable scene operations and generic capability-ID discovery/invocation with the owner-thread control plane. The new integration requires fresh CI and authorized live acceptance; production routes and full coverage remain incomplete.
 
 ## Why OmniBridge?
 
-Digital content creation (DCC) applications expose rich native SDKs, dynamic scene descriptions, plugin registries and command interfaces. A manually curated integration can cover common workflows but becomes difficult to maintain as applications evolve.
+Cinema 4D exposes a rich native SDK, dynamic scene descriptions, plugin registries and command interfaces. A manually curated integration can cover common workflows but cannot scale to the breadth of complex professional Cinema 4D workflows.
 
 OmniBridge explores a different approach: use official native SDKs to discover and compile candidate capabilities, record precise verification evidence, and admit reviewed operations through a constrained runtime. The goal is to support agents and tools that need to interact with the actual application rather than depend on a fixed list of hand-authored commands.
 
-The project is independent of Maxon and SideFX. It uses public, supported SDK interfaces and does not depend on private binary offsets, executable patching or licensing circumvention.
+The project is independent of Maxon. It uses public, supported SDK interfaces and does not depend on private binary offsets, executable patching or licensing circumvention.
 
 ### Design principles
 
@@ -44,7 +44,7 @@ The project is independent of Maxon and SideFX. It uses public, supported SDK in
 
 The architecture separates the **offline discovery plane** from the **runtime request plane**. The research pipeline can produce more candidates than the runtime is allowed to execute. A capability registry describes what is known; a reviewed route defines what is actually permitted.
 
-The diagrams show the original target architecture; their evidence annotations predate PR #10. The headless external MCP/RPC transport was live-verified in PR #10. PR #11 connects the isolated scene acceptance path to the linker and dispatcher, using explicitly scoped acceptance-only routes that never masquerade as production runtime verification. The Cinema 4D native module compiles against the real SDK; the Houdini adapter remains a future target.
+The diagrams show the original target architecture; their evidence annotations predate PR #10. The headless external MCP/RPC transport was live-verified in PR #10. PR #11 connects the isolated scene acceptance path to the linker and dispatcher, using explicitly scoped acceptance-only routes that never masquerade as production runtime verification. The Cinema 4D native module compiles against the real SDK. Cinema 4D is the sole supported and planned host. The target is an SDK-native agent execution engine, not desktop automation.
 
 ### 1. SDK discovery and binding compiler
 
@@ -123,7 +123,7 @@ The native plugin deliberately isolates host-dependent operations behind bounded
 | Wire format | [OB01 scratch protocol](native/cinema4d/module_template/source/omni_scratch_wire.h) uses fixed little-endian frames with monotonic sequence and typed status. |
 | Thread handoff | [Main-thread mailbox](native/cinema4d/module_template/source/omni_main_mailbox.h) uses bounded fixed-frame batches and explicit ticket/state transitions. |
 
-The [scratch IPC harness](capability_registry/scratch_ipc.py) executes a trusted local compiled fixture subprocess. It is not an authenticated network endpoint. The Cinema 4D command, native smoke assertions and headless mailbox worker-to-owner execution were live verified in PR #10. The separate GUI CoreMessage event-delivery path remains unverified.
+The [scratch IPC harness](capability_registry/scratch_ipc.py) executes a trusted local compiled fixture subprocess. It is not an authenticated network endpoint. The Cinema 4D command, native smoke assertions and headless mailbox worker-to-owner execution were live verified in PR #10. The production owner-thread service must not depend on interactive event delivery.
 
 ### 5. Verification and lifecycle
 
@@ -150,11 +150,11 @@ The following results are observations from CI, not estimates of complete SDK co
 | Cinema 4D host, protocol and MCP regression | 84 Python tests on the preceding PR #11 CI; new tests added in this integration | **Fixture baseline verified** |
 | Maxon account operations | MX1 login, trial start, entitlement lookup, release and logout succeeded | **Observed** |
 | Licensed Cinema 4D baseline | PR #10 stock cube readback and host identity | **Live verified** |
-| Live native command and headless mailbox | PR #10 native assertions and owner-thread handoff | **Live verified; optional GUI integration unverified** |
+| Live native command and headless mailbox | PR #10 native assertions and owner-thread handoff | **Live verified** |
 | Authenticated RPC and external MCP | PR #10 separate client process, authentication rejection, native read/write | **Live verified** |
 | City regression | PR #10 36 editable buildings, saved and independently reopened | **Live verified** |
 | Persistent scene and Genome routing | PR #11 thirty-five capabilities, generic discovery/invocation/batch, generated getter/setter dispatch, owner dispatcher; prior fixture/build baseline passed | **New integration CI/live pending** |
-| Houdini adapter | Planned | **Not implemented** |
+| External editor and complex scene conformance | 56 external acceptance-only operations; 50 native primitives and five compositions in the separate managed catalog | **Fixture/build baseline; licensed acceptance pending** |
 
 Counts refer to separate research cohorts and may overlap. Declaration nodes are not unique APIs; exported wrappers are not a remotely callable public ABI. No percentage of Cinema 4D feature coverage is asserted.
 
@@ -177,7 +177,7 @@ Additional evidence:
 | [PR #11 real SDK build and Genome discovery](https://github.com/en0ma/Max/actions/runs/49559533632) | Actual native compile/link and reviewed SDK syntax gate passed |
 | [PR #11 artifact-cache cold build](https://github.com/en0ma/Max/actions/runs/49561749087) | SDK preflight completed successfully; cache-hit path still needs observation |
 
-Account and release command success alone never establishes trial transfer eligibility. GUI CoreMessage and license release verification remain separate from the verified headless results.
+Account and release command success alone never establishes trial transfer eligibility. License release verification remains separate from the verified headless results.
 
 ## Getting started
 
@@ -297,17 +297,22 @@ This is the primary GitHub implementation. Earlier downloadable R001–R003 prot
 
 ## Roadmap
 
+**Mission:** enable AI agents to create, inspect, iterate on and finish complex, editable, production-quality Cinema 4D scenes using the official SDK and a small generic tool surface. Success is measured by completed workflows and verified native artifacts, not a growing count of manually authored commands.
+
 | Stage | Deliverable | State |
 | --- | --- | --- |
-| R1 — SDK research | Syntax inventory, dependency graph, compiler checks | Implemented; semantic extraction incomplete |
-| R2 — Native kernel | Scoped handles, observation, scratch mutations, wire and mailbox | Headless baseline live verified |
-| R3 — Capability control | Registry, reviewed routing, bounded dispatcher | Fixture verified; isolated scene integration added, CI/live pending |
-| R4 — Live host | Licensed baseline, plugin load, native assertions, owner-thread handoff | Headless verified; optional GUI callback unverified |
-| R5 — Integrated transport | Authenticated local RPC, explicit tool schemas, MCP server and client integration | PR #10 live verified; generic capability-ID path added in PR #11 |
-| R6 — Expanding coverage | Persistent scene, general binding/schema generation, broader types/lifetimes, command and parameter adapters | Started; live scene acceptance and production promotion pending |
-| R7 — Multi-host | Houdini adapter and host-independent conformance suite | Planned |
+| R1 — SDK research | Syntax inventory, compiler-resolved semantics, dependency and ownership evidence | Implemented in part; general semantic and lifetime coverage incomplete |
+| R2 — Native kernel | Scoped handles, owner-thread execution, persistent transactions and resource lifetimes | Headless baseline live verified; expanded runtime requires licensed evidence |
+| R3 — Capability control | Canonical Genome, generated contracts, typed routing, permissions and bounded dispatcher | Fixture/build verified; unify the managed and external catalogs |
+| R4 — Live host | Authorized Cinema 4D 2027.1.1 execution and independently verified artifact round trips | PR #10 live verified; cumulative PR #11 acceptance pending |
+| R5 — Agent execution | Generic discovery, typed invocation, composition, sessions, observations and visual feedback | Initial implementation; long-running agent jobs and recovery pending |
+| R6 — Creative SDK coverage | General binding generation plus reviewed geometry, modeling, MoGraph, simulation, materials, animation, rendering and assets | Partial; expand by workflow and signature family |
+| R7 — Complex scene conformance | Repeatable multi-stage creation and revision of product, motion, environment and character scenes | Planned |
+| R8 — Production readiness | Unified authenticated runtime, licensed route evidence, scoped approvals, fault recovery, budgets and performance | Approval infrastructure implemented; deployment pending |
 
-Full application parity is the long-term research objective, not a current release claim. The next acceptance gate is a fresh authorized live run of the existing city and the ten-object scene composed through generic MCP capability IDs, including editable geometry, transforms, deletion and stale-identity rejection, with every native request routed by the owner dispatcher. Then expand the binding and schema compiler and promote only independently verified routes.
+The next gate is authorized live acceptance of the existing 182-request managed scene suite and external editing, multi-document, transport and asset conformance. Then prioritize the architectural bottlenecks that prevent complex agent workflows: unify capability discovery and execution, make sessions resumable across many bounded batches, expand generated bindings and typed resource lifetimes, implement structured scene/evaluation observations, and exercise integrated workflows rather than isolated API calls. Production exposure remains evidence-gated.
+
+See the [Cinema 4D agent execution roadmap](docs/cinema4d-agent-roadmap.md) for target architecture, coverage, benchmark scenes and release gates. Full creative parity remains a long-term goal, not a claim of existing coverage.
 
 ## Documentation and contribution
 
@@ -318,7 +323,7 @@ Full application parity is the long-term research objective, not a current relea
 
 Changes to bindings should identify the SDK version, scope and type/lifetime contract; add a credential-free fixture; and keep compile, link and live verification results distinct. Do not introduce an automatically authorized route from discovered SDK metadata.
 
-Cinema 4D and Houdini are products of their respective owners. Vendor SDKs and applications remain subject to their own licenses. This repository does not grant a license to those products.
+Cinema 4D is a Maxon product. Vendor SDKs and applications remain subject to their own licenses. This repository does not grant a license to those products.
 
 ---
 
@@ -363,7 +368,7 @@ The authorized managed-session conformance path additionally exercises the actua
 
 ### Document-preserving external editor
 
-For external files beyond the isolated native scene subset, use the trusted owner-thread `SceneSessions.open_external_editor` API. The SDK-loaded document is kept intact: no managed root, synthetic names, frame-rate conversion or reconstruction. It exposes a separate acceptance-only catalog through the same four generic MCP tools. Floating-point transforms and names, mesh/spline point edits, triangle/quad polygon edits, standard material color and locally reviewed typed description parameters work without discarding unknown objects or tags. Writes require a whole-document snapshot transaction, and save/reopen checks observed hierarchy and edited values. Existing animation is preserved, and exact existing reviewed scalar animation keys can be edited at the document's original FPS. Other animated-resource writes and arbitrary unreviewed plugin mutations are rejected. External asset packaging, arbitrary plugin serialization fidelity and licensed verification are not established. GUI automation is an optional fallback for GUI-only operations; headless SDK execution is the preferred core path.
+For external files beyond the isolated native scene subset, use the trusted owner-thread `SceneSessions.open_external_editor` API. The SDK-loaded document is kept intact: no managed root, synthetic names, frame-rate conversion or reconstruction. It exposes a separate acceptance-only catalog through the same four generic MCP tools. Floating-point transforms and names, mesh/spline point edits, triangle/quad polygon edits, standard material color and locally reviewed typed description parameters work without discarding unknown objects or tags. Writes require a whole-document snapshot transaction, and save/reopen checks observed hierarchy and edited values. Existing animation is preserved, and exact existing reviewed scalar animation keys can be edited at the document's original FPS. Other animated-resource writes and arbitrary unreviewed plugin mutations are rejected. External asset packaging, arbitrary plugin serialization fidelity and licensed verification are not established. Headless SDK execution is the core path.
 
 The external editor regression covers mixed unknown/plugin nodes, animated nodes, quad meshes and standard materials at 30 fps, including whole-document rollback and separate-copy save. Reflection syntax evidence is scoped to the actual core.framework reflection header instead of the unrelated Cinema header set.
 
