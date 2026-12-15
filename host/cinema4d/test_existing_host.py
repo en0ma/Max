@@ -56,7 +56,7 @@ class ExistingHostTests(unittest.TestCase):
             for matches in (True,False):
                 def fake(exe,script,child,path,**kwargs):
                     self.assertNotIn("MAXON_PASSWORD",child)
-                    self.assertEqual(child["g_additionalModulePath"],str(module))
+                    self.assertEqual(Path(child["g_additionalModulePath"]),module.resolve())
                     self.assertIn(b"LICENSEMODEL::MAXONAPP",config.read_bytes())
                     self.assertTrue(kwargs["existing_license"])
                     self.assertEqual(kwargs["timeout"],45)

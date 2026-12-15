@@ -42,7 +42,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   evaluation:
-    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/interactive-cinema4d-acceptance') && github.repository == 'en0ma/Max' && github.actor == 'en0ma' && inputs.confirm_authorized_license && github.run_attempt == 1
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test/interactive-cinema4d-acceptance') && github.repository == 'en0ma/Max' && github.actor == 'en0ma' && github.run_attempt == 1
     runs-on: windows-2022
     timeout-minutes: 75
     env:
@@ -51,9 +51,18 @@ jobs:
       MESSAGE_ID: ${{ vars.C4D_MESSAGE_ID || '1000002' }}
       MODULE_ID: ${{ vars.C4D_MODULE_ID || 'io.github.en0ma.omnibridge_probe' }}
     steps:
+      - name: Validate manual authorization
+        shell: pwsh
+        env:
+          CONFIRMED: ${{ inputs.confirm_authorized_license }}
+        run: |
+          if ($env:CONFIRMED -ne 'true') { throw 'License authorization confirmation is required; no login or activation attempted.' }
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Verify trial and native launcher regressions before installation
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'trial_native'
+        run: python -m unittest host.cinema4d.test_existing_host host.cinema4d.test_trial_runtime host.cinema4d.test_trial_host -v
       - name: Select latest official Cinema 4D for trial runtime
         if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && (inputs.runtime_method == 'trial_runtime' || inputs.runtime_method == 'trial_native')
         shell: pwsh
@@ -204,7 +213,7 @@ jobs:
           OMNI_HOST_TIMEOUT_SECONDS: ${{ inputs.host_timeout_seconds || '1800' }}
         run: python -m host.cinema4d.interactive_login
       - name: Verify stock runtime and optional native plugin on authorized trial device
-        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'trial_runtime'
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && (inputs.runtime_method == 'trial_runtime' || inputs.runtime_method == 'trial_native')
         timeout-minutes: 45
         env:
           MAXON_EMAIL: ${{ secrets.MAXON_EMAIL }}
@@ -225,6 +234,12 @@ jobs:
           OMNI_CONFIRM_AVAILABLE: 'true'
           OMNI_HOST_TIMEOUT_SECONDS: ${{ inputs.host_timeout_seconds || '1800' }}
         run: python -m host.cinema4d.license_lab
+      - name: Require actual native acceptance report
+        if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'trial_native'
+        shell: pwsh
+        run: |
+          $report = Get-Content maxon-trial-runtime-summary.json -Raw -ErrorAction Stop | ConvertFrom-Json
+          if (-not ($report.runtime_verified -and $report.native_attempted -and $report.native_sync_smoke_verified)) { throw 'Live native execution was not verified.' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
