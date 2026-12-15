@@ -136,6 +136,27 @@ class ExternalEditorTests(unittest.TestCase):
             self.assertEqual([r["object_id"] for r in call("inventory")["objects"]],[animated])
             call("rollback_edit_transaction")
             self.assertEqual([r["object_id"] for r in call("inventory")["objects"]],[root,mesh,animated])
+    def test_reviewed_factory_rejects_unregistered_type_and_restores_ids(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); source=root/"source.c4d";save(Doc(),source)
+            c4d=api()
+            c4d.BaseObject=lambda kind:Node(kind,"")
+            editor=ExternalEditor.open(c4d,source,root/"output",rules={},
+                resource_rules={"reviewed":{"type":42,"verify":lambda doc,obj:obj.GetType()==42}})
+            call=lambda operation,**args:editor.invoke(editor.by_name[operation],args)
+            call("begin_edit_transaction")
+            with self.assertRaises(Rejected):
+                call("create_reviewed_object",factory="42",parent_id="",name="unreviewed")
+            first=call("create_reviewed_object",factory="reviewed",parent_id="",name="reviewed")["object_id"]
+            self.assertEqual(call("inventory")["objects"][0]["type"],42)
+            call("rollback_edit_transaction")
+            with self.assertRaises(Rejected):call("get_transform",object_id=first)
+            call("begin_edit_transaction")
+            second=call("create_reviewed_object",factory="reviewed",parent_id="",name="reviewed")["object_id"]
+            self.assertNotEqual(first,second)
+            call("commit_edit_transaction")
+            self.assertTrue(call("save_scene")["verified"])
+
     def test_package_isolation_rejects_external_and_unresolved_assets(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); source=root/"source.c4d";save(Doc(),source)

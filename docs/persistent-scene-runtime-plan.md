@@ -279,3 +279,7 @@ Add installed graph recipes with exact pre/post node/edge inventories and SDK gr
 ## Stronger rollback observations and bounded multipass artifacts
 
 Fingerprint supported value-track keys/tangents, UVW data, n-gon grouping and render options at save/reopen and rollback. Add multipass image-layer PNG export from a disposable document clone with configured reviewed render engine and no automatic disk outputs. Require an existing compatible Redshift video post. Expand the real-host fixture with UV remapping and synchronized rotation/scale keys. Full HDR/AOV fidelity and unreviewed renderer plugins remain outside the verified domain.
+
+## Asset and ownership conformance
+
+Add a real-host generated texture/bitmap-shader package test with independent source and copied-texture hashes and strict resolved path containment. Record original graph topology for rollback and reject direct polygon edits on n-gon topology. Exercise reviewed factory allocation and unknown-factory rejection in fixtures. Preserve the distinction between code, fixture, compilation and licensed evidence.

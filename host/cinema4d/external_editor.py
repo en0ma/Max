@@ -649,6 +649,15 @@ class ExternalEditor:
             raise Rejected("unreviewed graph recipe")
         before=self._graph_state(graph)
         if before!=recipe["before"]: raise Rejected("graph precondition mismatch")
+        base={k:args[k] for k in ("material_id","graph")}
+        record_key=("get_reviewed_graph",json.dumps(base,sort_keys=True))
+        if record_key not in self.before_edits:
+            original,_=load_external(self.c4d,self.transaction[1])
+            saved_order,saved_topology=self.object_order,self.initial_topology
+            try:
+                self.object_order,self.initial_topology=self.transaction[5:7]
+                self.before_edits[record_key]=("get_reviewed_graph",base,self._read("get_reviewed_graph",base,original))
+            finally: self.object_order,self.initial_topology=saved_order,saved_topology
         try:
             with graph.BeginTransaction() as transaction:
                 for step in recipe["steps"]:
@@ -775,6 +784,7 @@ class ExternalEditor:
         elif name=="set_point":
             def mutate(): obj.SetPoint(args["index"],c4d.Vector(*args["value"])); obj.Message(c4d.MSG_UPDATE)
         elif name=="set_polygon":
+            if callable(getattr(obj,"GetNgonCount",None)) and obj.GetNgonCount(): raise Rejected("direct polygon edits on n-gon topology are not reviewed")
             indices=args["indices"]
             if len(set(indices))!=len(indices) or max(indices)>=obj.GetPointCount(): raise Rejected("invalid polygon indices")
             values=indices if len(indices)==4 else indices+[indices[-1]]
@@ -1315,4 +1325,41 @@ def verify_external_editor(c4d,workspace):
     result=call("save_scene")
     if not result["verified"] or digest(source)!=sha: raise RuntimeError("mixed external source changed")
     editor.close()
-    return {"verified":True,"fps":30,"quad_mesh":True,"material":True,"existing_animation_key":True,"new_scalar_key":True,"hierarchy_edits":True,"triangulation":True,"uvw":True,"uvw_remap":True,"vector_keys":True,"render_settings":True,"rollback":True,"source_preserved":True}
+    asset_evidence=verify_asset_package(c4d,workspace)
+    return {"asset_package":asset_evidence,"verified":True,"fps":30,"quad_mesh":True,"material":True,"existing_animation_key":True,"new_scalar_key":True,"hierarchy_edits":True,"triangulation":True,"uvw":True,"uvw_remap":True,"vector_keys":True,"render_settings":True,"rollback":True,"source_preserved":True}
+
+def verify_asset_package(c4d,workspace):
+    """Licensed file-asset round trip with independently checked bytes."""
+    root=Path(workspace)/"asset-conformance"
+    root.mkdir()
+    texture=root/"source-texture.png"
+    bitmap=c4d.bitmaps.BaseBitmap()
+    if bitmap.Init(16,16,24)!=c4d.IMAGERESULT_OK: raise RuntimeError("texture allocation")
+    for y in range(16):
+        for x in range(16): bitmap.SetPixel(x,y,x*16,y*16,128)
+    if bitmap.Save(str(texture),c4d.FILTER_PNG)!=c4d.IMAGERESULT_OK: raise RuntimeError("texture save")
+    texture_hash=digest(texture)
+    source=root/"source.c4d"
+    doc=c4d.documents.BaseDocument()
+    material=c4d.BaseMaterial(c4d.Mmaterial)
+    shader=c4d.BaseShader(c4d.Xbitmap)
+    if material is None or shader is None: raise RuntimeError("asset fixture allocation")
+    shader[c4d.BITMAPSHADER_FILENAME]=str(texture)
+    material.InsertShader(shader)
+    material[c4d.MATERIAL_COLOR_SHADER]=shader
+    material[c4d.MATERIAL_USE_COLOR]=True
+    doc.InsertMaterial(material)
+    obj=c4d.BaseObject(c4d.Ocube)
+    tag=c4d.TextureTag(); tag.SetMaterial(material); obj.InsertTag(tag)
+    doc.InsertObject(obj)
+    if not c4d.documents.SaveDocument(doc,str(source),c4d.SAVEDOCUMENTFLAGS_DONTADDTORECENTLIST,c4d.FORMAT_C4DEXPORT):
+        raise RuntimeError("asset fixture save")
+    source_hash=digest(source)
+    editor=ExternalEditor.open(c4d,source,root/"output")
+    receipt=editor.invoke(editor.by_name["package_scene"],{})
+    if (not receipt["verified"] or receipt["isolated_assets"]<1 or
+        not any(f["sha256"]==texture_hash for f in receipt["files"]) or
+        digest(texture)!=texture_hash or digest(source)!=source_hash):
+        raise RuntimeError("asset package conformance mismatch")
+    editor.close()
+    return {"verified":True,"texture_sha256":texture_hash,"source_preserved":True}
