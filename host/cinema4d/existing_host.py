@@ -138,12 +138,12 @@ def run_native_app(exe,env,timeout,expected_version):
             if composed_receipt.is_file():
                 try: receipt=json.loads(composed_receipt.read_text(encoding="utf-8"))
                 except (ValueError,OSError): pass
-            composed_ok=(city_file_ok and result["composed_mcp_verified"] and type(data.get("pid")) is int and data["pid"]>0 and receipt=={"nonce":nonce,"objects":SCENE_OBJECTS,"calls":SCENE_CALLS,"saved":True,"reopened":True} and composed_scene.is_file() and composed_scene.stat().st_size>0)
+            composed_ok=(city_file_ok and result["composed_mcp_verified"] and type(data.get("pid")) is int and data["pid"]>0 and receipt=={"nonce":nonce,"objects":SCENE_OBJECTS,"materials":1,"calls":SCENE_CALLS,"saved":True,"reopened":True} and composed_scene.is_file() and composed_scene.stat().st_size>0)
             result["composed_mcp_verified"]=bool(composed_ok)
             if composed_ok:
                 output=Path("omnibridge-composed.c4d")
                 shutil.copyfile(composed_scene,output)
-                result.update(composed_objects=SCENE_OBJECTS,composed_scene_bytes=output.stat().st_size,composed_scene_sha256=hashlib.sha256(output.read_bytes()).hexdigest())
+                result.update(composed_objects=SCENE_OBJECTS,composed_materials=1,composed_scene_bytes=output.stat().st_size,composed_scene_sha256=hashlib.sha256(output.read_bytes()).hexdigest())
         fresh=(data.get("nonce")==nonce and type(data.get("pid")) is int and data["pid"]>0
                and type(expected_version) is int and expected_version>0
                and type(data.get("host_version")) is int and data["host_version"]==expected_version)

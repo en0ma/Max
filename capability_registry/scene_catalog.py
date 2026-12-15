@@ -36,6 +36,11 @@ SPECS=(
     ("set_triangle",23,"write",("GetPolygonW","GetPolygonR","GetPolygonCount","GetPointCount","Message"),"Set three distinct point indices of a mesh triangle."),
     ("get_triangle",24,"read",("GetPolygonR","GetPolygonCount"),"Read the three indices of a mesh triangle."),
     ("geometry_counts",25,"read",("GetPointCount","GetPolygonCount"),"Read editable point and triangle counts."),
+    ("create_material",26,"write",("Alloc","InsertMaterial","SetParameter","GetParameter"),"Create a managed standard material with RGB color in thousandths."),
+    ("set_material_color",27,"write",("SetParameter","GetParameter"),"Set and verify a managed standard material RGB color in thousandths."),
+    ("get_material_color",28,"read",("GetParameter",),"Read a managed standard material RGB color in thousandths."),
+    ("assign_material",29,"write",("Alloc","InsertTag","SetMaterial","GetMaterial"),"Assign a managed standard material to a mesh or primitive."),
+    ("get_material_assignment",30,"read",("GetTag","GetMaterial"),"Read a managed object material assignment."),
 )
 # The reviewed wire contract is the single source of MCP schemas and codecs.
 # Field types encode the semantic boundary, not arbitrary SDK types.
@@ -62,6 +67,11 @@ WIRE_CONTRACTS={
     23: ({"object_id":"object_id","index":"geometry_index","vertices":"triangle3"},{"vertices":"triangle3"}),
     24: ({"object_id":"object_id","index":"geometry_index"},{"vertices":"triangle3"}),
     25: ({"object_id":"object_id"},{"points":"spline_point_count","faces":"face_count"}),
+    26: ({"rgb_permille":"color3"},{"material_id":"material_id"}),
+    27: ({"material_id":"material_id","rgb_permille":"color3"},{"rgb_permille":"color3"}),
+    28: ({"material_id":"material_id"},{"rgb_permille":"color3"}),
+    29: ({"object_id":"object_id","material_id":"material_id"},{"material_id":"material_id"}),
+    30: ({"object_id":"object_id"},{"material_id":"material_id"}),
 }
 # Native value = (wire integer - bias) / factor. Bounds are reviewed semantic
 # units, not limits of the native SDK. Rotation is intentionally limited to
@@ -71,6 +81,7 @@ VECTOR_CODECS={
     "size3":{"minimum":1,"maximum":10000,"bias":0,"factor":1},
     "rotation3":{"minimum":-1000,"maximum":1000,"bias":1000,"factor":1000},
     "scale3":{"minimum":100,"maximum":10000,"bias":0,"factor":1000},
+    "color3":{"minimum":0,"maximum":1000,"bias":0,"factor":1000},
 }
 NATIVE_READBACKS={5:"GetRelPos",6:"GetRelPos",11:"GetAbsPos",12:"GetRelRot",13:"GetRelRot",14:"GetRelScale",15:"GetRelScale"}
 NATIVE_SETTERS={5:"SetRelPos",12:"SetRelRot",14:"SetRelScale"}
@@ -78,8 +89,11 @@ NATIVE_SETTERS={5:"SetRelPos",12:"SetRelRot",14:"SetRelScale"}
 # Reviewed selectors, not arbitrary resource IDs. The code generator emits
 # actual SDK identifiers into the native parameter table.
 SCALAR_PARAMETERS={
-    "sphere.radius":{"selector":1,"object_kind":"sphere","object_symbol":"Osphere","sdk_symbol":"PRIM_SPHERE_RAD","native_type":"Float","minimum":1,"maximum":10000},
-    "sphere.segments":{"selector":2,"object_kind":"sphere","object_symbol":"Osphere","sdk_symbol":"PRIM_SPHERE_SUB","native_type":"Int32","minimum":4,"maximum":128},
+    "sphere.radius":{"selector":1,"object_kind":"sphere","object_symbol":"Osphere","sdk_symbol":"PRIM_SPHERE_RAD","native_type":"Float","minimum":1,"maximum":10000,"factor":1},
+    "sphere.segments":{"selector":2,"object_kind":"sphere","object_symbol":"Osphere","sdk_symbol":"PRIM_SPHERE_SUB","native_type":"Int32","minimum":4,"maximum":128,"factor":1},
+    "camera.focal_length":{"selector":3,"object_kind":"camera","object_symbol":"Ocamera","sdk_symbol":"CAMERA_FOCUS","native_type":"Float","minimum":15,"maximum":300,"factor":1},
+    "light.intensity_permille":{"selector":4,"object_kind":"light","object_symbol":"Olight","sdk_symbol":"LIGHT_BRIGHTNESS","native_type":"Float","minimum":1,"maximum":1000,"factor":1000},
+    "extrude.offset":{"selector":5,"object_kind":"extrude","object_symbol":"Oextrude","sdk_symbol":"EXTRUDEOBJECT_EXTRUSIONOFFSET","native_type":"Float","minimum":1,"maximum":10000,"factor":1},
 }
 
 def scalar_parameter(selector):

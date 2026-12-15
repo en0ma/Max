@@ -20,6 +20,7 @@ class LiveScene:
         c4d.documents.InsertBaseDocument(self.doc)
         c4d.documents.SetActiveDocument(self.doc)
         self.expected={}
+        self.materials={}
         self.closed=False
         self.seq=0
     def verify(self,doc,name):
@@ -27,6 +28,17 @@ class LiveScene:
         root=doc.GetFirstObject()
         if root is None or root.GetName()!=name or root.GetType()!=c4d.Onull or root.GetNext() is not None:
             raise RuntimeError("scene root mismatch")
+        found_materials={}
+        for material in doc.GetMaterials():
+            name=material.GetName()
+            if not name.startswith("Material ") or material.GetType()!=c4d.Mmaterial: raise RuntimeError("unexpected material")
+            ident=int(name[9:])
+            if ident in found_materials or ident not in self.materials: raise RuntimeError("material identity mismatch")
+            color=material[c4d.MATERIAL_COLOR_COLOR]
+            if not all(math.isclose(v,w/1000,rel_tol=0,abs_tol=1e-6) for v,w in zip((color.x,color.y,color.z),self.materials[ident])):
+                raise RuntimeError("material color persistence mismatch")
+            found_materials[ident]=material
+        if set(found_materials)!=set(self.materials): raise RuntimeError("missing material")
         seen=set()
         kinds={1:c4d.Onull,2:c4d.Ocube,3:c4d.Osphere,4:c4d.Ocamera,5:c4d.Olight,6:c4d.Oextrude,7:c4d.Opolygon,8:c4d.Ospline}
         def visit(obj,parent):
@@ -49,8 +61,13 @@ class LiveScene:
                         if not all(math.isclose(actual,expected/1000,rel_tol=0,abs_tol=1e-8) for actual,expected in zip((v.x,v.y,v.z),item[key])):
                             raise RuntimeError("scene rotation or scale mismatch")
                 for parameter,value in item.get("scalar_parameters",{}).items():
-                    symbol=RPC["_SCENE_CATALOG"]["SCALAR_PARAMETERS"][parameter]["sdk_symbol"]
-                    if obj[getattr(c4d,symbol)]!=value: raise RuntimeError("scalar parameter persistence mismatch")
+                    spec=RPC["_SCENE_CATALOG"]["SCALAR_PARAMETERS"][parameter]
+                    if not math.isclose(obj[getattr(c4d,spec["sdk_symbol"])]*spec["factor"],value,rel_tol=0,abs_tol=1e-5): raise RuntimeError("scalar parameter persistence mismatch")
+                tag=obj.GetTag(c4d.Ttexture)
+                assignment=item.get("material")
+                if assignment is not None:
+                    if tag is None or tag.GetMaterial() is None or tag.GetMaterial().GetName()!=found_materials[assignment].GetName(): raise RuntimeError("material assignment persistence mismatch")
+                elif tag is not None: raise RuntimeError("unexpected texture tag")
                 if "points" in item:
                     points=[(v.x,v.y,v.z) for v in obj.GetAllPoints()]
                     if points!=item["points"]: raise RuntimeError("point persistence mismatch")
@@ -83,6 +100,12 @@ class LiveScene:
                 self.expected[i]={"kind":k,"parent":p,"position":(0,0,0),"dimensions":None,
                                   "points":[(10*j,j*j,0) for j in range(x)],
                                   "faces":[(0,j+1,j+2) for j in range(y)]}
+            elif op==26:
+                self.materials[result[0]]=(x,y,z)
+            elif op==27:
+                self.materials[ident]=result
+            elif op==29:
+                self.expected[ident]["material"]=result[0]
             elif op==21:
                 self.expected[ident]["points"][index]=tuple(v-10000 for v in result)
             elif op==23:
@@ -115,9 +138,9 @@ class LiveScene:
                 c4d=self.c4d
                 if not c4d.documents.SaveDocument(self.doc,str(scene),c4d.SAVEDOCUMENTFLAGS_DONTADDTORECENTLIST,c4d.FORMAT_C4DEXPORT):
                     raise RuntimeError("scene save failed")
-                loaded=c4d.documents.LoadDocument(str(scene),c4d.SCENEFILTER_OBJECTS,None)
+                loaded=c4d.documents.LoadDocument(str(scene),c4d.SCENEFILTER_OBJECTS|c4d.SCENEFILTER_MATERIALS,None)
                 if loaded is None: raise RuntimeError("scene reopen failed")
                 self.verify(loaded,"OmniBridge Composed Scene")
-                Path(os.environ["OMNI_COMPOSED_RECEIPT"]).write_text(json.dumps({"nonce":self.nonce,"objects":len(self.expected),"calls":self.seq,"saved":True,"reopened":True}),encoding="utf-8")
+                Path(os.environ["OMNI_COMPOSED_RECEIPT"]).write_text(json.dumps({"nonce":self.nonce,"objects":len(self.expected),"materials":len(self.materials),"calls":self.seq,"saved":True,"reopened":True}),encoding="utf-8")
                 print("OmniBridge: composed scene saved and reopened",flush=True)
         return response

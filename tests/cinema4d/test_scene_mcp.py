@@ -8,6 +8,7 @@ class SceneTests(unittest.TestCase):
     def test_composable_session(self):
         owner=threading.get_ident()
         objects={}
+        materials={}
         calls=[]
         def execute(raw):
             self.assertEqual(threading.get_ident(),owner)
@@ -17,12 +18,20 @@ class SceneTests(unittest.TestCase):
             result=(0,0,0)
             if op==4:
                 n=seq
-                objects[n]={"kind":i,"parent":x,"pos":(10000,)*3,"size":(200,)*3,"rot":(1000,)*3,"scale":(1000,)*3,"params":{1:100,2:16}}
+                objects[n]={"kind":i,"parent":x,"pos":(10000,)*3,"size":(200,)*3,"rot":(1000,)*3,"scale":(1000,)*3,"params":{1:100,2:16,3:35,4:1000,5:100}}
                 result=(n,i,x)
             elif op in (19,20):
                 k=7 if op==19 else 8
                 objects[seq]={"kind":k,"parent":i,"pos":(10000,)*3,"points":[(10000+10*j,10000+j*j,10000) for j in range(x)],"faces":[(0,j+1,j+2) for j in range(y)]}
                 result=(seq,k,i)
+            elif op==26:
+                materials[seq]=(x,y,z)
+                result=(seq,0,0)
+            elif op in (27,28):
+                if i not in materials: status=4
+                else:
+                    if op==27: materials[i]=(x,y,z)
+                    result=materials[i]
             elif op==10: result=(len(objects),0,0)
             elif i not in objects: status=4
             else:
@@ -48,10 +57,16 @@ class SceneTests(unittest.TestCase):
                 if op in (14,15): result=obj["scale"]
                 if op==9: result=(i,obj["kind"],obj["parent"])
                 if op in (17,18):
-                    if obj["kind"]!=3: status=3
+                    if obj["kind"]!={1:3,2:3,3:4,4:5,5:6}[x]: status=3
                     else:
                         if op==17: obj["params"][x]=y
                         result=(x,obj["params"][x],0)
+                if op in (29,30):
+                    if op==29:
+                        if x not in materials: status=4
+                        else: obj["material"]=x; result=(x,0,0)
+                    elif "material" not in obj: status=3
+                    else: result=(obj["material"],0,0)
                 if op in (21,22,23,24,25):
                     if obj["kind"] not in (7,8): status=3
                     elif op==25: result=(len(obj["points"]),len(obj["faces"]),0)
@@ -75,11 +90,16 @@ class SceneTests(unittest.TestCase):
         self.assertTrue(report["session_closed"])
         self.assertEqual(report["batches"],rpc.SCENE_CALLS)
         self.assertEqual(report["routed_batches"],rpc.SCENE_CALLS)
-        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,12,14,9,6,11,8,13,15,9,7,4,16,4,9,16,16,17,18,17,18,17,19,21,22,23,24,25,22,4,20,21,22,25,4,4,9,22,10])
+        self.assertEqual(calls,[4,4,4,4,5,5,5,5,7,7,12,14,9,6,11,8,13,15,9,7,4,16,4,9,16,16,17,18,17,18,17,19,21,22,23,24,25,22,4,20,21,22,25,4,4,9,22,17,18,17,18,17,18,26,27,28,29,30,29,10])
         self.assertEqual(set(objects),{1,2,3,4,32,39,40,44,45})
         self.assertEqual(len(objects),rpc.SCENE_OBJECTS)
         self.assertEqual(objects[32]["faces"][1],(1,2,3))
         self.assertEqual(objects[40]["parent"],39)
+        self.assertEqual(materials,{54:(200,600,900)})
+        self.assertEqual(objects[32]["material"],54)
+        self.assertEqual(objects[44]["params"][3],50)
+        self.assertEqual(objects[45]["params"][4],750)
+        self.assertEqual(objects[39]["params"][5],120)
     def test_sequence_and_bounds(self):
         raw=rpc.scene_request(1,4,2)
         self.assertEqual(rpc.scene_validate(raw,1),4)
@@ -87,6 +107,24 @@ class SceneTests(unittest.TestCase):
         for args in ((65,4,2),(1,5,1,20001),(1,7,1,0,1,1),(1,4,7),(1,10,1)):
             with self.assertRaises(ValueError): rpc.scene_request(*args)
         with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,6,0,0,0))
+    def test_material_identity_and_color_wire(self):
+        raw=rpc.scene_request(54,26,0,1000,0,0)
+        self.assertEqual(rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,54,0,54,0,0)),(0,(54,0,0)))
+        with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,54,0,53,0,0))
+        for args in ((1,26,1,0,0,0),(1,26,0,1001,0,0),(1,27,54,0,1001,0),(1,29,32,0),(1,29,32,54,1),(1,30,32,1)):
+            with self.assertRaises(ValueError): rpc.scene_request(*args)
+        raw=rpc.scene_request(55,27,54,200,600,900)
+        with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,55,0,200,600,901))
+        raw=rpc.scene_request(57,29,32,54)
+        with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,57,0,53,0,0))
+        from capability_registry.scene_catalog import contracts
+        from capability_registry.scene_schema import compile_models
+        row=next(r for r in contracts() if r["opcode"]==29)
+        model,_=compile_models(row)
+        oid="a"*32+":32"; mid="a"*32+":m54"
+        self.assertEqual(model.model_validate({"object_id":oid,"material_id":mid}).material_id,mid)
+        with self.assertRaises(ValueError): model.model_validate({"object_id":oid,"material_id":oid})
+        with self.assertRaises(ValueError): model.model_validate({"object_id":mid,"material_id":mid})
     def test_geometry_frame_bounds_and_readback(self):
         valid=rpc.scene_request(32,19,1,4,2)
         self.assertEqual(rpc.scene_response(valid,rpc.RES.pack(rpc.MAGIC,32,0,32,7,1)),(0,(32,7,1)))
@@ -149,7 +187,7 @@ class SceneTests(unittest.TestCase):
         labels=[{"kind":"function_declarator","label":s if s=="InsertObject" else s+"()"} for row in contracts() for s in row["native_symbols"]]
         records=[{"header":"frameworks/cinema.framework/source/fixture.h","symbols":labels}]
         manifest=build(records,"a"*64)
-        self.assertEqual(len(lab_catalog(manifest)),22)
+        self.assertEqual(len(lab_catalog(manifest)),27)
         self.assertFalse(manifest["runtime_enabled"])
         save=next(row for row in manifest["capabilities"] if row["name"]=="save_scene")
         self.assertEqual(save["native_symbols"],[])

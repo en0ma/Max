@@ -135,7 +135,7 @@ def city_response(raw,response):
 # Session requests use the same fixed wire sizes, separate negotiated mode.
 # Payload: id/type, three unsigned values, two reserved zeros.
 SCENE_MAX=64
-SCENE_CALLS=48
+SCENE_CALLS=60
 SCENE_OBJECTS=9
 # Read the same reviewed catalog in the isolated c4dpy and client interpreters.
 import runpy as _runpy
@@ -159,6 +159,12 @@ def scene_request(seq,op,ident=0,x=0,y=0,z=0,index=0,reserved=0):
         if ident not in _SCENE_CATALOG["ALLOCATABLE_KINDS"].values() or x>64 or y or z: raise ValueError("invalid create")
     elif op==10:
         if ident or x or y or z: raise ValueError("invalid close")
+    elif op==26:
+        if ident or max(x,y,z)>1000: raise ValueError("invalid material color")
+    elif op==29:
+        if not ident or not 1<=x<=64 or y or z: raise ValueError("invalid material assignment")
+    elif op==30:
+        if not ident or x or y or z: raise ValueError("invalid material query")
     elif op in (19,20):
         if z or not (3 if op==19 else 2)<=x<=16 or (op==19 and not 1<=y<=x-2) or (op==20 and y): raise ValueError("invalid geometry allocation")
     elif op in (21,22,23,24):
@@ -200,6 +206,9 @@ def scene_response(raw,response):
             if codec[0] in row["input_types"] and (x,y,z)!=(a,b,c): raise ValueError("vector readback mismatch")
         elif op==4 and (x!=seq or (y,z)!=(ident,a)): raise ValueError("create readback mismatch")
         elif op==9 and (x!=ident or y not in _SCENE_CATALOG["OBJECT_KINDS"].values() or z>64): raise ValueError("inspect readback mismatch")
+        elif op==26 and (x,y,z)!=(seq,0,0): raise ValueError("material creation readback mismatch")
+        elif op==29 and (x,y,z)!=(a,0,0): raise ValueError("material assignment mismatch")
+        elif op==30 and (not 1<=x<=64 or y or z): raise ValueError("material assignment readback mismatch")
         elif op in (19,20) and (x,y,z)!=(seq,7 if op==19 else 8,ident): raise ValueError("geometry creation readback mismatch")
         elif op in (23,24) and (max(x,y,z)>=16 or len({x,y,z})!=3 or (op==23 and (x,y,z)!=(a,b,c))): raise ValueError("triangle readback mismatch")
         elif op==25 and (not 2<=x<=16 or y>max(0,x-2) or z): raise ValueError("geometry count mismatch")

@@ -52,6 +52,10 @@ def register(server,session,manifest=None):
         if not n.isascii() or not n.isdecimal() or len(n)>2 or not 1<=int(n)<=64 or str(int(n))!=n:
             raise ValueError("invalid object identity")
         return int(n)
+    def material_id(i): return namespace+":m"+str(i)
+    def local_material(value):
+        if not isinstance(value,str) or not value.startswith(namespace+":m"): raise ValueError("foreign material identity")
+        return local(namespace+":"+value[len(namespace)+2:])
     def prepare(capability_id,arguments):
         row=by_id.get(capability_id)
         if row is None: raise ValueError("unknown capability")
@@ -61,6 +65,9 @@ def register(server,session,manifest=None):
         if op==4:
             frame=(KINDS[args["kind"]],local(args["parent_id"]) if args["parent_id"] else 0,0,0)
         elif op==10: frame=(0,0,0,0)
+        elif op==26: frame=(0,*args["rgb_permille"])
+        elif op in (27,28): frame=(local_material(args["material_id"]),*args.get("rgb_permille",[0,0,0]))
+        elif op==29: frame=(local(args["object_id"]),local_material(args["material_id"]),0,0)
         elif op in (19,20):
             parent=local(args["parent_id"]) if args["parent_id"] else 0
             points,faces=args["points"],args.get("faces",0)
@@ -98,6 +105,8 @@ def register(server,session,manifest=None):
                 if op==4 and (k,p)!=(frame[0],frame[1]): raise RuntimeError("create readback mismatch")
                 if op==9 and i!=frame[0]: raise RuntimeError("inspect readback mismatch")
                 out={"object_id":opaque(i),"kind":next(name for name,v in KINDS.items() if v==k),"parent_id":opaque(p)}
+            elif op in (26,29,30):
+                out={"material_id":material_id(result[0])}
             elif op in (23,24):
                 out={"vertices":list(result)}
             elif op==25:
@@ -269,11 +278,22 @@ async def check(session,listed):
     if await call("set_point",object_id=spline,index=2,position=[80,30,0])!={"position":[80,30,0]}: raise ValueError("spline point write")
     if await call("get_point",object_id=spline,index=2)!={"position":[80,30,0]}: raise ValueError("spline point read")
     if await call("geometry_counts",object_id=spline)!={"points":3,"faces":0}: raise ValueError("spline counts")
-    await call("create_object",kind="camera",parent_id=group)
-    await call("create_object",kind="light",parent_id=group)
+    camera=(await call("create_object",kind="camera",parent_id=group))["object_id"]
+    light=(await call("create_object",kind="light",parent_id=group))["object_id"]
     if await call("inspect_object",object_id=spline)!={"object_id":spline,"kind":"spline","parent_id":extrude}: raise ValueError("spline parent")
     bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["get_point"],"arguments":{"object_id":a,"index":0}})
     if not bad.isError: raise ValueError("wrong geometry type")
+    for target,parameter,value in ((camera,"camera.focal_length",50),(light,"light.intensity_permille",750),(extrude,"extrude.offset",120)):
+        if await call("set_scalar_parameter",object_id=target,parameter=parameter,value=value)!={"parameter":parameter,"value":value}: raise ValueError("object parameter write")
+        if await call("get_scalar_parameter",object_id=target,parameter=parameter)!={"parameter":parameter,"value":value}: raise ValueError("object parameter read")
+    material=(await call("create_material",rgb_permille=[1000,0,0]))["material_id"]
+    if await call("set_material_color",material_id=material,rgb_permille=[200,600,900])!={"rgb_permille":[200,600,900]}: raise ValueError("material color write")
+    if await call("get_material_color",material_id=material)!={"rgb_permille":[200,600,900]}: raise ValueError("material color read")
+    if await call("assign_material",object_id=mesh,material_id=material)!={"material_id":material}: raise ValueError("material assignment")
+    if await call("get_material_assignment",object_id=mesh)!={"material_id":material}: raise ValueError("material assignment read")
+    stale_material=material.rsplit("m",1)[0]+"m64"
+    bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["assign_material"],"arguments":{"object_id":mesh,"material_id":stale_material}})
+    if not bad.isError: raise ValueError("stale material accepted")
     print("OMNI_STAGE scene_save",flush=True)
     if await call("save_scene")!={"objects":RPC["SCENE_OBJECTS"],"verified":True}: raise ValueError("save mismatch")
     bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["get_position"],"arguments":{"object_id":a}})

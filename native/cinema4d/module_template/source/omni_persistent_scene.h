@@ -43,6 +43,38 @@ inline std::uint32_t scene_kind(BaseObject* p) {
     if(p->GetType()==Ospline) return 8;
     return 0;
 }
+struct SceneMaterials {
+    std::array<BaseMaterial*,64> nodes{};
+    bool collect(BaseDocument* doc,std::uint32_t seq,const SceneNodes& objects) {
+        for(auto* p=doc->GetFirstMaterial();p;p=p->GetNext()) {
+            std::uint32_t id=0;
+            for(std::uint32_t i=1;i<=nodes.size();++i)
+                if(p->GetName()==maxon::String("Material ")+maxon::String::IntToString(static_cast<Int32>(i))) { id=i; break; }
+            if(!id || id>=seq || nodes[id-1] || objects.contains(id) || p->GetType()!=Mmaterial) return false;
+            nodes[id-1]=p;
+        }
+        return true;
+    }
+    BaseMaterial* find(std::uint32_t id) const { return id && id<=nodes.size()?nodes[id-1]:nullptr; }
+    std::uint32_t identity(BaseMaterial* material) const {
+        if(!material) return 0;
+        for(std::uint32_t i=1;i<=nodes.size();++i) if(nodes[i-1]==material) return i;
+        return 0;
+    }
+};
+inline bool read_material_color(BaseMaterial* material,std::array<std::uint32_t,3>& actual) {
+    GeData value;
+    if(!material->GetParameter(ConstDescID(DescLevel(MATERIAL_COLOR_COLOR)),value,DESCFLAGS_GET::NONE) || value.GetType()!=DA_VECTOR) return false;
+    const auto c=value.GetVector();
+    return encode_scene_vector({0,1000,0,1000},{c.x,c.y,c.z},actual);
+}
+inline bool write_material_color(BaseMaterial* material,const std::array<std::uint32_t,3>& desired) {
+    std::array<double,3> value{};
+    if(!decode_scene_vector({0,1000,0,1000},desired,value)) return false;
+    if(!material->SetParameter(ConstDescID(DescLevel(MATERIAL_COLOR_COLOR)),GeData(Vector(value[0],value[1],value[2])),DESCFLAGS_SET::NONE)) return false;
+    std::array<std::uint32_t,3> actual{};
+    return read_material_color(material,actual) && actual==desired;
+}
 inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wire::Request& f) {
     using wire::Code;
     const auto seq=wire::read_u32(f,4),op=wire::read_u32(f,8),id=wire::read_u32(f,12);
@@ -53,9 +85,33 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
     if(wire::read_u32(f,0)!=0x3130424f || !seq || seq>64 || (index && (op<21 || op>24)) || wire::read_u32(f,32)) return reply(Code::malformed);
     SceneNodes tree;
     if(!tree.visit(root->GetDown(),0,0) || !tree.precedes(seq)) return reply(Code::uncertain);
+    SceneMaterials materials;
+    if(!materials.collect(doc,seq,tree)) return reply(Code::uncertain);
     if(op==10) {
         if(id||x||y||z) return reply(Code::invalid);
         return reply(Code::ok,{static_cast<std::uint32_t>(tree.count),0,0});
+    }
+    if(op==26) {
+        if(id || x>1000 || y>1000 || z>1000) return reply(Code::invalid);
+        auto* material=BaseMaterial::Alloc(Mmaterial);
+        if(!material) return reply(Code::invalid);
+        if(!write_material_color(material,{x,y,z})) { BaseMaterial::Free(material); return reply(Code::invalid); }
+        material->SetName(maxon::String("Material ")+maxon::String::IntToString(static_cast<Int32>(seq)));
+        doc->InsertMaterial(material);
+        SceneMaterials after;
+        if(!after.collect(doc,seq+1,tree) || after.find(seq)!=material) return reply(Code::uncertain);
+        return reply(Code::ok,{seq,0,0});
+    }
+    if(op==27 || op==28) {
+        auto* material=materials.find(id);
+        if(!material) return reply(Code::stale);
+        if(op==27) {
+            if(x>1000 || y>1000 || z>1000) return reply(Code::invalid);
+            if(!write_material_color(material,{x,y,z})) return reply(Code::uncertain);
+        } else if(x||y||z) return reply(Code::invalid);
+        std::array<std::uint32_t,3> actual{};
+        if(!read_material_color(material,actual)) return reply(Code::uncertain);
+        return reply(Code::ok,actual);
     }
     if(op==4 || op==19 || op==20) {
         const auto kind=op==4?id:op==19?7u:8u;
@@ -103,9 +159,30 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
     }
     SceneVectorCodec codec{};
     const bool vector_operation=ob_scene::codec(op,codec);
-    if(!vector_operation && op!=7 && op!=8 && op!=9 && op!=16 && op!=17 && op!=18 && (op<21 || op>25)) return reply(Code::invalid);
+    if(!vector_operation && op!=7 && op!=8 && op!=9 && op!=16 && op!=17 && op!=18 && (op<21 || op>25) && op!=29 && op!=30) return reply(Code::invalid);
     if(!tree.contains(id)) return reply(Code::stale);
     auto* object=tree.nodes[id-1];
+    if(op==29 || op==30) {
+        const auto kind=scene_kind(object);
+        if(kind!=2 && kind!=3 && kind!=7) return reply(Code::invalid);
+        auto* tag=static_cast<TextureTag*>(object->GetTag(Ttexture));
+        if(op==29) {
+            if(y||z) return reply(Code::invalid);
+            auto* material=materials.find(x);
+            if(!material) return reply(Code::stale);
+            if(!tag) {
+                tag=TextureTag::Alloc();
+                if(!tag) return reply(Code::invalid);
+                tag->SetMaterial(material);
+                object->InsertTag(tag);
+            } else tag->SetMaterial(material);
+            if(tag->GetMaterial()!=material || object->GetTag(Ttexture)!=tag) return reply(Code::uncertain);
+        } else if(x||y||z) return reply(Code::invalid);
+        if(!tag) return reply(Code::invalid);
+        const auto actual=materials.identity(tag->GetMaterial());
+        if(!actual || (op==29 && actual!=x)) return reply(Code::uncertain);
+        return reply(Code::ok,{actual,0,0});
+    }
     if(op>=21 && op<=25) {
         const auto kind=scene_kind(object);
         if(kind!=7 && kind!=8) return reply(Code::invalid);
@@ -163,15 +240,17 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
            (op==17 && (y<p.minimum || y>p.maximum)) || (op==18 && y)) return reply(Code::invalid);
         const DescID parameter=ConstDescID(DescLevel(p.id));
         if(op==17) {
-            const GeData desired=p.real?GeData(static_cast<Float>(y)):GeData(static_cast<Int32>(y));
+            const GeData desired=p.real?GeData(static_cast<Float>(y)/static_cast<Float>(p.factor)):GeData(static_cast<Int32>(y));
             if(!object->SetParameter(parameter,desired,DESCFLAGS_SET::NONE)) return reply(Code::uncertain);
         }
         GeData value;
         if(!object->GetParameter(parameter,value,DESCFLAGS_GET::NONE) ||
            value.GetType()!=(p.real?DA_REAL:DA_LONG)) return reply(Code::uncertain);
-        const double actual=p.real?static_cast<double>(value.GetFloat()):static_cast<double>(value.GetInt32());
-        if(!std::isfinite(actual) || actual<p.minimum || actual>p.maximum || std::floor(actual)!=actual) return reply(Code::uncertain);
-        const auto encoded=static_cast<std::uint32_t>(actual);
+        const double actual=(p.real?static_cast<double>(value.GetFloat()):static_cast<double>(value.GetInt32()))*p.factor;
+        if(!std::isfinite(actual)) return reply(Code::uncertain);
+        const double rounded=std::round(actual);
+        if(rounded<p.minimum || rounded>p.maximum || std::fabs(actual-rounded)>1e-5) return reply(Code::uncertain);
+        const auto encoded=static_cast<std::uint32_t>(rounded);
         if(op==17 && encoded!=y) return reply(Code::uncertain);
         return reply(Code::ok,{x,encoded,0});
     }

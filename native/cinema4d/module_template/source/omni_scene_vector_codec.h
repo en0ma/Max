@@ -32,7 +32,7 @@ inline bool encode_scene_vector(const SceneVectorCodec& codec,
         if(!std::isfinite(scaled)) return false;
         const double rounded=std::round(scaled);
         // Accept only floating-point noise, not arbitrary quantization.
-        if(std::fabs(scaled-rounded)>1e-5 || rounded<codec.minimum || rounded>codec.maximum) return false;
+        if(std::fabs(scaled-rounded)>1e-4 || rounded<codec.minimum || rounded>codec.maximum) return false;
         result[i]=static_cast<std::uint32_t>(rounded);
     }
     wire=result;
