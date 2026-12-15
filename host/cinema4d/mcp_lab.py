@@ -117,7 +117,8 @@ def run_server():
     session=ScratchSession(config["port"],token,timeout=100 if config.get("scene") is True else 12)
     server=FastMCP("OmniBridge Scratch Lab")
     if config.get("scene") is True:
-        scene_module().register(server,session,config.get("scene_catalog"))
+        scene_module().register(server,session,config.get("scene_catalog"),
+                                start_sequence=config.get("sequence",0),namespace=config.get("namespace"))
         try: server.run(transport="stdio")
         finally: session.close()
         return

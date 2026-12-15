@@ -350,3 +350,7 @@ The trusted local session manager also binds the existing four generic MCP tools
 ### Authenticated managed session transport
 
 The isolated loopback broker provisions one-use 256-bit connection tokens scoped to an existing managed document. Bounded client workers exchange native frames and preview bytes; a trusted owner-thread pump executes requests. Disconnects never replay calls or release ownership automatically. The registered OmniBridge command carrier uses the reviewed command handler with independent challenge/receipt validation. The broker is not a public network service and does not grant production permissions.
+
+### External Cinema 4D files
+
+Trusted local `.c4d` files can be loaded for bounded hierarchy/material/tag/track inventory without joining the editable scene runtime. The first editable import subset is 24-fps static null/cube/sphere hierarchies with reviewed numeric bounds, no materials, animation, custom user data or unsupported tags. Adoption wraps the loaded copy in a managed root, assigns new scoped identities, retains original names and source hash, verifies world transforms, and never overwrites the original file. Other documents remain inspectable; arbitrary plugin, animation, material and geometry editing is not authorized. The licensed conformance path now creates a separate external file, imports, edits and checkpoints it, and verifies its source hash is unchanged.

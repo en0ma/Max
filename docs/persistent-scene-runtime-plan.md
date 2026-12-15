@@ -227,3 +227,7 @@ Bind the same MCP schemas to a trusted selected owner-thread session, expose rem
 ## Multi-client loopback transport and concrete registered command
 
 Use a bounded loopback broker with one-use session-scoped credentials, separate worker sockets, owner-thread pumping, per-session native sequence validation and no automatic retry on disconnect. Use the real registered OmniBridge Native Probe command through the general command adapter and independently verify its receipt. Fixture tests cover simultaneous sessions and credential replay rejection. Licensed host acceptance remains separate.
+
+## Trusted external C4D inspection and editable adoption
+
+Add bounded local external-file inspection and explicit import of the reviewed static primitive subset into a new managed session. Preflight hierarchy, types, tracks, tags, numeric representation and resource budget before assigning managed identities; preserve source hash and original names and independently verify world transforms. Reject unsupported editable imports rather than silently drop resources. Add fixture tests and a real external-file conformance scenario. The source file is never overwritten; untrusted plugin-loaded files are not sandboxed.

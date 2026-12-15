@@ -58,6 +58,7 @@ class LiveScene:
         self.receipt_path=receipt_path
         self.preview_path=preview_path
         self.resume_pending=False
+        self.import_provenance=None
         self.doc=c4d.documents.BaseDocument()
         self.root=c4d.BaseObject(c4d.Onull)
         if self.root is None: raise RuntimeError("scene root allocation failed")
@@ -79,6 +80,7 @@ class LiveScene:
         self.c4d=c4d; self.nonce=nonce; self.plugin_id=plugin_id
         self.scene_path=scene_path; self.receipt_path=receipt_path; self.preview_path=preview_path
         self.resume_pending=True; self.closed=False; self.transaction=None; self.preview=None
+        self.import_provenance=checkpoint.get("import_provenance")
         self.seq=checkpoint["sequence"]
         self.expected,self.materials=restore_expected(checkpoint)
         self.doc=c4d.documents.LoadDocument(str(checkpoint["path"]),c4d.SCENEFILTER_OBJECTS|c4d.SCENEFILTER_MATERIALS,None)
@@ -93,6 +95,22 @@ class LiveScene:
         except Exception:
             c4d.documents.KillDocument(self.doc)
             raise
+        return self
+
+    @classmethod
+    def import_external(cls,nonce,plugin_id,path,*,scene_path,receipt_path,preview_path):
+        import c4d
+        from host.cinema4d.external_document import adopt_external
+        self=cls.__new__(cls)
+        self.c4d=c4d; self.nonce=nonce; self.plugin_id=plugin_id
+        self.scene_path=scene_path; self.receipt_path=receipt_path; self.preview_path=preview_path
+        self.resume_pending=True; self.closed=False; self.transaction=None; self.preview=None
+        self.doc,self.root,self.expected,self.import_provenance=adopt_external(c4d,path)
+        self.materials={}
+        self.seq=max(self.expected)+1
+        self.verify(self.doc,"OmniBridge Composed Scene")
+        c4d.documents.InsertBaseDocument(self.doc)
+        c4d.documents.SetActiveDocument(self.doc)
         return self
 
     def verify(self,doc,name):

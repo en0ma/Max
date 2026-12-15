@@ -45,6 +45,8 @@ class Checkpoints:
         data={"schema":1,"identity":self.identity,"contract":contract_digest(),"sequence":scene.seq,
               "sha256":digest(path),"expected":canonical(scene.expected),"materials":canonical(scene.materials),
               "state":canonical(scene.edit_state())}
+        provenance=getattr(scene,"import_provenance",None)
+        if provenance is not None: data["import_provenance"]=canonical(provenance)
         # Atomic publication only after verified scene save/reopen.
         tmp=manifest.with_suffix(".tmp")
         try:
@@ -95,13 +97,31 @@ class SceneSessions:
         owner=SceneOwner(scene.execute,self.manifest,self.identity,start_sequence=scene.seq)
         self.sessions[key]=(scene,owner)
         return key
+    def inspect_external(self,path):
+        self._check()
+        import c4d
+        from host.cinema4d.external_document import inspect_external
+        return inspect_external(c4d,path)
+    def import_external(self,path):
+        self._check()
+        if len(self.sessions)>=self.capacity: raise ValueError("session capacity exhausted")
+        from host.cinema4d.scene_owner import SceneOwner
+        key=secrets.token_hex(16)
+        scene_path,receipt_path,preview_path,_=self.store.paths(key)
+        scene=self.scene_type.import_external(key,self.plugin_id,path,scene_path=scene_path,
+            receipt_path=receipt_path,preview_path=preview_path)
+        owner=SceneOwner(scene.execute,self.manifest,self.identity,start_sequence=scene.seq)
+        self.sessions[key]=(scene,owner)
+        return key
     def describe(self,key):
         self._check()
         scene,owner=self.sessions[key]
         opaque=lambda i:key+":"+str(i) if i else ""
         return {"session_id":key,"sequence":scene.seq,"closed":owner.closed,
                 "objects":[{"object_id":opaque(i),"parent_id":opaque(row["parent"]),
-                            "kind":row["kind"]} for i,row in sorted(scene.expected.items())],
+                            "kind":row["kind"],**({"original_name":scene.import_provenance["original_names"][str(i)]}
+                               if getattr(scene,"import_provenance",None) and str(i) in scene.import_provenance["original_names"] else {})}
+                           for i,row in sorted(scene.expected.items())],
                 "materials":[key+":m"+str(i) for i in sorted(scene.materials)]}
     def execute(self,key,raw):
         self._check()
@@ -186,4 +206,29 @@ def verify_managed_sessions(workspace,manifest,identity,plugin_id):
     for key in (resumed,b):
         sessions.checkpoint(key)
         sessions.retire(key)
-    return {"verified":True,"interleaved_documents":2,"resumed":True,"monotonic_identity":True,"undo_isolated":True}
+    # Real external file, not a previously managed checkpoint.
+    import c4d
+    source=Path(workspace)/"external-source.c4d"
+    doc=c4d.documents.BaseDocument()
+    doc.SetFps(24)
+    obj=c4d.BaseObject(c4d.Ocube)
+    if obj is None: raise RuntimeError("external fixture allocation failed")
+    obj.SetName("Original cube")
+    obj.SetRelPos(c4d.Vector(11,22,33))
+    doc.InsertObject(obj)
+    if not c4d.documents.SaveDocument(doc,str(source),c4d.SAVEDOCUMENTFLAGS_DONTADDTORECENTLIST,c4d.FORMAT_C4DEXPORT):
+        raise RuntimeError("external fixture save failed")
+    sha=digest(source)
+    inspection=sessions.inspect_external(source)
+    if inspection["source_sha256"]!=sha or inspection["objects"][0]["name"]!="Original cube":
+        raise RuntimeError("external inspection mismatch")
+    imported=sessions.import_external(source)
+    info=sessions.describe(imported)
+    if info["objects"][0]["original_name"]!="Original cube" or invoke(imported,6,1)!=(10011,10022,10033):
+        raise RuntimeError("external import mismatch")
+    invoke(imported,5,1,10044,10055,10066)
+    sessions.checkpoint(imported)
+    sessions.retire(imported)
+    if digest(source)!=sha: raise RuntimeError("external source changed")
+    return {"verified":True,"interleaved_documents":2,"resumed":True,"monotonic_identity":True,
+            "undo_isolated":True,"external_import":True,"external_source_preserved":True}
