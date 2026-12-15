@@ -135,7 +135,7 @@ def city_response(raw,response):
 # Session requests use the same fixed wire sizes, separate negotiated mode.
 # Payload: id/type, three unsigned values, two reserved zeros.
 SCENE_MAX=96
-SCENE_CALLS=80
+SCENE_CALLS=95
 SCENE_OBJECTS=10
 # Read the same reviewed catalog in the isolated c4dpy and client interpreters.
 import runpy as _runpy

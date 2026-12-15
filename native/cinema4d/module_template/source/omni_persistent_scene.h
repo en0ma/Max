@@ -2,6 +2,7 @@
 #include "omni_cinema_mailbox.h"
 #include "omni_generated_scene_bindings.h"
 #include "omni_generated_scalar_parameters.h"
+#include "omni_generated_transaction_policy.h"
 #include <string>
 
 namespace omni {
@@ -79,9 +80,21 @@ inline bool write_material_color(BaseMaterial* material,const std::array<std::ui
 struct SceneTransaction {
     bool active=false;
     std::array<bool,96> recorded{};
-    bool remember(BaseDocument* doc,BaseObject* object,std::uint32_t id) {
+    bool remember(BaseDocument* doc,BaseList2D* object,std::uint32_t id) {
         if(!active || recorded[id-1]) return true;
-        if(!doc->AddUndo(UNDOTYPE::CHANGE,object)) return false;
+        if(!doc->AddUndo(UNDOTYPE::CHANGE_NOCHILDREN,object)) return false;
+        recorded[id-1]=true;
+        return true;
+    }
+    bool added(BaseDocument* doc,BaseList2D* node,std::uint32_t id) {
+        if(!active) return true;
+        if(!doc->AddUndo(UNDOTYPE::NEWOBJ,node)) return false;
+        recorded[id-1]=true;
+        return true;
+    }
+    bool removing(BaseDocument* doc,BaseObject* node,std::uint32_t id) {
+        if(!active) return true;
+        if(!doc->AddUndo(UNDOTYPE::DELETEOBJ,node)) return false;
         recorded[id-1]=true;
         return true;
     }
@@ -115,7 +128,7 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         }
         return reply(Code::ok,{1,0,0});
     }
-    if(transaction.active && !(op==5 || op==7 || op==12 || op==14 || op==17 || op==6 || op==8 || op==9 || op==11 || op==13 || op==15 || op==18 || op==22 || op==24 || op==25 || op==28 || op==30 || op==32)) return reply(Code::invalid);
+    if(transaction.active && !ob_scene::transaction_allows(op)) return reply(Code::invalid);
     if(op==10) {
         if(id||x||y||z) return reply(Code::invalid);
         return reply(Code::ok,{static_cast<std::uint32_t>(tree.count),0,0});
@@ -127,6 +140,7 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         if(!write_material_color(material,{x,y,z})) { BaseMaterial::Free(material); return reply(Code::invalid); }
         material->SetName(maxon::String("Material ")+maxon::String::IntToString(static_cast<Int32>(seq)));
         doc->InsertMaterial(material);
+        if(!transaction.added(doc,material,seq)) return reply(Code::uncertain);
         SceneMaterials after;
         if(!after.collect(doc,seq+1,tree) || after.find(seq)!=material) return reply(Code::uncertain);
         return reply(Code::ok,{seq,0,0});
@@ -136,6 +150,7 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         if(!material) return reply(Code::stale);
         if(op==27) {
             if(x>1000 || y>1000 || z>1000) return reply(Code::invalid);
+            if(!transaction.remember(doc,material,id)) return reply(Code::uncertain);
             if(!write_material_color(material,{x,y,z})) return reply(Code::uncertain);
         } else if(x||y||z) return reply(Code::invalid);
         std::array<std::uint32_t,3> actual{};
@@ -183,6 +198,7 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         auto* last=parent->GetDown();
         while(last && last->GetNext()) last=last->GetNext();
         doc->InsertObject(object,parent,last);
+        if(!transaction.added(doc,object,seq)) return reply(Code::uncertain);
         if(object->GetUp()!=parent || scene_kind(object)!=kind) return reply(Code::uncertain);
         return reply(Code::ok,{next,kind,parent_id});
     }
@@ -200,6 +216,7 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         if(x!=1 || object->GetType()!=Osphere || y>240 || (op==31 && (z<1 || z>10000)) || (op==32 && z)) return reply(Code::invalid);
         const DescID parameter=DescID::Create(DescLevel(PRIM_SPHERE_RAD,DTYPE_REAL,0));
         const BaseTime time(static_cast<Int32>(y),24);
+        if(op==31 && !transaction.remember(doc,object,id)) return reply(Code::uncertain);
         auto* track=object->FindCTrack(parameter);
         if(!track) {
             if(op==32) return reply(Code::stale);
@@ -230,6 +247,7 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
             if(y||z) return reply(Code::invalid);
             auto* material=materials.find(x);
             if(!material) return reply(Code::stale);
+            if(!transaction.remember(doc,object,id)) return reply(Code::uncertain);
             if(!tag) {
                 tag=TextureTag::Alloc();
                 if(!tag) return reply(Code::invalid);
@@ -263,6 +281,7 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
             if(op==21) {
                 std::array<double,3> value{};
                 if(!decode_scene_vector(position_codec,desired,value)) return reply(Code::invalid);
+                if(!transaction.remember(doc,object,id)) return reply(Code::uncertain);
                 auto* write=points->GetPointW();
                 if(!write) return reply(Code::uncertain);
                 write[index]=Vector(value[0],value[1],value[2]);
@@ -282,6 +301,7 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         };
         if(op==23) {
             if(!valid(x,y,z)) return reply(Code::invalid);
+            if(!transaction.remember(doc,object,id)) return reply(Code::uncertain);
             auto* write=mesh->GetPolygonW();
             if(!write) return reply(Code::uncertain);
             write[index]=CPolygon(static_cast<Int32>(x),static_cast<Int32>(y),static_cast<Int32>(z),static_cast<Int32>(z));
@@ -317,6 +337,9 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
     }
     if(op==16) {
         if(x||y||z||object->GetDown()) return reply(Code::invalid);
+        // Avoid overlapping CHANGE/NEWOBJ and DELETEOBJ for the same node in one undo group.
+        if(transaction.active && transaction.recorded[id-1]) return reply(Code::invalid);
+        if(!transaction.removing(doc,object,id)) return reply(Code::uncertain);
         object->Remove();
         BaseObject::Free(object);
         SceneNodes remaining;

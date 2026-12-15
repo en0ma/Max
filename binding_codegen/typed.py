@@ -145,6 +145,13 @@ def scalar_parameter_header():
     lines+=["    default: return false;","    }","}","}"]
     return "\n".join(lines)+"\n"
 
+def transaction_policy_header():
+    from capability_registry.scene_catalog import TRANSACTION_WRITES, TRANSACTION_READS
+    lines=["#pragma once","// Generated from Genome transaction policy; do not edit.","#include <cstdint>","namespace ob_scene {","inline bool transaction_allows(std::uint32_t opcode) {","    switch(opcode) {"]
+    lines.extend(f"    case {op}:" for op in sorted(TRANSACTION_WRITES|TRANSACTION_READS))
+    lines+=["        return true;","    default: return false;","    }","}","}"]
+    return "\n".join(lines)+"\n"
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--build",type=Path,required=True)

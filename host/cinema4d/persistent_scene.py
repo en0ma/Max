@@ -101,11 +101,21 @@ class LiveScene:
                 for name,spec in RPC["_SCENE_CATALOG"]["SCALAR_PARAMETERS"].items():
                     if obj.GetType()==getattr(c4d,spec["object_symbol"]):
                         data[name]=obj[getattr(c4d,spec["sdk_symbol"])]
+                data["kind"]=obj.GetType()
+                data["parent"]=obj.GetUp().GetName() if obj.GetUp()!=self.root else "root"
+                if row["kind"] in (7,8): data["points"]=[vector(v) for v in obj.GetAllPoints()]
+                if row["kind"]==7: data["faces"]=[(p.a,p.b,p.c,p.d) for p in obj.GetAllPolygons()]
+                tag=obj.GetTag(c4d.Ttexture)
+                data["material"]=tag.GetMaterial().GetName() if tag and tag.GetMaterial() else None
+                track=obj.FindCTrack(c4d.DescID(c4d.DescLevel(c4d.PRIM_SPHERE_RAD,c4d.DTYPE_REAL,0))) if row["kind"]==3 else None
+                curve=track.GetCurve() if track else None
+                data["keys"]=[(curve.GetKey(i).GetTime().GetFrame(24),curve.GetKey(i).GetValue()) for i in range(curve.GetKeyCount())] if curve else []
                 state[ident]=data
                 walk(obj.GetDown())
                 obj=obj.GetNext()
         walk(self.root.GetDown())
-        return state
+        materials={m.GetName():vector(m[c4d.MATERIAL_COLOR_COLOR]) for m in self.doc.GetMaterials()}
+        return state,materials
 
     def execute(self,raw):
         if self.closed: raise RuntimeError("closed scene")
@@ -136,14 +146,14 @@ class LiveScene:
                 print("OmniBridge: preview rendered and decoded",flush=True)
             elif op==33:
                 if self.transaction is not None: raise RuntimeError("nested transaction")
-                self.transaction=(copy.deepcopy(self.expected),self.edit_state())
+                self.transaction=(copy.deepcopy(self.expected),copy.deepcopy(self.materials),self.edit_state())
             elif op==34:
                 if self.transaction is None: raise RuntimeError("missing transaction")
                 self.transaction=None
                 self.verify(self.doc,name)
             elif op==35:
                 if self.transaction is None: raise RuntimeError("missing transaction")
-                self.expected,before=self.transaction
+                self.expected,self.materials,before=self.transaction
                 self.transaction=None
                 if self.edit_state()!=before: raise RuntimeError("undo state mismatch")
                 self.verify(self.doc,name)

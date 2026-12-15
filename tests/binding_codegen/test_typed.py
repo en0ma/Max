@@ -1,6 +1,6 @@
 import unittest
 from pathlib import Path
-from binding_codegen.typed import CONTRACTS, generate, proposed, scene_header, scene_bindings, scene_setters, scalar_parameter_header
+from binding_codegen.typed import CONTRACTS, generate, proposed, scene_header, scene_bindings, scene_setters, scalar_parameter_header, transaction_policy_header
 
 class TypedTests(unittest.TestCase):
     def test_generated_scene_header_matches_compiler(self):
@@ -13,6 +13,13 @@ class TypedTests(unittest.TestCase):
         self.assertIn("DescID::Create(DescLevel(PRIM_SPHERE_RAD,DTYPE_REAL,0))",text)
         self.assertNotIn("const DescID parameter(DescLevel(",text)
         self.assertNotIn("ConstDescID(DescLevel(p.id))",text)
+    def test_transaction_policy_matches_genome(self):
+        from capability_registry.scene_catalog import TRANSACTION_WRITES, TRANSACTION_READS
+        header=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source/omni_generated_transaction_policy.h"
+        self.assertEqual(header.read_text(encoding="utf-8"),transaction_policy_header())
+        self.assertEqual(TRANSACTION_WRITES,{4,5,7,12,14,16,17,19,20,21,23,26,27,29,31})
+        self.assertFalse(TRANSACTION_WRITES&TRANSACTION_READS)
+        self.assertFalse({10,36}&(TRANSACTION_WRITES|TRANSACTION_READS))
     def test_scalar_parameter_header_matches_genome(self):
         header=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source/omni_generated_scalar_parameters.h"
         self.assertEqual(header.read_text(encoding="utf-8"),scalar_parameter_header())

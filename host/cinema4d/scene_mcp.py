@@ -353,6 +353,21 @@ async def check(session,listed):
     await call("set_position",object_id=light,position=[0,400,-200])
     await call("commit_edit_transaction")
     if await call("get_position",object_id=light)!={"position":[0,400,-200]}: raise ValueError("commit mismatch")
+    await call("begin_edit_transaction")
+    temp=(await call("create_object",kind="null",parent_id=group))["object_id"]
+    temp_material=(await call("create_material",rgb_permille=[100,200,300]))["material_id"]
+    await call("assign_material",object_id=b,material_id=temp_material)
+    await call("set_point",object_id=mesh,index=3,position=[42,101,22])
+    await call("set_triangle",object_id=mesh,index=1,vertices=[0,2,3])
+    await call("set_material_color",material_id=material,rgb_permille=[300,400,500])
+    await call("set_scalar_keyframe",object_id=s,parameter="sphere.radius",frame=12,value=90)
+    await call("delete_leaf_object",object_id=a)
+    await call("rollback_edit_transaction")
+    for name,args in (("inspect_object",{"object_id":temp}),("get_material_color",{"material_id":temp_material}),("get_scalar_keyframe",{"object_id":s,"parameter":"sphere.radius","frame":12})):
+        bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids[name],"arguments":args})
+        if not bad.isError: raise ValueError("rolled back resource remained")
+    if (await call("inspect_object",object_id=a))["object_id"]!=a: raise ValueError("rollback did not restore original leaf")
+    if await call("get_point",object_id=mesh,index=3)!={"position":[30,100,20]}: raise ValueError("geometry rollback mismatch")
     await call("set_position",object_id=camera,position=[0,180,-950])
     if await call("render_preview",object_id=camera,width=128,height=96)!={"width":128,"height":96,"verified":True}: raise ValueError("preview mismatch")
     print("OMNI_STAGE scene_save",flush=True)
