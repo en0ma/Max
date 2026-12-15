@@ -25,10 +25,11 @@ struct SceneNodes {
         }
         return true;
     }
-    bool dense() const {
-        for(std::size_t i=0;i<nodes.size();++i) if((nodes[i]!=nullptr)!=(i<count)) return false;
+    bool precedes(std::uint32_t seq) const {
+        for(std::size_t i=0;i<nodes.size();++i) if(nodes[i] && i+1>=seq) return false;
         return true;
     }
+    bool contains(std::uint32_t id) const { return id && id<=nodes.size() && nodes[id-1]; }
 };
 inline std::uint32_t scene_kind(BaseObject* p) {
     if(p->GetType()==Onull) return 1;
@@ -42,9 +43,9 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
     const auto x=wire::read_u32(f,16),y=wire::read_u32(f,20),z=wire::read_u32(f,24);
     auto reply=[&](Code code,std::array<std::uint32_t,3> v={}) {return wire::response(seq,code,v);};
     if(!GeIsMainThread() || !doc || !root) return reply(Code::wrong_thread);
-    if(wire::read_u32(f,0)!=0x3130424f || !seq || wire::read_u32(f,28) || wire::read_u32(f,32)) return reply(Code::malformed);
+    if(wire::read_u32(f,0)!=0x3130424f || !seq || seq>32 || wire::read_u32(f,28) || wire::read_u32(f,32)) return reply(Code::malformed);
     SceneNodes tree;
-    if(!tree.visit(root->GetDown(),0,0) || !tree.dense()) return reply(Code::uncertain);
+    if(!tree.visit(root->GetDown(),0,0) || !tree.precedes(seq)) return reply(Code::uncertain);
     if(op==10) {
         if(id||x||y||z) return reply(Code::invalid);
         return reply(Code::ok,{static_cast<std::uint32_t>(tree.count),0,0});
@@ -52,13 +53,13 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
     if(op==4) {
         // id is the type, x the parent. Only reviewed built-in object types.
         if(id<1 || id>3 || y || z || tree.count==tree.nodes.size()) return reply(Code::invalid);
-        if(x>tree.count) return reply(Code::stale);
+        if(x && !tree.contains(x)) return reply(Code::stale);
         auto* parent=x?tree.nodes[x-1]:root;
         std::size_t depth=0;
         for(auto* p=parent;p && p!=root;p=p->GetUp()) if(++depth>=15) return reply(Code::invalid);
         auto* object=BaseObject::Alloc(id==1?Onull:id==2?Ocube:Osphere);
         if(!object) return reply(Code::invalid);
-        const auto next=static_cast<std::uint32_t>(tree.count+1);
+        const auto next=seq; // monotonic request identity, never recycled after deletion
         object->SetName(maxon::String("Object ")+maxon::String::IntToString(static_cast<Int32>(next)));
         auto* last=parent->GetDown();
         while(last && last->GetNext()) last=last->GetNext();
@@ -68,9 +69,22 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
     }
     SceneVectorCodec codec{};
     const bool vector_operation=ob_scene::codec(op,codec);
-    if(!vector_operation && op!=7 && op!=8 && op!=9) return reply(Code::invalid);
-    if(!id || id>tree.count) return reply(Code::stale);
+    if(!vector_operation && op!=7 && op!=8 && op!=9 && op!=16) return reply(Code::invalid);
+    if(!tree.contains(id)) return reply(Code::stale);
     auto* object=tree.nodes[id-1];
+    if(op==16) {
+        if(x||y||z||object->GetDown()) return reply(Code::invalid);
+        object->Remove();
+        BaseObject::Free(object);
+        SceneNodes remaining;
+        if(!remaining.visit(root->GetDown(),0,0) || !remaining.precedes(seq) ||
+           remaining.contains(id) || remaining.count+1!=tree.count) return reply(Code::uncertain);
+        for(std::uint32_t i=1;i<=tree.nodes.size();++i) {
+            if(i==id) continue;
+            if(remaining.contains(i)!=tree.contains(i) || remaining.parents[i-1]!=tree.parents[i-1]) return reply(Code::uncertain);
+        }
+        return reply(Code::ok,{id,0,0});
+    }
     if(op==9) {
         if(x||y||z) return reply(Code::invalid);
         return reply(Code::ok,{id,scene_kind(object),tree.parents[id-1]});

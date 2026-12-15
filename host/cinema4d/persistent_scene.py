@@ -67,7 +67,7 @@ class LiveScene:
         if not status:
             if op==4:
                 i,k,p=result
-                if i!=len(self.expected)+1 or (k,p)!=(ident,x): raise RuntimeError("create mismatch")
+                if i!=self.seq or i in self.expected or (k,p)!=(ident,x): raise RuntimeError("create mismatch")
                 self.expected[i]={"kind":k,"parent":p,"position":(0,0,0),"dimensions":None}
             elif op==5:
                 if result!=(x,y,z): raise RuntimeError("position response mismatch")
@@ -79,6 +79,10 @@ class LiveScene:
                 key,bias=("rotation_mrad",1000) if op==12 else ("scale_permille",0)
                 if result!=(x,y,z): raise RuntimeError("transform response mismatch")
                 self.expected[ident][key]=tuple(v-bias for v in result)
+            elif op==16:
+                if result!=(ident,0,0) or any(item["parent"]==ident for item in self.expected.values()): raise RuntimeError("delete response mismatch")
+                del self.expected[ident]
+                self.verify(self.doc,name)
             elif op==10:
                 self.closed=True
                 if result!=(len(self.expected),0,0): raise RuntimeError("count mismatch")

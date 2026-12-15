@@ -135,7 +135,7 @@ def city_response(raw,response):
 # Session requests use the same fixed wire sizes, separate negotiated mode.
 # Payload: id/type, three unsigned values, two reserved zeros.
 SCENE_MAX=32
-SCENE_CALLS=21
+SCENE_CALLS=27
 # Read the same reviewed catalog in the isolated c4dpy and client interpreters.
 import runpy as _runpy
 _SCENE_CATALOG=_runpy.run_path(str(Path(__file__).resolve().parents[2]/"capability_registry"/"scene_catalog.py"))
@@ -186,8 +186,9 @@ def scene_response(raw,response):
         if codec:
             if not _vector_bounds(row,(x,y,z)): raise ValueError("invalid vector response")
             if codec[0] in row["input_types"] and (x,y,z)!=(a,b,c): raise ValueError("vector readback mismatch")
-        elif op==4 and (not 1<=x<=64 or (y,z)!=(ident,a)): raise ValueError("create readback mismatch")
+        elif op==4 and (x!=seq or (y,z)!=(ident,a)): raise ValueError("create readback mismatch")
         elif op==9 and (x!=ident or y not in (1,2,3) or z>64): raise ValueError("inspect readback mismatch")
+        elif op==16 and (x,y,z)!=(ident,0,0): raise ValueError("delete readback mismatch")
     return status,(x,y,z)
 
 def run_exchange(executor,python,*,mcp_info=None,city=False,scene=False,scene_catalog=None,scene_identity=None):

@@ -26,6 +26,7 @@ SPECS=(
     ("get_rotation",13,"read",("GetRelRot",),"Read local HPB rotation in milliradians."),
     ("set_scale",14,"write",("SetRelScale","GetRelScale"),"Set positive local scale in thousandths (1000 is 1.0) and read back."),
     ("get_scale",15,"read",("GetRelScale",),"Read positive local scale in thousandths (1000 is 1.0)."),
+    ("delete_leaf_object",16,"write",("GetDown","Remove","Free"),"Delete an isolated leaf object; its identity is never reused."),
 )
 # The reviewed wire contract is the single source of MCP schemas and codecs.
 # Field types encode the semantic boundary, not arbitrary SDK types.
@@ -42,6 +43,7 @@ WIRE_CONTRACTS={
     13: ({"object_id":"object_id"},{"rotation_mrad":"rotation3"}),
     14: ({"object_id":"object_id","scale_permille":"scale3"},{"scale_permille":"scale3"}),
     15: ({"object_id":"object_id"},{"scale_permille":"scale3"}),
+    16: ({"object_id":"object_id"},{"object_id":"object_id","verified":"verified_true"}),
 }
 # Native value = (wire integer - bias) / factor. Bounds are reviewed semantic
 # units, not limits of the native SDK. Rotation is intentionally limited to

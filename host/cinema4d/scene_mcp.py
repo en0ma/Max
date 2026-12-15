@@ -85,6 +85,8 @@ def register(server,session,manifest=None):
                 if op==4 and (k,p)!=(frame[0],frame[1]): raise RuntimeError("create readback mismatch")
                 if op==9 and i!=frame[0]: raise RuntimeError("inspect readback mismatch")
                 out={"object_id":opaque(i),"kind":next(name for name,v in KINDS.items() if v==k),"parent_id":opaque(p)}
+            elif op==16:
+                out={"object_id":opaque(result[0]),"verified":True}
             elif vector_codec(row):
                 field,codec=vector_codec(row)
                 if field in row["input_types"] and result!=frame[1:]: raise RuntimeError("vector readback mismatch")
@@ -220,6 +222,14 @@ async def check(session,listed):
     if not bad.isError: raise ValueError("invalid identity accepted")
     wrong=await session.call_tool("invoke_capability",arguments={"capability_id":ids["set_cube_dimensions"],"arguments":{"object_id":s,"dimensions":[1,2,3]}})
     if not wrong.isError: raise ValueError("unsupported parameter accepted")
+    doomed=(await call("create_object",kind="null",parent_id=group))["object_id"]
+    if await call("delete_leaf_object",object_id=doomed)!={"object_id":doomed,"verified":True}: raise ValueError("delete mismatch")
+    replacement=(await call("create_object",kind="null",parent_id=group))["object_id"]
+    if replacement==doomed: raise ValueError("retired identity reused")
+    for name,target in (("inspect_object",doomed),("delete_leaf_object",group)):
+        bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids[name],"arguments":{"object_id":target}})
+        if not bad.isError: raise ValueError("stale identity or non-leaf deletion accepted")
+    if await call("delete_leaf_object",object_id=replacement)!={"object_id":replacement,"verified":True}: raise ValueError("replacement deletion mismatch")
     print("OMNI_STAGE scene_save",flush=True)
     if await call("save_scene")!={"objects":4,"verified":True}: raise ValueError("save mismatch")
     bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["get_position"],"arguments":{"object_id":a}})
