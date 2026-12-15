@@ -47,11 +47,19 @@ class SceneTests(unittest.TestCase):
         with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,1,6,0,0,0))
     def test_catalog_requires_discovered_symbols_and_never_promotes(self):
         from capability_registry.scene_catalog import build, contracts, lab_catalog
-        labels=[{"kind":"function_declarator","label":s+"()"} for row in contracts() for s in row["native_symbols"]]
+        # Inventory may emit a bare identifier or a full declarator.
+        labels=[{"kind":"function_declarator","label":s if s=="InsertObject" else s+"()"} for row in contracts() for s in row["native_symbols"]]
         records=[{"header":"frameworks/cinema.framework/source/fixture.h","symbols":labels}]
         manifest=build(records,"a"*64)
         self.assertEqual(len(lab_catalog(manifest)),7)
         self.assertFalse(manifest["runtime_enabled"])
+        save=next(row for row in manifest["capabilities"] if row["name"]=="save_scene")
+        self.assertEqual(save["native_symbols"],[])
+        self.assertIsNone(save["syntax_symbols_observed"])
+        self.assertEqual(save["host_api_symbols"],["c4d.documents.SaveDocument","c4d.documents.LoadDocument"])
+        self.assertEqual(save["host_api_verification"],"live_save_reopen_required")
+        without_insert=[item for item in labels if item["label"]!="InsertObject"]
+        with self.assertRaises(ValueError): lab_catalog(build([{**records[0],"symbols":without_insert}],"a"*64))
         self.assertTrue(all(not row["runtime_enabled"] for row in manifest["capabilities"]))
         with self.assertRaises(ValueError): lab_catalog(build([],"a"*64))
         manifest["capabilities"][0]["opcode"]=99

@@ -51,3 +51,7 @@ The legacy `existing-host.yml` and `direct-account.yml` workflows are manual-onl
 ## Centralized regression test layout
 
 All test modules and native C++ test programs/IPC fixture now live in `tests/`, separated into Cinema 4D, native and research/control-plane suites. The automatic Windows job discovers Cinema 4D tests; Linux runs the native fixtures, registry/IPC and every other Python test package. The real SDK build remains an independent regression job; live workflows remain manual. Prior SDK build 49554835695 compiled and linked successfully but failed reviewed SDK symbol discovery. This change reports the specific missing reviewed hints without weakening that gate.
+
+## Real SDK discovery evidence correction
+
+Run 49557108951 compiled and linked the actual module but reported missing InsertObject and LoadDocument hints. The syntax inventory may store bare function identifiers rather than complete declarators; the catalog now accepts either form only in function-declaration/definition records. SaveDocument and LoadDocument are called by the trusted Python host adapter, not by the native module, so they are separately recorded as host API dependencies requiring live save/reopen evidence, not falsely required or counted as discovered C++ symbols. The native symbol gate remains fail-closed, including InsertObject. Fixture tests cover both bare identifiers and missing native dependencies. Actual SDK and live verification are pending.

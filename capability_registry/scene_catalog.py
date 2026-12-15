@@ -20,7 +20,7 @@ SPECS=(
     ("set_cube_dimensions",7,"write",("SetParameter","GetParameter"),"Set reviewed cube dimension parameter and read back."),
     ("get_cube_dimensions",8,"read",("GetParameter",),"Read reviewed cube dimension parameter."),
     ("inspect_object",9,"read",("GetType","GetUp"),"Inspect stable object identity, type and parent."),
-    ("save_scene",10,"write",("SaveDocument","LoadDocument"),"Save and reopen the isolated scene; close the session."),
+    ("save_scene",10,"write",(),"Save and reopen the isolated scene; close the session."),
 )
 def contracts():
     out=[]
@@ -28,6 +28,10 @@ def contracts():
         row={"id":REGISTRY["key_for"]("scene.lab.v1:"+name),"name":name,"opcode":op,
              "effect":effect,"native_symbols":list(methods),"description":description,
              "review_scope":"isolated_scene_lab","runtime_enabled":False}
+        if name=="save_scene":
+            # Persistence is performed by the trusted Python host adapter, not a native C++ call.
+            row["host_api_symbols"]=["c4d.documents.SaveDocument","c4d.documents.LoadDocument"]
+            row["host_api_verification"]="live_save_reopen_required"
         if name=="get_position":
             sig=REGISTRY["signature"]("BaseObject","GetRelPos","Vector",())
             row["related_signature_id"]=REGISTRY["key_for"](sig)
@@ -37,12 +41,15 @@ def contracts():
 def discovered_symbols(records):
     wanted={m for _,_,_,methods,_ in SPECS for m in methods}
     seen=set()
-    pattern=re.compile(r"\b("+"|".join(sorted(wanted))+r")\s*\(")
+    pattern=re.compile(r"(?:[A-Za-z_][A-Za-z0-9_]*::)*("+"|".join(sorted(wanted))+r")(?:\s*\(.*)?",re.DOTALL)
     for record in records:
         if "cinema.framework" not in record["header"].split("/"): continue
         for symbol in record["symbols"]:
             if symbol["kind"] not in ("function_declarator","function_definition"): continue
-            seen.update(pattern.findall(symbol["label"]))
+            # The inventory stores the named declarator child: often a bare
+            # identifier, not a complete signature with parentheses.
+            match=pattern.fullmatch(symbol["label"].strip())
+            if match: seen.add(match.group(1))
     return seen
 
 def build(records,sdk_hash):
@@ -50,7 +57,7 @@ def build(records,sdk_hash):
     seen=discovered_symbols(records)
     rows=contracts()
     for row in rows:
-        row["syntax_symbols_observed"]=all(s in seen for s in row["native_symbols"])
+        row["syntax_symbols_observed"]=all(s in seen for s in row["native_symbols"]) if row["native_symbols"] else None
     return {"schema_version":1,"evidence":"scene_reviewed_contracts_sdk_syntax",
             "sdk_archive_sha256":sdk_hash,"runtime_enabled":False,"capabilities":rows}
 
@@ -61,7 +68,7 @@ def lab_catalog(manifest=None):
         raise ValueError("invalid scene catalog")
     if not re.fullmatch("[0-9a-f]{64}",str(manifest.get("sdk_archive_sha256",""))): raise ValueError("invalid SDK fingerprint")
     observed=manifest.get("capabilities")
-    if observed!=[{**row,"syntax_symbols_observed":True} for row in rows]:
+    if observed!=[{**row,"syntax_symbols_observed":True if row["native_symbols"] else None} for row in rows]:
         raise ValueError("reviewed SDK symbols incomplete or catalog changed")
     return observed
 
@@ -76,7 +83,7 @@ def main():
     # Report only our reviewed symbol labels, never private SDK declarations.
     seen=discovered_symbols(json.loads(a.index.read_text(encoding="utf-8")))
     missing={row["name"]:[name for name in row["native_symbols"] if name not in seen]
-             for row in manifest["capabilities"] if not row["syntax_symbols_observed"]}
+             for row in manifest["capabilities"] if row["syntax_symbols_observed"] is False}
     if missing:
         print(json.dumps({"missing_reviewed_symbol_hints":missing},sort_keys=True),flush=True)
     lab_catalog(manifest)
