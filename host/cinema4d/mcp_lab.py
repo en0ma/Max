@@ -8,7 +8,33 @@ import secrets
 import socket
 import sys
 import threading
-from typing import Annotated
+from typing import Annotated, Literal
+from pydantic import BaseModel, Field
+
+Dimension=Annotated[int,Field(strict=True,ge=1,le=10000)]
+Dimensions=Annotated[list[Dimension],Field(min_length=3,max_length=3)]
+Scope=Literal['disposable_scratch_cube']
+
+class HostInfo(BaseModel):
+    host: str
+    version: int
+    pid: int
+    scope: Scope
+    persistent: Literal[False]
+
+class Capabilities(BaseModel):
+    operations: list[str]
+    scope: Scope
+
+class CubeRead(BaseModel):
+    dimensions: Dimensions
+    scope: Scope
+
+class CubeWrite(CubeRead):
+    verified: Literal[True]
+
+def stage(value):
+    print('OMNI_STAGE '+value,flush=True)
 
 RPC=runpy.run_path(str(Path(__file__).with_name("rpc_lab.py")))
 NAMES={"get_host_info","list_capabilities","read_cube_dimensions","set_cube_dimensions"}
@@ -65,11 +91,6 @@ class ScratchSession:
 
 def run_server():
     from mcp.server.fastmcp import FastMCP
-    from pydantic import Field
-    # Resolve annotations in module globals for SDK/Pydantic schema generation.
-    global Dimension, Dimensions
-    Dimension=Annotated[int,Field(strict=True,ge=1,le=10000)]
-    Dimensions=Annotated[list[Dimension],Field(min_length=3,max_length=3)]
     config=json.loads(os.environ.pop("OMNI_MCP_SESSION"))
     token=bytes.fromhex(config["token"])
     if len(token)!=32 or type(config["port"]) is not int or not 1<=config["port"]<=65535:
@@ -77,37 +98,40 @@ def run_server():
     session=ScratchSession(config["port"],token)
     server=FastMCP("OmniBridge Scratch Lab")
     @server.tool()
-    def get_host_info() -> dict:
+    def get_host_info() -> HostInfo:
         """Return launch-time host identity and the restricted lab scope."""
-        return {**config["mcp_info"],"scope":"disposable_scratch_cube","persistent":False}
+        return HostInfo(**config["mcp_info"],scope="disposable_scratch_cube",persistent=False)
     @server.tool()
-    def list_capabilities() -> dict:
+    def list_capabilities() -> Capabilities:
         """List only the reviewed operations exposed by this bounded session."""
-        return {"operations":sorted(NAMES),"scope":"disposable_scratch_cube"}
+        return Capabilities(operations=sorted(NAMES),scope="disposable_scratch_cube")
     @server.tool()
-    def read_cube_dimensions() -> dict:
+    def read_cube_dimensions() -> CubeRead:
         """Read a newly allocated scratch cube. Once per session."""
-        return session.read()
+        return CubeRead(**session.read())
     @server.tool()
-    def set_cube_dimensions(expected: Dimensions, desired: Dimensions) -> dict:
+    def set_cube_dimensions(expected: Dimensions, desired: Dimensions) -> CubeWrite:
         """Compare and set scratch cube dimensions, then read back. Once after read."""
-        return session.write(expected,desired)
+        return CubeWrite(**session.write(expected,desired))
     try:
         server.run(transport="stdio")
     finally:
         session.close()
 
 async def check_session(config):
+    stage('sdk_import')
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
-    env={k:v for k,v in os.environ.items() if k.upper() in
-         {"SYSTEMROOT","WINDIR","PATH","TEMP","TMP","SYSTEMDRIVE","HOME","USERPROFILE","LD_LIBRARY_PATH"}}
+    env=RPC["child_environment"](os.environ)
     env["OMNI_MCP_SESSION"]=json.dumps(config)
     parameters=StdioServerParameters(command=sys.executable,args=["-I",str(Path(__file__).resolve()),"--server"],env=env)
+    stage('stdio_connect')
     async with stdio_client(parameters) as (reader,writer):
         async with ClientSession(reader,writer) as session:
+            stage('initialize')
             initialized=await session.initialize()
             if initialized.serverInfo.name!="OmniBridge Scratch Lab": raise ValueError("unexpected server")
+            stage('list_tools')
             listed=await session.list_tools()
             if {tool.name for tool in listed.tools}!=NAMES: raise ValueError("unexpected tool surface")
             async def call(name,args=None):
@@ -115,22 +139,29 @@ async def check_session(config):
                 if result.isError or not isinstance(result.structuredContent,dict):
                     raise RuntimeError("MCP tool failed")
                 return result.structuredContent
+            stage("host_info")
             info=await call("get_host_info")
             if any(info.get(k)!=v for k,v in config["mcp_info"].items()) or info.get("persistent") is not False:
                 raise ValueError("host metadata mismatch")
+            stage("capabilities")
             if set((await call("list_capabilities"))["operations"])!=NAMES:
                 raise ValueError("capability mismatch")
+            stage("invalid_arguments")
             invalid=await session.call_tool("set_cube_dimensions",arguments={"expected":[0,2,3],"desired":[4,5,6]})
             if not invalid.isError: raise ValueError("invalid dimensions accepted")
+            stage("native_read")
             before=(await call("read_cube_dimensions"))["dimensions"]
             if not RPC["dims"](before): raise ValueError("invalid native read")
             desired=[secrets.randbelow(900)+101 for _ in range(3)]
             if desired==before: desired=[1,2,3] if before!=[1,2,3] else [4,5,6]
+            stage("native_write")
             result=await call("set_cube_dimensions",{"expected":before,"desired":desired})
             if result.get("dimensions")!=desired or result.get("verified") is not True:
                 raise ValueError("MCP native readback mismatch")
+            stage("replay_rejection")
             replay=await session.call_tool("read_cube_dimensions",arguments={})
             if not replay.isError: raise ValueError("repeated read accepted")
+            stage("session_close")
 
 def run_client(config):
     asyncio.run(asyncio.wait_for(check_session(config),timeout=35))

@@ -21,8 +21,22 @@ class MCPLabTests(unittest.TestCase):
         self.assertTrue(report["auth_rejected"])
         self.assertEqual(report["batches"],2)
         self.assertEqual(len(calls),2)
+        self.assertEqual(report["client_stage"],"complete")
+        self.assertEqual(report["client_exit_code"],0)
     def test_bad_native_response_cannot_pass_mcp(self):
-        report=rpc.run_exchange(lambda raw:b"bad",sys.executable,mcp_info={"host":"fixture","version":1,"pid":123})
+        calls=[]
+        def broken(raw):
+            calls.append(raw)
+            return b"bad"
+        report=rpc.run_exchange(broken,sys.executable,mcp_info={"host":"fixture","version":1,"pid":123})
         self.assertFalse(report["verified"])
         self.assertEqual(report["batches"],0)
+        self.assertEqual(len(calls),1,report)
+        self.assertTrue(report["auth_rejected"],report)
+        self.assertEqual(report["client_stage"],"native_read")
+    def test_safe_child_environment_and_trace(self):
+        env=rpc.child_environment({"APPDATA":"fixture","LOCALAPPDATA":"fixture","PATH":"fixture","MAXON_PASSWORD":"secret","GITHUB_TOKEN":"secret","OMNI_MCP_SESSION":"secret"})
+        self.assertEqual(set(env),{"APPDATA","LOCALAPPDATA","PATH"})
+        data=rpc.child_diagnostics(b"OMNI_STAGE initialize\nOMNI_ERROR ValueError\nOMNI_ERROR secret\nOMNI_STAGE secret\nsecret")
+        self.assertEqual(data,{"client_stage":"initialize","client_error_type":"ValueError"})
 if __name__=="__main__": unittest.main()

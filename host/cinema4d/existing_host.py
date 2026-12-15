@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 import tempfile
 from host.cinema4d.trial_lab import run_host, MARKERS
+from host.cinema4d.rpc_lab import STAGES, ERROR_TYPES, BROKER_STAGES
 
 def safe_error(value):
     return value if value in ("RuntimeError","TypeError","ValueError","AttributeError","ReferenceError","OSError","SystemError","MemoryError","AssertionError","NotImplementedError","FileNotFoundError","JSONDecodeError","OtherException") else None
@@ -41,6 +42,11 @@ def assess(ok,data,console,diagnostics):
                   mcp_pid not in (rpc_pid,data.get("pid")) and
                   console.count(b"OmniBridge: external RPC native mailbox batch completed")>=4)
     return {"mcp_roundtrip_verified":bool(mcp_verified),
+            "mcp_client_stage":mcp.get("client_stage") if mcp.get("client_stage") in STAGES else None,
+            "mcp_client_error_type":mcp.get("client_error_type") if mcp.get("client_error_type") in ERROR_TYPES else None,
+            "mcp_broker_stage":mcp.get("broker_stage") if mcp.get("broker_stage") in BROKER_STAGES else None,
+            "mcp_broker_error_type":mcp.get("broker_error_type") if mcp.get("broker_error_type") in ERROR_TYPES else None,
+            "mcp_client_exit_code":mcp.get("client_exit_code") if type(mcp.get("client_exit_code")) is int else None,
             "mcp_client_pid":mcp_pid if type(mcp_pid) is int and mcp_pid>0 else None,
             "mcp_native_batches":mcp.get("batches") if type(mcp.get("batches")) is int and 0<=mcp["batches"]<=2 else None,
             "mcp_auth_rejected":mcp.get("auth_rejected") is True,

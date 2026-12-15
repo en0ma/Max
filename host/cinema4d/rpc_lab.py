@@ -10,6 +10,7 @@ import struct
 import subprocess
 import sys
 import threading
+import tempfile
 import time
 from concurrent.futures import Future
 
@@ -17,6 +18,39 @@ REQ=struct.Struct("<4sII6I")
 RES=struct.Struct("<4sII3I")
 MAGIC=b"OB01"
 LIMIT=12
+ENV_KEYS={"SYSTEMROOT","WINDIR","PATH","TEMP","TMP","SYSTEMDRIVE","HOME","USERPROFILE",
+          "LD_LIBRARY_PATH","COMSPEC","PATHEXT","APPDATA","LOCALAPPDATA","PROGRAMDATA",
+          "PROGRAMFILES","PROGRAMFILES(X86)","PROGRAMW6432","COMMONPROGRAMFILES",
+          "COMMONPROGRAMFILES(X86)","HOMEDRIVE","HOMEPATH","ALLUSERSPROFILE","USERNAME",
+          "PROCESSOR_ARCHITECTURE","NUMBER_OF_PROCESSORS","OS"}
+STAGES={"configuration","sdk_import","stdio_connect","initialize","list_tools","host_info",
+        "capabilities","invalid_arguments","native_read","native_write","replay_rejection",
+        "session_close","complete","raw_client"}
+ERROR_TYPES={"RuntimeError","ValueError","TypeError","AttributeError","ImportError",
+             "ModuleNotFoundError","OSError","FileNotFoundError","PermissionError",
+             "TimeoutError","EOFError","ConnectionError","ConnectionResetError",
+             "BrokenPipeError","ExceptionGroup","ValidationError","McpError",
+             "JSONDecodeError","CancelledError","AssertionError","OtherException"}
+BROKER_STAGES={"listen","reject_auth","accept_auth","read_batch","owner_dispatch","respond","complete"}
+
+def child_environment(source):
+    return {k:v for k,v in source.items() if k.upper() in ENV_KEYS}
+
+def error_type(exc):
+    name=type(exc).__name__
+    return name if name in ERROR_TYPES else "OtherException"
+
+def child_diagnostics(raw):
+    report={"client_stage":None,"client_error_type":None}
+    for line in raw.splitlines():
+        if line.startswith(b"OMNI_STAGE "):
+            stage=line[len(b"OMNI_STAGE "):].decode("ascii",errors="ignore")
+            if stage in STAGES: report["client_stage"]=stage
+        elif line.startswith(b"OMNI_ERROR "):
+            name=line[len(b"OMNI_ERROR "):].decode("ascii",errors="ignore")
+            if name in ERROR_TYPES: report["client_error_type"]=name
+    return report
+
 
 def recv_exact(sock,n):
     out=bytearray()
@@ -69,25 +103,36 @@ def run_exchange(executor,python,*,mcp_info=None):
     """Owner calls executor; worker sees only bytes, never host objects."""
     limit=45 if mcp_info is not None else LIMIT
     pending=queue.Queue(maxsize=1)
-    report={"verified":False,"auth_rejected":False,"batches":0,"client_pid":None}
+    stop=threading.Event()
+    report={"verified":False,"auth_rejected":False,"batches":0,"client_pid":None,
+            "client_exit_code":None,"client_stage":None,"client_error_type":None,
+            "broker_stage":"listen","broker_error_type":None}
     token=secrets.token_bytes(32)
     proc=None
     worker=None
-    with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as listener:
+    with socket.socket(socket.AF_INET,socket.SOCK_STREAM) as listener, tempfile.TemporaryFile() as trace:
         listener.bind(("127.0.0.1",0))
         listener.listen(2)
-        listener.settimeout(limit)
+        listener.settimeout(.2)
         port=listener.getsockname()[1]
+        deadline=time.monotonic()+limit
+        def accept():
+            while not stop.is_set() and time.monotonic()<deadline:
+                try: return listener.accept()
+                except socket.timeout: continue
+            raise TimeoutError("accept stopped")
         def serve():
             try:
-                sock,_=listener.accept()
+                report["broker_stage"]="reject_auth"
+                sock,_=accept()
                 with sock:
                     sock.settimeout(limit)
                     if hmac.compare_digest(recv_exact(sock,32),token):
                         raise ValueError("expected rejection probe")
                     sock.sendall(b"\0")
                     report["auth_rejected"]=True
-                sock,_=listener.accept()
+                report["broker_stage"]="accept_auth"
+                sock,_=accept()
                 with sock:
                     sock.settimeout(limit)
                     if not hmac.compare_digest(recv_exact(sock,32),token):
@@ -95,46 +140,54 @@ def run_exchange(executor,python,*,mcp_info=None):
                         return
                     sock.sendall(b"\1")
                     for index in range(2):
+                        report["broker_stage"]="read_batch"
                         raw=recv_exact(sock,(index+1)*REQ.size)
                         validate_batch(raw,index)
                         future=Future()
+                        report["broker_stage"]="owner_dispatch"
                         pending.put((raw,future),timeout=limit)
                         response=future.result(timeout=limit)
                         parse_response(response,index+1)
+                        report["broker_stage"]="respond"
                         sock.sendall(response)
                         report["batches"]+=1
-            except Exception:
-                return
+                report["broker_stage"]="complete"
+            except Exception as exc:
+                report["broker_error_type"]=error_type(exc)
         try:
             # Explicitly avoid inheriting account or GitHub credentials.
-            env={k:v for k,v in os.environ.items() if k.upper() in
-                 {"SYSTEMROOT","WINDIR","PATH","TEMP","TMP","SYSTEMDRIVE","HOME","USERPROFILE","LD_LIBRARY_PATH"}}
+            env=child_environment(os.environ)
             proc=subprocess.Popen([str(Path(python).resolve(strict=True)),"-I",str(Path(__file__).resolve()),"--client"],
-                stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=env)
+                stdin=subprocess.PIPE,stdout=trace,stderr=subprocess.DEVNULL,env=env)
             report["client_pid"]=proc.pid
             proc.stdin.write(json.dumps({"port":port,"token":token.hex(),"mcp_info":mcp_info}).encode())
             proc.stdin.close()
             worker=threading.Thread(target=serve,daemon=True)
             worker.start()
-            deadline=time.monotonic()+limit
             while worker.is_alive() and time.monotonic()<deadline:
+                if proc.poll() is not None: break
                 try: raw,future=pending.get(timeout=.1)
                 except queue.Empty: continue
                 try: future.set_result(executor(raw))
                 except Exception: future.set_exception(RuntimeError("owner execution failed"))
-            if worker.is_alive(): return report
-            worker.join()
+            if worker.is_alive() and proc.poll() is None: return report
+            stop.set()
+            worker.join(timeout=2)
             code=proc.wait(timeout=max(.1,deadline-time.monotonic()))
-            report["verified"]=code==0 and report["auth_rejected"] and report["batches"]==2
-        except Exception:
-            pass
+            report["verified"]=code==0 and not worker.is_alive() and report["auth_rejected"] and report["batches"]==2
+        except Exception as exc:
+            report["client_error_type"]=error_type(exc)
         finally:
+            stop.set()
             if proc is not None and proc.poll() is None:
                 proc.kill()
                 proc.wait(timeout=2)
+            if proc is not None: report["client_exit_code"]=proc.returncode
             if worker is not None and worker.is_alive():
-                listener.close()
-                worker.join(timeout=limit+1)
+                worker.join(timeout=2)
+            trace.seek(0)
+            details=child_diagnostics(trace.read(8192))
+            report.update({k:v for k,v in details.items() if v is not None})
     return report
 
 def run_live(*,mcp=False):
@@ -162,9 +215,16 @@ def run_live(*,mcp=False):
     return run_exchange(execute,os.environ["OMNI_RPC_CLIENT_PYTHON"],mcp_info=info)
 
 if __name__=="__main__" and sys.argv[1:]==["--client"]:
-    config=json.loads(sys.stdin.buffer.read(1024))
-    if config.get("mcp_info") is not None:
-        import runpy
-        runpy.run_path(str(Path(__file__).with_name("mcp_lab.py")))["run_client"](config)
-    else:
-        client(config["port"],bytes.fromhex(config["token"]))
+    try:
+        print("OMNI_STAGE configuration",flush=True)
+        config=json.loads(sys.stdin.buffer.read(1024))
+        if config.get("mcp_info") is not None:
+            import runpy
+            runpy.run_path(str(Path(__file__).with_name("mcp_lab.py")))["run_client"](config)
+        else:
+            print("OMNI_STAGE raw_client",flush=True)
+            client(config["port"],bytes.fromhex(config["token"]))
+        print("OMNI_STAGE complete",flush=True)
+    except Exception as exc:
+        print("OMNI_ERROR "+error_type(exc),flush=True)
+        raise SystemExit(1)
