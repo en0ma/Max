@@ -15,6 +15,7 @@ ROOT=str(Path(__file__).resolve().parents[2])
 if ROOT not in sys.path: sys.path.insert(0,ROOT)
 from capability_registry.scene_catalog import lab_catalog, contracts, vector_codec, SCALAR_PARAMETERS, OBJECT_KINDS, TRANSACTION_WRITES, TRANSACTION_READS
 from capability_registry.scene_schema import compile_models
+from capability_registry.genome import generated_read_routes
 from host.cinema4d.preview import MAX_PNG_BYTES, png_bytes_receipt
 
 TOOLS={row["name"] for row in contracts()}
@@ -49,8 +50,10 @@ def transaction_after(active,op):
 
 def register(server,session,manifest=None):
     rows=lab_catalog(manifest)
+    aliases=generated_read_routes(rows)
     by_id={row["id"]:row for row in rows}
-    models={row["id"]:compile_models(row) for row in rows}
+    by_id.update(aliases)
+    models={ident:compile_models(row) for ident,row in by_id.items()}
     namespace=secrets.token_hex(16)
     sequence=0
     closed=False
@@ -174,6 +177,8 @@ def register(server,session,manifest=None):
     def search_capabilities(query:str="")->CatalogResult:
         """Search reviewed capabilities by name, description or SDK symbol."""
         if len(query)>128: raise ValueError("query too long")
+        if query in aliases:
+            return CatalogResult(capabilities=[aliases[query]])
         words=query.casefold().split()
         return CatalogResult(capabilities=[r for r in rows if all(w in " ".join([r["name"],r["description"],*r["native_symbols"],*r.get("host_api_symbols",[])]).casefold() for w in words)])
     @server.tool()
@@ -223,6 +228,7 @@ def register(server,session,manifest=None):
 async def check(session,listed):
     if {tool.name for tool in listed.tools}!=GENERIC: raise ValueError("unexpected scene tool surface")
     ids={}
+    canonical={}
     async def call(name,**args):
         r=await session.call_tool("invoke_capability",arguments={"capability_id":ids[name],"arguments":args})
         if r.isError:
@@ -251,8 +257,21 @@ async def check(session,listed):
     if search.isError or {r["name"] for r in search.structuredContent["capabilities"]}!={"get_position","set_position"}: raise ValueError("capability search mismatch")
     for row in observed:
         ids[row["name"]]=row["id"]
+        if "invocable_signature_id" in row:
+            ident=row["invocable_signature_id"]
+            native=await session.call_tool("describe_capability",arguments={"capability_id":ident})
+            if native.isError or native.structuredContent["capability"]["semantic_capability_id"]!=row["id"] or native.structuredContent["capability"]["id"]!=ident:
+                raise ValueError("canonical signature description mismatch")
+            exact=await session.call_tool("search_capabilities",arguments={"query":ident})
+            if exact.isError or exact.structuredContent["capabilities"]!=[native.structuredContent["capability"]]:
+                raise ValueError("canonical signature discovery mismatch")
+            canonical[row["name"]]=ident
         desc=await session.call_tool("describe_capability",arguments={"capability_id":row["id"]})
         if desc.isError or desc.structuredContent.get("capability")!=row or desc.structuredContent["input_schema"].get("type")!="object" or desc.structuredContent["output_schema"].get("type")!="object": raise ValueError("capability schema mismatch")
+    if set(canonical)!={"get_position","get_world_position","get_rotation","get_scale"}:
+        raise ValueError("unexpected canonical read surface")
+    # Use canonical IDs for the existing getter calls; no extra native budget.
+    ids.update(canonical)
     bad=await session.call_tool("invoke_capability",arguments={"capability_id":"ob:"+"0"*32,"arguments":{}})
     if not bad.isError: raise ValueError("unknown capability accepted")
     bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["create_object"],"arguments":{"kind":"cube","unexpected":1}})

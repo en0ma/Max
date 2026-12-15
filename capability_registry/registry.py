@@ -135,6 +135,10 @@ def main():
     a.out.mkdir(parents=True,exist_ok=True)
     (a.out/"capability-registry.private.json").write_text(json.dumps(registry,indent=2),encoding="utf-8")
     (a.out/"capability-summary.json").write_text(json.dumps(summary,indent=2),encoding="utf-8")
+    from capability_registry.genome import build_genome
+    from capability_registry.scene_catalog import contracts as scene_contracts
+    genome=build_genome(registry,scene_contracts())
+    (a.out/"application-genome.private.json").write_text(json.dumps(genome,indent=2),encoding="utf-8")
     print(json.dumps(summary,indent=2))
 if __name__=="__main__":
     main()

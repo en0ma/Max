@@ -157,6 +157,10 @@ def contracts():
             sig=REGISTRY["signature"]("BaseObject",NATIVE_READBACKS[op],"Vector",())
             row["related_signature_id"]=REGISTRY["key_for"](sig)
             row["native_readback_signature"]=sig
+            # A getter can be invoked by canonical identity only through this
+            # reviewed semantic codec; a write's readback is not a write alias.
+            if effect=="read":
+                row["invocable_signature_id"]=row["related_signature_id"]
         if op in NATIVE_SETTERS:
             sig=setter_signature(NATIVE_SETTERS[op])
             row["native_setter_signature"]=sig

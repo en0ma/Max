@@ -138,6 +138,28 @@ class SceneTests(unittest.TestCase):
         self.assertEqual(objects[3]["size"],(150,300,150))
         self.assertNotIn("material",objects[3])
         self.assertEqual(objects[32]["points"][3],(10030,10100,10020))
+    def test_owner_selects_canonical_generated_read_route(self):
+        from host.cinema4d.scene_owner import SceneOwner
+        from capability_registry.scene_catalog import contracts
+        from capability_registry.linker import Context, Linker
+        identity=("a"*64,"fixture","b"*64)
+        def execute(raw):
+            _,seq,op,*_=rpc.REQ.unpack(raw)
+            self.assertEqual(op,6)
+            return rpc.RES.pack(rpc.MAGIC,seq,0,10000,10000,10000)
+        owner=SceneOwner(execute,None,identity)
+        row=next(r for r in contracts() if r["opcode"]==6)
+        ident=row["invocable_signature_id"]
+        ctx=Context(*identity,owner.session,frozenset({"isolated_scene_lab"}),
+                    frozenset({"capability:"+ident,"effect:read"}),True)
+        linker=owner.dispatcher.linker
+        self.assertEqual(linker.resolve(ident,ctx).strategy,"generated_cpp")
+        self.assertEqual(Linker({"capabilities":list(linker.capabilities.values())},
+                               [r for rs in linker.routes.values() for r in rs]).resolve(ident,ctx).status,"no_verified_route")
+        raw=rpc.scene_request(1,6,1)
+        self.assertEqual(rpc.scene_response(raw,owner.execute(raw)),(0,(10000,10000,10000)))
+        self.assertEqual(owner.counts,{6:(1,0)})
+
     def test_transaction_preflight_transitions(self):
         from host.cinema4d.scene_mcp import transaction_after, Rejected
         self.assertTrue(transaction_after(False,33))

@@ -254,6 +254,10 @@ For credentialed runs, configure `MAXON_EMAIL` and `MAXON_PASSWORD` as GitHub Ac
 
 **Make the repository private before attaching a self-hosted runner.** Never run untrusted pull-request code on a machine with credentials, proprietary SDKs or a licensed host. Keep production plugin identifiers separate from experimental defaults. Only activate or assign licenses permitted on the chosen device.
 
+### Canonical signature bridge
+
+The registry CLI also emits a private Application Genome graph joining research observations to reviewed semantic contracts by exact signature ID. Four reviewed generated vector getters can be described and invoked by their canonical signature IDs through the existing MCP endpoints. Their semantic contracts still define the bounded units and ownership checks. The owner selects an acceptance-only generated-C++ route for these reads; other operations retain their existing registered command routes. Research observations never grant invocation permission. The 96-call composition exercises the canonical getter IDs without adding native opcodes. General signature synthesis, broader executable codecs and production authorization remain incomplete.
+
 ## Repository map
 
 ```text
