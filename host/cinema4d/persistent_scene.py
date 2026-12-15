@@ -49,11 +49,15 @@ def discover_reviewed_parameters(c4d,obj,specs):
     return available,writable
 
 class LiveScene:
-    def __init__(self,nonce,plugin_id):
+    def __init__(self,nonce,plugin_id,*,scene_path=None,receipt_path=None,preview_path=None):
         import c4d
         self.c4d=c4d
         self.nonce=nonce
         self.plugin_id=plugin_id
+        self.scene_path=scene_path
+        self.receipt_path=receipt_path
+        self.preview_path=preview_path
+        self.resume_pending=False
         self.doc=c4d.documents.BaseDocument()
         self.root=c4d.BaseObject(c4d.Onull)
         if self.root is None: raise RuntimeError("scene root allocation failed")
@@ -67,6 +71,30 @@ class LiveScene:
         self.doc.SetFps(24)
         self.closed=False
         self.seq=0
+    @classmethod
+    def resume(cls,nonce,plugin_id,checkpoint,*,scene_path,receipt_path,preview_path):
+        import c4d
+        from host.cinema4d.sessions import restore_expected, canonical
+        self=cls.__new__(cls)
+        self.c4d=c4d; self.nonce=nonce; self.plugin_id=plugin_id
+        self.scene_path=scene_path; self.receipt_path=receipt_path; self.preview_path=preview_path
+        self.resume_pending=True; self.closed=False; self.transaction=None; self.preview=None
+        self.seq=checkpoint["sequence"]
+        self.expected,self.materials=restore_expected(checkpoint)
+        self.doc=c4d.documents.LoadDocument(str(checkpoint["path"]),c4d.SCENEFILTER_OBJECTS|c4d.SCENEFILTER_MATERIALS,None)
+        if self.doc is None: raise RuntimeError("checkpoint load failed")
+        self.root=self.doc.GetFirstObject()
+        try:
+            self.verify(self.doc,"OmniBridge Composed Scene")
+            if self.doc.GetFps()!=24 or canonical(self.edit_state())!=checkpoint["state"]:
+                raise RuntimeError("checkpoint scene state mismatch")
+            c4d.documents.InsertBaseDocument(self.doc)
+            c4d.documents.SetActiveDocument(self.doc)
+        except Exception:
+            c4d.documents.KillDocument(self.doc)
+            raise
+        return self
+
     def verify(self,doc,name):
         c4d=self.c4d
         root=doc.GetFirstObject()
@@ -177,7 +205,11 @@ class LiveScene:
         op=RPC["scene_validate"](raw,self.seq+1)
         self.seq+=1
         _,_,_,ident,x,y,z,index,_=RPC["REQ"].unpack(raw)
-        self.root.SetName("OmniBridge Session Challenge "+self.nonce+" "+raw.hex())
+        self.c4d.documents.SetActiveDocument(self.doc)
+        if self.c4d.documents.GetActiveDocument()!=self.doc: raise RuntimeError("active document mismatch")
+        prefix="OmniBridge Resume Challenge " if self.resume_pending else "OmniBridge Session Challenge "
+        self.root.SetName(prefix+self.nonce+" "+raw.hex())
+        self.resume_pending=False
         self.c4d.CallCommand(self.plugin_id)
         name=self.root.GetName()
         prefix="OmniBridge Session Response "+self.nonce+" "
@@ -234,7 +266,7 @@ class LiveScene:
             elif op==36:
                 camera=self.find_object(ident)
                 if camera is None: raise RuntimeError("missing preview camera")
-                self.preview=PREVIEW["render_latest"](self.doc,camera,os.environ["OMNI_PREVIEW_PNG"],x,y,self.preview)
+                self.preview=PREVIEW["render_latest"](self.doc,camera,self.preview_path or os.environ["OMNI_PREVIEW_PNG"],x,y,self.preview)
                 self.verify(self.doc,name)
                 print("OmniBridge: preview rendered and decoded",flush=True)
             elif op==33:
@@ -326,7 +358,7 @@ class LiveScene:
                 if result!=(len(self.expected),0,0): raise RuntimeError("count mismatch")
                 self.verify(self.doc,name)
                 self.root.SetName("OmniBridge Composed Scene")
-                scene=Path(os.environ["OMNI_COMPOSED_SCENE"])
+                scene=Path(self.scene_path or os.environ["OMNI_COMPOSED_SCENE"])
                 if scene.exists(): raise RuntimeError("scene output already exists")
                 c4d=self.c4d
                 if not c4d.documents.SaveDocument(self.doc,str(scene),c4d.SAVEDOCUMENTFLAGS_DONTADDTORECENTLIST,c4d.FORMAT_C4DEXPORT):
@@ -334,6 +366,6 @@ class LiveScene:
                 loaded=c4d.documents.LoadDocument(str(scene),c4d.SCENEFILTER_OBJECTS|c4d.SCENEFILTER_MATERIALS,None)
                 if loaded is None: raise RuntimeError("scene reopen failed")
                 self.verify(loaded,"OmniBridge Composed Scene")
-                Path(os.environ["OMNI_COMPOSED_RECEIPT"]).write_text(json.dumps({"nonce":self.nonce,"objects":len(self.expected),"materials":len(self.materials),"calls":self.seq,"saved":True,"reopened":True,"preview":self.preview}),encoding="utf-8")
+                Path(self.receipt_path or os.environ["OMNI_COMPOSED_RECEIPT"]).write_text(json.dumps({"nonce":self.nonce,"objects":len(self.expected),"materials":len(self.materials),"calls":self.seq,"saved":True,"reopened":True,"preview":self.preview}),encoding="utf-8")
                 print("OmniBridge: composed scene saved and reopened",flush=True)
         return response

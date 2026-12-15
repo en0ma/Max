@@ -239,7 +239,7 @@ inline int omni_BaseContainer_GetFloat(const Obj* obj, std::int32_t a0, double a
 }
 }
 namespace ob_scene {
-constexpr std::uint32_t scene_limit = 181;
+constexpr std::uint32_t scene_limit = 1024;
 inline bool readback(std::uint32_t opcode,const cinema::BaseObject* object,double* out) {
     switch(opcode) {
     case 5: return ob_scene_BaseObject_GetRelPos::omni_BaseObject_GetRelPos(object,out,3)!=0;

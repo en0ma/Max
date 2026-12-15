@@ -4,6 +4,7 @@
 #include "omni_generated_scalar_parameters.h"
 #include "omni_generated_transaction_policy.h"
 #include "omni_undo_journal.h"
+#include "omni_scene_sessions.h"
 #include <string>
 #include <bit>
 #include <limits>
@@ -575,11 +576,14 @@ inline bool persistent_scene_command(BaseDocument* doc) {
     if(!doc || !GeIsMainThread()) return false;
     auto* root=doc->GetFirstObject();
     if(!root || root->GetType()!=Onull || root->GetNext()) return false;
-    const std::string prefix="OmniBridge Session Challenge ";
+    const std::string normal_prefix="OmniBridge Session Challenge ";
+    const std::string resume_prefix="OmniBridge Resume Challenge ";
     std::array<maxon::Char,256> bytes{};
     auto converted=root->GetName().GetCStringBlock(maxon::Block<maxon::Char>(bytes.data(),static_cast<maxon::Int>(bytes.size())));
     if(converted==maxon::FAILED || converted.GetValue()<0 || converted.GetValue()>=static_cast<maxon::Int>(bytes.size())) return false;
     const std::string input(bytes.data(),static_cast<std::size_t>(converted.GetValue()));
+    const bool resume=input.compare(0,resume_prefix.size(),resume_prefix)==0;
+    const auto& prefix=resume?resume_prefix:normal_prefix;
     const auto offset=prefix.size()+33;
     if(input.compare(0,prefix.size(),prefix)!=0 || input.size()!=offset+72 || input[offset-1]!=' ') return false;
     const auto nonce=input.substr(prefix.size(),32);
@@ -591,18 +595,18 @@ inline bool persistent_scene_command(BaseDocument* doc) {
         if(hi<0||lo<0) return false;
         batch.frames[0][j]=static_cast<std::uint8_t>(16*hi+lo);
     }
-    // Acceptance session only. Bind the transaction and native sequence to the
-    // document and nonce; do not dereference a previously retired document.
-    static BaseDocument* session_doc=nullptr;
-    static std::string session_nonce;
-    static std::uint32_t last_seq=0;
-    static SceneTransaction transaction;
+    // The trusted host verifies the managed checkpoint before a resume.
+    // The native side independently checks sequence, ownership and topology.
+    static SceneSessions<BaseDocument,SceneTransaction> sessions;
     const auto seq=wire::read_u32(batch.frames[0],4);
-    if(session_doc!=doc || session_nonce!=nonce) {
-        if(seq!=1 || transaction.active) return false;
-        session_doc=doc; session_nonce=nonce; last_seq=0; transaction=SceneTransaction{};
-    }
-    if(seq!=last_seq+1) return false;
+    if(!seq || seq>ob_scene::scene_limit) return false;
+    SceneNodes initial;
+    SceneMaterials initial_materials;
+    if(resume && (!initial.visit(root->GetDown(),0,0) || !initial.precedes(seq) ||
+                  !initial_materials.collect(doc,seq,initial))) return false;
+    auto* slot=sessions.acquire(doc,nonce,seq,resume);
+    if(!slot) return false;
+    auto& transaction=slot->transaction;
     wire::BatchResult result;
     auto execute=[&](const wire::Batch& in) {
         wire::BatchResult out;
@@ -611,8 +615,11 @@ inline bool persistent_scene_command(BaseDocument* doc) {
         out.count=1; out.completed=true;
         return out;
     };
-    if(!headless_mailbox_exchange_with(batch,result,execute)) return false;
-    last_seq=seq;
+    if(!headless_mailbox_exchange_with(batch,result,execute)) { sessions.retire(*slot); return false; }
+    slot->sequence=seq;
+    const auto status=wire::read_u32(result.frames[0],8);
+    if(status==static_cast<std::uint32_t>(wire::Code::uncertain) ||
+       (status==0 && wire::read_u32(batch.frames[0],8)==10)) sessions.retire(*slot);
     std::string reply="OmniBridge Session Response "+nonce+" ";
     const char hex[]="0123456789abcdef";
     for(auto b:result.frames[0]) { reply+=hex[b>>4]; reply+=hex[b&15]; }

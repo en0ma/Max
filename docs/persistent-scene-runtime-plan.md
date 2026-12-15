@@ -211,3 +211,7 @@ Extend the existing parameterized compiler to discover direct public mutable voi
 ## Reviewed real nested description conformance
 
 Use the 2027 SDK Description::CheckDescID completion API for the reviewed cube dimension vector's implicit XYZ subchannels. Validate complete level IDs, parent creator and value type, compare each component to whole-vector readback, and independently read nested Python DescIDs for cube get/set. No new opcodes or arbitrary parameter IDs. Existing conformance requests cover the native path on the next authorized licensed run.
+
+## Managed multi-session lifecycle and checkpoint resumption
+
+Replace the singleton native state with per-document owner-thread session slots, retaining retired nonces. Separate the identity budget from the conformance count. Add trusted local session lifecycle APIs, verified managed checkpoint publication, fresh nonce resumption and independent state verification. Network multiplexing, arbitrary foreign document import and licensed multi-document acceptance remain separate gates.

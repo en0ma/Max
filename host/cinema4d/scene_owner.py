@@ -13,7 +13,9 @@ from capability_registry.scene_evidence import report
 from host.cinema4d import rpc_lab as rpc
 
 class SceneOwner:
-    def __init__(self,executor,manifest,identity):
+    def __init__(self,executor,manifest,identity,*,start_sequence=0):
+        if type(start_sequence) is not int or not 0<=start_sequence<rpc.SCENE_MAX: raise ValueError("invalid initial sequence")
+        self.start_sequence=start_sequence
         rows=lab_catalog(manifest)
         sdk,host,binary=identity
         if manifest is not None and manifest["sdk_archive_sha256"]!=sdk:
@@ -36,7 +38,7 @@ class SceneOwner:
             routes.append(Route(row["id"],route_id,strategy,row["effect"],sdk,host,binary,
                 "","scene.lab.v1",scope,frozenset(),acceptance_only=True))
             handlers[route_id]=self.handler(executor,row)
-        self.dispatcher=Dispatcher(Linker({"capabilities":rows},routes,acceptance_mode=True),handlers,session_budget=rpc.SCENE_MAX)
+        self.dispatcher=Dispatcher(Linker({"capabilities":rows},routes,acceptance_mode=True),handlers,session_budget=rpc.SCENE_MAX-start_sequence)
         self.dispatcher.open_session(self.session,lambda: Context(sdk,host,binary,self.session,scope,permissions,True))
 
     def handler(self,executor,row):
@@ -45,7 +47,7 @@ class SceneOwner:
                 return False
             if any(type(v) is not int or not 0<=v<=255 for v in args["frame"]):
                 return False
-            return rpc.scene_validate(bytes(args["frame"]),self.count+1)==row["opcode"]
+            return rpc.scene_validate(bytes(args["frame"]),self.start_sequence+self.count+1)==row["opcode"]
         def execute(args):
             return {"frame":list(executor(bytes(args["frame"])))}
         def verify(args,result):
@@ -56,9 +58,9 @@ class SceneOwner:
 
     def execute(self,raw):
         if self.closed: raise ValueError("scene closed")
-        op=rpc.scene_validate(raw,self.count+1)
+        op=rpc.scene_validate(raw,self.start_sequence+self.count+1)
         row=self.rows[op]
-        request={"id":"scene-"+str(self.count+1),"capability":row["id"],
+        request={"id":"scene-"+str(self.start_sequence+self.count+1),"capability":row["id"],
                  "effect":row["effect"],"arguments":{"frame":list(raw)}}
         f=self.dispatcher.submit(self.session,json.dumps(request).encode("utf-8"))
         self.dispatcher.pump(1)
@@ -78,5 +80,5 @@ class SceneOwner:
         return response
 
     def execution_evidence(self):
-        if not self.closed: raise ValueError("scene not closed")
+        if not self.closed or self.start_sequence: raise ValueError("full acceptance evidence requires a fresh closed scene")
         return report(self.identity,self.counts,fixture=self.fixture)

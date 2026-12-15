@@ -84,7 +84,8 @@ RESOURCE_FACTORIES={
     26:{"name":"material","allocator":"BaseMaterial","owner_type":"BaseMaterial","arguments":["Int32"],"transfer":"InsertMaterial"},
     29:{"name":"texture_tag","allocator":"TextureTag","owner_type":"BaseTag","arguments":[],"transfer":"InsertTag"},
 }
-SCENE_LIMIT=181
+# Resource identity / sequence capacity is independent of fixture length.
+SCENE_LIMIT=1024
 SPECS=tuple(sorted(SPECS+tuple((name,op,"read",(method,),f"Read reviewed {cls}::{method}.")
     for op,(name,cls,method,kinds,lo,hi,field) in SCALAR_READS.items())+
     tuple((name,op,"read",(method,),f"Read reviewed {cls}::{method}; complete native numeric result.")
