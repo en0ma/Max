@@ -7,6 +7,8 @@ on:
       - 'host/cinema4d/trial_runtime.py'
       - 'host/cinema4d/existing_host.py'
       - 'host/cinema4d/integration_smoke.py'
+      - 'host/cinema4d/native_smoke.py'
+      - 'host/cinema4d/test_native_smoke.py'
       - 'host/cinema4d/test_existing_host.py'
       - 'host/cinema4d/test_trial_runtime.py'
       - 'host/cinema4d/license_lab.py'
@@ -24,6 +26,8 @@ on:
       - 'host/cinema4d/trial_runtime.py'
       - 'host/cinema4d/existing_host.py'
       - 'host/cinema4d/integration_smoke.py'
+      - 'host/cinema4d/native_smoke.py'
+      - 'host/cinema4d/test_native_smoke.py'
       - 'host/cinema4d/test_existing_host.py'
       - 'host/cinema4d/test_trial_runtime.py'
       - 'host/cinema4d/license_lab.py'
@@ -44,4 +48,4 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: python -m unittest host.cinema4d.test_trial_host host.cinema4d.test_license_lab host.cinema4d.test_direct_account host.cinema4d.test_interactive_login host.cinema4d.test_trial_runtime host.cinema4d.test_existing_host -v
+      - run: python -m unittest host.cinema4d.test_trial_host host.cinema4d.test_license_lab host.cinema4d.test_direct_account host.cinema4d.test_interactive_login host.cinema4d.test_trial_runtime host.cinema4d.test_existing_host host.cinema4d.test_native_smoke -v

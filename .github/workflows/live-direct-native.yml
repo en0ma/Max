@@ -62,7 +62,7 @@ jobs:
           persist-credentials: false
       - name: Verify trial and native launcher regressions before installation
         if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'trial_native'
-        run: python -m unittest host.cinema4d.test_existing_host host.cinema4d.test_trial_runtime host.cinema4d.test_trial_host -v
+        run: python -m unittest host.cinema4d.test_existing_host host.cinema4d.test_trial_runtime host.cinema4d.test_trial_host host.cinema4d.test_native_smoke -v
       - name: Select latest official Cinema 4D for trial runtime
         if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && (inputs.runtime_method == 'trial_runtime' || inputs.runtime_method == 'trial_native')
         shell: pwsh
@@ -195,14 +195,14 @@ jobs:
           python -m unittest host.cinema4d.test_interactive_login -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pip install --disable-pip-version-check --only-binary=:all: --no-deps pywinpty==3.1.2
-      - name: Direct login and native evaluation with release
+      - name: Legacy main-only direct login (not used in trial mode)
         if: github.ref == 'refs/heads/main'
         timeout-minutes: 20
         env:
           MAXON_EMAIL: ${{ secrets.MAXON_EMAIL }}
           MAXON_PASSWORD: ${{ secrets.MAXON_PASSWORD }}
         run: python -m host.cinema4d.live_direct
-      - name: Interactive login and single-process native evaluation
+      - name: Legacy interactive login (not used in trial mode)
         if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && inputs.runtime_method == 'interactive_native'
         timeout-minutes: 40
         env:
@@ -212,7 +212,7 @@ jobs:
           OMNI_RUN_NATIVE: 'true'
           OMNI_HOST_TIMEOUT_SECONDS: ${{ inputs.host_timeout_seconds || '1800' }}
         run: python -m host.cinema4d.interactive_login
-      - name: Verify stock runtime and optional native plugin on authorized trial device
+      - name: MX1 trial login, stock runtime, native execution and cleanup
         if: github.ref == 'refs/heads/test/interactive-cinema4d-acceptance' && (inputs.runtime_method == 'trial_runtime' || inputs.runtime_method == 'trial_native')
         timeout-minutes: 45
         env:

@@ -10,7 +10,8 @@ def main():
     here=Path(__file__).resolve().parent
     report={"evidence":"single_process_native_integration",
             "baseline_verified":False,"plugin_found":False,"command_returned":False,
-            "nonce":os.environ.get("OMNI_NATIVE_NONCE"),"pid":os.getpid()}
+            "nonce":os.environ.get("OMNI_NATIVE_NONCE"),"pid":os.getpid(),
+            "harness_stage":"baseline","harness_error_type":None}
     try:
         with tempfile.TemporaryDirectory(prefix="omni-host-probes-") as d:
             root=Path(d)
@@ -23,12 +24,25 @@ def main():
             if not report["baseline_verified"]: return 1
             native=root/"native.json"
             os.environ["OMNIBRIDGE_REPORT"]=str(native)
-            result=runpy.run_path(str(here/"native_smoke.py"))["main"]()
-            data=json.loads(native.read_text(encoding="utf-8"))
-            if data.get("evidence")=="headless_native_command_probe":
-                report["plugin_found"]=data.get("plugin_found") is True
-                report["command_returned"]=data.get("command_returned") is True
+            report["harness_stage"]="native_command"
+            result=1
+            try:
+                result=runpy.run_path(str(here/"native_smoke.py"))["main"]()
+            finally:
+                if native.is_file():
+                    data=json.loads(native.read_text(encoding="utf-8"))
+                    if data.get("evidence")=="headless_native_command_probe":
+                        report["plugin_found"]=data.get("plugin_found") is True
+                        report["command_returned"]=data.get("command_returned") is True
+                        report["native_stage"]=data.get("stage")
+                        report["native_error_type"]=data.get("error_type")
+                        report["document_disposal"]=data.get("document_disposal")
+            report["harness_stage"]="native_complete"
             return 0 if result==0 and report["plugin_found"] and report["command_returned"] else 1
+    except Exception as exc:
+        name=type(exc).__name__
+        report["harness_error_type"]=name if name in ("RuntimeError","TypeError","ValueError","AttributeError","ReferenceError","OSError","SystemError","MemoryError","AssertionError","NotImplementedError","FileNotFoundError","JSONDecodeError") else "OtherException"
+        return 1
     finally:
         os.environ["OMNIBRIDGE_REPORT"]=str(destination)
         destination.write_text(json.dumps(report,indent=2),encoding="utf-8")

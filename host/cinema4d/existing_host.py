@@ -11,6 +11,9 @@ from pathlib import Path
 import tempfile
 from host.cinema4d.trial_lab import run_host, MARKERS
 
+def safe_error(value):
+    return value if value in ("RuntimeError","TypeError","ValueError","AttributeError","ReferenceError","OSError","SystemError","MemoryError","AssertionError","NotImplementedError","FileNotFoundError","JSONDecodeError","OtherException") else None
+
 def assess(ok,data,console,diagnostics):
     markers={str(i):m.encode() in console for i,m in enumerate(MARKERS)}
     evidence=data.get("evidence")=="single_process_native_integration"
@@ -22,6 +25,10 @@ def assess(ok,data,console,diagnostics):
             "native_command_returned":command,"native_markers":markers,
             "native_sync_smoke_verified":bool(ok and baseline and plugin and command and all(markers.values())),
             "mailbox_event_verified":bool(evidence and mailbox),
+            "harness_stage":data.get("harness_stage") if data.get("harness_stage") in ("baseline","native_command","native_complete") else None,
+            "native_stage":data.get("native_stage") if data.get("native_stage") in ("plugin_lookup","document_create","document_insert","command_dispatch","command_complete") else None,
+            "harness_error_type":safe_error(data.get("harness_error_type")),
+            "native_error_type":safe_error(data.get("native_error_type")),
             "diagnostics":diagnostics}
 
 def preflight_native(env):
