@@ -204,10 +204,15 @@ def preflight_value(value,schema,prior_ids):
 
 class AgentJobs:
     """Single owner process per trusted workspace. Never share writers."""
-    def __init__(self,checkpoints,*,permissions=None):
+    def __init__(self,checkpoints,*,permissions=None,principal="local"):
         self.owner=get_ident();self.checkpoints=checkpoints
-        self.permissions=permissions
+        if type(principal) is not str or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}",principal):
+            raise ValueError("invalid trusted job principal")
+        self.principal=principal
         self.rows={r["id"]:r for r in select(catalog(),"external")}
+        permitted=frozenset({"capability:"+r["id"] for r in self.rows.values()}|{"effect:"+r["effect"] for r in self.rows.values()})
+        self.permissions=permitted if permissions is None else frozenset(permissions)&permitted
+        self.permission_sha256=fingerprint(sorted(self.permissions))
         self.root=checkpoints.root/"jobs";self.root.mkdir(exist_ok=True)
         self.active=set()
     def check(self):
@@ -216,7 +221,8 @@ class AgentJobs:
     def load(self,key):
         self.check();data=read_json(self.path(key))
         if (data["id"]!=key or data["identity"]!=self.checkpoints.identity or
-            data["contract"]!=self.checkpoints.contract or data["policy"]!=self.checkpoints.policy):
+            data["contract"]!=self.checkpoints.contract or data["policy"]!=self.checkpoints.policy or
+            data.get("principal")!=self.principal or data.get("permission_sha256")!=self.permission_sha256):
             raise ValueError("job identity mismatch")
         if data["plan_sha256"]!=fingerprint(data["stages"]):raise ValueError("job plan changed")
         return data
@@ -234,18 +240,26 @@ class AgentJobs:
                 # Check the complete static argument shape and every
                 # literal before checkpointing. Only values depending on
                 # earlier results are deferred to the real owner dispatcher.
+                if not {"capability:"+row["id"],"effect:"+row["effect"]}<=self.permissions:
+                    raise ValueError("job capability not permitted")
                 fields=SCHEMAS[row["name"]][1]
                 if set(call["arguments"])!=set(fields):raise ValueError("invalid argument fields")
                 for field,schema in fields.items():
                     preflight_value(call["arguments"][field],schema,ids)
                 ids.add(ident)
             names={self.rows[c["capability_id"]]["name"] for c in stage}
+            if any(self.rows[c["capability_id"]]["effect"]=="write" for c in stage):
+                transaction_ids={r["id"] for r in self.rows.values() if r["name"] in (
+                    "begin_edit_transaction","commit_edit_transaction","rollback_edit_transaction")}
+                if not {"capability:"+ident for ident in transaction_ids}<=self.permissions:
+                    raise ValueError("job transaction not permitted")
             if names & {"evaluate_geometry","sample_evaluated_geometry","sample_joint_pose","observe_mograph_clones"} and any(self.rows[c["capability_id"]]["effect"]=="write" for c in stage):
                 raise ValueError("evaluation requires a read-only stage")
         if len(encoded(stages))>MAX_JOURNAL//2: raise ValueError("plan size limit")
         key=secrets.token_hex(16)
         data={"id":key,"identity":self.checkpoints.identity,"contract":self.checkpoints.contract,
-              "policy":self.checkpoints.policy,"stages":canonical(stages),"plan_sha256":fingerprint(stages),
+              "policy":self.checkpoints.policy,"principal":self.principal,"permission_sha256":self.permission_sha256,
+              "stages":canonical(stages),"plan_sha256":fingerprint(stages),
               "cursor":0,"status":"ready","checkpoint":self.checkpoints.save(editor),"results":{}}
         atomic_json(self.path(key),data)
         return key

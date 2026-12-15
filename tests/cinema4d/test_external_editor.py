@@ -165,6 +165,42 @@ def api():
         documents=SimpleNamespace(SaveDocument=save,LoadDocument=load))
 
 class ExternalEditorTests(unittest.TestCase):
+    def test_bound_job_control_principal_permissions_and_cursor(self):
+        from host.cinema4d.agent_jobs import ExternalCheckpoints,AgentJobs
+        from host.cinema4d.job_control import JobControl,register
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"source.c4d";save(Doc(),source)
+            c4d=api();identity=("a"*64,"fixture","b"*64)
+            editor=ExternalEditor.open(c4d,source,root/"output",rules={})
+            cp=ExternalCheckpoints(c4d,root/"cp",identity,policy_revision="fixture",editor_options={"rules":{}})
+            mesh=editor.describe()["objects"][1]["object_id"]
+            step={"id":"point","capability_id":editor.by_name["get_point"],"arguments":{"object_id":mesh,"index":0}}
+            allowed={"effect:read","capability:"+step["capability_id"]}
+            service=AgentJobs(cp,principal="client-a",permissions=allowed)
+            control=JobControl(service,editor)
+            self.assertEqual(cp.usage(),(0,0))
+            denied={**step,"capability_id":editor.by_name["get_mesh"],"arguments":{"object_id":mesh}}
+            with self.assertRaisesRegex(ValueError,"not permitted"):control.create([[denied]])
+            self.assertEqual(cp.usage(),(0,0))
+            state=control.create([[step]])
+            key=state["job_id"]
+            self.assertEqual(control.advance(key,0)["status"],"completed")
+            self.assertEqual(control.advance(key,0)["outcome"],"cursor_conflict")
+            self.assertEqual(control.result(key,"point")["value"],{"value":[0.,0.,0.]})
+            self.assertNotIn("checkpoint",control.status(key))
+            restarted=JobControl(AgentJobs(cp,principal="client-a",permissions=allowed),editor)
+            self.assertEqual(restarted.status(key)["cursor"],1)
+            for principal,permissions in (("client-b",allowed),("client-a",None)):
+                with self.assertRaisesRegex(ValueError,"job identity mismatch"):
+                    JobControl(AgentJobs(cp,principal=principal,permissions=permissions),editor).status(key)
+            class Server:
+                def __init__(self):self.tools={}
+                def tool(self):
+                    def add(fn):self.tools[fn.__name__]=fn;return fn
+                    return add
+            server=Server();register(server,restarted)
+            self.assertEqual(set(server.tools),{"create_job","job_status","advance_job","recover_job","cancel_job","job_result"})
+
     def test_generic_direct_sdk_writers_share_transaction_readback(self):
         from host.cinema4d.agent_jobs import ExternalCheckpoints
         from host.cinema4d.external_owner import ExternalOwner

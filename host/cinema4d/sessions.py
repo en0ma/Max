@@ -130,14 +130,28 @@ class SceneSessions:
         self.external_owners.pop(key).close()
         del self.external_editors[key]
         self.bound.discard(key)
-    def agent_jobs(self,*,policy_revision,editor_options=None,permissions=None):
+    def agent_jobs(self,*,policy_revision,editor_options=None,permissions=None,principal="local"):
         """Trusted job service using immutable external document checkpoints."""
         self._check()
         import c4d
         from host.cinema4d.agent_jobs import ExternalCheckpoints,AgentJobs
         checkpoints=ExternalCheckpoints(c4d,self.store.root/"agent-checkpoints",self.identity,
             policy_revision=policy_revision,editor_options=editor_options)
-        return AgentJobs(checkpoints,permissions=permissions)
+        return AgentJobs(checkpoints,permissions=permissions,principal=principal)
+    def bind_job_mcp(self,key,server,*,policy_revision,principal,permissions):
+        """Trusted embedding must authenticate and bind principal before use."""
+        self._check()
+        if key not in self.external_editors:raise ValueError("external document required")
+        editor=self.external_editors[key]
+        options={"rules":editor.rules,"node_rules":editor.node_rules,
+                 "resource_rules":editor.resource_rules,"description_read_types":editor.description_read_types,
+                 "assets":{token:path for token,(path,_) in editor.assets.items()}}
+        service=self.agent_jobs(policy_revision=policy_revision,editor_options=options,
+                                permissions=permissions,principal=principal)
+        from host.cinema4d.job_control import JobControl,register
+        control=JobControl(service,editor)
+        register(server,control)
+        return control
     def inspect_external(self,path):
         self._check()
         import c4d
