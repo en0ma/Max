@@ -1,6 +1,7 @@
 """One authorized trial-device runtime check using Maxon's official MX1 commands.
 
-No assignment, transfer, release, device identity changes or trial reset.
+No assignment, transfer, device identity changes or trial reset.
+One vendor-controlled local release attempt only for a trial started by this job.
 An existing trial is never restarted; vendor licensing decides usability.
 """
 import json
@@ -17,7 +18,10 @@ def main():
             "login_ok":False,"trial_query_ok":False,"trial_identifier_listed":False,
             "trial_start_attempted":False,"trial_start_ok":False,
             "assignment_attempted":False,"transfer_attempted":False,
-            "release_attempted":False,"logout_ok":None,"status":"preflight"}
+            "release_attempted":False,"release_command_ok":None,
+            "post_release_refresh_ok":None,"post_release_list_ok":None,
+            "post_release_trial_identifier_listed":None,
+            "release_verified":False,"logout_ok":None,"status":"preflight"}
     login_attempted=False
     success=False
     try:
@@ -70,8 +74,30 @@ def main():
         success=False
     finally:
         if login_attempted:
-            report["logout_ok"],_=call([str(MX1),"user","logout"],env)
-            success=success and report["logout_ok"]
+            try:
+                # Only clean up a trial successfully started by this very job.
+                # Do not touch a pre-existing or ambiguously assigned entitlement.
+                if report["trial_start_ok"]:
+                    ok,raw=call([str(MX1),"license","list"],env)
+                    report["cleanup_list_ok"]=ok
+                    ids=[x for x in TRIAL_IDS if listed_license(raw,x)] if ok else []
+                    if len(ids)==1:
+                        report["release_attempted"]=True
+                        report["release_command_ok"],_=call([str(MX1),"license","release",ids[0]],env)
+                        report["post_release_refresh_ok"],_=call([str(MX1),"user","refresh"],env)
+                        ok,raw=call([str(MX1),"license","list"],env)
+                        report["post_release_list_ok"]=ok
+                        if ok:
+                            report["post_release_trial_identifier_listed"]=any(listed_license(raw,x) for x in TRIAL_IDS)
+                        # Entitlement listing is not authoritative assignment status.
+                        # Never infer release or transfer eligibility from these calls.
+                    else:
+                        report["release_skipped_reason"]="exact_local_trial_identifier_unavailable"
+            except Exception:
+                report["release_cleanup_error"]=True
+            finally:
+                report["logout_ok"],_=call([str(MX1),"user","logout"],env)
+                success=success and report["logout_ok"]
         print(json.dumps(report,indent=2))
         Path("maxon-trial-runtime-summary.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
     return 0 if success else 1

@@ -22,7 +22,7 @@ class TrialRuntimeTests(unittest.TestCase):
             def call(args,child,timeout=90):
                 nonlocal active
                 self.assertNotIn("MAXON_PASSWORD",child)
-                op=tuple(args[1:]); op=op[:2] if op[:1]==("user",) else op
+                op=tuple(args[1:]); op=op[:2] if op[:1]==("user",) or op[:2]==("license","release") else op
                 commands.append(op)
                 if op==fail: return False,b""
                 if op==("license","trial","start"): active=True
@@ -56,6 +56,25 @@ class TrialRuntimeTests(unittest.TestCase):
         self.assertEqual(code,1)
         self.assertEqual(n,0)
         self.assertNotIn(("license","trial","start"),c)
+    def test_new_trial_cleanup_release_before_logout(self):
+        code,r,c,n=self.simulate(existing=False,start=True)
+        self.assertEqual(code,0)
+        self.assertTrue(r["release_attempted"])
+        self.assertTrue(r["release_command_ok"])
+        self.assertTrue(r["post_release_trial_identifier_listed"])
+        self.assertFalse(r["release_verified"])
+        self.assertEqual(c[-4:],[("license","release"),("user","refresh"),("license","list"),("user","logout")])
+    def test_failed_release_still_logs_out(self):
+        code,r,c,n=self.simulate(existing=False,start=True,fail=("license","release"))
+        self.assertTrue(r["release_attempted"])
+        self.assertFalse(r["release_command_ok"])
+        self.assertFalse(r["release_verified"])
+        self.assertEqual(c[-1],("user","logout"))
+    def test_failed_runtime_still_attempts_local_cleanup(self):
+        code,r,c,n=self.simulate(existing=False,start=True,host_ok=False)
+        self.assertEqual(code,1)
+        self.assertTrue(r["release_attempted"])
+        self.assertEqual(c[-1],("user","logout"))
     def test_failed_activation_no_retry(self):
         code,r,c,n=self.simulate(existing=False,start=True,fail=("license","trial","start"))
         self.assertEqual(code,1)
