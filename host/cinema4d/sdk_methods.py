@@ -64,7 +64,7 @@ def invoke(editor,ident,method_id,args):
     elif kind=="text":
         if type(value) is not str or len(value)>4096 or "\0" in value:raise RuntimeError("SDK reader text result")
     else:raise RuntimeError("unsupported SDK reader result")
-    return {"method_id":method_id,"value":value}
+    return {"value":value}
 
 
 def prepare_writer(editor,args):

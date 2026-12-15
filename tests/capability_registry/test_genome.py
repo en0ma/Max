@@ -51,7 +51,10 @@ class GenomeTests(unittest.TestCase):
         self.assertTrue(all(r["effect"]=="write" and not r["runtime_enabled"] for r in writers))
         self.assertEqual(next(r for r in writers if r["method"]=="SetRelPos")["readback"],"get_transform")
         self.assertEqual(len(readers),13);self.assertEqual(len(writers),5)
-        self.assertFalse({"invoke_sdk_reader","invoke_sdk_writer"} & {r["name"] for r in rows})
+        external=[r for r in rows if r["document_mode"]=="external"]
+        self.assertFalse({"invoke_sdk_reader","invoke_sdk_writer","get_point","set_point","rename_object"} & {r["name"] for r in external})
+        self.assertEqual(next(r for r in external if r["name"]=="set_transform")["kind"],"composition")
+        self.assertEqual(next(r for r in external if r["name"]=="get_parameter")["kind"],"native_property_binding")
         point=next(r for r in readers if r["method"]=="GetPoint")
         self.assertEqual(point["input_schema"]["required"],["receiver_id","a0"])
         self.assertEqual(point["input_schema"]["properties"]["a0"]["minimum"],0)

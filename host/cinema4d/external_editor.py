@@ -1027,10 +1027,10 @@ class ExternalEditor:
             return "get_render_settings",{},before,desired,mutate
         material="material_id" in args
         obj=self.locate(args["material_id"] if material else args["object_id"],material)
-        if name not in ("rename_object","set_keyframe","set_keyframe_tangents") and obj.GetCTracks(): raise Rejected("animated resource requires a reviewed animation edit")
+        if name not in ("set_keyframe","set_keyframe_tangents") and obj.GetCTracks(): raise Rejected("animated resource requires a reviewed animation edit")
         c4d=self.c4d
         base={k:v for k,v in args.items() if k in ("object_id","material_id","index","parameter","frame","shader","port")}
-        reader={"set_transform":"get_transform","rename_object":"get_name","set_point":"get_point",
+        reader={"set_transform":"get_transform",
                 "set_polygon":"get_polygon","replace_mesh":"get_mesh","set_linear_spline_closed":"get_linear_spline","set_uv":"get_uv","set_node_port":"get_node_port","set_bitmap_asset":"get_bitmap_asset","set_material_color":"get_material_color","set_parameter":"get_parameter","set_keyframe":"get_keyframe","set_keyframe_tangents":"get_keyframe_tangents"}[name]
         before=self._read(reader,base)
         desired={k:v for k,v in args.items() if k not in base}
@@ -1040,8 +1040,6 @@ class ExternalEditor:
                 obj.SetRelPos(c4d.Vector(*args["position"]))
                 obj.SetRelRot(c4d.Vector(*args["rotation"]))
                 obj.SetRelScale(c4d.Vector(*args["scale"]))
-        elif name=="rename_object":
-            def mutate(): obj.SetName(args["name"])
         elif name=="set_linear_spline_closed":
             if obj.GetTags():raise Rejected("tagless spline required")
             if args["closed"] and (len(before["points"])<3 or before["points"][0]==before["points"][-1]):
@@ -1050,8 +1048,6 @@ class ExternalEditor:
             def mutate():
                 obj[c4d.SPLINEOBJECT_CLOSED]=args["closed"]
                 obj.Message(c4d.MSG_UPDATE)
-        elif name=="set_point":
-            def mutate(): obj.SetPoint(args["index"],c4d.Vector(*args["value"])); obj.Message(c4d.MSG_UPDATE)
         elif name=="set_polygon":
             if callable(getattr(obj,"GetNgonCount",None)) and obj.GetNgonCount(): raise Rejected("direct polygon edits on n-gon topology are not reviewed")
             indices=args["indices"]
@@ -1620,17 +1616,17 @@ def verify_external_editor(c4d,workspace):
     call("set_uv",object_id=mesh_id,index=0,corners=[[0,0,0],[.5,0,0],[.5,.5,0],[0,.5,0]])
     call("set_render_size",width=640,height=480)
     call("upsert_keyframe",object_id=sphere_id,parameter="sphere.radius",frame=15,value=175.0,interpolation="linear")
-    call("set_point",object_id=mesh_id,index=0,value=[.125,.25,.5])
+    call("sdk.point.SetPoint",receiver_id=mesh_id,a0=0,a1=[.125,.25,.5])
     call("set_material_color",material_id=mat,value=[.3,.4,.5])
     call("set_keyframe",object_id=sphere_id,parameter="sphere.radius",frame=30,value=250.5)
     call("rollback_edit_transaction")
-    if call("get_point",object_id=mesh_id,index=0)!={"value":[0.0,0.0,0.0]} or call("get_keyframe",object_id=sphere_id,parameter="sphere.radius",frame=30)!={"value":200.0}:
+    if call("sdk.point.GetPoint",receiver_id=mesh_id,a0=0)!={"value":[0.0,0.0,0.0]} or call("get_keyframe",object_id=sphere_id,parameter="sphere.radius",frame=30)!={"value":200.0}:
         raise RuntimeError("mixed external undo mismatch")
     if call("get_geometry",object_id=uv_id)["polygons"]!=1 or call("get_geometry",object_id=plain_id)["polygons"]!=1 or call("get_render_settings")!=initial_render:
         raise RuntimeError("structural rollback mismatch")
     call("begin_edit_transaction")
     call("triangulate_mesh",object_id=plain_id)
-    call("set_point",object_id=mesh_id,index=0,value=[.125,.25,.5])
+    call("sdk.point.SetPoint",receiver_id=mesh_id,a0=0,a1=[.125,.25,.5])
     call("set_keyframe",object_id=sphere_id,parameter="sphere.radius",frame=30,value=250.5)
     call("upsert_keyframe",object_id=sphere_id,parameter="sphere.radius",frame=15,value=175.0,interpolation="linear")
     call("set_render_size",width=640,height=480)

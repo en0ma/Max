@@ -23,7 +23,6 @@ SCHEMAS={
     "replace_skin_weights":("write",{"object_id":IDENT,"joint_ids":{"type":"array","minItems":1,"maxItems":32,"items":IDENT},"weights":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"array","minItems":1,"maxItems":4096,"items":{"type":"number","minimum":0,"maximum":1}}}},"Replace normalized native weight maps for the same ordered joints, preserving bind state."),
     "get_transform":("read",{"object_id":IDENT},"Read floating-point relative position, rotation and scale."),
     "set_transform":("write",{"object_id":IDENT,"position":VECTOR,"rotation":VECTOR,"scale":VECTOR},"Set relative transform on an unanimated object; verify readback."),
-    "rename_object":("write",{"object_id":IDENT,"name":NAME},"Rename one object without changing its hierarchy."),
     "reparent_object":("write",{"object_id":IDENT,"parent_id":{"type":"string","maxLength":80}},"Move a static object hierarchy while retaining world transform; empty parent means document root."),
     "duplicate_object":("write",{"object_id":IDENT,"name":NAME},"Clone a static leaf object and allocate a new stable identity."),
     "delete_object":("write",{"object_id":IDENT},"Delete an explicitly selected static leaf; other document links are not certified."),
@@ -35,8 +34,6 @@ SCHEMAS={
     "get_linear_spline":("read",{"object_id":IDENT},"Read points and closure of a bounded single-segment linear spline."),
     "set_linear_spline_closed":("write",{"object_id":IDENT,"closed":{"type":"boolean"}},"Change closure on a static tagless single-segment linear spline with readback."),
     "get_geometry":("read",{"object_id":IDENT},"Read editable point and polygon counts."),
-    "get_point":("read",{"object_id":IDENT,"index":INDEX},"Read one mesh or spline point."),
-    "set_point":("write",{"object_id":IDENT,"index":INDEX,"value":VECTOR},"Edit one point without changing geometry topology."),
     "get_polygon":("read",{"object_id":IDENT,"index":INDEX},"Read a triangle or quadrilateral polygon."),
     "set_polygon":("write",{"object_id":IDENT,"index":INDEX,"indices":{"type":"array","minItems":3,"maxItems":4,"items":INDEX}},"Replace one polygon without resizing the mesh."),
     "get_mesh":("read",{"object_id":IDENT},"Read bounded mesh point and triangle/quad arrays."),
@@ -93,6 +90,10 @@ def contracts():
     legacy=[{"id":key_for("external.document.v1:"+name),"name":name,"effect":effect,"description":description,
              "review_scope":"isolated_external_document","runtime_enabled":False,"adapter":"cinema_python_sdk",
              "input_schema":{"type":"object","properties":fields,"required":list(fields),"additionalProperties":False},
-             "output_schema":{"type":"object"},"kind":"runtime_operation"} for name,(effect,fields,description) in SCHEMAS.items()]
+             "output_schema":{"type":"object"},"kind":("native_property_binding" if name in ("get_parameter","set_parameter","get_resource_links","append_resource_link") else
+                 "composition" if name in ("set_transform","get_transform","get_geometry","create_polygon_mesh","create_linear_spline",
+                    "create_standard_material","assign_standard_material","attach_color_bitmap","create_skin_weights",
+                    "replace_skin_weights","replace_mesh","triangulate_mesh","triangulate_uv_mesh","upsert_vector_keyframe") else "runtime_operation")}
+            for name,(effect,fields,description) in SCHEMAS.items()]
     return legacy+native_contracts()
 

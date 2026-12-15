@@ -314,7 +314,7 @@ class ExternalEditorTests(unittest.TestCase):
             editor=ExternalEditor.open(c4d,source,root/"output",rules={})
             cp=ExternalCheckpoints(c4d,root/"cp",identity,policy_revision="fixture",editor_options={"rules":{}})
             mesh=editor.describe()["objects"][1]["object_id"]
-            step={"id":"point","capability_id":editor.by_name["get_point"],"arguments":{"object_id":mesh,"index":0}}
+            step={"id":"point","capability_id":editor.by_name["sdk.point.GetPoint"],"arguments":{"receiver_id":mesh,"a0":0}}
             allowed={"effect:read","capability:"+step["capability_id"]}
             service=AgentJobs(cp,principal="client-a",permissions=allowed)
             control=JobControl(service,editor)
@@ -535,7 +535,7 @@ class ExternalEditorTests(unittest.TestCase):
             checkpoints=ExternalCheckpoints(c4d,root/"jobs",identity,policy_revision="fixture",editor_options={"rules":{}})
             jobs=AgentJobs(checkpoints)
             read={"id":"read","capability_id":editor.by_name["sample_evaluated_geometry"],"arguments":{"object_id":mesh,"frames":[0,1]}}
-            write={"id":"write","capability_id":editor.by_name["rename_object"],"arguments":{"object_id":mesh,"name":"edited"}}
+            write={"id":"write","capability_id":editor.by_name["sdk.object.SetName"],"arguments":{"receiver_id":mesh,"a0":"edited"}}
             with self.assertRaises(ValueError):jobs.create(editor,[[read,write]])
             owner.close()
 
@@ -549,11 +549,11 @@ class ExternalEditorTests(unittest.TestCase):
             jobs=AgentJobs(checkpoints)
             obj=editor.describe()["objects"][0]["object_id"]
             call=lambda ident,operation,**args:{"id":ident,"capability_id":editor.by_name[operation],"arguments":args}
-            plan=[[call("first","rename_object",object_id=obj,name="stage one")],
-                  [call("second","rename_object",object_id=obj,name={"$result":["first","name"]})],
+            plan=[[call("first","sdk.object.SetName",receiver_id=obj,a0="stage one")],
+                  [call("second","sdk.object.SetName",receiver_id=obj,a0={"$result":["first","name"]})],
                   [call("observed","search_scene",query="stage one",offset=0,limit=1)]]
             with self.assertRaises(ValueError):
-                jobs.create(editor,[[call("bad","rename_object",object_id=obj,name={"$result":["later","name"]})]])
+                jobs.create(editor,[[call("bad","sdk.object.SetName",receiver_id=obj,a0={"$result":["later","name"]})]])
             job=jobs.create(editor,plan)
             self.assertEqual(jobs.advance(job)["status"],"ready")
             # Simulated process restart and an interrupted stage marker.
@@ -578,7 +578,7 @@ class ExternalEditorTests(unittest.TestCase):
             checkpoints=ExternalCheckpoints(c4d,root/"jobs",identity,policy_revision="fixture",editor_options={"rules":{}})
             jobs=AgentJobs(checkpoints)
             obj=editor.describe()["objects"][0]["object_id"]
-            call={"id":"edit","capability_id":editor.by_name["rename_object"],"arguments":{"object_id":obj,"name":"edited"}}
+            call={"id":"edit","capability_id":editor.by_name["sdk.object.SetName"],"arguments":{"receiver_id":obj,"a0":"edited"}}
             job=jobs.create(editor,[[call]])
             key=jobs.load(job)["checkpoint"]
             self.assertEqual(checkpoints.restore(key).source_path,source.resolve())
@@ -614,14 +614,14 @@ class ExternalEditorTests(unittest.TestCase):
                 return {"id":ident,"capability_id":editor.by_name[operation],"arguments":args}
             first=call("first","get_transform",object_id=obj)
             for args in (
-                {"object_id":obj},
-                {"object_id":obj,"name":False},
-                {"object_id":obj,"name":"valid","extra":0},
-                {"object_id":obj,"name":{"$result":["first","position",-1]}},
-                {"object_id":obj,"name":{"$result":["first","position"],"extra":0}},
+                {"receiver_id":obj},
+                {"receiver_id":obj,"a0":False},
+                {"receiver_id":obj,"a0":"valid","extra":0},
+                {"receiver_id":obj,"a0":{"$result":["first","position",-1]}},
+                {"receiver_id":obj,"a0":{"$result":["first","position"],"extra":0}},
             ):
                 with self.assertRaises(ValueError):
-                    jobs.create(editor,[[first,call("bad","rename_object",**args)]])
+                    jobs.create(editor,[[first,call("bad","sdk.object.SetName",**args)]])
             bad=call("bad","set_transform",object_id=obj,position=[{"$result":["first","position",0]},False,0],
                 rotation=[0,0,0],scale=[1,1,1])
             with self.assertRaises(ValueError):jobs.create(editor,[[first,bad]])
@@ -821,7 +821,7 @@ class ExternalEditorTests(unittest.TestCase):
             ident=call("create_linear_spline",**args)["object_id"]
             self.assertEqual(call("get_linear_spline",object_id=ident),{"points":args["points"],"closed":True})
             call("set_linear_spline_closed",object_id=ident,closed=False)
-            call("set_point",object_id=ident,index=2,value=[5,6,0])
+            call("sdk.point.SetPoint",receiver_id=ident,a0=2,a1=[5,6,0])
             call("commit_edit_transaction")
             expected={"points":[[0,0,0],[5,0,0],[5,6,0]],"closed":False}
             cp=ExternalCheckpoints(c4d,root/"checkpoints",identity,policy_revision="fixture",editor_options={"rules":{}})
@@ -904,9 +904,9 @@ class ExternalEditorTests(unittest.TestCase):
             owner=ExternalOwner(editor,identity)
             call=lambda operation,**args:owner.invoke(editor.by_name[operation],args)
             obj=call("inventory")["objects"][0]["object_id"]
-            with self.assertRaises(Rejected):call("rename_object",object_id=obj,name="outside")
+            with self.assertRaises(Rejected):call("sdk.object.SetName",receiver_id=obj,a0="outside")
             call("begin_edit_transaction")
-            call("rename_object",object_id=obj,name="inside")
+            call("sdk.object.SetName",receiver_id=obj,a0="inside")
             call("rollback_edit_transaction")
             self.assertEqual(call("inventory")["objects"][0]["name"],"unknown plugin")
             owner.close()
@@ -1002,22 +1002,22 @@ class ExternalEditorTests(unittest.TestCase):
             unknown,mesh,animated=[r["object_id"] for r in info["objects"]]
             material=info["materials"][0]["material_id"]
             self.assertEqual(info["objects"][0]["name"],"unknown plugin")
-            with self.assertRaises(Rejected):call("rename_object",object_id=unknown,name="new")
+            with self.assertRaises(Rejected):call("sdk.object.SetName",receiver_id=unknown,a0="new")
             call("begin_edit_transaction")
             call("set_transform",object_id=unknown,position=[1.25,2.5,3.75],rotation=[0,0,0],scale=[1,1,1])
-            call("rename_object",object_id=mesh,name="renamed")
-            call("set_point",object_id=mesh,index=0,value=[.125,.25,.5])
+            call("sdk.object.SetName",receiver_id=mesh,a0="renamed")
+            call("sdk.point.SetPoint",receiver_id=mesh,a0=0,a1=[.125,.25,.5])
             call("set_polygon",object_id=mesh,index=0,indices=[0,2,1,3])
             call("set_material_color",material_id=material,value=[.4,.5,.6])
             with self.assertRaises(Rejected):call("set_transform",object_id=animated,position=[1,2,3],rotation=[0,0,0],scale=[1,1,1])
             with self.assertRaises(Rejected):call("get_transform",object_id="other:1")
             call("rollback_edit_transaction")
-            self.assertEqual(call("get_point",object_id=mesh,index=0)["value"],[0,0,0])
+            self.assertEqual(call("sdk.point.GetPoint",receiver_id=mesh,a0=0)["value"],[0,0,0])
             self.assertEqual(call("get_polygon",object_id=mesh,index=0)["indices"],[0,1,2,3])
             self.assertEqual(call("get_material_color",material_id=material)["value"],[.1,.2,.3])
             self.assertEqual(call("inventory")["objects"][1]["name"],"original mesh")
             call("begin_edit_transaction")
-            call("set_point",object_id=mesh,index=0,value=[.125,.25,.5])
+            call("sdk.point.SetPoint",receiver_id=mesh,a0=0,a1=[.125,.25,.5])
             call("commit_edit_transaction")
             receipt=call("save_scene")
             self.assertTrue(receipt["verified"])
