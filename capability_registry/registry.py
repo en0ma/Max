@@ -149,8 +149,24 @@ def main():
         syntax=json.loads(raw.decode("utf-8-sig"))
         if not isinstance(syntax,list): raise ValueError("invalid syntax index")
         registry["input_sha256"]["syntax-index.private.json"]=digest(raw)
-    genome=build_genome(registry,scene_contracts(),syntax)
+    compiler=None
+    compiler_report=a.run_dir/"sdk-report/sdk-compiler-report.json"
+    compiler_index=a.run_dir/"sdk-report/compiler-semantics.private.json"
+    if compiler_report.is_file() and compiler_index.is_file():
+        report_raw=compiler_report.read_bytes()
+        report=json.loads(report_raw.decode("utf-8-sig"))
+        raw=compiler_index.read_bytes()
+        if report.get("semantic_status")=="parsed_selected_classes" and report.get("semantic_sha256")==digest(raw):
+            compiler=json.loads(raw.decode("utf-8"))
+            registry["input_sha256"]["sdk-report/sdk-compiler-report.json"]=digest(report_raw)
+            registry["input_sha256"]["sdk-report/compiler-semantics.private.json"]=digest(raw)
+        else:
+            registry["warnings"].append("compiler_semantics_missing_or_invalid")
+    genome=build_genome(registry,scene_contracts(),syntax,compiler)
     sdk_graph=genome["sdk_semantics"]
+    resolved=genome["compiler_semantics"]
+    summary["compiler_semantics"]={"status":resolved["status"],"types":len(resolved["types"]),
+        "methods":len(resolved["methods"]),"signature_matches":sum(e["kind"]=="compiler_signature_match" for e in resolved["relationships"])}
     summary["semantic_counts"]={"types":len(sdk_graph["types"]),"declarations":len(sdk_graph["declarations"]),
                                 "type_relationships":len(sdk_graph["relationships"]),
                                 "lexical_signature_matches":sum(e["kind"]=="lexical_signature_match" for e in genome["relationships"])}

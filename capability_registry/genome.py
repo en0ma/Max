@@ -36,7 +36,7 @@ def generated_routes(rows):
         raise ValueError("missing or duplicate generated capability")
     return result
 
-def build_genome(research,rows,syntax_records=()):
+def build_genome(research,rows,syntax_records=(),compiler_observations=None):
     """Join exact signature identities, retaining unreviewed research as data."""
     nodes={}
     for item in research.get("capabilities",[]):
@@ -82,6 +82,8 @@ def build_genome(research,rows,syntax_records=()):
             edges.append({"from":row["id"],"to":dependency,"kind":"composition_dependency"})
     from capability_registry.sdk_graph import build_sdk_graph
     sdk_graph=build_sdk_graph(syntax_records)
+    from capability_registry.compiler_graph import compiler_graph
+    resolved=compiler_graph(compiler_observations,nodes)
     # A lexical match is an observation edge, never equivalent to compiler
     # evidence or a new invocation route.
     for declaration in sdk_graph["declarations"]:
@@ -94,7 +96,7 @@ def build_genome(research,rows,syntax_records=()):
             "input_sha256":research.get("input_sha256",{}),"runtime_enabled":False,
             "signature_nodes":[nodes[k] for k in sorted(nodes)],"parameter_nodes":parameter_nodes,
             "relationships":sorted(edges,key=lambda r:(r["from"],r["to"],r["kind"])),
-            "semantic_contracts":rows,"compositions":compositions,"sdk_semantics":sdk_graph,
+            "semantic_contracts":rows,"compositions":compositions,"sdk_semantics":sdk_graph,"compiler_semantics":resolved,
             "ownership_contracts":[{"capability_id":r["id"],**RESOURCE_FACTORIES[r["opcode"]],
                                      "evidence_required":["native_compile","reviewed_transfer","licensed_runtime"],"runtime_enabled":False}
                                     for r in rows if r["opcode"] in RESOURCE_FACTORIES]}

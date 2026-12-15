@@ -4,6 +4,7 @@ No host invocation, ABI stability, ownership or semantic safety is inferred.
 """
 import argparse
 import collections
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -45,9 +46,12 @@ def methods(record):
             access = child["access"]
         elif kind in ("CXXMethodDecl", "CXXConstructorDecl", "CXXDestructorDecl", "FunctionTemplateDecl") and not child.get("isImplicit"):
             typ = child.get("type", {}).get("qualType", "")
-            params = [x.get("type", {}).get("qualType", "") for x in child.get("inner", []) if x.get("kind") == "ParmVarDecl"]
+            parameter_types = [x.get("type", {}) for x in child.get("inner", []) if x.get("kind") == "ParmVarDecl"]
+            params = [x.get("qualType", "") for x in parameter_types]
             yield {"name":child.get("name",""), "kind":kind, "access":child.get("access",access),
-                   "signature":typ, "params":params, "static":child.get("storageClass")=="static",
+                   "signature":typ, "desugared_signature":child.get("type",{}).get("desugaredQualType",typ),
+                   "params":params,"desugared_params":[x.get("desugaredQualType",x.get("qualType","")) for x in parameter_types],
+                   "static":child.get("storageClass")=="static",
                    "deleted":bool(child.get("explicitlyDeleted")), "variadic":bool(child.get("variadic"))}
 
 def eligible(cls, row, counts):
@@ -109,6 +113,7 @@ def main():
         if not split_meta(item,"AdditionalIncludeDirectories"):
             raise RuntimeError("SDK project include paths missing")
         records, wrappers, rejects = [], [], collections.Counter()
+        resolved_types=[]
         with tempfile.TemporaryDirectory() as tmp:
             src=Path(tmp)/"scan.cpp"
             src.write_text('#include "c4d.h"\n',encoding="utf-8")
@@ -121,7 +126,12 @@ def main():
                 if len(definitions)!=1:
                     rejects["missing_or_ambiguous_class"]+=1
                     continue
-                rows=list(methods(definitions[0]))
+                definition=definitions[0]
+                resolved_types.append({"name":"cinema::"+cls,"kind":definition.get("tagUsed","class"),
+                    "bases":[{"type":b.get("type",{}).get("qualType",""),
+                              "desugared_type":b.get("type",{}).get("desugaredQualType",b.get("type",{}).get("qualType","")),
+                              "access":b.get("access","unknown"),"virtual":bool(b.get("isVirtual"))} for b in definition.get("bases",[])]})
+                rows=list(methods(definition))
                 counts=collections.Counter(x["name"] for x in rows)
                 summary["classes_parsed"]+=1
                 summary["declarations"]+=len(rows)
@@ -134,6 +144,15 @@ def main():
                         wrappers.append(wrapper(cls,row["name"],scalar))
                     else:
                         rejects[reason]+=1
+            # Only publish resolved observations after the selected real SDK
+            # translation units have parsed successfully. Wrapper compilation
+            # is a separate evidence level.
+            semantic={"evidence":"clang_preprocessed_ast","runtime_enabled":False,
+                      "types":resolved_types,"methods":records}
+            raw=json.dumps(semantic,indent=2).encode("utf-8")
+            (a.out/"compiler-semantics.private.json").write_bytes(raw)
+            summary["semantic_sha256"]=hashlib.sha256(raw).hexdigest()
+            summary["semantic_status"]="parsed_selected_classes"
             summary["rejections"]=dict(rejects)
             summary["generated_candidates"]=len(wrappers)
             (a.out/"sdk-inventory.private.json").write_text(json.dumps(records,indent=2))

@@ -199,3 +199,7 @@ Boolean guards may depend on earlier verified results. Compile guard edges, reje
 ## Generated owned resource factory contracts
 
 Generate typed allocator wrappers and detached RAII guards from explicit reviewed lifetime contracts for primitive, mesh, spline, material and texture tag creation. The compiler checks concrete return and owner conversions. Scope ownership to detached allocations, release exactly at insertion, and preserve existing native undo/readback verification. Portable fixtures exercise destruction, move and ownership transfer. Runtime ownership is not inferred from arbitrary SDK method names.
+
+## Compiler-resolved semantic evidence
+
+Preserve Clang AST receiver/base declarations, public access, function types and desugared parameter types after successful selected-class translation-unit parsing. Hash the private artifact and join exact signature matches to the Genome without granting execution. Keep parsing evidence distinct from wrapper compile/link evidence. If Clang cannot parse the SDK, explicitly retain unavailable compiler semantics; MSVC signature checks remain independent.

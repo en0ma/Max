@@ -330,3 +330,5 @@ Cinema 4D and Houdini are products of their respective owners. Vendor SDKs and a
 
 
 Reviewed object, mesh, spline, material and texture-tag factories now use generated compiler-checked ownership contracts and move-only detached-resource guards. They transfer ownership at SDK insertion, release detached allocations on early failures, and record lifetime policy in the Genome. Actual SDK insertion/undo behavior still requires licensed evidence.
+
+The Genome imports compiler-resolved declarations and base classes from successful selected-class Clang translation-unit scans, using a hashed private evidence artifact. Exact public method spelling matches link to canonical signatures without granting runtime access; absent compiler evidence remains explicitly unavailable. This complements MSVC's exact signature compilation, not full SDK-wide compiler resolution.
