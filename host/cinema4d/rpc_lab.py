@@ -230,7 +230,7 @@ def scene_response(raw,response):
 
 def run_exchange(executor,python,*,mcp_info=None,city=False,scene=False,scene_catalog=None,scene_identity=None):
     """Owner calls executor; worker sees only bytes, never host objects."""
-    limit=45 if mcp_info is not None else LIMIT
+    limit=120 if scene else 45 if mcp_info is not None else LIMIT
     if scene and (city or mcp_info is None): raise ValueError("invalid mode")
     batch_count=SCENE_MAX if scene else 1 if city else 2
     pending=queue.Queue(maxsize=1)
