@@ -223,3 +223,7 @@ Add owner-thread command contracts with independently verified postconditions; c
 ## Session integration and licensed conformance
 
 Bind the same MCP schemas to a trusted selected owner-thread session, expose remapped scoped IDs in session descriptions, and exercise interleaved documents, independent undo, checkpoint/reload and monotonic allocation in the authorized live workflow. Fixture coverage verifies resumed dispatch and independent sequences. Production approval signatures cover exact permission and context requirements. The socket harness remains a single acceptance connection; no multi-client public service is enabled.
+
+## Multi-client loopback transport and concrete registered command
+
+Use a bounded loopback broker with one-use session-scoped credentials, separate worker sockets, owner-thread pumping, per-session native sequence validation and no automatic retry on disconnect. Use the real registered OmniBridge Native Probe command through the general command adapter and independently verify its receipt. Fixture tests cover simultaneous sessions and credential replay rejection. Licensed host acceptance remains separate.

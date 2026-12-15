@@ -210,8 +210,17 @@ class LiveScene:
         prefix="OmniBridge Resume Challenge " if self.resume_pending else "OmniBridge Session Challenge "
         self.root.SetName(prefix+self.nonce+" "+raw.hex())
         self.resume_pending=False
-        self.c4d.CallCommand(self.plugin_id)
-        name=self.root.GetName()
+        from host.cinema4d.command_adapter import CommandContract, command_handler
+        challenge=self.root.GetName()
+        receipt_prefix="OmniBridge Session Response "+self.nonce+" "
+        contract=CommandContract(self.plugin_id,"OmniBridge Native Probe",
+            lambda doc,args: not args and self.root.GetName()==challenge,
+            lambda doc,args:self.root.GetName(),
+            lambda doc,args,before,after: before==challenge and after.startswith(receipt_prefix) and after!=before,
+            lambda doc,args,after:{"receipt":after})
+        handler=command_handler(self.c4d,self.doc,contract)
+        if not handler.validate({}): raise RuntimeError("native command unavailable")
+        name=handler.execute({})["receipt"]
         prefix="OmniBridge Session Response "+self.nonce+" "
         if not name.startswith(prefix) or not 48<=len(name)-len(prefix)<=240: raise RuntimeError("native session receipt missing")
         response=bytes.fromhex(name[len(prefix):])
