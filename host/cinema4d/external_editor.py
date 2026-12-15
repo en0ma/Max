@@ -66,6 +66,7 @@ SCHEMAS={
     "get_render_options":("read",{},"Inspect current render engine, multipass switch and frame range."),
     "set_render_options":("write",{"engine":{"type":"string","enum":["standard","redshift"]},"multipass":{"type":"boolean"},"first":{"type":"integer","minimum":-100000,"maximum":100000},"last":{"type":"integer","minimum":-100000,"maximum":100000}},"Set reviewed renderer and range; require an installed renderer."),
     "render_frames":("read",{"camera_id":IDENT,"first":{"type":"integer","minimum":-100000,"maximum":100000},"last":{"type":"integer","minimum":-100000,"maximum":100000},"width":{"type":"integer","minimum":64,"maximum":256},"height":{"type":"integer","minimum":64,"maximum":256}},"Render up to eight independent PNG frames from a disposable document copy."),
+    "render_multipass":("read",{"camera_id":IDENT,"frame":{"type":"integer","minimum":-100000,"maximum":100000},"width":{"type":"integer","minimum":64,"maximum":256},"height":{"type":"integer","minimum":64,"maximum":256}},"Render current reviewed engine and configured multipass layers to separate verified PNG files."),
     "get_material_color":("read",{"material_id":IDENT},"Read standard material base color."),
     "set_material_color":("write",{"material_id":IDENT,"value":VECTOR},"Edit standard material base color without rebuilding shaders or tags."),
     "discover_parameters":("read",{"object_id":IDENT},"List reviewed parameters supported on the actual receiver."),
@@ -124,10 +125,11 @@ def topology(doc):
     rows,_,materials=inventory(doc)
     return [(r["id"],r["parent"],r["type"],r["tags"],r["tracks"]) for _,r in rows],[(r["type"],r["name"]) for r in materials]
 
-def observed_state(doc):
+def observed_state(doc,c4d=None):
     rows,_,materials=inventory(doc)
     objects=[]
     total=0
+    key_total=0
     for obj,r in rows:
         state={**r,"matrix":matrix(obj.GetMg())}
         if callable(getattr(obj,"GetAllPoints",None)):
@@ -147,8 +149,47 @@ def observed_state(doc):
             if callable(getattr(obj,"GetPolygonTranslationMap",None)):
                 count,groups=obj.GetPolygonTranslationMap()
                 state["ngon_groups"]=[count,list(groups)]
+        if c4d is not None and hasattr(c4d,"CTRACK_CATEGORY_VALUE"):
+            tracks=[]
+            for track in obj.GetCTracks():
+                path=track.GetDescriptionID()
+                record={"path":[[path[i].id,path[i].dtype,path[i].creator] for i in range(path.GetDepth())],
+                        "category":track.GetTrackCategory()}
+                if record["category"]==c4d.CTRACK_CATEGORY_VALUE:
+                    curve=track.GetCurve()
+                    keys=[]
+                    if curve is not None:
+                        key_total+=curve.GetKeyCount()
+                        if key_total>100000: raise Rejected("observed animation budget")
+                        for i in range(curve.GetKeyCount()):
+                            k=curve.GetKey(i)
+                            entry=[k.GetTime().Get(),k.GetValue(),k.GetInterpolation()]
+                            if k.GetInterpolation()==c4d.CINTERPOLATION_SPLINE:
+                                entry.extend((k.GetTimeLeft().Get(),k.GetTimeRight().Get(),k.GetValueLeft(),k.GetValueRight()))
+                            keys.append(entry)
+                    record["keys"]=keys
+                tracks.append(record)
+            state["animation"]=tracks
+        if c4d is not None and hasattr(c4d,"Tuvw"):
+            uv=[]
+            for tag in obj.GetTags():
+                if tag.GetType()!=c4d.Tuvw: continue
+                count=tag.GetDataCount()
+                total+=count*4
+                if count<0 or total>MAX_GEOMETRY: raise Rejected("observed UV budget")
+                data=[]
+                for i in range(count):
+                    corners=tag.GetSlow(i)
+                    data.append([vec(corners[k]) for k in ("a","b","c","d")])
+                uv.append(hashlib.sha256(json.dumps(data,allow_nan=False,separators=(",",":")).encode()).hexdigest())
+            state["uv"]=uv
         objects.append(state)
-    return canonical({"fps":doc.GetFps(),"objects":objects,"materials":materials})
+    result={"fps":doc.GetFps(),"objects":objects,"materials":materials}
+    if c4d is not None and hasattr(c4d,"RDATA_XRES") and callable(getattr(doc,"GetActiveRenderData",None)):
+        rd=doc.GetActiveRenderData()
+        if rd is not None:
+            result["render"]={k:rd[getattr(c4d,k)] for k in ("RDATA_XRES","RDATA_YRES","RDATA_RENDERENGINE","RDATA_MULTIPASS_ENABLE") if hasattr(c4d,k)}
+    return canonical(result)
 
 def parameter_rules(c4d):
     """Default explicit reviewed fields, in native units rather than wire quantization."""
@@ -437,6 +478,8 @@ class ExternalEditor:
             return self._inspect_assets(doc)
         if name=="render_frames":
             return self._render_frames(args)
+        if name=="render_multipass":
+            return self._render_multipass(args)
         if name=="get_render_options":
             c4d=self.c4d
             rd=doc.GetActiveRenderData()
@@ -681,11 +724,21 @@ class ExternalEditor:
         if name=="set_render_options":
             c4d=self.c4d
             if args["first"]>args["last"]: raise Rejected("invalid render range")
-            engine=getattr(c4d,"RDATA_RENDERENGINE_"+args["engine"].upper(),None)
+            engine=getattr(c4d,"RDATA_RENDERENGINE_STANDARD" if args["engine"]=="standard" else "VPrsrenderer",None)
             if engine is None: raise Rejected("renderer unavailable")
             if args["engine"]!="standard" and c4d.plugins.FindPlugin(engine,c4d.PLUGINTYPE_VIDEOPOST) is None:
                 raise Rejected("renderer not installed")
             rd=self.doc.GetActiveRenderData()
+            if args["engine"]!="standard":
+                # Do not discard existing video posts or auto-create an
+                # unreviewed renderer plugin. Require the existing effect.
+                effect=rd.GetFirstVideoPost()
+                found=False
+                while effect is not None:
+                    if effect.GetType()==engine: found=True
+                    elif not effect.RenderEngineCheck(engine): raise Rejected("incompatible existing video post")
+                    effect=effect.GetNext()
+                if not found: raise Rejected("reviewed renderer video post required")
             before=self._read("get_render_options",{})
             desired={**args,"engine":engine}
             def mutate():
@@ -906,7 +959,7 @@ class ExternalEditor:
         if camera.GetType()!=c4d.Ocamera: raise Rejected("camera required")
         clone=self.doc.GetClone(c4d.COPYFLAGS_NONE)
         if clone is None: raise RuntimeError("render clone failed")
-        before=observed_state(self.doc)
+        before=observed_state(self.doc,self.c4d)
         clone_camera=self.locate(args["camera_id"],doc=clone)
         # The reviewed bounded preview helper uses Standard and disables
         # file and multipass outputs. Full multipass output remains separate.
@@ -920,18 +973,71 @@ class ExternalEditor:
             clone.ExecutePasses(None,True,True,True,c4d.BUILDFLAGS_NONE)
             receipt=render(clone,clone_camera,target/(str(frame)+".png"),args["width"],args["height"])
             frames.append({"frame":frame,**receipt})
-        if observed_state(self.doc)!=before: raise RuntimeError("render mutated source document")
+        if observed_state(self.doc,self.c4d)!=before: raise RuntimeError("render mutated source document")
         if self.source_path is not None and digest(self.source_path)!=self.source_hash: raise RuntimeError("source changed")
         return {"render_id":key,"frames":frames}
+
+    def _render_multipass(self,args):
+        if self.transaction is not None: raise Rejected("commit or roll back before rendering")
+        c4d=self.c4d
+        camera=self.locate(args["camera_id"])
+        if camera.GetType()!=c4d.Ocamera: raise Rejected("camera required")
+        before=observed_state(self.doc,c4d)
+        clone=self.doc.GetClone(c4d.COPYFLAGS_NONE)
+        if clone is None: raise RuntimeError("render clone failed")
+        clone_camera=self.locate(args["camera_id"],doc=clone)
+        rd=clone.GetActiveRenderData()
+        engine=rd[c4d.RDATA_RENDERENGINE]
+        if engine not in (c4d.RDATA_RENDERENGINE_STANDARD,getattr(c4d,"VPrsrenderer",-1)):
+            raise Rejected("unreviewed render engine")
+        if not rd[c4d.RDATA_MULTIPASS_ENABLE] or rd.GetFirstMultipass() is None:
+            raise Rejected("configured multipass list required")
+        if engine!=c4d.RDATA_RENDERENGINE_STANDARD:
+            effect=rd.GetFirstVideoPost(); found=False
+            while effect is not None:
+                if effect.GetType()==engine: found=True
+                elif not effect.RenderEngineCheck(engine): raise Rejected("incompatible video post")
+                effect=effect.GetNext()
+            if not found: raise Rejected("renderer effect missing")
+        draw=clone.GetRenderBaseDraw()
+        if draw is None: raise Rejected("render camera context unavailable")
+        draw.SetSceneCamera(clone_camera)
+        clone.SetTime(c4d.BaseTime(args["frame"],clone.GetFps()))
+        clone.ExecutePasses(None,True,True,True,c4d.BUILDFLAGS_NONE)
+        settings=rd.GetDataInstance()
+        settings[c4d.RDATA_XRES]=float(args["width"])
+        settings[c4d.RDATA_YRES]=float(args["height"])
+        settings[c4d.RDATA_FRAMESEQUENCE]=c4d.RDATA_FRAMESEQUENCE_CURRENTFRAME
+        settings[c4d.RDATA_SAVEIMAGE]=False
+        settings[c4d.RDATA_MULTIPASS_SAVEIMAGE]=False
+        if hasattr(c4d,"RDATA_PROJECTFILESAVE"): settings[c4d.RDATA_PROJECTFILESAVE]=False
+        bitmap=c4d.bitmaps.AllocateRenderBitmap(settings)
+        if bitmap is None or c4d.documents.RenderDocument(clone,settings,bitmap,c4d.RENDERFLAGS_EXTERNAL)!=c4d.RENDERRESULT_OK:
+            raise RuntimeError("multipass render failed")
+        layers=bitmap.GetLayers(c4d.MPB_GETLAYERS_IMAGE)
+        if not 2<=len(layers)<=32: raise RuntimeError("expected bounded image pass layers")
+        from host.cinema4d.preview import png_receipt
+        key=secrets.token_hex(16)
+        target=self.workspace/("multipass-"+key)
+        target.mkdir()
+        artifacts=[]
+        for index,layer in enumerate(layers):
+            path=target/(str(index)+".png")
+            if (layer.GetBw(),layer.GetBh())!=(args["width"],args["height"]) or layer.Save(str(path),c4d.FILTER_PNG)!=c4d.IMAGERESULT_OK:
+                raise RuntimeError("pass export failed")
+            artifacts.append({"layer":index,**png_receipt(path,args["width"],args["height"])})
+        if observed_state(self.doc,c4d)!=before or (self.source_path is not None and digest(self.source_path)!=self.source_hash):
+            raise RuntimeError("render changed source state")
+        return {"render_id":key,"frame":args["frame"],"layers":artifacts}
 
     def _save_verified(self,path):
         c4d=self.c4d
         if path.exists() or path.is_symlink(): raise Rejected("output already exists")
-        before=observed_state(self.doc)
+        before=observed_state(self.doc,self.c4d)
         if not c4d.documents.SaveDocument(self.doc,str(path),c4d.SAVEDOCUMENTFLAGS_DONTADDTORECENTLIST,c4d.FORMAT_C4DEXPORT):
             raise RuntimeError("external scene save failed")
         loaded,_=load_external(c4d,path)
-        if observed_state(loaded)!=before or topology(loaded)!=self.initial_topology: raise RuntimeError("saved scene observed structure mismatch")
+        if observed_state(loaded,self.c4d)!=before or topology(loaded)!=self.initial_topology: raise RuntimeError("saved scene observed structure mismatch")
         for reader,args,expected in self.edited.values():
             actual=self._read(reader,args,loaded)
             if actual.keys()!=expected.keys() or any(not close(actual[k],v) for k,v in expected.items()):
@@ -946,7 +1052,7 @@ class ExternalEditor:
             path=Path(temp.name)/"snapshot.c4d"
             try:
                 self._save_verified(path)
-                self.transaction=(temp,path,digest(path),dict(self.edited),observed_state(self.doc),list(self.object_order),self.initial_topology)
+                self.transaction=(temp,path,digest(path),dict(self.edited),observed_state(self.doc,self.c4d),list(self.object_order),self.initial_topology)
                 self.before_edits={}
             except Exception:
                 temp.cleanup(); raise
@@ -957,7 +1063,7 @@ class ExternalEditor:
             if name=="rollback_edit_transaction":
                 if digest(path)!=sha: raise RuntimeError("rollback snapshot changed")
                 restored,_=load_external(self.c4d,path)
-                if observed_state(restored)!=state or topology(restored)!=old_topology:
+                if observed_state(restored,self.c4d)!=state or topology(restored)!=old_topology:
                     raise RuntimeError("rollback state mismatch")
                 self.object_order=order
                 self.initial_topology=old_topology
@@ -983,7 +1089,7 @@ class ExternalEditor:
         key=secrets.token_hex(16)
         target=self.workspace/("project-"+key)
         if target.exists(): raise Rejected("project destination exists")
-        before=observed_state(self.doc)
+        before=observed_state(self.doc,self.c4d)
         assets=[];missing=[]
         flags=c4d.SAVEPROJECT_ASSETS|c4d.SAVEPROJECT_SCENEFILE|c4d.SAVEPROJECT_DONTTOUCHDOCUMENT|c4d.SAVEPROJECT_ASSETLINKS_COPY_FILEASSETS|c4d.SAVEPROJECT_ASSETLINKS_COPY_NODEASSETS
         if not c4d.documents.SaveProject(self.doc,flags,str(target),assets,missing) or missing:
@@ -999,7 +1105,7 @@ class ExternalEditor:
         scenes=[p for p in target.glob("*.c4d") if p.is_file()]
         if len(scenes)!=1: raise RuntimeError("expected one packaged scene")
         reopened,_=load_external(c4d,scenes[0])
-        if observed_state(reopened)!=before or observed_state(self.doc)!=before:
+        if observed_state(reopened,self.c4d)!=before or observed_state(self.doc,self.c4d)!=before:
             raise RuntimeError("package readback mismatch")
         if self.source_path is not None and digest(self.source_path)!=self.source_hash: raise RuntimeError("source changed")
         isolated_count=self._isolated_assets(reopened,target)
@@ -1139,6 +1245,12 @@ def verify_external_editor(c4d,workspace):
     doc.InsertObject(root); doc.InsertObject(mesh,parent=root)
     uv=c4d.UVWTag(1); mesh.InsertTag(uv)
     uv.SetSlow(0,c4d.Vector(0,0,0),c4d.Vector(1,0,0),c4d.Vector(1,1,0),c4d.Vector(0,1,0))
+    uvmesh=c4d.PolygonObject(4,1); uvmesh.SetName("UVW quad")
+    uvmesh.SetAllPoints([c4d.Vector(0,0,0),c4d.Vector(100,0,0),c4d.Vector(100,100,0),c4d.Vector(0,100,0)])
+    uvmesh.SetPolygon(0,c4d.CPolygon(0,1,2,3)); uvmesh.Message(c4d.MSG_UPDATE)
+    doc.InsertObject(uvmesh,parent=root)
+    uvtag=c4d.UVWTag(1); uvmesh.InsertTag(uvtag)
+    uvtag.SetSlow(0,c4d.Vector(0,0,0),c4d.Vector(1,0,0),c4d.Vector(1,1,0),c4d.Vector(0,1,0))
     plain=c4d.PolygonObject(4,1); plain.SetName("Modeling quad")
     plain.SetAllPoints([c4d.Vector(0,0,0),c4d.Vector(100,0,0),c4d.Vector(100,100,0),c4d.Vector(0,100,0)])
     plain.SetPolygon(0,c4d.CPolygon(0,1,2,3)); plain.Message(c4d.MSG_UPDATE)
@@ -1160,17 +1272,22 @@ def verify_external_editor(c4d,workspace):
         raise RuntimeError("mixed external fixture save failed")
     sha=digest(source)
     editor=ExternalEditor.open(c4d,source,workspace/"mixed-output")
-    call=lambda name,**args:editor.invoke(editor.by_name[name],args)
+    call=lambda operation,**args:editor.invoke(editor.by_name[operation],args)
     info=call("inventory")
     by_name={r["name"]:r["object_id"] for r in info["objects"]}
     mesh_id=by_name["Original quad"]; sphere_id=by_name["Animated sphere"]
     mat=info["materials"][0]["material_id"]
     plain_id=by_name["Modeling quad"]
+    uv_id=by_name["UVW quad"]
     root_id=by_name["Assembly"]
     initial_render=call("get_render_settings")
     if info["fps"]!=30 or call("get_polygon",object_id=mesh_id,index=0)!={"indices":[0,1,2,3]}:
         raise RuntimeError("mixed external import mismatch")
     call("begin_edit_transaction")
+    call("triangulate_uv_mesh",object_id=uv_id)
+    if call("get_uv",object_id=uv_id,index=1)["corners"]!=[[0.,0.,0.],[1.,1.,0.],[0.,1.,0.],[0.,1.,0.]]:
+        raise RuntimeError("UVW remap conformance failed")
+    call("upsert_vector_keyframe",object_id=root_id,channel="scale",frame=15,value=[1.,1.2,1.4],interpolation="linear")
     call("reparent_object",object_id=plain_id,parent_id="")
     clone=call("duplicate_object",object_id=plain_id,name="Clone")["object_id"]
     call("delete_object",object_id=clone)
@@ -1185,7 +1302,7 @@ def verify_external_editor(c4d,workspace):
     call("rollback_edit_transaction")
     if call("get_point",object_id=mesh_id,index=0)!={"value":[0.0,0.0,0.0]} or call("get_keyframe",object_id=sphere_id,parameter="sphere.radius",frame=30)!={"value":200.0}:
         raise RuntimeError("mixed external undo mismatch")
-    if call("get_geometry",object_id=plain_id)["polygons"]!=1 or call("get_render_settings")!=initial_render:
+    if call("get_geometry",object_id=uv_id)["polygons"]!=1 or call("get_geometry",object_id=plain_id)["polygons"]!=1 or call("get_render_settings")!=initial_render:
         raise RuntimeError("structural rollback mismatch")
     call("begin_edit_transaction")
     call("triangulate_mesh",object_id=plain_id)
@@ -1193,8 +1310,9 @@ def verify_external_editor(c4d,workspace):
     call("set_keyframe",object_id=sphere_id,parameter="sphere.radius",frame=30,value=250.5)
     call("upsert_keyframe",object_id=sphere_id,parameter="sphere.radius",frame=15,value=175.0,interpolation="linear")
     call("set_render_size",width=640,height=480)
+    call("upsert_vector_keyframe",object_id=root_id,channel="rotation",frame=15,value=[0.,.2,.4],interpolation="linear")
     call("commit_edit_transaction")
     result=call("save_scene")
     if not result["verified"] or digest(source)!=sha: raise RuntimeError("mixed external source changed")
     editor.close()
-    return {"verified":True,"fps":30,"quad_mesh":True,"material":True,"existing_animation_key":True,"new_scalar_key":True,"hierarchy_edits":True,"triangulation":True,"uvw":True,"render_settings":True,"rollback":True,"source_preserved":True}
+    return {"verified":True,"fps":30,"quad_mesh":True,"material":True,"existing_animation_key":True,"new_scalar_key":True,"hierarchy_edits":True,"triangulation":True,"uvw":True,"uvw_remap":True,"vector_keys":True,"render_settings":True,"rollback":True,"source_preserved":True}

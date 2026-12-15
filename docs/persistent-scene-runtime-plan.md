@@ -275,3 +275,7 @@ Add trusted reference-policy hooks for subtree clone/delete, SDK alias translati
 ## External graph topology, n-gon modeling, isolated packaging and frame rendering
 
 Add installed graph recipes with exact pre/post node/edge inventories and SDK graph transactions, native untriangulate with n-gon count verification, strict resolved asset containment and bounded standard-render frame sequences using a disposable clone. Review renderer, range and multipass settings separately from actual multipass artifact output. No arbitrary graph templates or external destinations are accepted from the caller. Add fixture isolation tests and preserve licensed conformance gates.
+
+## Stronger rollback observations and bounded multipass artifacts
+
+Fingerprint supported value-track keys/tangents, UVW data, n-gon grouping and render options at save/reopen and rollback. Add multipass image-layer PNG export from a disposable document clone with configured reviewed render engine and no automatic disk outputs. Require an existing compatible Redshift video post. Expand the real-host fixture with UV remapping and synchronized rotation/scale keys. Full HDR/AOV fidelity and unreviewed renderer plugins remain outside the verified domain.
