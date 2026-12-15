@@ -56,4 +56,29 @@ class SceneTests(unittest.TestCase):
         with self.assertRaises(ValueError): lab_catalog(build([],"a"*64))
         manifest["capabilities"][0]["opcode"]=99
         with self.assertRaises(ValueError): lab_catalog(manifest)
+    def test_direct_create_adapter_before_mcp_serialization(self):
+        from host.cinema4d import scene_mcp
+        class Server:
+            def __init__(self): self.handlers={}
+            def add_tool(self,fn,*,name,description): self.handlers[name]=fn
+            def tool(self): return lambda fn: fn
+        class Socket:
+            def sendall(self,raw):
+                self.raw=raw
+            def recv(self,n):
+                _,seq,op,i,x,y,z,_,_=rpc.REQ.unpack(self.raw)
+                if op!=4: raise AssertionError("unexpected operation")
+                return rpc.RES.pack(rpc.MAGIC,seq,0,1,i,x)
+        class Session:
+            def __init__(self):
+                self.lock=threading.Lock()
+                self.sock=None
+            def connect(self): self.sock=Socket()
+            def close(self): self.sock=None
+        server=Server()
+        scene_mcp.register(server,Session())
+        result=server.handlers["create_object"](kind="null",parent_id="")
+        self.assertEqual(result.kind,"null")
+        self.assertEqual(result.parent_id,"")
+        self.assertTrue(result.object_id.endswith(":1"))
 if __name__=="__main__": unittest.main()

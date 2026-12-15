@@ -1,5 +1,6 @@
 """Bounded MCP stdio lab using the official v1 SDK; not a persistent server."""
 import asyncio
+import tempfile
 import importlib.util
 import json
 import os
@@ -157,7 +158,7 @@ def run_server():
     finally:
         session.close()
 
-async def check_session(config):
+async def check_session(config,errlog=None):
     stage('sdk_import')
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
@@ -165,7 +166,7 @@ async def check_session(config):
     env["OMNI_MCP_SESSION"]=json.dumps(config)
     parameters=StdioServerParameters(command=sys.executable,args=["-I",str(Path(__file__).resolve()),"--server"],env=env)
     stage('stdio_connect')
-    async with stdio_client(parameters) as (reader,writer):
+    async with stdio_client(parameters,errlog=errlog if errlog is not None else sys.stderr) as (reader,writer):
         async with ClientSession(reader,writer) as session:
             stage('initialize')
             initialized=await session.initialize()
@@ -224,7 +225,19 @@ async def check_session(config):
             stage("session_close")
 
 def run_client(config):
-    asyncio.run(asyncio.wait_for(check_session(config),timeout=35))
+    if config.get("scene") is not True:
+        asyncio.run(asyncio.wait_for(check_session(config),timeout=35))
+        return
+    with tempfile.TemporaryFile(mode="w+",encoding="utf-8",errors="replace") as errlog:
+        try:
+            asyncio.run(asyncio.wait_for(check_session(config,errlog),timeout=35))
+        finally:
+            errlog.seek(0)
+            # Never forward raw SDK log lines, only exact allowlisted markers.
+            for line in errlog.read(32768).splitlines():
+                if line in {"OMNI_SERVER_STAGE "+s for s in RPC["SERVER_STAGES"]} or line in {"OMNI_SERVER_ERROR "+s for s in RPC["ERROR_TYPES"]}:
+                    print(line,flush=True)
+
 
 if __name__=="__main__" and sys.argv[1:]==["--server"]:
     run_server()

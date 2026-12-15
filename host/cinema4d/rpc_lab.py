@@ -31,6 +31,8 @@ ERROR_TYPES={"RuntimeError","ValueError","TypeError","AttributeError","ImportErr
              "TimeoutError","EOFError","ConnectionError","ConnectionResetError",
              "BrokenPipeError","ExceptionGroup","ValidationError","McpError",
              "JSONDecodeError","CancelledError","AssertionError","OtherException"}
+SERVER_STAGES={"handler_enter","exchange_enter","frame_encode","socket_connect","socket_send","handler_return"}
+TOOL_ERRORS={"validation","unexpected_keyword","name_error","attribute_error","missing_argument","not_found","tool_error","missing_structured_result"}
 BROKER_STAGES={"listen","reject_auth","accept_auth","read_batch","owner_dispatch","respond","complete"}
 
 def child_environment(source):
@@ -49,6 +51,15 @@ def child_diagnostics(raw):
         elif line.startswith(b"OMNI_ERROR "):
             name=line[len(b"OMNI_ERROR "):].decode("ascii",errors="ignore")
             if name in ERROR_TYPES: report["client_error_type"]=name
+        elif line.startswith(b"OMNI_SERVER_STAGE "):
+            stage=line[len(b"OMNI_SERVER_STAGE "):].decode("ascii",errors="ignore")
+            if stage in SERVER_STAGES: report["server_stage"]=stage
+        elif line.startswith(b"OMNI_SERVER_ERROR "):
+            name=line[len(b"OMNI_SERVER_ERROR "):].decode("ascii",errors="ignore")
+            if name in ERROR_TYPES: report["server_error_type"]=name
+        elif line.startswith(b"OMNI_TOOL_ERROR "):
+            name=line[len(b"OMNI_TOOL_ERROR "):].decode("ascii",errors="ignore")
+            if name in TOOL_ERRORS: report["tool_error_category"]=name
     return report
 
 

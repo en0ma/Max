@@ -1,5 +1,6 @@
 """Composable MCP tools for a bounded, isolated, multi-request scene."""
 import secrets
+import sys
 from pathlib import Path
 import runpy
 from typing import Annotated, Literal
@@ -26,6 +27,9 @@ class SaveResult(BaseModel):
     objects:int
     verified:Literal[True]
 
+def trace(stage):
+    print("OMNI_SERVER_STAGE "+stage,file=sys.stderr,flush=True)
+
 def register(server,session,manifest=None):
     rows=CATALOG["lab_catalog"](manifest)
     operations={row["name"]:row["opcode"] for row in rows}
@@ -42,12 +46,16 @@ def register(server,session,manifest=None):
         return int(n)
     def exchange(op,ident=0,x=0,y=0,z=0):
         nonlocal sequence,closed
+        trace("exchange_enter")
         with session.lock:
             if closed: raise ValueError("scene closed")
+            trace("frame_encode")
             raw=RPC["scene_request"](sequence+1,op,ident,x,y,z)
             sequence+=1
             try:
+                trace("socket_connect")
                 if session.sock is None: session.connect()
+                trace("socket_send")
                 session.sock.sendall(raw)
                 status,result=RPC["scene_response"](raw,RPC["recv_exact"](session.sock,RPC["RES"].size))
             except Exception:
@@ -64,7 +72,14 @@ def register(server,session,manifest=None):
         return ObjectInfo(object_id=opaque(i),kind=next(name for name,value in KINDS.items() if value==k),parent_id=opaque(p))
     def create_object(kind:Kind,parent_id:str="")->ObjectInfo:
         """Create a native object, optionally parented to an existing object in this scene."""
-        return info(exchange(operations["create_object"],KINDS[kind],local(parent_id) if parent_id else 0))
+        trace("handler_enter")
+        try:
+            result=info(exchange(operations["create_object"],KINDS[kind],local(parent_id) if parent_id else 0))
+            trace("handler_return")
+            return result
+        except Exception as exc:
+            print("OMNI_SERVER_ERROR "+RPC["error_type"](exc),file=sys.stderr,flush=True)
+            raise
     def set_position(object_id:str,position:Position)->PositionResult:
         """Set local position (integer scene units) and return native readback."""
         return PositionResult(position=[n-10000 for n in exchange(operations["set_position"],local(object_id),*(v+10000 for v in position))])
@@ -94,7 +109,15 @@ async def check(session,listed):
     if {tool.name for tool in listed.tools}!=TOOLS|{"list_capabilities"}: raise ValueError("unexpected scene tool surface")
     async def call(name,**args):
         r=await session.call_tool(name,arguments=args)
-        if r.isError or not isinstance(r.structuredContent,dict): raise RuntimeError("scene tool failed")
+        if r.isError:
+            # Emit only fixed diagnostic categories, never the SDK error text.
+            details=" ".join(getattr(c,"text","") for c in r.content).lower()
+            category=next((label for needle,label in (("validation error","validation"),("unexpected keyword","unexpected_keyword"),("not defined","name_error"),("has no attribute","attribute_error"),("missing","missing_argument"),("not found","not_found")) if needle in details),"tool_error")
+            print("OMNI_TOOL_ERROR "+category,flush=True)
+            raise RuntimeError("scene tool failed")
+        if not isinstance(r.structuredContent,dict):
+            print("OMNI_TOOL_ERROR missing_structured_result",flush=True)
+            raise RuntimeError("scene tool result missing")
         return r.structuredContent
     # Explicit root sentinel avoids nullable-union schema differences between SDK versions.
     print("OMNI_STAGE scene_catalog",flush=True)
