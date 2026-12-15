@@ -1,4 +1,4 @@
-"""R005.7: discover parameterized const methods and synthesize typed schemas.
+"""Discover parameterized const readers and mutable void setter candidates.
 
 A syntax candidate is not a runtime capability. Only independent compilation
 is attempted; nothing in this module is linked, registered, or invoked.
@@ -15,6 +15,7 @@ import zipfile
 
 from auto_discovery.synthesize import IDENT, TYPES, NAME, HEADER, spelling, result_declarator, native_type, candidate_class, class_priority
 
+MUTATION_NAME=re.compile(r"^Set[A-Za-z0-9_]+$")
 INPUTS = {
     "Bool": ("std::uint8_t",1), "bool": ("std::uint8_t",1),
     "Int32": ("std::int32_t",1), "Int64": ("std::int64_t",1),
@@ -69,7 +70,15 @@ def records(raw,root,header):
             if child.type not in ("field_declaration","declaration","function_definition") or access!="public" or child.has_error:
                 continue
             ret,d=result_declarator(raw,child)
-            if d is None: continue
+            if d is None:
+                # Direct void setters only: no pointer results, ref-qualified
+                # methods, static calls or complex return declarators.
+                typ=child.child_by_field_name("type")
+                decl=child.child_by_field_name("declarator")
+                if (typ is None or spelling(raw,typ)!="void" or decl is None or
+                    decl.type!="function_declarator" or any(x.type=="type_qualifier" for x in child.named_children)):
+                    continue
+                ret,d="void",decl
             if any(x.type in ("storage_class_specifier","attribute_declaration",
                               "attribute_specifier","explicit_function_specifier") for x in child.named_children):
                 continue
@@ -78,10 +87,10 @@ def records(raw,root,header):
             if not m or not p or m.type not in ("identifier","field_identifier"):
                 continue
             method=spelling(raw,m)
-            if not NAME.fullmatch(method) or ret not in TYPES:
-                continue
             tail=raw[p.end_byte:d.end_byte].decode("utf-8","replace").strip()
-            if tail not in ("const","const noexcept"):
+            if ret=="void":
+                if not MUTATION_NAME.fullmatch(method) or tail not in ("","noexcept"): continue
+            elif not NAME.fullmatch(method) or ret not in TYPES or tail not in ("const","const noexcept"):
                 continue
             if not 1<=len(p.named_children)<=3:
                 continue
@@ -89,10 +98,10 @@ def records(raw,root,header):
             if None in args:
                 continue
             yield {"class":cls,"method":method,"return":ret,"args":list(args),"header":header,
-                   "line":child.start_point.row+1}
+                   "line":child.start_point.row+1,"effect":"write" if ret=="void" else "read"}
 
 def key(row):
-    return (row["class"],row["method"],tuple(row["args"]))
+    return (row["class"],row["method"],tuple(row["args"]),row.get("effect","read"))
 def discover(archive):
     from tree_sitter import Language,Parser
     import tree_sitter_cpp
@@ -112,20 +121,26 @@ def discover(archive):
 
 def schema(row):
     cls,m,ret,args=row["class"],row["method"],row["return"],row["args"]
-    if not IDENT.fullmatch(cls) or not NAME.fullmatch(m) or ret not in TYPES or not 1<=len(args)<=3 or any(a not in INPUTS for a in args):
+    effect=row.get("effect","read")
+    write=effect=="write"
+    if (not IDENT.fullmatch(cls) or not 1<=len(args)<=3 or any(a not in INPUTS for a in args) or
+        (write and (ret!="void" or not MUTATION_NAME.fullmatch(m))) or
+        (not write and (effect!="read" or not NAME.fullmatch(m) or ret not in TYPES))):
         raise ValueError("unsupported signature")
-    signature=cls+"::"+m+"("+",".join(args)+") const -> "+ret
+    signature=cls+"::"+m+"("+",".join(args)+")"+("" if write else " const")+" -> "+ret
     sid=hashlib.sha256(signature.encode()).hexdigest()[:24]
-    return {"id":"obp_"+sid,"native_signature":signature,
+    return {"id":"obp_"+sid,"native_signature":signature,"effect":effect,
             "parameters":[{"name":"a"+str(i),"native_type":a,"wire_element":INPUTS[a][0],"components":INPUTS[a][1]} for i,a in enumerate(args)],
-            "result":{"native_type":ret,"wire_element":TYPES[ret][0],"components":len(TYPES[ret][1])},
+            "result":{"native_type":"void","components":0} if write else {"native_type":ret,"wire_element":TYPES[ret][0],"components":len(TYPES[ret][1])},
             "evidence":"syntax_candidate","runtime_enabled":False,
-            "requirements":["valid_host_object","owner_thread","semantic_review","runtime_verification"]}
+            "requirements":["valid_host_object","owner_thread","semantic_review","runtime_verification"]+
+                (["reviewed_mutation_policy","undo","independent_readback"] if write else [])}
 
 def generate(row):
     desc=schema(row)
     cls,m,ret,args=row["class"],row["method"],row["return"],row["args"]
-    ctype,fields=TYPES[ret]
+    write=desc["effect"]=="write"
+    ctype,fields=(None,()) if write else TYPES[ret]
     params=[]; checks=[]; locals_=[]; calls=[]
     for i,a in enumerate(args):
         name=f"a{i}"
@@ -146,6 +161,19 @@ def generate(row):
                 checks.append(f"    if ({name} > 1) return 0;")
             calls.append(f"static_cast<{native(a)}>({name})")
     signature=", ".join(native(x) for x in args)
+    if write:
+        body="\n".join(checks+locals_)
+        return HEADER+f'''using Obj = cinema::{cls};
+using Signature = void (Obj::*)({signature});
+constexpr Signature method_ptr = static_cast<Signature>(&Obj::{m});
+// Compile-only: this call has no semantic verification or undo policy.
+extern "C" int {desc["id"]}(Obj* self, {", ".join(params)}) {{
+    if (!self) return 0;
+{body}
+    (self->*method_ptr)({", ".join(calls)});
+    return 1;
+}}
+'''
     writes="\n".join(f"    out[{i}] = static_cast<{ctype}>({f});" for i,f in enumerate(fields))
     body="\n".join(checks+locals_)
     value_type="Ret" if ret.endswith("&") else "const Ret"
@@ -164,12 +192,17 @@ extern "C" int {desc["id"]}(const Obj* self, {", ".join(params)}, {ctype}* out, 
 def select(rows,limit):
     groups=defaultdict(list)
     for r in rows:
-        groups[(r["class"],len(r["args"]))].append(r)
+        groups[(r.get("effect","read"),r["class"],len(r["args"]))].append(r)
     result=[]
+    # Alternate effects, then round robin across classes and arities.
+    queues={effect:[k for k in sorted(groups,key=lambda k:(class_priority(k[1]),k[2])) if k[0]==effect] for effect in ("read","write")}
     while len(result)<limit and any(groups.values()):
-        for k in sorted(groups,key=lambda k:(class_priority(k[0]),k[1])):
-            if groups[k] and len(result)<limit:
+        for effect in ("read","write"):
+            keys=queues[effect]
+            if keys and len(result)<limit:
+                k=keys.pop(0)
                 result.append(groups[k].pop(0))
+                if groups[k]: keys.append(k)
     return result
 
 def main():
@@ -188,12 +221,13 @@ def main():
         from sdk_compiler.msvc_verify import trace_command,windows_args,reusable_flags,classify
         rows,dup=discover(a.archive)
         report.update(discovered=len(rows),ambiguous_excluded=dup,
-                      discovered_by_arity=dict(Counter(len(r["args"]) for r in rows)))
+                      discovered_by_arity=dict(Counter(len(r["args"]) for r in rows)),
+                      discovered_by_effect=dict(Counter(r["effect"] for r in rows)))
         _,command=trace_command(a.build)
         flags=reusable_flags(windows_args(command))
         if not any(x.upper().startswith("/I") for x in flags):
             raise RuntimeError("native compiler include flags missing")
-        counts,rejects=Counter(),Counter()
+        counts,rejects,compiled_effects=Counter(),Counter(),Counter()
         with tempfile.TemporaryDirectory() as tmp:
             temp=Path(tmp)
             for row in select(rows,a.limit):
@@ -209,8 +243,9 @@ def main():
                 details.append({"schema":desc,"source":row,"diagnostics":"" if ok else (r.stdout+"\n"+r.stderr)[-4000:]})
                 report["attempted"]+=1
                 report["compiled"]+=int(ok)
+                if ok: compiled_effects[row["effect"]]+=1
                 (counts if ok else rejects)[len(row["args"]) if ok else reason]+=1
-        report.update(compiled_by_arity=dict(counts),rejections=dict(rejects))
+        report.update(compiled_by_arity=dict(counts),compiled_by_effect=dict(compiled_effects),rejections=dict(rejects))
         report["status"]="compiled_candidates" if report["compiled"] else "no_candidates_compiled"
     except Exception as exc:
         report["status"]="infrastructure_failure"

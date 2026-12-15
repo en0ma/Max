@@ -28,6 +28,19 @@ class ParameterTests(unittest.TestCase):
         self.assertEqual(rows[0]["return"],"const Matrix&")
         self.assertIn("const cinema::Matrix a0(",generate(rows[0]))
         self.assertEqual(schema(rows[0])["parameters"][0]["components"],12)
+    def test_mutation_candidates_are_compile_only(self):
+        from parameter_synthesis.synthesize import select
+        rows=self.parse("struct Extra { void SetValue(Int32 i); void SetVector(const Vector& p); void SetStatic(Int32 i) const; static void SetGlobal(Int32 i); void SetPointer(Int32* i); Int32 GetValue(Int32 i) const; };")
+        writes=[r for r in rows if r["effect"]=="write"]
+        self.assertEqual([r["method"] for r in writes],["SetValue","SetVector"])
+        desc=schema(writes[1])
+        self.assertEqual(desc["native_signature"],"Extra::SetVector(const Vector&) -> void")
+        self.assertFalse(desc["runtime_enabled"])
+        self.assertIn("independent_readback",desc["requirements"])
+        self.assertIn("void (Obj::*)(const cinema::Vector&)",generate(writes[1]))
+        self.assertNotIn("const Obj* self",generate(writes[1]))
+        self.assertEqual({r["effect"] for r in select(rows,2)},{"read","write"})
+        with self.assertRaises(ValueError): generate({**writes[0],"return":"Int32"})
     def test_reject(self):
         self.assertEqual(self.parse("struct BaseObject { Int32 GetPtr(Int32* x) const; Int32 GetRef(Int32& x) const; Int32 GetMut(Int32 x); static Int32 GetStatic(Int32 x) const; };"),[])
     def test_overload_identity(self):

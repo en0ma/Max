@@ -203,3 +203,7 @@ Generate typed allocator wrappers and detached RAII guards from explicit reviewe
 ## Compiler-resolved semantic evidence
 
 Preserve Clang AST receiver/base declarations, public access, function types and desugared parameter types after successful selected-class translation-unit parsing. Hash the private artifact and join exact signature matches to the Genome without granting execution. Keep parsing evidence distinct from wrapper compile/link evidence. If Clang cannot parse the SDK, explicitly retain unavailable compiler semantics; MSVC signature checks remain independent.
+
+## General mutation signature candidate generation
+
+Extend the existing parameterized compiler to discover direct public mutable void Set* methods with supported value/const-reference argument codecs; emit exact mutable member-pointer wrappers for compile-only trials. Alternate reader and mutation trial budgets and retain canonical non-const signature identities in the registry. Mutations remain non-executable until reviewed effect/undo/readback contracts and live evidence are provided.

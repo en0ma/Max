@@ -111,8 +111,8 @@ def build(root,contracts):
             observed=trial["schema"]
             if observed["id"]!=desc["id"] or observed["native_signature"]!=desc["native_signature"]:
                 raise ValueError("parameter schema identity mismatch")
-            sig=signature(row["class"],row["method"],row["return"],row["args"])
-            merge_route(entries,sig,"automatic_parameterized",
+            sig=desc["native_signature"]
+            merge_route(entries,sig,"automatic_mutation_candidate" if desc["effect"]=="write" else "automatic_parameterized",
                 "object_compiled" if observed["evidence"]=="compiled_object_only" else "discovered",
                 desc["id"],observed["evidence"])
     for source in SOURCES:
