@@ -11,7 +11,7 @@ import re
 import runpy
 
 REGISTRY=runpy.run_path(str(Path(__file__).with_name("registry.py")))
-# Semantic operation IDs are deliberately distinct from native signature IDs.
+# Composite operations have semantic IDs; exact generated operations use canonical signatures.
 # Native names are syntax discovery hints, not proof of exact overload identity.
 SPECS=(
     ("create_object",4,"write",("Alloc","InsertObject"),"Create a reviewed primitive under a managed parent."),
@@ -61,12 +61,22 @@ NUMERIC_READS={
     40: ("get_local_matrix","BaseObject","GetMl","Matrix","mat12","matrix",12,-1000000000,1000000000,"object"),
     41: ("get_relative_matrix","BaseObject","GetRelMl","Matrix","mat12","matrix",12,-1000000000,1000000000,"object"),
     42: ("get_time_seconds","BaseTime","Get","Float","f64","seconds",1,0,10,"frame24"),
+    43: ("get_stored_int","BaseContainer","GetInt32","Int32","i32","value",1,0,10000,"container"),
+    44: ("get_stored_float","BaseContainer","GetFloat","Float","f64","value",1,0,10000,"container"),
 }
-SCENE_LIMIT=102
+# Borrowed pointers are never exported; only current managed scene IDs.
+RESOURCE_READS={
+    45: ("get_parent","GetUp"),
+    46: ("get_first_child","GetDown"),
+    47: ("get_next_sibling","GetNext"),
+}
+SCENE_LIMIT=108
 SPECS=tuple(sorted(SPECS+tuple((name,op,"read",(method,),f"Read reviewed {cls}::{method}.")
     for op,(name,cls,method,kinds,lo,hi,field) in SCALAR_READS.items())+
     tuple((name,op,"read",(method,),f"Read reviewed {cls}::{method}; complete native numeric result.")
-    for op,(name,cls,method,ret,wire,field,count,lo,hi,receiver) in NUMERIC_READS.items()),key=lambda r:r[1]))
+    for op,(name,cls,method,ret,wire,field,count,lo,hi,receiver) in NUMERIC_READS.items())+
+    tuple((name,op,"read",(method,),f"Read managed hierarchy relationship via BaseObject::{method}; empty if absent.")
+    for op,(name,method) in RESOURCE_READS.items()),key=lambda r:r[1]))
 # The reviewed wire contract is the single source of MCP schemas and codecs.
 # Field types encode the semantic boundary, not arbitrary SDK types.
 WIRE_CONTRACTS={
@@ -129,7 +139,7 @@ SCALAR_PARAMETERS={
 
 ANIMATABLE_PARAMETERS=("sphere.radius",)
 TRANSACTION_WRITES=frozenset({4,5,7,12,14,16,17,19,20,21,23,26,27,29,31})
-TRANSACTION_READS=frozenset({6,8,9,11,13,15,18,22,24,28,30,32})|frozenset(SCALAR_READS)|frozenset(NUMERIC_READS)
+TRANSACTION_READS=frozenset({6,8,9,11,13,15,18,22,24,28,30,32})|frozenset(SCALAR_READS)|frozenset(NUMERIC_READS)|frozenset(RESOURCE_READS)
 
 def scalar_parameter(selector):
     return next((p for p in SCALAR_PARAMETERS.values() if p["selector"]==selector),None)
@@ -168,14 +178,27 @@ def contracts():
             inputs,outputs=({"object_id":"object_id"} if kinds is not None else {}),{field:"native_i32"}
         elif op in NUMERIC_READS:
             _,cls,method,ret,wire,field,count,lo,hi,receiver=NUMERIC_READS[op]
-            sig=REGISTRY["signature"](cls,method,ret,())
+            args=("Int32",ret) if receiver=="container" else ()
+            sig=REGISTRY["signature"](cls,method,ret,args)
             ident=REGISTRY["key_for"](sig)
             row.update(id=ident,execution_strategy="generated_cpp",related_signature_id=ident,
                        native_readback_signature=sig,
                        native_numeric_read={"receiver":receiver,"wire":wire,"field":field,
                                             "count":count,"minimum":lo,"maximum":hi})
-            inputs=({"object_id":"object_id"} if receiver=="object" else {"frame":"animation_frame"})
+            if receiver=="container":
+                row["native_numeric_read"]["parameter_type"]=ret
+                row["scalar_parameters"]={k:dict(v) for k,v in SCALAR_PARAMETERS.items() if v["native_type"]==ret}
+                inputs={"object_id":"object_id","parameter":"stored_parameter"}
+            else:
+                inputs=({"object_id":"object_id"} if receiver=="object" else {"frame":"animation_frame"})
             outputs={field:"native_numeric"}
+        elif op in RESOURCE_READS:
+            _,method=RESOURCE_READS[op]
+            sig=REGISTRY["signature"]("BaseObject",method,"const BaseObject*",())
+            ident=REGISTRY["key_for"](sig)
+            row.update(id=ident,execution_strategy="generated_cpp",related_signature_id=ident,
+                       native_readback_signature=sig,native_resource_read={"method":method,"ownership":"borrowed_managed_object"})
+            inputs,outputs={"object_id":"object_id"},{"object_id":"root_or_object_id"}
         else:
             inputs,outputs=WIRE_CONTRACTS[op]
         row["input_types"]=dict(inputs)

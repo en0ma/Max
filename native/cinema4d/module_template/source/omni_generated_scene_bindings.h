@@ -3,6 +3,7 @@
 #include "c4d.h"
 #include <cstdint>
 #include "omni_scene_vector_codec.h"
+#include "omni_generated_scalar_parameters.h"
 #include <cmath>
 namespace ob_scene_BaseObject_GetRelPos {
 using Obj = cinema::BaseObject;
@@ -177,8 +178,32 @@ inline int omni_BaseTime_Get(const Obj* obj, double* out, std::uint32_t capacity
     return 1;
 }
 }
+namespace ob_scene_BaseContainer_GetInt32 {
+using Obj = cinema::BaseContainer;
+using Ret = cinema::Int32;
+using Signature = Ret (Obj::*)(cinema::Int32, cinema::Int32) const;
+constexpr Signature native_method = static_cast<Signature>(&Obj::GetInt32);
+inline int omni_BaseContainer_GetInt32(const Obj* obj, std::int32_t a0, std::int32_t a1, std::int32_t* out, std::uint32_t capacity) {
+    if (!obj || !out || capacity < 1) return 0;
+    const Ret value = (obj->*native_method)(static_cast<cinema::Int32>(a0), static_cast<cinema::Int32>(a1));
+    out[0] = static_cast<std::int32_t>(value);
+    return 1;
+}
+}
+namespace ob_scene_BaseContainer_GetFloat {
+using Obj = cinema::BaseContainer;
+using Ret = cinema::Float;
+using Signature = Ret (Obj::*)(cinema::Int32, cinema::Float) const;
+constexpr Signature native_method = static_cast<Signature>(&Obj::GetFloat);
+inline int omni_BaseContainer_GetFloat(const Obj* obj, std::int32_t a0, double a1, double* out, std::uint32_t capacity) {
+    if (!obj || !out || capacity < 1) return 0;
+    const Ret value = (obj->*native_method)(static_cast<cinema::Int32>(a0), static_cast<cinema::Float>(a1));
+    out[0] = static_cast<double>(value);
+    return 1;
+}
+}
 namespace ob_scene {
-constexpr std::uint32_t scene_limit = 102;
+constexpr std::uint32_t scene_limit = 108;
 inline bool readback(std::uint32_t opcode,const cinema::BaseObject* object,double* out) {
     switch(opcode) {
     case 5: return ob_scene_BaseObject_GetRelPos::omni_BaseObject_GetRelPos(object,out,3)!=0;
@@ -252,6 +277,8 @@ inline bool numeric_operation(std::uint32_t opcode) {
     case 40:
     case 41:
     case 42:
+    case 43:
+    case 44:
         return true;
     default: return false;
     }
@@ -290,7 +317,55 @@ inline ScalarReadStatus numeric_read(std::uint32_t opcode,const cinema::BaseObje
         for(std::uint32_t i=0;i<count;++i) if(!std::isfinite(values[i]) || values[i]<0 || values[i]>10) return ScalarReadStatus::uncertain;
         return ScalarReadStatus::ok;
     }
+    case 43: {
+        if(!id) return ScalarReadStatus::invalid;
+        if(!object) return ScalarReadStatus::stale;
+        ScalarParameter p{};
+        if(!scalar_parameter(frame,p) || object->GetType()!=p.kind || p.real!=false) return ScalarReadStatus::invalid;
+        const auto* container=object->GetDataInstance();
+        if(!container) return ScalarReadStatus::uncertain;
+        const auto* data=container->GetDataPointer(p.id);
+        if(!data || data->GetType()!=cinema::DA_LONG) return ScalarReadStatus::invalid;
+        count=1;
+        std::int32_t value=0;
+        if(!ob_scene_BaseContainer_GetInt32::omni_BaseContainer_GetInt32(container,p.id,-1,&value,1)) return ScalarReadStatus::uncertain;
+        values[0]=static_cast<double>(value);
+        if(!std::isfinite(values[0]) || values[0]*p.factor<p.minimum-1e-5 || values[0]*p.factor>p.maximum+1e-5) return ScalarReadStatus::uncertain;
+        return ScalarReadStatus::ok;
+    }
+    case 44: {
+        if(!id) return ScalarReadStatus::invalid;
+        if(!object) return ScalarReadStatus::stale;
+        ScalarParameter p{};
+        if(!scalar_parameter(frame,p) || object->GetType()!=p.kind || p.real!=true) return ScalarReadStatus::invalid;
+        const auto* container=object->GetDataInstance();
+        if(!container) return ScalarReadStatus::uncertain;
+        const auto* data=container->GetDataPointer(p.id);
+        if(!data || data->GetType()!=cinema::DA_REAL) return ScalarReadStatus::invalid;
+        count=1;
+        if(!ob_scene_BaseContainer_GetFloat::omni_BaseContainer_GetFloat(container,p.id,-1.0,values.data(),1)) return ScalarReadStatus::uncertain;
+        if(!std::isfinite(values[0]) || values[0]*p.factor<p.minimum-1e-5 || values[0]*p.factor>p.maximum+1e-5) return ScalarReadStatus::uncertain;
+        return ScalarReadStatus::ok;
+    }
     default: return ScalarReadStatus::invalid;
+    }
+}
+inline bool resource_operation(std::uint32_t opcode) {
+    switch(opcode) {
+    case 45:
+    case 46:
+    case 47:
+        return true;
+    default: return false;
+    }
+}
+using ResourceGetter = const cinema::BaseObject* (cinema::BaseObject::*)() const;
+inline ResourceGetter resource_getter(std::uint32_t opcode) {
+    switch(opcode) {
+    case 45: return static_cast<ResourceGetter>(&cinema::BaseObject::GetUp);
+    case 46: return static_cast<ResourceGetter>(&cinema::BaseObject::GetDown);
+    case 47: return static_cast<ResourceGetter>(&cinema::BaseObject::GetNext);
+    default: return nullptr;
     }
 }
 }

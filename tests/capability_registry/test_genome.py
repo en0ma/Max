@@ -7,9 +7,9 @@ class GenomeTests(unittest.TestCase):
     def test_join_preserves_research_and_review_boundaries(self):
         rows=contracts()
         generated=generated_routes(rows)
-        self.assertEqual({r["opcode"] for r in generated.values()},{5,6,11,12,13,14,15,25,37,38,39,40,41,42})
+        self.assertEqual({r["opcode"] for r in generated.values()},{5,6,11,12,13,14,15,25,37,38,39,40,41,42,43,44,45,46,47})
         sig=signature("BaseObject","GetRelPos","Vector",())
-        unrelated=signature("BaseContainer","GetFloat","Float",("Int32","Float"))
+        unrelated=signature("BaseTime","GetNumerator","Int32",())
         research={"sdk_archive_sha256":"a"*64,"capabilities":[
             {"id":key_for(s),"signature":s,"best_evidence":"linked_export","runtime_enabled":False}
             for s in (sig,unrelated)]}

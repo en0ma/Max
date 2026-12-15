@@ -77,7 +77,8 @@ def register(server,session,manifest=None):
         op=row["opcode"]
         # Encode the reviewed field types into the existing native fixed frame.
         if "native_numeric_read" in row:
-            frame=(local(args["object_id"]) if "object_id" in args else 0,args.get("frame",0),0,0)
+            selector=SCALAR_PARAMETERS[args["parameter"]]["selector"] if "parameter" in args else args.get("frame",0)
+            frame=(local(args["object_id"]) if "object_id" in args else 0,selector,0,0)
         elif "native_scalar_read" in row:
             frame=(local(args["object_id"]) if "object_id" in args else 0,0,0,0)
         elif op==4:
@@ -155,6 +156,8 @@ def register(server,session,manifest=None):
             elif "native_numeric_read" in row:
                 meta=row["native_numeric_read"]
                 out={meta["field"]:result[0] if meta["count"]==1 else list(result)}
+            elif "native_resource_read" in row:
+                out={"object_id":opaque(result[0])}
             elif "native_scalar_read" in row:
                 out={row["native_scalar_read"]["field"]:result[0]}
             elif op in (17,18):
@@ -413,6 +416,15 @@ async def check(session,listed):
         if matrix!=offset+basis: raise ValueError("native matrix mismatch")
     seconds=(await call("get_time_seconds",frame=1))["seconds"]
     if abs(seconds-1/24)>1e-12: raise ValueError("native time mismatch")
+    if await call("get_stored_int",object_id=s,parameter="sphere.segments")!={"value":24}: raise ValueError("stored Int32 mismatch")
+    if abs((await call("get_stored_float",object_id=light,parameter="light.intensity_permille"))["value"]-0.75)>1e-12:
+        raise ValueError("stored Float mismatch")
+    bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["get_stored_int"],"arguments":{"object_id":s,"parameter":"sphere.radius"}})
+    if not bad.isError: raise ValueError("wrong stored parameter type accepted")
+    if await call("get_parent",object_id=mesh)!={"object_id":group}: raise ValueError("managed parent mismatch")
+    if await call("get_first_child",object_id=extrude)!={"object_id":spline}: raise ValueError("managed child mismatch")
+    if await call("get_next_sibling",object_id=camera)!={"object_id":light}: raise ValueError("managed sibling mismatch")
+    if await call("get_next_sibling",object_id=spline)!={"object_id":""}: raise ValueError("absent sibling mismatch")
     await call("set_position",object_id=camera,position=[0,180,-950])
     if await call("render_preview",object_id=camera,width=96,height=64)!={"width":96,"height":64,"verified":True}: raise ValueError("first preview mismatch")
     if await call("render_preview",object_id=camera,width=128,height=96)!={"width":128,"height":96,"verified":True}: raise ValueError("second preview mismatch")

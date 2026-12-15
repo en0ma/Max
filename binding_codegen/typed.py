@@ -89,7 +89,7 @@ def scene_bindings():
     result=[]
     for row in contracts():
         sig=row.get("native_readback_signature")
-        if sig is None or "native_scalar_read" in row or "native_numeric_read" in row: continue
+        if sig is None or any(k in row for k in ("native_scalar_read","native_numeric_read","native_resource_read")): continue
         contract=reviewed[sig]
         if row["related_signature_id"]!=key_for(sig) or contract[3]!="vec3" or contract[4]:
             raise ValueError("unsupported scene readback signature")
@@ -124,13 +124,32 @@ def scene_numeric_bindings():
         if meta is None: continue
         sig=row["native_readback_signature"]
         c=reviewed[sig]
-        receiver={"BaseObject":"object","BaseTime":"frame24"}.get(c[0])
+        receiver={"BaseObject":"object","BaseTime":"frame24","BaseContainer":"container"}.get(c[0])
+        args=("Int32",c[2]) if receiver=="container" else ()
         if (receiver is None or receiver!=meta["receiver"] or c[3]!=meta["wire"] or
-            c[3] not in ("f64","mat12") or WIRE[c[3]][1]!=meta["count"] or c[4] or
+            c[3] not in ("i32","f64","mat12") or WIRE[c[3]][1]!=meta["count"] or c[4]!=args or
+            (receiver=="container" and meta["parameter_type"]!=c[2]) or
             row["id"]!=key_for(sig) or row["effect"]!="read"):
             raise ValueError("unsupported numeric read binding")
         result.append((row["opcode"],c))
     return result
+
+def scene_resource_bindings():
+    """Compile reviewed borrowed const BaseObject pointers into scoped IDs."""
+    from capability_registry.scene_catalog import contracts, RESOURCE_READS
+    from capability_registry.registry import signature, key_for
+    routes=[]
+    for row in contracts():
+        meta=row.get("native_resource_read")
+        if meta is None: continue
+        _,method=RESOURCE_READS[row["opcode"]]
+        c=("BaseObject",method,"const BaseObject*","object_ref",())
+        sig=signature(c[0],c[1],c[2],c[4])
+        if (meta!={"method":method,"ownership":"borrowed_managed_object"} or
+            row["native_readback_signature"]!=sig or row["id"]!=key_for(sig) or row["effect"]!="read"):
+            raise ValueError("unsupported resource read binding")
+        routes.append((row["opcode"],c))
+    return routes
 
 def scene_setters():
     from capability_registry.scene_catalog import contracts, NATIVE_SETTERS, setter_signature
@@ -151,6 +170,7 @@ def scene_header():
     routes=scene_bindings()
     scalar_routes=scene_scalar_bindings()
     numeric_routes=scene_numeric_bindings()
+    resource_routes=scene_resource_bindings()
     setters=scene_setters()
     wrappers=[]
     for contract in dict.fromkeys(c for _,c in routes+scalar_routes+numeric_routes):
@@ -205,16 +225,45 @@ def scene_header():
             lines+=["        if(!id || frame) return ScalarReadStatus::invalid;",
                     "        if(!object) return ScalarReadStatus::stale;"]
             receiver="object"
-        else:
+        elif meta["receiver"]=="frame24":
             lines+=["        if(id || frame>240) return ScalarReadStatus::invalid;",
                     "        const cinema::BaseTime time(static_cast<cinema::Int32>(frame),24);"]
             receiver="&time"
+        else:
+            real="true" if c[2]=="Float" else "false"
+            dtype="DA_REAL" if c[2]=="Float" else "DA_LONG"
+            lines+=["        if(!id) return ScalarReadStatus::invalid;",
+                    "        if(!object) return ScalarReadStatus::stale;",
+                    "        ScalarParameter p{};",
+                    f"        if(!scalar_parameter(frame,p) || object->GetType()!=p.kind || p.real!={real}) return ScalarReadStatus::invalid;",
+                    "        const auto* container=object->GetDataInstance();",
+                    "        if(!container) return ScalarReadStatus::uncertain;",
+                    "        const auto* data=container->GetDataPointer(p.id);",
+                    f"        if(!data || data->GetType()!=cinema::{dtype}) return ScalarReadStatus::invalid;",
+                    "        count=1;"]
+            if c[3]=="i32":
+                lines+=["        std::int32_t value=0;",
+                        f"        if(!ob_scene_{cls}_{method}::omni_{cls}_{method}(container,p.id,-1,&value,1)) return ScalarReadStatus::uncertain;",
+                        "        values[0]=static_cast<double>(value);"]
+            else:
+                lines.append(f"        if(!ob_scene_{cls}_{method}::omni_{cls}_{method}(container,p.id,-1.0,values.data(),1)) return ScalarReadStatus::uncertain;")
+            lines+=["        if(!std::isfinite(values[0]) || values[0]*p.factor<p.minimum-1e-5 || values[0]*p.factor>p.maximum+1e-5) return ScalarReadStatus::uncertain;",
+                    "        return ScalarReadStatus::ok;","    }"]
+            continue
         lines.append(f"        count={meta['count']};")
         lines.append(f"        if(!ob_scene_{cls}_{method}::omni_{cls}_{method}({receiver},values.data(),count)) return ScalarReadStatus::uncertain;")
         lines.append(f"        for(std::uint32_t i=0;i<count;++i) if(!std::isfinite(values[i]) || values[i]<{meta['minimum']} || values[i]>{meta['maximum']}) return ScalarReadStatus::uncertain;")
         lines+=["        return ScalarReadStatus::ok;","    }"]
-    lines+=["    default: return ScalarReadStatus::invalid;","    }","}","}"]
-    return "#pragma once\n// Generated by binding_codegen.typed.scene_header; do not edit.\n"+HEADER+'#include "omni_scene_vector_codec.h"\n#include <cmath>\n'+"".join(wrappers)+"\n".join(lines)+"\n"
+    lines+=["    default: return ScalarReadStatus::invalid;","    }","}"]
+    lines+=["inline bool resource_operation(std::uint32_t opcode) {","    switch(opcode) {"]
+    lines.extend(f"    case {op}:" for op,_ in resource_routes)
+    lines+=["        return true;","    default: return false;","    }","}",
+            "using ResourceGetter = const cinema::BaseObject* (cinema::BaseObject::*)() const;",
+            "inline ResourceGetter resource_getter(std::uint32_t opcode) {","    switch(opcode) {"]
+    for op,c in resource_routes:
+        lines.append(f"    case {op}: return static_cast<ResourceGetter>(&cinema::BaseObject::{c[1]});")
+    lines+=["    default: return nullptr;","    }","}","}"]
+    return "#pragma once\n// Generated by binding_codegen.typed.scene_header; do not edit.\n"+HEADER+'#include "omni_scene_vector_codec.h"\n#include "omni_generated_scalar_parameters.h"\n#include <cmath>\n'+"".join(wrappers)+"\n".join(lines)+"\n"
 
 
 def scalar_parameter_header():

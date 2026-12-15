@@ -135,7 +135,7 @@ def city_response(raw,response):
 
 # Session requests use the same fixed wire sizes, separate negotiated mode.
 # Payload: id/type, three unsigned values, two reserved zeros.
-SCENE_CALLS=102
+SCENE_CALLS=108
 SCENE_OBJECTS=10
 # Read the same reviewed catalog in the isolated c4dpy and client interpreters.
 import runpy as _runpy
@@ -160,6 +160,9 @@ def scene_request(seq,op,ident=0,x=0,y=0,z=0,index=0,reserved=0):
         meta=row["native_numeric_read"]
         if y or z or (meta["receiver"]=="object" and (not ident or x)) or (meta["receiver"]=="frame24" and (ident or x>240)):
             raise ValueError("invalid native numeric read")
+        if meta["receiver"]=="container":
+            p=_SCENE_CATALOG["scalar_parameter"](x)
+            if not ident or p is None or p["native_type"]!=meta["parameter_type"]: raise ValueError("invalid stored parameter selector")
     elif "native_scalar_read" in row:
         if bool(ident)!=("object_id" in row["input_types"]) or x or y or z: raise ValueError("invalid native scalar read")
     elif op==4:
@@ -227,6 +230,13 @@ def scene_response(raw,response):
         values=struct.unpack("<"+"d"*numeric["count"],response[RES.size:])
         if any(not math.isfinite(v) or not numeric["minimum"]<=v<=numeric["maximum"] for v in values):
             raise ValueError("invalid native numeric result")
+        if numeric["receiver"]=="container":
+            p=_SCENE_CATALOG["scalar_parameter"](a)
+            if p is None or not p["minimum"]-1e-5<=values[0]*p["factor"]<=p["maximum"]+1e-5:
+                raise ValueError("invalid stored parameter value")
+        if numeric["wire"]=="i32":
+            if any(not v.is_integer() for v in values): raise ValueError("nonintegral Int32 result")
+            values=tuple(int(v) for v in values)
         return status,values
     if op==10 and (status or y or z or x>SCENE_MAX): raise ValueError("invalid close response")
     if not status:
@@ -250,6 +260,8 @@ def scene_response(raw,response):
         elif "native_scalar_read" in row:
             scalar=row["native_scalar_read"]
             if not scalar["minimum"]<=x<=scalar["maximum"] or y or z: raise ValueError("native scalar readback mismatch")
+        elif "native_resource_read" in row:
+            if x>=seq or x==ident or y or z: raise ValueError("invalid resource identity result")
         elif op==16 and (x,y,z)!=(ident,0,0): raise ValueError("delete readback mismatch")
         elif op in (17,18):
             p=_SCENE_CATALOG["scalar_parameter"](a)

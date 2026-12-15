@@ -34,6 +34,11 @@ struct SceneNodes {
         return true;
     }
     bool contains(std::uint32_t id) const { return id && id<=nodes.size() && nodes[id-1]; }
+    std::uint32_t identity(const BaseObject* object) const {
+        if(!object) return 0;
+        for(std::uint32_t i=1;i<=nodes.size();++i) if(nodes[i-1]==object) return i;
+        return 0;
+    }
 };
 inline std::uint32_t scene_kind(BaseObject* p) {
     if(p->GetType()==Onull) return 1;
@@ -203,6 +208,18 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         if(!transaction.added(doc,object,seq)) return reply(Code::uncertain);
         if(object->GetUp()!=parent || scene_kind(object)!=kind) return reply(Code::uncertain);
         return reply(Code::ok,{next,kind,parent_id});
+    }
+    if(ob_scene::resource_operation(op)) {
+        if(!id || x || y || z || index) return reply(Code::invalid);
+        if(!tree.contains(id)) return reply(Code::stale);
+        const auto getter=ob_scene::resource_getter(op);
+        if(!getter) return reply(Code::uncertain);
+        const auto* object=tree.nodes[id-1];
+        const auto* target=(object->*getter)();
+        if(!target || target==root) return reply(Code::ok);
+        const auto target_id=tree.identity(target);
+        if(!target_id || target_id==id) return reply(Code::uncertain);
+        return reply(Code::ok,{target_id,0,0});
     }
     if(ob_scene::numeric_operation(op)) {
         if(y||z||index) return reply(Code::invalid);

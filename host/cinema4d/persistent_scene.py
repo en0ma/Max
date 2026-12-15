@@ -144,6 +144,14 @@ class LiveScene:
                 _,cls,method,ret,wire,field,count,lo,hi,receiver=RPC["_SCENE_CATALOG"]["NUMERIC_READS"][op]
                 if receiver=="frame24":
                     expected=(self.c4d.BaseTime(x,24).Get(),)
+                elif receiver=="container":
+                    obj=self.find_object(ident)
+                    p=RPC["_SCENE_CATALOG"]["scalar_parameter"](x)
+                    if obj is None or p is None or obj.GetType()!=getattr(self.c4d,p["object_symbol"]):
+                        raise RuntimeError("missing stored parameter receiver")
+                    value=obj.GetDataInstance()[getattr(self.c4d,p["sdk_symbol"])]
+                    if type(value) not in (float,int): raise RuntimeError("unexpected stored parameter type")
+                    expected=(value,)
                 else:
                     obj=self.find_object(ident)
                     if obj is None: raise RuntimeError("missing numeric receiver")
@@ -151,6 +159,19 @@ class LiveScene:
                     expected=tuple(value for v in (matrix.off,matrix.v1,matrix.v2,matrix.v3) for value in (v.x,v.y,v.z))
                 if len(expected)!=len(result) or any(not math.isclose(a,b,rel_tol=1e-12,abs_tol=1e-12) for a,b in zip(expected,result)):
                     raise RuntimeError("independent native numeric readback mismatch")
+            elif op in RPC["_SCENE_CATALOG"]["RESOURCE_READS"]:
+                _,method=RPC["_SCENE_CATALOG"]["RESOURCE_READS"][op]
+                obj=self.find_object(ident)
+                if obj is None: raise RuntimeError("missing resource receiver")
+                target=getattr(obj,method)()
+                if target is None or target==self.root:
+                    expected_id=0
+                else:
+                    name=target.GetName()
+                    if not name.startswith("Object "): raise RuntimeError("foreign resource returned")
+                    expected_id=int(name[7:])
+                    if self.find_object(expected_id)!=target: raise RuntimeError("unmanaged resource returned")
+                if result!=(expected_id,0,0): raise RuntimeError("independent resource readback mismatch")
             elif op in RPC["_SCENE_CATALOG"]["SCALAR_READS"]:
                 _,cls,method,kinds,_,_,_=RPC["_SCENE_CATALOG"]["SCALAR_READS"][op]
                 if kinds is None:

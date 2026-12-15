@@ -27,14 +27,16 @@ for kind,codec in VECTOR_CODECS.items():
 
 def compile_models(row):
     config=ConfigDict(extra="forbid",strict=True)
-    inputs={name:(TYPES[kind],"" if kind=="root_or_object_id" else ...) for name,kind in row["input_types"].items()}
+    inputs={name:(Literal[tuple(row["scalar_parameters"])] if kind=="stored_parameter" else TYPES[kind],
+                  "" if kind=="root_or_object_id" else ...) for name,kind in row["input_types"].items()}
     output_types=dict(row["output_types"])
     numeric=row.get("native_numeric_read")
     if numeric is not None:
         from binding_codegen.typed import scene_numeric_bindings
         if row["opcode"] not in dict(scene_numeric_bindings()) or output_types!={numeric["field"]:"native_numeric"}:
             raise ValueError("unsupported numeric signature codec")
-        value=Annotated[float,Field(strict=True,allow_inf_nan=False,ge=numeric["minimum"],le=numeric["maximum"])]
+        value=(Annotated[int,Field(strict=True,ge=numeric["minimum"],le=numeric["maximum"])]
+               if numeric["wire"]=="i32" else Annotated[float,Field(strict=True,allow_inf_nan=False,ge=numeric["minimum"],le=numeric["maximum"])])
         count=numeric["count"]
         output=value if count==1 else Annotated[list[value],Field(min_length=count,max_length=count)]
         return (create_model(row["name"]+"_input",__config__=config,**inputs),
@@ -47,7 +49,11 @@ def compile_models(row):
         outputs={scalar["field"]:(Annotated[int,Field(strict=True,ge=scalar["minimum"],le=scalar["maximum"])],...)}
         return (create_model(row["name"]+"_input",__config__=config,**inputs),
                 create_model(row["name"]+"_output",__config__=config,**outputs))
-    if "native_readback_signature" in row:
+    if "native_resource_read" in row:
+        from binding_codegen.typed import scene_resource_bindings
+        if row["opcode"] not in dict(scene_resource_bindings()) or output_types!={"object_id":"root_or_object_id"}:
+            raise ValueError("unsupported resource signature codec")
+    elif "native_readback_signature" in row:
         from binding_codegen.typed import scene_bindings
         native=dict(scene_bindings()).get(row["opcode"])
         # Explicit semantic codec: SDK vec3 is restricted to bounded integral scene units.

@@ -39,11 +39,22 @@ class TypedTests(unittest.TestCase):
         from capability_registry.registry import signature, key_for
         rows={r["opcode"]:r for r in contracts()}
         compiled=dict(scene_numeric_bindings())
-        self.assertEqual(set(compiled),{39,40,41,42})
+        self.assertEqual(set(compiled),{39,40,41,42,43,44})
         for op,c in compiled.items():
-            self.assertIn(c[3],("mat12","f64"))
+            self.assertIn(c[3],("mat12","f64","i32"))
             self.assertEqual(rows[op]["id"],key_for(signature(c[0],c[1],c[2],c[4])))
             self.assertIn("omni_"+c[0]+"_"+c[1],scene_header())
+
+    def test_resource_bindings_are_canonical(self):
+        from binding_codegen.typed import scene_resource_bindings
+        from capability_registry.scene_catalog import contracts
+        from capability_registry.registry import signature, key_for
+        rows={r["opcode"]:r for r in contracts()}
+        routes=dict(scene_resource_bindings())
+        self.assertEqual(set(routes),{45,46,47})
+        for op,c in routes.items():
+            self.assertEqual(rows[op]["id"],key_for(signature(c[0],c[1],c[2],c[4])))
+            self.assertIn("static_cast<ResourceGetter>(&cinema::BaseObject::"+c[1]+")",scene_header())
 
     def test_scene_scalar_bindings_are_canonical(self):
         from binding_codegen.typed import scene_scalar_bindings

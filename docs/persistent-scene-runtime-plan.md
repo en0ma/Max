@@ -139,3 +139,8 @@ Remove compatibility aliases for generated operations. Transform getters and set
 ## Complete floating-point and matrix result transport
 
 Extend the native mailbox result with an optional bounded 96-byte numeric payload. Keep existing fixed response headers for ordinary operations; generated wide reads carry a count and a complete little-endian binary64 payload. Validate sequence, result length, finite values, bounds and independent Python host readback. Generate BaseObject global/local/relative matrix reads and BaseTime::Get from the reviewed value receiver (frame at 24 fps). No per-component opcodes or integer quantization. Expand the conformance suite to 102 native requests, allowing three-digit scoped object identities; no new MCP endpoints or production authorization. Real SDK and licensed verification remain required.
+
+
+## Parameterized reads and borrowed resource references
+
+Generate exact BaseContainer::GetInt32/GetFloat wrappers with reviewed parameter-selector arguments, typed storage guards and a fixed invalid fallback. Raw stored reads complement rather than replace dynamic parameter APIs. Generate exact const BaseObject pointer getters for GetUp/GetDown/GetNext and map only managed objects to scoped IDs. No pointer escapes the owner; absent or internal root returns empty. Numeric transport preserves full values and rejects nonintegral Int32 results; independent Python host checks compare raw data and hierarchy identity. The 108-call acceptance composition covers all 44 reviewed contracts, including absent sibling and wrong parameter-type preflight. No production routes or license changes. Actual SDK and licensed execution gates remain required.

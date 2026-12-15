@@ -29,7 +29,13 @@ def ident(value):
         raise ValueError("invalid native identifier")
     return value
 def signature(cls,method,ret,args):
-    return f"{ident(cls)}::{ident(method)}({','.join(args)}) const -> {ident(ret)}"
+    # Const borrowed pointer results retain their exact native type identity.
+    # They are observations only; runtime requires an explicit ownership codec.
+    if isinstance(ret,str) and re.fullmatch(r"const [A-Za-z_][A-Za-z0-9_]*\*",ret):
+        result=ret
+    else:
+        result=ident(ret)
+    return f"{ident(cls)}::{ident(method)}({','.join(args)}) const -> {result}"
 def key_for(sig):
     return "ob:"+digest(sig.encode())[:32]
 def read_source(root,name,hashes):
