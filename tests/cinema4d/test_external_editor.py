@@ -48,6 +48,7 @@ class Node:
         self.parent=None;self.next=None;self.doc=None
     def GetNext(self):return self.next
     def GetTags(self):return self.tags
+    def InsertTag(self,tag):self.tags.append(tag)
     def GetCTracks(self):return self.tracks
     def GetRelPos(self):return self.pos
     def GetRelRot(self):return self.rot
@@ -83,6 +84,12 @@ class Material(Node):
     def __init__(self):super().__init__(4,"material");self.color=Vec(.1,.2,.3)
     def __getitem__(self,key):return self.color
     def __setitem__(self,key,v):self.color=v
+class Texture(Node):
+    def __init__(self):super().__init__(20,"texture");self.material=None;self.restriction=""
+    def SetMaterial(self,material):self.material=material
+    def GetMaterial(self):return self.material
+    def __getitem__(self,key):return self.restriction
+    def __setitem__(self,key,value):self.restriction=value
 class Doc:
     def __init__(self):
         self.root=Node(999,"unknown plugin")
@@ -103,6 +110,9 @@ class Doc:
     def GetActiveRenderData(self):return self.render
     def GetFirstObject(self):return self.root
     def GetMaterials(self):return self.materials
+    def InsertMaterial(self,material,pred=None):
+        if pred is None:self.materials.insert(0,material)
+        else:self.materials.insert(self.materials.index(pred)+1,material)
     def GetFps(self):return getattr(self,"fps",30)
     def SetFps(self,fps):self.fps=fps
     def GetClone(self,flags):return copy.deepcopy(self)
@@ -113,7 +123,8 @@ def save(doc,path,*args):Path(path).write_bytes(pickle.dumps(doc));return True
 def load(path,*args):return pickle.loads(Path(path).read_bytes())
 def api():
     return SimpleNamespace(Vector=Vec,PointObject=Point,PolygonObject=Mesh,CPolygon=Polygon,
-        Mmaterial=4,MATERIAL_COLOR_COLOR=1,MSG_UPDATE=1,SAVEDOCUMENTFLAGS_DONTADDTORECENTLIST=0,
+        Mmaterial=4,MATERIAL_COLOR_COLOR=1,Ttexture=20,TEXTURETAG_RESTRICTION=21,
+        TextureTag=Texture,BaseMaterial=lambda kind:Material(),MSG_UPDATE=1,SAVEDOCUMENTFLAGS_DONTADDTORECENTLIST=0,
         FORMAT_C4DEXPORT=0,SCENEFILTER_OBJECTS=1,SCENEFILTER_MATERIALS=2,
         COPYFLAGS_NONE=0,RDATA_XRES=10,RDATA_YRES=11,RDATA_RENDERENGINE=12,
         documents=SimpleNamespace(SaveDocument=save,LoadDocument=load))
@@ -297,6 +308,41 @@ class ExternalEditorTests(unittest.TestCase):
             job=jobs.create(editor,[[first],[valid]])
             self.assertEqual(jobs.advance(job)["status"],"ready")
             self.assertEqual(jobs.advance(job)["status"],"completed")
+
+    def test_material_creation_assignment_rollback_and_checkpoint(self):
+        from host.cinema4d.agent_jobs import ExternalCheckpoints
+        from host.cinema4d.external_owner import ExternalOwner
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"source.c4d";save(Doc(),source)
+            c4d=api();identity=("a"*64,"fixture","b"*64)
+            editor=ExternalEditor.open(c4d,source,root/"output",rules={})
+            owner=ExternalOwner(editor,identity)
+            def call(name,**args):return owner.invoke(editor.by_name[name],args)
+            info=call("inventory");mesh=info["objects"][1]["object_id"];old=info["materials"][0]["material_id"]
+            with self.assertRaises(Rejected):call("create_standard_material",name="outside",color=[0,0,0])
+            call("begin_edit_transaction")
+            first=call("create_standard_material",name="First",color=[.2,.3,.4])["material_id"]
+            call("assign_standard_material",object_id=mesh,material_id=first)
+            self.assertEqual(call("get_material_assignment",object_id=mesh),{"material_id":first})
+            call("set_material_color",material_id=first,value=[.4,.5,.6])
+            with self.assertRaises(Rejected):call("assign_standard_material",object_id=mesh,material_id=old)
+            call("rollback_edit_transaction")
+            self.assertEqual(call("get_material_assignment",object_id=mesh),{"material_id":""})
+            self.assertEqual(call("inventory")["materials"],info["materials"])
+            with self.assertRaises(Rejected):call("get_material_color",material_id=first)
+            call("begin_edit_transaction")
+            second=call("create_standard_material",name="Second",color=[.6,.5,.4])["material_id"]
+            self.assertNotEqual(first,second)
+            call("assign_standard_material",object_id=mesh,material_id=second)
+            call("commit_edit_transaction")
+            cp=ExternalCheckpoints(c4d,root/"checkpoints",identity,policy_revision="fixture",editor_options={"rules":{}})
+            saved=cp.restore(cp.save(editor))
+            self.assertEqual(saved.invoke(saved.by_name["get_material_assignment"],{"object_id":mesh}),{"material_id":second})
+            self.assertEqual(saved.invoke(saved.by_name["get_material_color"],{"material_id":second}),{"value":[.6,.5,.4]})
+            self.assertEqual(saved.describe()["materials"][0]["material_id"],old)
+            self.assertEqual(len(load(source).materials),1)
+            self.assertEqual(load(source).root.child.GetTags(),[])
+            owner.close()
 
     def test_external_owner_dispatch_and_permission_boundary(self):
         from host.cinema4d.external_owner import ExternalOwner

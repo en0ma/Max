@@ -79,7 +79,8 @@ class ExternalCheckpoints:
         editor._save_verified(path)
         data={"schema":2,"identity":self.identity,"policy":self.policy,"contract":self.contract,
               "sha256":digest(path),"namespace":editor.namespace,"order":editor.object_order,
-              "next_id":editor.next_object_id,"state_sha256":fingerprint(observed_state(editor.doc,self.c4d)),
+              "next_id":editor.next_object_id,"material_order":editor.material_order,
+              "next_material_id":editor.next_material_id,"state_sha256":fingerprint(observed_state(editor.doc,self.c4d)),
               "edits":list(editor.edited.values()),"source_sha256":editor.source_hash,
               "source_path":str(source_path) if source_path is not None else None}
         atomic_json(self.root/(key+".json"),data)
@@ -120,7 +121,13 @@ class ExternalCheckpoints:
             any(type(i) is not int or i<1 for i in order) or len(set(order))!=len(order) or
             type(next_id) is not int or next_id<=max(order,default=0)):
             raise ValueError("checkpoint resource identity mismatch")
+        materials=data.get("material_order");next_material=data.get("next_material_id")
+        if (type(materials) is not list or len(materials)!=len(editor.material_order) or
+            any(type(i) is not int or i<1 for i in materials) or len(set(materials))!=len(materials) or
+            type(next_material) is not int or next_material<=max(materials,default=0)):
+            raise ValueError("checkpoint material identity mismatch")
         editor.namespace=local_id(data["namespace"]);editor.object_order=order;editor.next_object_id=next_id
+        editor.material_order=materials;editor.next_material_id=next_material
         if fingerprint(observed_state(doc,self.c4d))!=data["state_sha256"]:raise ValueError("checkpoint scene mismatch")
         for reader,args,expected in data["edits"]:
             actual=editor._read(reader,args)

@@ -113,6 +113,22 @@ def observed_state(doc,c4d=None):
                 uv.append(hashlib.sha256(json.dumps(data,allow_nan=False,separators=(",",":")).encode()).hexdigest())
             state["uv"]=uv
         objects.append(state)
+    if c4d is not None and hasattr(c4d,"Mmaterial") and hasattr(c4d,"MATERIAL_COLOR_COLOR"):
+        for material,row in zip(doc.GetMaterials(),materials):
+            if material.GetType()==c4d.Mmaterial:
+                row["color"]=vec(material[c4d.MATERIAL_COLOR_COLOR])
+    if c4d is not None and hasattr(c4d,"Ttexture"):
+        native_materials=doc.GetMaterials()
+        for (obj,_),state in zip(rows,objects):
+            links=[]
+            for tag in obj.GetTags():
+                if tag.GetType()!=c4d.Ttexture:continue
+                linked=tag.GetMaterial()
+                matches=[i for i,material in enumerate(native_materials) if material==linked] if linked is not None else []
+                if linked is not None and len(matches)!=1:raise Rejected("unresolved texture material link")
+                links.append({"material_index":matches[0]+1 if matches else 0,
+                              "restriction":str(tag[c4d.TEXTURETAG_RESTRICTION])})
+            state["texture_links"]=links
     result={"fps":doc.GetFps(),"objects":objects,"materials":materials}
     if c4d is not None and hasattr(c4d,"RDATA_XRES") and callable(getattr(doc,"GetActiveRenderData",None)):
         rd=doc.GetActiveRenderData()
@@ -150,6 +166,8 @@ class ExternalEditor:
         self.initial_topology=topology(doc)
         self.object_order=list(range(1,len(inventory(doc)[0])+1))
         self.next_object_id=len(self.object_order)+1
+        self.material_order=list(range(1,len(doc.GetMaterials())+1))
+        self.next_material_id=len(self.material_order)+1
         self.edited={}; self.transaction=None; self.uncertain=False; self.closed=False
         self.before_edits={}
 
@@ -179,7 +197,7 @@ class ExternalEditor:
         doc=self.doc if doc is None else doc
         if topology(doc)!=self.initial_topology: raise RuntimeError("external scene topology changed")
         nodes=doc.GetMaterials() if material else [obj for obj,_ in inventory(doc)[0]]
-        order=list(range(1,len(nodes)+1)) if material else self.object_order
+        order=self.material_order if material else self.object_order
         if n not in order or len(nodes)!=len(order) or ident!=self.oid(n,material): raise Rejected("stale resource identity")
         return nodes[order.index(n)]
 
@@ -189,7 +207,7 @@ class ExternalEditor:
         return {"session_id":self.namespace,"source_sha256":self.source_hash,"fps":self.doc.GetFps(),
                 "objects":[{**r,"id":self.object_order[r["id"]-1],"parent":self.object_order[r["parent"]-1] if r["parent"] else 0,
                             "object_id":self.oid(self.object_order[r["id"]-1]),"parent_id":self.oid(self.object_order[r["parent"]-1]) if r["parent"] else ""} for _,r in rows],
-                "materials":[{**r,"material_id":self.oid(i,True)} for i,r in enumerate(materials,1)]}
+                "materials":[{**r,"material_id":self.oid(i,True)} for i,r in zip(self.material_order,materials)]}
 
     def _refresh_order(self,previous):
         """Map SDK object equality to stable IDs; never infer identity from a name."""
@@ -210,6 +228,56 @@ class ExternalEditor:
             nodes.extend(self._branch(child))
             child=child.GetNext()
         return nodes
+
+    def _material_structure(self,name,args):
+        c4d=self.c4d
+        if name=="create_standard_material":
+            color=args["color"]
+            if any(not 0<=v<=1 for v in color):raise Rejected("color bounds")
+            previous=list(self.doc.GetMaterials())
+            if len(previous)>=4096:raise Rejected("material limit")
+            material=c4d.BaseMaterial(c4d.Mmaterial)
+            if material is None or material.GetType()!=c4d.Mmaterial:raise Rejected("standard material allocation failed")
+            material.SetName(args["name"])
+            material[c4d.MATERIAL_COLOR_COLOR]=c4d.Vector(*color)
+            try:
+                self.doc.InsertMaterial(material,pred=previous[-1] if previous else None)
+                actual=list(self.doc.GetMaterials())
+                if actual!=previous+[material]:raise RuntimeError("material insertion order mismatch")
+                ident=self.next_material_id;self.next_material_id+=1
+                self.material_order.append(ident)
+                self.initial_topology=topology(self.doc)
+                base={"material_id":self.oid(ident,True)}
+                readback=self._read("get_material_color",base)
+                if material.GetName()!=args["name"] or not close(readback["value"],color):
+                    raise RuntimeError("material creation readback mismatch")
+                self.edited[("get_material_color",json.dumps(base,sort_keys=True))]=("get_material_color",base,readback)
+                return base
+            except Exception:
+                self.uncertain=True;raise
+        obj=self.locate(args["object_id"])
+        material=self.locate(args["material_id"],True)
+        reviewed_types={getattr(c4d,s,None) for s in ("Ocube","Osphere","Opolygon")}
+        if (obj.GetType() not in reviewed_types and not isinstance(obj,c4d.PolygonObject)) or obj.GetCTracks():
+            raise Rejected("reviewed static geometry required")
+        if material.GetType()!=c4d.Mmaterial:raise Rejected("standard material required")
+        allowed_tags={getattr(c4d,s,None) for s in ("Tphong","Tuvw")}
+        if any(tag.GetType() not in allowed_tags for tag in obj.GetTags()):
+            raise Rejected("existing texture or unreviewed tag")
+        tag=c4d.TextureTag()
+        if tag is None or tag.GetType()!=c4d.Ttexture:raise Rejected("texture tag allocation failed")
+        tag.SetMaterial(material)
+        tag[c4d.TEXTURETAG_RESTRICTION]=""
+        try:
+            obj.InsertTag(tag)
+            self.initial_topology=topology(self.doc)
+            base={"object_id":args["object_id"]}
+            actual=self._read("get_material_assignment",base)
+            if actual!={"material_id":args["material_id"]}:raise RuntimeError("material assignment readback mismatch")
+            self.edited[("get_material_assignment",json.dumps(base,sort_keys=True))]=("get_material_assignment",base,actual)
+            return actual
+        except Exception:
+            self.uncertain=True;raise
 
     def _reviewed_structure(self,name,args):
         previous=list(zip(self.object_order,[o for o,_ in inventory(self.doc)[0]]))
@@ -509,6 +577,15 @@ class ExternalEditor:
             value=port.GetPortValue()
             if type(value) not in (int,float) or not math.isfinite(value): raise Rejected("not a numeric node port")
             return {"value":value}
+        if name=="get_material_assignment":
+            tags=[tag for tag in obj.GetTags() if tag.GetType()==c4d.Ttexture]
+            if not tags:return {"material_id":""}
+            if len(tags)!=1 or tags[0][c4d.TEXTURETAG_RESTRICTION]:
+                raise Rejected("ambiguous or restricted material assignment")
+            linked=tags[0].GetMaterial()
+            matches=[i for i,material in zip(self.material_order,doc.GetMaterials()) if material==linked] if linked is not None else []
+            if len(matches)!=1:raise Rejected("unresolved material assignment")
+            return {"material_id":self.oid(matches[0],True)}
         if name=="get_material_color":
             if obj.GetType()!=c4d.Mmaterial: raise Rejected("not a standard material")
             return {"value":vec(obj[c4d.MATERIAL_COLOR_COLOR])}
@@ -602,13 +679,13 @@ class ExternalEditor:
         if before!=recipe["before"]: raise Rejected("graph precondition mismatch")
         base={k:args[k] for k in ("material_id","graph")}
         record_key=("get_reviewed_graph",json.dumps(base,sort_keys=True))
-        if record_key not in self.before_edits:
+        if record_key not in self.before_edits and int(args["material_id"].split(":m")[-1]) in self.transaction[7]:
             original,_=load_external(self.c4d,self.transaction[1])
-            saved_order,saved_topology=self.object_order,self.initial_topology
+            saved_order,saved_topology,saved_materials=self.object_order,self.initial_topology,self.material_order
             try:
-                self.object_order,self.initial_topology=self.transaction[5:7]
+                self.object_order,self.initial_topology,self.material_order=self.transaction[5:8]
                 self.before_edits[record_key]=("get_reviewed_graph",base,self._read("get_reviewed_graph",base,original))
-            finally: self.object_order,self.initial_topology=saved_order,saved_topology
+            finally: self.object_order,self.initial_topology,self.material_order=saved_order,saved_topology,saved_materials
         try:
             with graph.BeginTransaction() as transaction:
                 for step in recipe["steps"]:
@@ -1013,23 +1090,25 @@ class ExternalEditor:
             path=Path(temp.name)/"snapshot.c4d"
             try:
                 self._save_verified(path)
-                self.transaction=(temp,path,digest(path),dict(self.edited),observed_state(self.doc,self.c4d),list(self.object_order),self.initial_topology)
+                self.transaction=(temp,path,digest(path),dict(self.edited),observed_state(self.doc,self.c4d),list(self.object_order),self.initial_topology,list(self.material_order))
                 self.before_edits={}
             except Exception:
                 temp.cleanup(); raise
             return {"active":True}
         if name in ("commit_edit_transaction","rollback_edit_transaction"):
             if self.transaction is None: raise Rejected("no transaction")
-            temp,path,sha,edits,state,order,old_topology=self.transaction
+            temp,path,sha,edits,state,order,old_topology,material_order=self.transaction
             if name=="rollback_edit_transaction":
                 if digest(path)!=sha: raise RuntimeError("rollback snapshot changed")
                 restored,_=load_external(self.c4d,path)
                 if observed_state(restored,self.c4d)!=state or topology(restored)!=old_topology:
                     raise RuntimeError("rollback state mismatch")
                 self.object_order=order
+                self.material_order=material_order
                 self.initial_topology=old_topology
                 for reader,args,expected in [*edits.values(),*self.before_edits.values()]:
                     if "object_id" in args and int(args["object_id"].split(":")[-1]) not in order: continue
+                    if "material_id" in args and int(args["material_id"].split(":m")[-1]) not in material_order: continue
                     actual=self._read(reader,args,restored)
                     if any(not close(actual[k],v) for k,v in expected.items()): raise RuntimeError("rollback edit mismatch")
                 self.doc=restored; self.edited=edits; self.uncertain=False
@@ -1091,6 +1170,8 @@ class ExternalEditor:
             except Exception:
                 self.uncertain=True; raise
         if self.transaction is None: raise Rejected("external writes require an active transaction")
+        if name in ("create_standard_material","assign_standard_material"):
+            return self._material_structure(name,args)
         if name in ("reparent_object","duplicate_object","delete_object"):
             return self._structure(name,args)
         if name in ("duplicate_subtree","delete_subtree","create_reviewed_object"):
@@ -1113,16 +1194,17 @@ class ExternalEditor:
         # Capture the original value from the snapshot, not the possibly
         # reparented or otherwise edited live resource.
         if edit_key not in self.before_edits:
-            _,snapshot,_,_,_,order,old_topology=self.transaction
-            if "object_id" not in base or int(base["object_id"].split(":")[-1]) in order:
+            _,snapshot,_,_,_,order,old_topology,material_order=self.transaction
+            if (("object_id" not in base or int(base["object_id"].split(":")[-1]) in order) and
+                ("material_id" not in base or int(base["material_id"].split(":m")[-1]) in material_order)):
                 original,_=load_external(self.c4d,snapshot)
-                saved_order,saved_topology=self.object_order,self.initial_topology
+                saved_order,saved_topology,saved_materials=self.object_order,self.initial_topology,self.material_order
                 try:
-                    self.object_order,self.initial_topology=order,old_topology
+                    self.object_order,self.initial_topology,self.material_order=order,old_topology,material_order
                     self.before_edits[edit_key]=(reader,base,self._read(reader,base,original))
                 except Rejected:
                     pass
-                finally: self.object_order,self.initial_topology=saved_order,saved_topology
+                finally: self.object_order,self.initial_topology,self.material_order=saved_order,saved_topology,saved_materials
         try:
             mutate()
             actual=self._read(reader,base)
