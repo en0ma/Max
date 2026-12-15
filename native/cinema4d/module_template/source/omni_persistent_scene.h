@@ -238,7 +238,7 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         ob_scene::ScalarParameter p{};
         if(!ob_scene::scalar_parameter(x,p) || object->GetType()!=p.kind || z ||
            (op==17 && (y<p.minimum || y>p.maximum)) || (op==18 && y)) return reply(Code::invalid);
-        const DescID parameter=ConstDescID(DescLevel(p.id));
+        const DescID parameter(DescLevel(p.id));
         if(op==17) {
             const GeData desired=p.real?GeData(static_cast<Float>(y)/static_cast<Float>(p.factor)):GeData(static_cast<Int32>(y));
             if(!object->SetParameter(parameter,desired,DESCFLAGS_SET::NONE)) return reply(Code::uncertain);

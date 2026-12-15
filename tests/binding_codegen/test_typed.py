@@ -6,6 +6,11 @@ class TypedTests(unittest.TestCase):
     def test_generated_scene_header_matches_compiler(self):
         header=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source/omni_generated_scene_bindings.h"
         self.assertEqual(header.read_text(encoding="utf-8"),scene_header())
+    def test_runtime_parameter_selector_uses_dynamic_description(self):
+        source=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source/omni_persistent_scene.h"
+        text=source.read_text(encoding="utf-8")
+        self.assertIn("const DescID parameter(DescLevel(p.id));",text)
+        self.assertNotIn("ConstDescID(DescLevel(p.id))",text)
     def test_scalar_parameter_header_matches_genome(self):
         header=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source/omni_generated_scalar_parameters.h"
         self.assertEqual(header.read_text(encoding="utf-8"),scalar_parameter_header())
