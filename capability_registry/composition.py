@@ -1,7 +1,7 @@
 """Compile reviewed typed DAG recipes into bounded primitive execution plans.
 
-Conditions are strict Boolean recipe inputs/literals evaluated before the
-first native request. Result-dependent arguments use actual verified output,
+Conditions are strict Boolean recipe inputs/literals or verified results.
+Static conditions are selected before the first native request. Result-dependent arguments use actual verified output,
 not predicted identities. Nested recipes are flattened; no recursion, loops,
 or unreviewed native commands are accepted.
 """
@@ -38,6 +38,12 @@ RECIPES=(
            {"read":step("get_position",{"object_id":inp("source_id")}),
             "write":step("set_position",{"object_id":inp("object_id"),"position":res("read","position")})},
            {"position":res("write","position")}),
+    recipe("clear_fillet_if_enabled","write","Read cube fillet and disable it only if enabled; verify the final value.",
+           {"object_id":"object_id"},
+           {"read":step("get_boolean_parameter",{"object_id":inp("object_id"),"parameter":lit("boolean_parameter","cube.fillet")}),
+            "clear":step("set_boolean_parameter",{"object_id":inp("object_id"),"parameter":lit("boolean_parameter","cube.fillet"),"value":lit("boolean",False)},when=res("read","value")),
+            "verify":step("get_boolean_parameter",{"object_id":inp("object_id"),"parameter":lit("boolean_parameter","cube.fillet")},after=["clear"])},
+           {"value":res("verify","value")}),
 )
 
 def _order(steps):
@@ -45,7 +51,7 @@ def _order(steps):
     for alias,row in steps.items():
         if not alias or "." in alias: raise ValueError("invalid step alias")
         dep=set(row.get("after",[]))
-        for expr in row["arguments"].values():
+        for expr in [*row["arguments"].values(), *([row["when"]] if "when" in row else [])]:
             if expr[0]=="result": dep.add(expr[1])
         if not dep<=set(steps): raise ValueError("unknown dependency")
         deps[alias]=dep
@@ -89,7 +95,7 @@ def compile_recipe(native_rows,definition,nested=()):
         guards=[]
         if "when" in spec:
             guard=source(spec["when"])
-            if guard["type"]!="boolean" or "step" in guard: raise ValueError("condition must be an input or literal Boolean")
+            if guard["type"]!="boolean": raise ValueError("condition must be Boolean")
             guards=[guard]
         dependency_ids.append(row["id"])
         if row.get("execution_strategy")=="composition":
@@ -99,7 +105,6 @@ def compile_recipe(native_rows,definition,nested=()):
                 return src
             for child in row["steps"]:
                 child_guards=[substitute(g) for g in child["guards"]]
-                if any("step" in g for g in child_guards): raise ValueError("unpredictable nested condition")
                 flat.append({**child,"key":alias+"."+child["key"],
                              "arguments":{f:substitute(s) for f,s in child["arguments"].items()},
                              "guards":[*guards,*child_guards]})
@@ -115,7 +120,7 @@ def compile_recipe(native_rows,definition,nested=()):
     if not 1<=len(flat)<=8: raise ValueError("expanded composition limit")
     available={}
     for member in flat:
-        for src in member["arguments"].values():
+        for src in [*member["guards"],*member["arguments"].values()]:
             if "step" not in src: continue
             prior=available.get(src["step"])
             if prior is None or prior["output_types"].get(src["field"])!=src["type"] or any(g not in member["guards"] for g in prior["guards"]):
@@ -158,11 +163,21 @@ def expand(row,arguments):
     expanded=[]
     for member in row["steps"]:
         guards=[value(g) for g in member["guards"]]
-        if any(type(g) is not bool for g in guards): raise ValueError("invalid composition condition")
-        if all(guards):
-            expanded.append((member,{f:value(src) for f,src in member["arguments"].items()}))
+        if any(type(g) is not bool and not isinstance(g,ResultRef) for g in guards): raise ValueError("invalid composition condition")
+        if not any(g is False for g in guards):
+            expanded.append(({**member,"runtime_guards":[g for g in guards if isinstance(g,ResultRef)]},{f:value(src) for f,src in member["arguments"].items()}))
     if not expanded: raise ValueError("empty execution plan")
     return expanded
+
+def should_execute(guards,results):
+    for guard in guards:
+        try:
+            value=results[guard.step][guard.field]
+        except KeyError as exc:
+            raise ValueError("missing verified condition") from exc
+        if type(value) is not bool: raise ValueError("non-Boolean verified condition")
+        if not value: return False
+    return True
 
 def resolve(values,results):
     return {f:results[v.step][v.field] if isinstance(v,ResultRef) else v for f,v in values.items()}

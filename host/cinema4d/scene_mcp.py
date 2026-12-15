@@ -16,7 +16,7 @@ if ROOT not in sys.path: sys.path.insert(0,ROOT)
 from capability_registry.scene_catalog import lab_catalog, contracts, vector_codec, SCALAR_PARAMETERS, OBJECT_KINDS, TRANSACTION_WRITES, TRANSACTION_READS, parameter_names, BOOLEAN_PARAMETERS
 from capability_registry.scene_schema import compile_models
 from capability_registry.genome import generated_routes
-from capability_registry.composition import composition_catalog, expand, collect, resolve, ResultRef
+from capability_registry.composition import composition_catalog, expand, collect, resolve, ResultRef, should_execute
 from host.cinema4d.preview import MAX_PNG_BYTES, png_bytes_receipt
 
 TOOLS={row["name"] for row in contracts()+composition_catalog(contracts())}
@@ -125,7 +125,7 @@ def register(server,session,manifest=None):
         if row is None: raise ValueError("unknown capability")
         if row.get("execution_strategy")!="composition":
             native,frame=prepare_native(capability_id,arguments)
-            return row,[(native,frame,None,None)]
+            return row,[(native,frame,None,None,[])]
         args=models[capability_id][0].model_validate(arguments,strict=True).model_dump()
         prepared=[]
         for member,values in expand(row,args):
@@ -144,7 +144,7 @@ def register(server,session,manifest=None):
                 frame=None
             else:
                 _,frame=prepare_native(native["id"],values)
-            prepared.append((native,frame,member["key"],values))
+            prepared.append((native,frame,member["key"],values,member["runtime_guards"]))
         return row,prepared
 
     def preflight(prepared):
@@ -153,11 +153,11 @@ def register(server,session,manifest=None):
         predicted=transaction
         next_seq=sequence
         flattened=[item for _,steps in prepared for item in steps]
-        if any(row["opcode"]==10 for row,_,_,_ in flattened[:-1]): raise ValueError("save must be last")
+        if any(row["opcode"]==10 for row,_,_,_,_ in flattened[:-1]): raise ValueError("save must be last")
         for outer,steps in prepared:
             if outer.get("requires_transaction") and not predicted:
                 raise Rejected("write composition requires active transaction")
-            for row,frame,_,_ in steps:
+            for row,frame,_,_,_ in steps:
                 op=row["opcode"]
                 predicted=transaction_after(predicted,op)
                 next_seq+=1
@@ -170,7 +170,8 @@ def register(server,session,manifest=None):
         row,steps=prepared
         results={}
         images=[]
-        for native,frame,key,values in steps:
+        for native,frame,key,values,guards in steps:
+            if not should_execute(guards,results): continue
             if frame is None:
                 try:
                     _,frame=prepare_native(native["id"],resolve(values,results))
@@ -518,6 +519,11 @@ async def check(session,listed):
     await call("rollback_edit_transaction")
     if await call("get_boolean_parameter",**fillet)!={"parameter":"cube.fillet","value":True}: raise ValueError("boolean rollback mismatch")
     await call("set_boolean_parameter",**fillet,value=False)
+    await call("begin_edit_transaction")
+    await call("set_boolean_parameter",**fillet,value=True)
+    if await call("clear_fillet_if_enabled",object_id=a)!={"value":False}: raise ValueError("true result branch mismatch")
+    if await call("clear_fillet_if_enabled",object_id=a)!={"value":False}: raise ValueError("false result branch mismatch")
+    await call("rollback_edit_transaction")
     target={"position":[0,350,0],"rotation_mrad":[0,0,0],"scale_permille":[1200,1500,800]}
     write={"capability_id":ids["set_transform"],"arguments":{"object_id":s,**target}}
     bad=await session.call_tool("invoke_capability",arguments=write)

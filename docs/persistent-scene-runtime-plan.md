@@ -191,3 +191,7 @@ Replace the one-bit-per-resource rejection rule with an explicit lifetime event 
 ## SDK-wide compile-candidate discovery and evidence pipeline
 
 Remove the ten-class discovery limit for public const method candidates in Cinema framework headers; retain core-class prioritization and bounded compile trials. Add unsigned integer codecs, lexical return/parameter type relationships and exact-match edges to the canonical signature graph. Generate the private Genome in SDK discovery/build workflows, publishing only aggregate counts unless the repository is private. Consolidate the README's current-state descriptions. Compilation remains distinct from semantic review, runtime ABI and licensed acceptance.
+
+## Verified result-dependent conditions
+
+Boolean guards may depend on earlier verified results. Compile guard edges, reject unavailable conditional producers, reserve the worst-case native request budget, and skip guarded operations only on an exact false Boolean. The clear_fillet_if_enabled recipe exercises both paths in the 181-call fixture. Writes still require an active transaction.
