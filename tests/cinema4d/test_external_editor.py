@@ -68,6 +68,13 @@ class ParameterNode(Node):
     def SetParameter(self,path,value,flags):
         ident=path[0].id;self.fields[ident]=(self.fields[ident][0],value);return True
     def GetCache(self):return self.cache
+    def Message(self,what):pass
+class LinkList:
+    def __init__(self,other=None):self.entries=list(other.entries) if other is not None else []
+    def GetObjectCount(self):return len(self.entries)
+    def ObjectFromIndex(self,doc,index):return self.entries[index][0]
+    def GetFlags(self,index):return self.entries[index][1]
+    def InsertObject(self,obj,flags):self.entries.append((obj,flags));return True
 class DescriptionPath(list):
     def GetDepth(self):return len(self)
 class Point(Node):
@@ -165,6 +172,45 @@ def api():
         documents=SimpleNamespace(SaveDocument=save,LoadDocument=load))
 
 class ExternalEditorTests(unittest.TestCase):
+    def test_native_resource_link_codec_and_deletion_guard(self):
+        from host.cinema4d.agent_jobs import ExternalCheckpoints
+        from host.cinema4d.external_owner import ExternalOwner
+        c4d=api()
+        for k,v in {"Omgcloner":40,"Omgplain":41,"Omgrandom":42,"CUSTOMDATATYPE_INEXCLUDE_LIST":99,
+            "ID_MG_MOTIONGENERATOR_EFFECTORLIST":50,"DESCFLAGS_DESC_NONE":0,"DESCFLAGS_GET_NONE":0,
+            "DESCFLAGS_SET_NONE":0,"DESC_HIDE":1,"DESC_READONLY":2,"DESC_NAME":3}.items():setattr(c4d,k,v)
+        c4d.InExcludeData=LinkList
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"source.c4d";doc=Doc()
+            a=ParameterNode(40,{50:(99,LinkList())});b=ParameterNode(41,{});c=ParameterNode(42,{})
+            doc.InsertObject(c);doc.InsertObject(b);doc.InsertObject(a)
+            a.fields[50][1].InsertObject(b,0)
+            save(doc,source)
+            identity=("a"*64,"fixture","b"*64)
+            editor=ExternalEditor.open(c4d,source,root/"output",rules={})
+            owner=ExternalOwner(editor,identity)
+            def call(operation,**args):return owner.invoke(editor.by_name[operation],args)
+            cloner,plain,random=[r["object_id"] for r in call("inventory")["objects"][:3]]
+            description=call("inspect_description",object_id=cloner)["parameters"][0]
+            self.assertEqual(description["link_property"],"mograph.effectors")
+            token=description["property_id"]
+            base={"object_id":cloner,"parameter":token}
+            self.assertEqual(call("get_resource_links",**base)["entries"],[{"object_id":plain,"flags":0}])
+            call("begin_edit_transaction")
+            with self.assertRaises(Rejected):call("delete_object",object_id=plain)
+            with self.assertRaises(Rejected):call("append_resource_link",**base,target_id=plain)
+            call("append_resource_link",**base,target_id=random)
+            call("rollback_edit_transaction")
+            self.assertEqual(len(call("get_resource_links",**base)["entries"]),1)
+            call("begin_edit_transaction")
+            result=call("append_resource_link",**base,target_id=random)
+            call("commit_edit_transaction")
+            self.assertEqual(result["entries"],[{"object_id":plain,"flags":0},{"object_id":random,"flags":1}])
+            cp=ExternalCheckpoints(c4d,root/"cp",identity,policy_revision="fixture",editor_options={"rules":{}})
+            restored=cp.restore(cp.save(editor))
+            self.assertEqual(restored.invoke(restored.by_name["get_resource_links"],base),result)
+            owner.close()
+
     def test_bound_job_control_principal_permissions_and_cursor(self):
         from host.cinema4d.agent_jobs import ExternalCheckpoints,AgentJobs
         from host.cinema4d.job_control import JobControl,register

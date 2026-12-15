@@ -174,6 +174,18 @@ def creative_parameter_rules(c4d):
         ("mograph.step_mode","Omgcloner","MG_LINEAR_MODE","Int32",0,2147483647,
             ("MG_LINEAR_MODE_STEP",)),
         ("mograph.position","Omgcloner","MG_LINEAR_OBJECT_POSITION","Vector",-100000,100000,()),
+        ("bend.keep_length","Obend","BENDOBJECT_KEEPYAXIS","Bool",0,1,()),
+        ("effector.strength","Omgplain","ID_MG_BASEEFFECTOR_STRENGTH","Float",0,1,()),
+        ("effector.position_active","Omgplain","ID_MG_BASEEFFECTOR_POSITION_ACTIVE","Bool",0,1,()),
+        ("effector.position","Omgplain","ID_MG_BASEEFFECTOR_POSITION","Vector",-100000,100000,()),
+        ("effector.rotation_active","Omgplain","ID_MG_BASEEFFECTOR_ROTATE_ACTIVE","Bool",0,1,()),
+        ("effector.rotation","Omgplain","ID_MG_BASEEFFECTOR_ROTATION","Vector",-6.283185307,6.283185307,()),
+        ("joint.length","Ojoint","ID_CA_JOINT_OBJECT_LENGTH","Float",.01,100000,()),
+        ("light.shadow_type","Olight","LIGHT_SHADOWTYPE","Int32",0,2147483647,
+            ("LIGHT_SHADOWTYPE_NONE","LIGHT_SHADOWTYPE_SOFT","LIGHT_SHADOWTYPE_HARD","LIGHT_SHADOWTYPE_AREA")),
+        ("material.color_brightness","Mmaterial","MATERIAL_COLOR_BRIGHTNESS","Float",0,1,()),
+        ("material.luminance","Mmaterial","MATERIAL_USE_LUMINANCE","Bool",0,1,()),
+        ("material.luminance_color","Mmaterial","MATERIAL_LUMINANCE_COLOR","Vector",0,1,()),
         ("light.color","Olight","LIGHT_COLOR","Vector",0,1,()),
         ("light.intensity_permille","Olight","LIGHT_BRIGHTNESS","Float",.001,1,()),
         ("light.type","Olight","LIGHT_TYPE","Int32",0,2147483647,
@@ -439,7 +451,10 @@ class ExternalEditor:
         # to understand. Absence of such policy never authorizes deletion.
         before=policy["preflight"](self.doc,branch,name)
         if before is None: raise Rejected("subtree reference policy rejected operation")
-        if name=="delete_subtree" and len(branch)!=args["expected_count"]: raise Rejected("subtree count mismatch")
+        if name=="delete_subtree":
+            if len(branch)!=args["expected_count"]:raise Rejected("subtree count mismatch")
+            from host.cinema4d.sdk_links import guard_delete
+            guard_delete(self,{self.oid(i) for i in ids})
         if name=="duplicate_subtree" and len(previous)+len(branch)>4096: raise Rejected("object limit")
         try:
             if name=="duplicate_subtree":
@@ -519,6 +534,8 @@ class ExternalEditor:
             else:
                 # Explicit deletion only. Unknown plugin references can be affected;
                 # the whole-document snapshot remains available for rollback.
+                from host.cinema4d.sdk_links import guard_delete
+                guard_delete(self,{args["object_id"]})
                 def mutate():
                     obj.Remove()
                     self._refresh_order([(i,o) for i,o in previous if i!=ident])
@@ -637,6 +654,9 @@ class ExternalEditor:
 
     def _read(self,name,args,doc=None):
         doc=self.doc if doc is None else doc
+        if name=="get_resource_links":
+            from host.cinema4d.sdk_links import read
+            return read(self,args,doc)
         if name=="discover_sdk_methods":
             from host.cinema4d.sdk_methods import discover
             return discover(self,args["receiver_id"])
@@ -741,7 +761,10 @@ class ExternalEditor:
                                 self._parameter(obj,names[0],True);writable=True
                         except Rejected:pass
                     elif direct is not None:readable=True;codec=direct["codec"]
+                from host.cinema4d.sdk_links import rule as link_rule
+                link=link_rule(c4d,obj,token,path) if unique else None
                 rows.append({"path":[list(level) for level in path],"property_id":token,
+                    "link_property":link[0] if link else None,
                     "name":bc.GetString(c4d.DESC_NAME),"readonly":bc.GetBool(c4d.DESC_READONLY),
                     "readable":readable,"writable":writable,"codec":codec,"reviewed_parameter":names[0] if len(names)==1 else None})
             return {"parameters":rows,"receiver_type":receiver,"direct_read_policy":receiver in self.description_read_types}
@@ -1381,10 +1404,14 @@ class ExternalEditor:
         row,args=self.prepare(capability_id,arguments)
         name=row["name"]
         if self.uncertain and name!="rollback_edit_transaction": raise Rejected("external session quarantined")
-        # Canonicalize reviewed aliases before journaling edits. Read-only
-        # discovered IDs remain exact native description identities.
+        # The existing property interface also accepts a scoped material
+        # receiver. Internally use material_id for the shared snapshot journal.
+        if name in ("inspect_description","discover_parameters","get_parameter","set_parameter") and args["object_id"].startswith(self.namespace+":m"):
+            args={**args};args["material_id"]=args.pop("object_id")
+        # Canonicalize reviewed aliases before journaling edits.
         if name in ("get_parameter","set_parameter") and args["parameter"].startswith(PROPERTY_PREFIX):
-            canonical_name,_,_=self._property_token(self.locate(args["object_id"]),args["parameter"],name=="set_parameter")
+            material="material_id" in args
+            canonical_name,_,_=self._property_token(self.locate(args["material_id"] if material else args["object_id"],material),args["parameter"],name=="set_parameter")
             if canonical_name is not None:args={**args,"parameter":canonical_name}
         if row["effect"]=="read": return self._read(name,args)
         if name in ("begin_edit_transaction","commit_edit_transaction","rollback_edit_transaction","save_scene","package_scene"):
@@ -1421,6 +1448,9 @@ class ExternalEditor:
         if name=="invoke_sdk_writer":
             from host.cinema4d.sdk_methods import prepare_writer
             reader,base,before,desired,mutate=prepare_writer(self,args)
+        elif name=="append_resource_link":
+            from host.cinema4d.sdk_links import prepare_append
+            reader,base,before,desired,mutate=prepare_append(self,args)
         else:reader,base,before,desired,mutate=self._prepare_write(name,args)
         edit_key=(reader,json.dumps(base,sort_keys=True))
         # Capture the original value from the snapshot, not the possibly
