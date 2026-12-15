@@ -255,3 +255,7 @@ Use stable session object IDs and explicit SDK identity remapping after topology
 ## External geometry, animation and render settings expansion
 
 Add bounded mesh replacement and resize (reject tags and existing n-gons), native n-gon grouping inspection, existing UVW corner read/write, classic shader tree inspection, active render size read/write and reviewed scalar track/key upsert with explicit interpolation. All writes retain snapshot rollback and save/reopen readback. Full n-gon modeling, graph edits and vector animation remain distinct reviewed capability families.
+
+## External shader, node, plugin and asset adapters
+
+Inspect classic shader hierarchies and known node spaces, assign existing bitmap shaders to locally provisioned immutable assets, and edit numeric defaults only on reviewed node paths/ports under SDK graph transactions. Enumerate plugin description metadata without arbitrary getters. Use the SDK no-dialog asset inventory and separate project packaging with file hashes, source integrity and reopened resolution checks. Node topology changes, arbitrary plugin-specific ownership and full package isolation remain separate verification tasks.

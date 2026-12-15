@@ -44,6 +44,15 @@ SCHEMAS={
     "get_uv":("read",{"object_id":IDENT,"index":INDEX},"Read four corners of an existing unambiguous UVW tag."),
     "set_uv":("write",{"object_id":IDENT,"index":INDEX,"corners":{"type":"array","minItems":4,"maxItems":4,"items":VECTOR}},"Edit existing UVW polygon corners."),
     "inspect_shaders":("read",{"material_id":IDENT},"Inventory classic shader hierarchy and known bitmap filename labels."),
+    "inspect_node_material":("read",{"material_id":IDENT},"Inspect nodes in known Standard and Redshift material spaces."),
+    "get_node_port":("read",{"material_id":IDENT,"port":IDENT},"Read a locally reviewed numeric node port."),
+    "set_node_port":("write",{"material_id":IDENT,"port":IDENT,"value":{"type":"number"}},"Change a locally reviewed numeric node port default."),
+    "inspect_description":("read",{"object_id":IDENT},"Inspect visible SDK description metadata, without invoking unreviewed getters."),
+    "inspect_assets":("read",{},"Resolve document asset references without dialogs; report basename and availability."),
+    "get_bitmap_asset":("read",{"material_id":IDENT,"shader":INDEX},"Read a classic bitmap shader asset name."),
+    "set_bitmap_asset":("write",{"material_id":IDENT,"shader":INDEX,"asset":IDENT},"Set an existing bitmap shader to a locally provisioned asset token."),
+    "package_scene":("write",{},"Package the scene and SDK-resolved assets into a separate verified project."),
+
     "get_render_settings":("read",{},"Read active render output size and renderer ID."),
     "set_render_size":("write",{"width":{"type":"integer","minimum":16,"maximum":8192},"height":{"type":"integer","minimum":16,"maximum":8192}},"Edit active render dimensions, retaining renderer and other settings."),
     "get_material_color":("read",{"material_id":IDENT},"Read standard material base color."),
@@ -132,12 +141,20 @@ def parameter_rules(c4d):
             for name,p in PARAMETERS.items()}
 
 class ExternalEditor:
-    def __init__(self,c4d,doc,workspace,source_hash,*,rules=None,source_path=None):
+    def __init__(self,c4d,doc,workspace,source_hash,*,rules=None,node_rules=None,assets=None,source_path=None):
         self.c4d=c4d; self.doc=doc; self.workspace=Path(workspace).resolve()
         self.workspace.mkdir(parents=True,exist_ok=True)
         self.source_hash=source_hash; self.source_path=source_path
         self.namespace=secrets.token_hex(16); self.owner=get_ident()
         self.rules=parameter_rules(c4d) if rules is None else dict(rules)
+        self.node_rules=dict(node_rules or {})
+        # Local embedding provisions explicit paths. Remote input is a token.
+        self.assets={}
+        for token,path in (assets or {}).items():
+            path=Path(path)
+            if not isinstance(token,str) or not token or not path.is_file() or path.is_symlink(): raise ValueError("invalid provisioned asset")
+            path=path.resolve()
+            self.assets[token]=(path,digest(path))
         self.rows={r["id"]:r for r in contracts()}
         self.by_name={r["name"]:r["id"] for r in self.rows.values()}
         self.initial_topology=topology(doc)
@@ -300,6 +317,8 @@ class ExternalEditor:
     def _read(self,name,args,doc=None):
         doc=self.doc if doc is None else doc
         if name=="inventory": return self.describe()
+        if name=="inspect_assets":
+            return self._inspect_assets(doc)
         if name=="get_render_settings":
             rd=doc.GetActiveRenderData()
             if rd is None: raise Rejected("no active render settings")
@@ -338,20 +357,37 @@ class ExternalEditor:
             tag=self._uv(obj,args["index"])
             data=tag.GetSlow(args["index"])
             return {"corners":[vec(data[k]) for k in ("a","b","c","d")]}
-        if name=="inspect_shaders":
+        if name=="inspect_description":
             rows=[]
-            def visit(shader,parent,depth):
-                if depth>32: raise Rejected("shader hierarchy depth")
-                while shader is not None:
-                    if len(rows)>=4096: raise Rejected("shader inventory limit")
-                    ident=len(rows)+1
-                    row={"id":ident,"parent":parent,"type":shader.GetType(),"name":shader.GetName()}
-                    if shader.GetType()==c4d.Xbitmap: row["bitmap_name"]=Path(str(shader[c4d.BITMAPSHADER_FILENAME])).name
-                    rows.append(row)
-                    visit(shader.GetDown(),ident,depth+1)
-                    shader=shader.GetNext()
-            visit(obj.GetFirstShader(),0,0)
-            return {"shaders":rows}
+            for i,(bc,descid,_) in enumerate(obj.GetDescription(c4d.DESCFLAGS_DESC_NONE)):
+                if i>=4096: raise Rejected("description limit")
+                depth=descid.GetDepth()
+                if bc is None or bc.GetBool(c4d.DESC_HIDE) or not 1<=depth<=16: continue
+                rows.append({"path":[[descid[j].id,descid[j].dtype,descid[j].creator] for j in range(depth)],
+                             "name":bc.GetString(c4d.DESC_NAME),"readonly":bc.GetBool(c4d.DESC_READONLY)})
+            return {"parameters":rows}
+        if name=="inspect_shaders":
+            return {"shaders":[row for _,row in self._shaders(obj)]}
+        if name=="get_bitmap_asset":
+            shader=self._bitmap(obj,args["shader"])
+            return {"value":str(shader[c4d.BITMAPSHADER_FILENAME])}
+        if name=="inspect_node_material":
+            import maxon
+            rows=[]
+            nm=obj.GetNodeMaterialReference()
+            for space in ("net.maxon.nodespace.standard","com.redshift3d.redshift4c4d.class.nodespace"):
+                if not nm.HasSpace(space): continue
+                graph=nm.GetGraph(space)
+                if graph.IsNullValue(): raise RuntimeError("malformed material graph")
+                for node in graph.GetViewRoot().GetInnerNodes(mask=maxon.NODE_KIND.NODE,includeThis=False):
+                    if len(rows)>=4096: raise Rejected("node inventory limit")
+                    rows.append({"space":space,"path":str(node.GetPath()),"id":str(node.GetId())})
+            return {"nodes":rows}
+        if name=="get_node_port":
+            _,port,rule=self._node_port(obj,args["port"])
+            value=port.GetPortValue()
+            if type(value) not in (int,float) or not math.isfinite(value): raise Rejected("not a numeric node port")
+            return {"value":value}
         if name=="get_material_color":
             if obj.GetType()!=c4d.Mmaterial: raise Rejected("not a standard material")
             return {"value":vec(obj[c4d.MATERIAL_COLOR_COLOR])}
@@ -375,6 +411,46 @@ class ExternalEditor:
             return result
         raise Rejected("unknown read")
 
+    def _shaders(self,material):
+        rows=[]
+        def visit(shader,parent,depth):
+            if depth>32: raise Rejected("shader hierarchy depth")
+            while shader is not None:
+                if len(rows)>=4096: raise Rejected("shader inventory limit")
+                ident=len(rows)+1
+                row={"id":ident,"parent":parent,"type":shader.GetType(),"name":shader.GetName()}
+                if shader.GetType()==self.c4d.Xbitmap:
+                    row["bitmap_name"]=Path(str(shader[self.c4d.BITMAPSHADER_FILENAME])).name
+                rows.append((shader,row))
+                visit(shader.GetDown(),ident,depth+1)
+                shader=shader.GetNext()
+        visit(material.GetFirstShader(),0,0)
+        return rows
+    def _bitmap(self,material,index):
+        rows=self._shaders(material)
+        if not 1<=index<=len(rows) or rows[index-1][0].GetType()!=self.c4d.Xbitmap: raise Rejected("bitmap shader required")
+        return rows[index-1][0]
+    def _node_port(self,material,token):
+        import maxon
+        rule=self.node_rules.get(token)
+        if rule is None or material.GetType()!=rule["material_type"]: raise Rejected("unreviewed node port")
+        nm=material.GetNodeMaterialReference()
+        if not nm.HasSpace(rule["space"]): raise Rejected("node space unavailable")
+        graph=nm.GetGraph(rule["space"])
+        if graph.IsNullValue(): raise Rejected("empty node graph")
+        node=graph.GetNode(maxon.NodePath(rule["node_path"]))
+        if not node.IsValid() or str(node.GetId())!=rule["node_id"]: raise Rejected("node identity mismatch")
+        port=node.GetInputs().FindChild(rule["port_id"])
+        if not port.IsValid(): raise Rejected("port unavailable")
+        return graph,port,rule
+    def _inspect_assets(self,doc):
+        c4d=self.c4d
+        rows=[]
+        flags=c4d.ASSETDATA_FLAG_NODOCUMENT|c4d.ASSETDATA_FLAG_COLLECT_NODES_ASSETS
+        status=c4d.documents.GetAllAssetsNew(doc,False,"",flags,rows)
+        if status not in (c4d.GETALLASSETSRESULT_OK,c4d.GETALLASSETSRESULT_MISSING) or len(rows)>4096: raise Rejected("asset inventory unavailable or exceeds limit")
+        return {"complete":status==c4d.GETALLASSETSRESULT_OK,"assets":[{"name":Path(str(r.get("filename",""))).name,"exists":bool(r.get("exists"))} for r in rows]}
+
     def _interpolations(self):
         c4d=self.c4d
         return {"linear":c4d.CINTERPOLATION_LINEAR,"step":c4d.CINTERPOLATION_STEP,"spline":c4d.CINTERPOLATION_SPLINE}
@@ -397,9 +473,9 @@ class ExternalEditor:
         obj=self.locate(args["material_id"] if material else args["object_id"],material)
         if name not in ("rename_object","set_keyframe") and obj.GetCTracks(): raise Rejected("animated resource requires a reviewed animation edit")
         c4d=self.c4d
-        base={k:v for k,v in args.items() if k in ("object_id","material_id","index","parameter","frame")}
+        base={k:v for k,v in args.items() if k in ("object_id","material_id","index","parameter","frame","shader","port")}
         reader={"set_transform":"get_transform","rename_object":"get_name","set_point":"get_point",
-                "set_polygon":"get_polygon","replace_mesh":"get_mesh","set_uv":"get_uv","set_material_color":"get_material_color","set_parameter":"get_parameter","set_keyframe":"get_keyframe"}[name]
+                "set_polygon":"get_polygon","replace_mesh":"get_mesh","set_uv":"get_uv","set_node_port":"get_node_port","set_bitmap_asset":"get_bitmap_asset","set_material_color":"get_material_color","set_parameter":"get_parameter","set_keyframe":"get_keyframe"}[name]
         before=self._read(reader,base)
         desired={k:v for k,v in args.items() if k not in base}
         if name=="set_transform":
@@ -432,6 +508,21 @@ class ExternalEditor:
         elif name=="set_uv":
             tag=self._uv(obj,args["index"])
             def mutate(): tag.SetSlow(args["index"],*(c4d.Vector(*v) for v in args["corners"]))
+        elif name=="set_node_port":
+            graph,port,rule=self._node_port(obj,args["port"])
+            value=args["value"]
+            if not rule["minimum"]<=value<=rule["maximum"]: raise Rejected("node port bounds")
+            desired={"value":value}
+            def mutate():
+                with graph.BeginTransaction() as transaction:
+                    port.SetPortValue(float(value))
+                    transaction.Commit()
+        elif name=="set_bitmap_asset":
+            shader=self._bitmap(obj,args["shader"])
+            asset=self.assets.get(args["asset"])
+            if asset is None or digest(asset[0])!=asset[1]: raise Rejected("asset not provisioned or changed")
+            desired={"value":str(asset[0])}
+            def mutate(): shader[c4d.BITMAPSHADER_FILENAME]=desired["value"]
         elif name=="set_material_color":
             if any(not 0<=x<=1 for x in args["value"]): raise Rejected("color bounds")
             def mutate(): obj[c4d.MATERIAL_COLOR_COLOR]=c4d.Vector(*args["value"])
@@ -528,10 +619,37 @@ class ExternalEditor:
             self.transaction=None; self.before_edits={}; temp.cleanup()
             return {"active":False}
         if self.transaction is not None: raise Rejected("commit or roll back before saving")
+        if name=="package_scene": return self._package()
         key=secrets.token_hex(16)
         path=self.workspace/(key+".c4d")
         self._save_verified(path)
         return {"checkpoint_id":key,"sha256":digest(path),"verified":True}
+
+    def _package(self):
+        c4d=self.c4d
+        info=self._inspect_assets(self.doc)
+        if not info["complete"]: raise Rejected("unresolved source assets")
+        key=secrets.token_hex(16)
+        target=self.workspace/("project-"+key)
+        if target.exists(): raise Rejected("project destination exists")
+        before=observed_state(self.doc)
+        assets=[];missing=[]
+        flags=c4d.SAVEPROJECT_ASSETS|c4d.SAVEPROJECT_SCENEFILE|c4d.SAVEPROJECT_DONTTOUCHDOCUMENT
+        if not c4d.documents.SaveProject(self.doc,flags,str(target),assets,missing) or missing:
+            raise RuntimeError("project packaging failed")
+        files=[]
+        for path in target.rglob("*"):
+            if path.is_symlink(): raise RuntimeError("package symlink")
+            if path.is_file():
+                if len(files)>=8192: raise RuntimeError("package file limit")
+                files.append({"name":str(path.relative_to(target)).replace("\\","/"),"sha256":digest(path)})
+        scenes=[p for p in target.glob("*.c4d") if p.is_file()]
+        if len(scenes)!=1: raise RuntimeError("expected one packaged scene")
+        reopened,_=load_external(c4d,scenes[0])
+        if observed_state(reopened)!=before or observed_state(self.doc)!=before or not self._inspect_assets(reopened)["complete"]:
+            raise RuntimeError("package readback mismatch")
+        if self.source_path is not None and digest(self.source_path)!=self.source_hash: raise RuntimeError("source changed")
+        return {"project_id":key,"files":sorted(files,key=lambda x:x["name"]),"verified":True}
 
     def prepare(self,capability_id,arguments):
         self.check()
@@ -546,7 +664,7 @@ class ExternalEditor:
         name=row["name"]
         if self.uncertain and name!="rollback_edit_transaction": raise Rejected("external session quarantined")
         if row["effect"]=="read": return self._read(name,args)
-        if name in ("begin_edit_transaction","commit_edit_transaction","rollback_edit_transaction","save_scene"):
+        if name in ("begin_edit_transaction","commit_edit_transaction","rollback_edit_transaction","save_scene","package_scene"):
             try: return self._control(name)
             except Rejected: raise
             except Exception:
@@ -626,7 +744,7 @@ def register(server,editor):
             elif name in ("commit_edit_transaction","rollback_edit_transaction"):
                 if not active: raise Rejected("no transaction")
                 active=False
-            elif name=="save_scene":
+            elif name in ("save_scene","package_scene"):
                 if active: raise Rejected("transaction active")
             elif row["effect"]=="write" and not active: raise Rejected("external writes require transaction")
         outcomes=[]; failed=False

@@ -98,12 +98,12 @@ class SceneSessions:
         owner=SceneOwner(scene.execute,self.manifest,self.identity,start_sequence=scene.seq)
         self.sessions[key]=(scene,owner)
         return key
-    def open_external_editor(self,path,*,rules=None):
+    def open_external_editor(self,path,*,rules=None,node_rules=None,assets=None):
         self._check()
         if len(self.sessions)+len(self.external_editors)>=self.capacity: raise ValueError("session capacity exhausted")
         import c4d
         from host.cinema4d.external_editor import ExternalEditor
-        editor=ExternalEditor.open(c4d,path,self.store.root,rules=rules)
+        editor=ExternalEditor.open(c4d,path,self.store.root,rules=rules,node_rules=node_rules,assets=assets)
         self.external_editors[editor.namespace]=editor
         return editor.namespace
     def external_editor(self,key):
