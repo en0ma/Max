@@ -122,3 +122,11 @@ class NativeBatchTests(unittest.TestCase):
             staged=stage(archive,evidence,source,manifest)
             self.assertEqual(staged["owner_reviews"],reviews)
             self.assertEqual((root/"omni_discovery_owner.h").read_text(),code)
+            from binding_codegen.native_link import inspect_exports
+            exports="\n".join(f" {i+1} 0 00001000 {r['symbol']}" for i,r in enumerate(staged["exports"]))
+            with self.assertRaises(ValueError):inspect_exports(staged,exports,"b"*64)
+            exports+="\n 99 0 00001000 ob_owner_"+staged["owner_policy_sha256"]
+            linked=inspect_exports(staged,exports,"b"*64)
+            self.assertTrue(linked["owner_policy_verified"])
+            self.assertEqual(linked["owner_reviews"],reviews)
+

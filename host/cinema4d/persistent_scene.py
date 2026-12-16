@@ -218,6 +218,45 @@ class LiveScene:
             return None
         return find(self.root.GetDown())
 
+    def _exchange_discovery(self,raw):
+        """Trusted owner adapter for an explicitly installed discovery policy.
+        Only the binary-bound discovery dispatcher should use this method.
+        """
+        from host.cinema4d.native_wire import HEADER,MAX_REQUEST,MAX_RESPONSE,decode_result
+        from host.cinema4d.command_adapter import CommandContract,command_handler
+        if self.closed or self.transaction is not None or type(raw) is not bytes or not 32<=len(raw)<=MAX_REQUEST:
+            raise RuntimeError("discovery scene unavailable")
+        magic,seq,signature,receiver,count=HEADER.unpack_from(raw)
+        if (magic!=b"OB03" or seq!=self.seq+1 or seq>RPC["SCENE_MAX"] or receiver not in self.expected
+            or count>6 or raw[29:32]!=b"\0\0\0"):
+            raise ValueError("invalid discovery request context")
+        self.c4d.documents.SetActiveDocument(self.doc)
+        if self.c4d.documents.GetActiveDocument()!=self.doc:raise RuntimeError("active document mismatch")
+        prefix="OmniBridge Resume Challenge " if self.resume_pending else "OmniBridge Session Challenge "
+        challenge=prefix+self.nonce+" "+raw.hex()
+        receipt_prefix="OmniBridge Session Response "+self.nonce+" "
+        try:
+            self.root.SetName(challenge)
+            self.resume_pending=False
+            self.seq=seq
+            contract=CommandContract(self.plugin_id,"OmniBridge Native Probe",
+                lambda doc,args:not args and self.root.GetName()==challenge,
+                lambda doc,args:self.root.GetName(),
+                lambda doc,args,before,after:before==challenge and after.startswith(receipt_prefix) and after!=before,
+                lambda doc,args,after:{"receipt":after})
+            handler=command_handler(self.c4d,self.doc,contract)
+            if not handler.validate({}):raise RuntimeError("native discovery command unavailable")
+            name=handler.execute({})["receipt"]
+            if not name.startswith(receipt_prefix) or not 64<=len(name)-len(receipt_prefix)<=2*MAX_RESPONSE:
+                raise RuntimeError("native discovery receipt missing")
+            response=bytes.fromhex(name[len(receipt_prefix):])
+            decode_result(raw,response)
+            self.verify(self.doc,name)
+            return response
+        except Exception:
+            self.closed=True
+            raise
+
     def execute(self,raw):
         if self.closed: raise RuntimeError("closed scene")
         op=RPC["scene_validate"](raw,self.seq+1)

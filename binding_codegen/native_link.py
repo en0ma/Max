@@ -38,15 +38,16 @@ def stage(archive,evidence,source,owner_manifest=None):
     from binding_codegen.discovery_dispatch import generate
     dispatch,compatible=generate(selected)
     owner_header=source.with_name("omni_discovery_owner.h")
-    owner_code=None;reviews=[]
+    owner_code=None;reviews=[];owner_digest=None
     if owner_header.exists():raise ValueError("owner policy already staged")
     if owner_manifest is not None:
-        from binding_codegen.discovery_owner import generate as generate_owner
+        from binding_codegen.discovery_owner import generate as generate_owner,policy_digest
         owner_code,reviews=generate_owner(compatible,owner_manifest,archive_hash)
+        owner_digest=policy_digest(archive_hash,reviews)
     header.write_text("#pragma once\n"+code+"\n"+dispatch,encoding="utf-8")
     if owner_code is not None:owner_header.write_text(owner_code,encoding="utf-8")
     source.write_text(original+"\n"+include+"\n",encoding="utf-8")
-    return {"archive_sha256":archive_hash,"runtime_enabled":False,"owner_reviews":reviews,
+    return {"archive_sha256":archive_hash,"runtime_enabled":False,"owner_reviews":reviews,"owner_policy_sha256":owner_digest,
             "dispatch_candidates":compatible,
             "exports":[{"id":row["id"],"signature":row["signature"],"symbol":"ob_batch_"+row["id"][3:]} for row in selected]}
 
@@ -62,10 +63,18 @@ def inspect_exports(staged,export_text,binary_sha256):
         seen.add(row["id"])
         results.append({**row,"status":"linked_export" if row["symbol"] in actual else "missing_export"})
     if actual-{r["symbol"] for r in expected}:raise ValueError("unexpected batch exports")
+    from binding_codegen.discovery_owner import policy_digest
+    reviews=staged.get("owner_reviews",[])
+    digest=staged.get("owner_policy_sha256")
+    markers=set(re.findall(r"(?m)^\s*\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(ob_owner_[a-f0-9]{64})(?:\s|$)",export_text))
+    if digest is not None:
+        if digest!=policy_digest(staged["archive_sha256"],reviews) or markers!={"ob_owner_"+digest}:
+            raise ValueError("compiled owner policy marker mismatch")
+    elif markers or reviews:raise ValueError("unexpected compiled owner policy")
     return {"report":{"evidence":"real_sdk_discovery_link_exports","archive_sha256":staged["archive_sha256"],
         "binary_sha256":binary_sha256,"expected":len(expected),"verified":sum(r["status"]=="linked_export" for r in results),
         "runtime_enabled":False,"typed_dispatch_candidates":len(staged.get("dispatch_candidates",[]))},"results":results,
-        "owner_reviews":staged.get("owner_reviews",[])}
+        "owner_reviews":reviews,"owner_policy_sha256":digest,"owner_policy_verified":digest is not None}
 
 def main():
     p=argparse.ArgumentParser();sub=p.add_subparsers(dest="command",required=True)

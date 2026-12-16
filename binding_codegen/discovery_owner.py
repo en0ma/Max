@@ -4,7 +4,13 @@ The pre-link policy pins the archive and signature; the resulting binary must
 still be independently linked, hashed and admitted by the host. No agent can
 supply this policy through a request.
 """
+import hashlib
+import json
 from capability_registry.native_admission import bounds,REVIEW
+
+def policy_digest(archive_sha256,reviews):
+    return hashlib.sha256(json.dumps({"archive_sha256":archive_sha256,"reviews":reviews},
+        sort_keys=True,separators=(",",":"),allow_nan=False).encode("utf-8")).hexdigest()
 from capability_registry.scene_catalog import contracts
 
 def generate(bindings,manifest,archive_sha256):
@@ -51,5 +57,6 @@ def generate(bindings,manifest,archive_sha256):
         outlo,outhi=row["result_bounds"]
         kind="integer" if row["result_type"]=="std::int32_t" else "real"
         lines.append(f'    {{"{row["id"]}", Receiver::{receiver}, Guard::{row["guard"]}, Value::{kind}, {row["components"]}, {lo}, {hi}, {float(outlo)!r}, {float(outhi)!r}}},')
-    lines.extend(['}};','}'])
+    marker=policy_digest(archive_sha256,reviews)
+    lines.extend(['}};','}',f'extern "C" __declspec(dllexport) int ob_owner_{marker}() {{ return 1; }}'])
     return "\n".join(lines)+"\n",reviews

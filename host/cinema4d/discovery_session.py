@@ -1,0 +1,81 @@
+"""Local, acceptance-only session for installed reviewed discovery bindings.
+
+The embedding supplies the exact plugin file and host identity, its licensed
+Cinema 4D LiveScene, and an independent observer. The plugin is never loaded
+or replaced by this adapter. This is not a public MCP endpoint.
+"""
+import hashlib
+import json
+from pathlib import Path
+from threading import get_ident
+from binding_codegen.discovery_owner import policy_digest
+from binding_codegen.native_batch import plan
+from binding_codegen.discovery_dispatch import describe
+from capability_registry.native_admission import compile_admission,SCOPE
+from capability_registry.linker import Context,Linker
+from capability_registry.dispatcher import Dispatcher
+from host.cinema4d.native_wire import WireReadBackend
+
+FIELDS=("id","signature","review_id","argument_bounds","result_bounds")
+
+class DiscoverySession:
+    def __init__(self,scene,archive,object_evidence,link_evidence,manifest,identity,*,plugin_file,observer,permissions):
+        sdk,host,binary=identity
+        with Path(plugin_file).open("rb") as f:
+            if hashlib.file_digest(f,"sha256").hexdigest()!=binary:raise ValueError("native plugin file identity mismatch")
+        installed=link_evidence.get("owner_reviews",[])
+        if (link_evidence.get("owner_policy_verified") is not True or
+            link_evidence.get("owner_policy_sha256")!=policy_digest(sdk,installed) or
+            not installed or scene.closed or scene.transaction is not None):
+            raise ValueError("verified compiled discovery owner required")
+        by_id={r["id"]:r for r in installed}
+        if len(by_id)!=len(installed):raise ValueError("duplicate compiled owner policy")
+        selected=manifest["reviews"]
+        for review in selected:
+            row=by_id.get(review["id"])
+            if row is None or review!={key:row[key] for key in FIELDS}:
+                raise ValueError("host review differs from compiled owner policy")
+        available={r["id"]:r for r in plan(archive)[0]}
+        bindings=[describe(available[r["id"]]) for r in selected]
+        self.scene=scene;self.owner=get_ident();self.closed=False
+        self.namespace=scene.nonce
+        def guard(kind,resource,signature,args):
+            if (self.closed or scene.closed or scene.transaction is not None or
+                scene.seq!=self.backend.sequence):return False
+            ident=int(resource.split(":")[1])
+            row=scene.expected.get(ident)
+            if row is None:return False
+            obj=scene.find_object(ident)
+            if obj is None:return False
+            if kind=="PointObject" and row["kind"] not in (7,8):return False
+            if kind=="PolygonObject" and row["kind"]!=7:return False
+            if kind not in ("BaseObject","PointObject","PolygonObject"):return False
+            rule=by_id[signature]["guard"]
+            if rule=="none":return not args
+            if len(args)!=1 or type(args[0]) is not int or args[0]<0:return False
+            if rule=="point_index":return args[0]<obj.GetPointCount()
+            if rule=="polygon_index":return args[0]<obj.GetPolygonCount()
+            return False
+        self.backend=WireReadBackend(self.namespace,bindings,guard,scene._exchange_discovery,start_sequence=scene.seq)
+        self.inventory,routes,handlers=compile_admission(archive,object_evidence,link_evidence,manifest,identity,
+            namespace=self.namespace,backend=self.backend,observer=observer)
+        permitted=frozenset(permissions)
+        allowed={"effect:read"}|{"capability:"+r["id"] for r in self.inventory["capabilities"]}
+        if not permitted<=allowed:raise ValueError("unknown discovery permission")
+        self.dispatcher=Dispatcher(Linker(self.inventory,routes,acceptance_mode=True),handlers)
+        self.dispatcher.open_session(self.namespace,lambda:Context(sdk,host,binary,self.namespace,SCOPE,permitted,True))
+        self.counter=0
+    def invoke(self,signature,receiver_id,arguments):
+        if get_ident()!=self.owner or self.closed or self.scene.closed:raise RuntimeError("discovery session unavailable")
+        self.counter+=1
+        request={"id":"native-"+str(self.counter),"capability":signature,"effect":"read",
+                 "arguments":{"receiver_id":receiver_id,"arguments":arguments}}
+        future=self.dispatcher.submit(self.namespace,json.dumps(request,allow_nan=False).encode("utf-8"))
+        self.dispatcher.pump(1)
+        result=future.result()
+        if result["status"]=="state_uncertain":self.scene.closed=True
+        return result
+    def close(self):
+        if get_ident()!=self.owner:raise RuntimeError("wrong discovery owner")
+        self.dispatcher.close_session(self.namespace)
+        self.closed=True

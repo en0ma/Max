@@ -57,10 +57,11 @@ class WireReadBackend:
     by a remote caller. The local guard must verify membership and contextual
     constraints. The exchange must independently enforce owner-side policy.
     """
-    def __init__(self,namespace,bindings,guard,exchange):
+    def __init__(self,namespace,bindings,guard,exchange,*,start_sequence=0):
         if not re.fullmatch(r"[a-f0-9]{32}",namespace) or not callable(guard) or not callable(exchange):
             raise ValueError("invalid typed backend")
-        self.namespace=namespace;self.owner=get_ident();self.sequence=0
+        if type(start_sequence) is not int or not 0<=start_sequence<0xffffffff:raise ValueError("invalid typed start sequence")
+        self.namespace=namespace;self.owner=get_ident();self.sequence=start_sequence
         self.bindings={row["id"]:tuple(row["arguments"]) for row in bindings}
         if len(self.bindings)!=len(bindings):raise ValueError("duplicate typed route")
         self.guard=guard;self.exchange=exchange;self.failed=False
