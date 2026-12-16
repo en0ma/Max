@@ -1,10 +1,12 @@
 #pragma once
 #include "omni_triangulation_verifier.h"
+#include <map>
 namespace omni::external::modeling {
 // Native triangulation preserves authored state according to the same
 // oriented face/corner mapping for selected and unselected polygons.
 // This observer never writes UVs, pins or component selections.
 class TaggedTriangulation {
+    friend class TaggedGrowth;
     using UV=std::array<VectorValue,4>;
     struct Tag {
         Int32 type=0;
@@ -162,6 +164,103 @@ public:
                     }
                 }
                 if(target_tri&&!equal_vector(b.uv[i][2],b.uv[i][3]))return false;
+            }
+        }
+        return true;
+    }
+};
+// Observe only actual native output; no topology generation or interpolation.
+// Geometry-preserving corner identity is independent of face/point numbering.
+class TaggedGrowth {
+    using Tag=TaggedTriangulation::Tag;
+    using Face=triangulation::Face;
+    using Key=std::array<VectorValue,4>;
+    struct CornerRow {std::size_t face;std::array<unsigned,4> corners;};
+    std::vector<Tag> before;
+    std::vector<VectorValue> points;
+    std::vector<Face> faces;
+    std::map<Key,CornerRow> source_faces;
+    std::map<VectorValue,std::size_t> source_points;
+    static bool point_rows(PolygonObject* mesh,std::vector<VectorValue>& out){
+        const auto count=mesh->GetPointCount();
+        const auto* data=mesh->GetPointR();
+        if(count<3||count>65536||!data)return false;
+        for(Int32 i=0;i<count;++i){
+            auto v=copied(data[i]);
+            if(!equal_vector(v,v))return false;
+            out.push_back(v);
+        }
+        return true;
+    }
+    static bool key(const Face& face,const std::vector<VectorValue>& pts,Key& result,std::array<unsigned,4>& corners){
+        const unsigned n=face[2]==face[3]?3:4;
+        for(unsigned i=0;i<n;++i)if(face[i]<0||static_cast<std::size_t>(face[i])>=pts.size())return false;
+        for(unsigned i=0;i<n;++i)for(unsigned j=0;j<i;++j)if(pts[face[i]]==pts[face[j]])return false;
+        unsigned first=0;
+        for(unsigned i=1;i<n;++i)if(pts[face[i]]<pts[face[first]])first=i;
+        for(unsigned i=0;i<n;++i){corners[i]=(first+i)%n;result[i]=pts[face[corners[i]]];}
+        if(n==3){corners[3]=corners[2];result[3]=result[2];}
+        return true;
+    }
+    // The operation may create/replace faces, but must not silently drop
+    // authored hidden, pin, or explicit edge-break state whose translation
+    // is not observable in a native growth receipt yet.
+    static bool supported_state(PolygonObject* mesh,const std::vector<Tag>& tags){
+        if(!mesh->GetPointH()||mesh->GetPointH()->GetCount()||
+           !mesh->GetPolygonH()||mesh->GetPolygonH()->GetCount()||
+           !mesh->GetEdgeH()||mesh->GetEdgeH()->GetCount()||
+           !mesh->GetPhongBreak()||mesh->GetPhongBreak()->GetCount())return false;
+        for(const auto& t:tags)if(std::find(t.pins.begin(),t.pins.end(),true)!=t.pins.end())return false;
+        return true;
+    }
+public:
+    bool prepare(PolygonObject* mesh){
+        if(!TaggedTriangulation::clean(mesh)||!TaggedTriangulation::capture(mesh,before)||
+           !supported_state(mesh,before)||!point_rows(mesh,points)||!TaggedTriangulation::faces(mesh,faces))return false;
+        for(std::size_t i=0;i<points.size();++i){
+            // Coincident points do not establish identity by position.
+            auto inserted=source_points.emplace(points[i],i);
+            if(!inserted.second)inserted.first->second=points.size();
+        }
+        for(std::size_t i=0;i<faces.size();++i){
+            Key k;CornerRow row{i,{}};
+            if(!key(faces[i],points,k,row.corners))return false;
+            auto inserted=source_faces.emplace(k,row);
+            if(!inserted.second)inserted.first->second.face=faces.size();
+        }
+        return true;
+    }
+    bool verify(PolygonObject* mesh)const{
+        std::vector<Tag> after;
+        std::vector<VectorValue> live_points;
+        std::vector<Face> live_faces;
+        if(!TaggedTriangulation::clean(mesh)||!TaggedTriangulation::capture(mesh,after)||
+           !supported_state(mesh,after)||!point_rows(mesh,live_points)||!TaggedTriangulation::faces(mesh,live_faces)||
+           before.size()!=after.size())return false;
+        for(std::size_t t=0;t<before.size();++t){
+            const auto& a=before[t];const auto& b=after[t];
+            if(a.type!=b.type||a.name!=b.name||a.phong!=b.phong)return false;
+        }
+        std::map<VectorValue,std::size_t> live_counts;
+        for(const auto& p:live_points)++live_counts[p];
+        for(std::size_t i=0;i<live_points.size();++i){
+            const auto it=source_points.find(live_points[i]);
+            if(it==source_points.end()||it->second==points.size()||live_counts[live_points[i]]!=1)continue;
+            for(std::size_t t=0;t<before.size();++t)
+                if(before[t].type==Tvertexmap&&!near(before[t].weights[it->second],after[t].weights[i]))return false;
+        }
+        for(std::size_t i=0;i<live_faces.size();++i){
+            Key k;std::array<unsigned,4> corners{};
+            if(!key(live_faces[i],live_points,k,corners))return false;
+            const auto it=source_faces.find(k);
+            if(it==source_faces.end()||it->second.face==faces.size())continue;
+            const auto& row=it->second;
+            const auto n=live_faces[i][2]==live_faces[i][3]?3u:4u;
+            for(std::size_t t=0;t<before.size();++t){
+                const auto& a=before[t];const auto& b=after[t];
+                if(a.type!=Tuvw&&a.type!=Tnormal)continue;
+                for(unsigned j=0;j<n;++j)
+                    if(!equal_vector(a.uv[row.face][row.corners[j]],b.uv[i][corners[j]]))return false;
             }
         }
         return true;

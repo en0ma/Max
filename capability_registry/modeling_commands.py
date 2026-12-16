@@ -2,7 +2,7 @@
 
 A command policy supplies native symbols, modes, typed settings and bounded
 postconditions. It is deliberately separate from discovery of arbitrary IDs.
-Only in-place triangle/quad modeling on tagless static leaves is admitted.
+Native execution contracts are independently verified by the document owner.
 """
 import math
 
@@ -27,27 +27,27 @@ COMMANDS={
         ("MDATA_KNIFE_ANGLE","real",-1.7976931348623157e+308,1.7976931348623157e+308),
     ),"post":"growth"},
     "MCOMMAND_TRIANGULATE":{"modes":("all","polygon"),"settings":(),"post":"triangles"},
-    "MCOMMAND_SUBDIVIDE":{"modes":("all","polygon"),"settings":(
+    "MCOMMAND_SUBDIVIDE":{"modes":("all","polygon","ngon"),"settings":(
         ("MDATA_SUBDIVIDE_SUB","int",1,1),
         ("MDATA_SUBDIVIDE_SIMPLESUB","int",1,1),
         ("MDATA_SUBDIVIDE_HYPER","bool",0,0),
     ),"post":"growth"},
-    "ID_MODELING_EXTRUDE_TOOL":{"modes":("polygon",),"settings":(
+    "ID_MODELING_EXTRUDE_TOOL":{"modes":("polygon","ngon"),"settings":(
         ("MDATA_EXTRUDE_OFFSET","real",0.001,1000),
         ("MDATA_EXTRUDE_VARIANCE","real",0,0),
         ("MDATA_EXTRUDE_SUBDIVISION","real",0,0),
-        ("MDATA_EXTRUDE_CREATENGONS","bool",0,0),
+        ("MDATA_EXTRUDE_CREATENGONS","bool",0,1),
         ("MDATA_EXTRUDE_PRESERVEGROUPS","bool",0,1),
         ("MDATA_EXTRUDE_CREATECAPS","bool",0,1),
         ("MDATA_EXTRUDE_ANGLE","real",0,3.141592653589793),
         ("MDATA_EXTRUDE_BEVEL","real",0,0),
         ("MDATA_EXTRUDE_BEVEL_VARIANCE","real",0,0),
     ),"post":"growth"},
-    "ID_MODELING_EXTRUDE_INNER_TOOL":{"modes":("polygon",),"settings":(
+    "ID_MODELING_EXTRUDE_INNER_TOOL":{"modes":("polygon","ngon"),"settings":(
         ("MDATA_EXTRUDEINNER_OFFSET","real",0.001,1000),
         ("MDATA_EXTRUDEINNER_VARIANCE","real",0,0),
         ("MDATA_EXTRUDEINNER_SUBDIVISION","int",0,0),
-        ("MDATA_EXTRUDEINNER_CREATENGONS","bool",0,0),
+        ("MDATA_EXTRUDEINNER_CREATENGONS","bool",0,1),
         ("MDATA_EXTRUDEINNER_PRESERVEGROUPS","bool",0,1),
         ("MDATA_EXTRUDEINNER_ANGLE","real",0,3.141592653589793),
     ),"post":"growth"},
@@ -92,8 +92,8 @@ COMMANDS={
         ("MDATA_BEVEL_MITERING","enum",0,0),
         ("MDATA_BEVEL_CORNER_ENDING","enum",0,0),
         ("MDATA_BEVEL_PROUNDING_TYPE","enum",0,0),
-        ("MDATA_BEVEL_CORNER_NGON","bool",0,0),
-        ("MDATA_BEVEL_ROUNDING_NGON","bool",0,0),
+        ("MDATA_BEVEL_CORNER_NGON","bool",0,1),
+        ("MDATA_BEVEL_ROUNDING_NGON","bool",0,1),
         ("MDATA_BEVEL_SELECTION_PHONG_BREAK","bool",0,0),
         ("MDATA_BEVEL_SELECTION_PHONG_BREAK_M","bool",0,0),
     ),"post":"growth"},
@@ -105,7 +105,7 @@ COMMANDS={
         ("MDATA_EDGECUT_OFFSET","real",0.5,0.5),
         ("MDATA_EDGECUT_SCALE","real",1,1),
         ("MDATA_EDGECUT_SUBDIV","real",1,4),
-        ("MDATA_EDGECUT_CREATENGONS","bool",0,0),
+        ("MDATA_EDGECUT_CREATENGONS","bool",0,1),
         ("MDATA_EDGECUT_NGONMODE","enum",0,0),
     ),"post":"point_growth"},
     "ID_MODELING_BRIDGE_TOOL":{"modes":("polygon",),"settings":(

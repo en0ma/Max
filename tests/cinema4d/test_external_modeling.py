@@ -57,7 +57,10 @@ class ModelingTests(unittest.TestCase):
         self.assertTrue(s.invoke(ident,args)["result"]["value"])
         self.assertEqual(w.last[1][0],"ID_MODELING_EXTRUDE_TOOL")
         settings["MDATA_EXTRUDE_CREATENGONS"]=True
-        with self.assertRaises(ValueError):s.prepare(ident,args)
+        self.assertTrue(s.invoke(ident,args)["result"]["value"])
+        args["arguments"][1]="ngon"
+        self.assertTrue(s.invoke(ident,args)["result"]["value"])
+        self.assertEqual(w.last[1][1],4)
 
     def test_point_edge_and_polygon_selection_inversion(self):
         class SelectionWorker(Worker):
@@ -321,3 +324,15 @@ class ModelingTests(unittest.TestCase):
             self.assertEqual(w.last[1],[cmd,3,IndexBufferArgument((2,)),RealBufferArgument((1.,1.,1.))])
             for mode,seed in (("polygon",[2]),("edge",[]),("edge",[2,6])):
                 with self.assertRaises(ValueError):request(cmd,mode,seed,settings)
+
+    def test_native_growth_accepts_ngon_groups_and_creation_options(self):
+        from capability_registry.modeling_commands import COMMANDS,ENUM_VALUES
+        for cmd in ("MCOMMAND_SUBDIVIDE","ID_MODELING_EXTRUDE_TOOL","ID_MODELING_EXTRUDE_INNER_TOOL"):
+            settings={name:bool(hi) if kind=="bool" else lo for name,kind,lo,hi in COMMANDS[cmd]["settings"]}
+            self.assertEqual(len(request(cmd,"ngon",[3,6],settings)),len(settings))
+            with self.assertRaises(ValueError):request(cmd,"ngon",[],settings)
+        for cmd,name in (("ID_XBEVELTOOL","MDATA_BEVEL_CORNER_NGON"),("ID_MODELING_EDGECUT_TOOL","MDATA_EDGECUT_CREATENGONS")):
+            settings={key:ENUM_VALUES[key][0] if kind=="enum" else bool(lo) if kind=="bool" else lo
+                      for key,kind,lo,hi in COMMANDS[cmd]["settings"]}
+            settings[name]=True
+            self.assertEqual(len(request(cmd,"edge",[0],settings)),len(settings))

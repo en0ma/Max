@@ -184,28 +184,6 @@ inline bool ngon_creation(PolygonObject* mesh,const std::vector<double>& before,
     }
     return true;
 }
-// Topology changes with classic Phong tags need no corner/vertex mapping,
-// but must retain tag membership, names and all observed settings.
-struct PhongPolicy {
-    std::vector<const BaseTag*> tags;
-    std::vector<maxon::String> names;
-    std::vector<double> values;
-    bool capture(PolygonObject* mesh){
-        if(!static_leaf(mesh)||mesh->GetNgonCount()||!mesh->GetPhongBreak()||mesh->GetPhongBreak()->GetCount()||
-           !mesh->GetPointH()||mesh->GetPointH()->GetCount()||!mesh->GetPolygonH()||mesh->GetPolygonH()->GetCount()||
-           !mesh->GetEdgeH()||mesh->GetEdgeH()->GetCount())return false;
-        for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext()){
-            if(tags.size()>=16||tag->GetType()!=Tphong||tag->GetFirstCTrack()||tag->GetFirstShader())return false;
-            tags.push_back(tag);names.push_back(tag->GetName());
-        }
-        std::size_t budget=262144;
-        return !tags.empty()&&Observation::observe_mesh_tags(mesh,values,budget);
-    }
-    bool verify(PolygonObject* mesh)const{
-        PhongPolicy live;
-        return live.capture(mesh)&&tags==live.tags&&names==live.names&&values==live.values;
-    }
-};
 // Position-only writes can preserve documented per-corner UV and Phong data
 // without remapping topology. Do not admit unobserved/custom tag payloads.
 inline bool position_editable(PolygonObject* mesh){
@@ -451,7 +429,8 @@ public:
         if(!command||command->post==Post::detached_polygon)return Status::invalid_arguments;
         const auto requested_mode=std::get<std::int32_t>(r.arguments[1]);
         const bool group_mode=requested_mode==4;
-        if(group_mode&&command->post!=Post::selection_inverse)return Status::invalid_arguments;
+        if(group_mode&&command->post!=Post::selection_inverse&&
+           !(command->polygon&&(command->post==Post::growth||command->post==Post::point_growth)))return Status::invalid_arguments;
         const auto mode=group_mode?1:requested_mode;
         const auto& indices=std::get<native_call::IndexBuffer>(r.arguments[2]).values;
         if(mode<0||mode>3||(mode==0&&(!command->all||!indices.empty()))||
@@ -465,20 +444,20 @@ public:
         std::vector<double> before;
         const bool tagged=mesh->GetFirstTag()!=nullptr;
         TaggedTriangulation tag_verifier;
-        PhongPolicy phong;
+        TaggedGrowth growth;
         const bool exact_tag_triangles=command->post==Post::triangles;
         const bool ngon_triangles=exact_tag_triangles&&mesh->GetNgonCount()!=0;
         if(ngon_triangles&&mode!=0)return Status::invalid_arguments;
-        const bool phong_growth=tagged&&command->post==Post::growth;
+        const bool topology_growth=command->post==Post::growth||command->post==Post::point_growth;
         const bool path_selection=command->post==Post::selection_path;
         if(path_selection){
             if(!position_editable(mesh)||indices.size()!=1||mode!=3)return Status::invalid_arguments;
-        }else if(group_mode){
+        }else if(group_mode&&!topology_growth){
             if(!static_leaf(mesh)||tagged)return Status::invalid_arguments;
+        }else if(topology_growth){
+            if(!growth.prepare(mesh))return Status::invalid_arguments;
         }else if(exact_tag_triangles){
             if(!static_leaf(mesh))return Status::invalid_arguments;
-        }else if(tagged){
-            if(!phong_growth||!phong.capture(mesh))return Status::invalid_arguments;
         }else if(!editable(mesh))return Status::invalid_arguments;
         if(!geometry(mesh,before)||!verify(scope))return Status::invalid_arguments;
         const auto face_count=mesh->GetPolygonCount();
@@ -582,11 +561,12 @@ public:
                 }else if(command->post==Post::ngon_merge){
                     if(!static_leaf(mesh)||mesh->GetFirstTag()||!ngon_creation(mesh,before,after))return false;
                 }else{
-                    if(group_mode){
+                    if(topology_growth){
+                        if(!growth.verify(mesh))return false;
+                    }else if(group_mode){
                         std::vector<Int32> live_groups;
                         if(!static_leaf(mesh)||mesh->GetFirstTag()||!mesh_topology::groups(mesh,live_groups)||live_groups!=groups)return false;
                     }else if(exact_tag_triangles){if(!tag_verifier.verify(mesh))return false;}
-                    else if(phong_growth){if(!phong.verify(mesh))return false;}
                     else if(!editable(mesh))return false;
                     if(command->post==Post::bridge){
                         if(!bridge.verify(mesh,before,after))return false;
