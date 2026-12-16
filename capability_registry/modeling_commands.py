@@ -36,6 +36,7 @@ COMMANDS={
     ),"post":"growth"},
     "MCOMMAND_SELECTINVERSE":{"modes":("polygon","point","edge"),"settings":(),"post":"selection_inverse"},
     "MCOMMAND_DELETE":{"modes":("point","polygon"),"settings":(),"post":"shrink"},
+    "MCOMMAND_MAKEEDITABLE":{"modes":("all",),"settings":(),"post":"detached_polygon"},
     "MCOMMAND_OPTIMIZE":{"modes":("all",),"settings":(
         ("MDATA_OPTIMIZE_TOLERANCE","real",0,100),
         ("MDATA_OPTIMIZE_POINTS","bool",0,1),
@@ -67,7 +68,7 @@ def generated_header():
     lines=["#pragma once","// Generated from capability_registry/modeling_commands.py.",
            "namespace omni::external::modeling {",
            "enum class SettingKind { boolean, integer, real };",
-           "enum class Post { triangles, growth, non_growth, selection_inverse, shrink };",
+           "enum class Post { triangles, growth, non_growth, selection_inverse, shrink, detached_polygon };",
            "struct Setting { Int32 id; SettingKind kind; double lo; double hi; };",
            "struct Command { std::string_view name; Int32 id; bool all; bool polygon; bool point; bool edge; Post post; std::size_t count; std::array<Setting,12> settings; };",
            "inline constexpr Command commands[]={"]

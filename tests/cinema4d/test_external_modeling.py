@@ -78,3 +78,15 @@ class ModelingTests(unittest.TestCase):
         self.assertEqual(w.last[1][2],RealBufferArgument(tuple(float(v) for v in values[2])))
         for bad in ([4,1,values[2],[0,1,2,4]],[4,1,values[2],[0,1,2,0]],[4,1,values[2][:-1],values[3]],[True,1,values[2],values[3]]):
             with self.assertRaises(ValueError):s.prepare(ids["resize_polygon"],{**args,"arguments":bad})
+
+    def test_make_editable_returns_existing_detached_lease(self):
+        from host.cinema4d.native_wire import ResourceArgument
+        class ConvertWorker(Worker):
+            def exchange_contextual(self,ident,receiver,args):
+                super().exchange_contextual(ident,receiver,args)
+                return "verified",[ResourceArgument(0x40000001)]
+        w=ConvertWorker();s=ExternalSession(w)
+        ident=next(r["id"] for r in s.rows.values() if r["method"]=="modeling_command")
+        args={"receiver_id":w.namespace+":e1","arguments":["MCOMMAND_MAKEEDITABLE","all",[],{}]}
+        self.assertEqual(s.invoke(ident,args)["result"]["value"],w.namespace+":d1073741825")
+        with self.assertRaises(ValueError):s.prepare(ident,{**args,"arguments":["MCOMMAND_MAKEEDITABLE","polygon",[1],{}]})

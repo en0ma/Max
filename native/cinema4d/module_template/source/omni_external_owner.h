@@ -7,6 +7,11 @@
 #include "omni_native_command.h"
 #include <vector>
 #include "description/trigidbody.h"
+#if __has_include("description/tphong.h")
+#include "description/tphong.h"
+#else
+#include "c4d_base/description/tphong.h"
+#endif
 #if __has_include("omni_graph_build_config.h")
 #include "omni_graph_build_config.h"
 #endif
@@ -132,6 +137,7 @@ struct Observation {
         std::vector<Int32> shader_types;
         std::vector<std::size_t> shader_parents;
         std::vector<double> mesh;
+        std::vector<double> mesh_tags;
         VectorValue frozen_pos{};
         VectorValue frozen_rot{};
         VectorValue frozen_scale{};
@@ -171,6 +177,44 @@ struct Observation {
         }
         return true;
     }
+    // Copy only documented public UVW corner data and Phong settings.
+    // Unknown tag payloads remain outside this observation contract.
+    static bool observe_mesh_tags(BaseObject* object,std::vector<double>& out,std::size_t& budget){
+        if(object->GetType()!=Opolygon)return true;
+        const auto* mesh=static_cast<const PolygonObject*>(object);
+        std::size_t seen=0;
+        for(auto* tag=object->GetFirstTag();tag;tag=tag->GetNext()){
+            if(++seen>1024)return false;
+            if(tag->GetType()==Tuvw){
+                auto* uvw=static_cast<UVWTag*>(tag);
+                const auto count=uvw->GetDataCount();
+                if(count<0||count!=mesh->GetPolygonCount()||2+12ull*count>budget)return false;
+                budget-=2+12ull*count;
+                out.push_back(Tuvw);out.push_back(count);
+                const auto handle=uvw->GetDataAddressR();
+                if(count&&!handle)return false;
+                for(Int32 i=0;i<count;++i){
+                    UVWStruct corners;
+                    UVWTag::Get(handle,i,corners);
+                    for(const auto& v:{corners.a,corners.b,corners.c,corners.d})
+                        for(auto x:copied(v)){if(!std::isfinite(x))return false;out.push_back(x);}
+                }
+            }else if(tag->GetType()==Tphong){
+                if(budget<5)return false;
+                budget-=5;out.push_back(Tphong);
+                for(auto id:{PHONGTAG_PHONG_ANGLELIMIT,PHONGTAG_PHONG_ANGLE,PHONGTAG_PHONG_USEEDGES,PHONGTAG_STYLE}){
+                    GeData value;
+                    if(!tag->GetParameter(DescID(DescLevel(id)),value,DESCFLAGS_GET::NONE))return false;
+                    if(id==PHONGTAG_PHONG_ANGLE){
+                        const auto angle=value.GetFloat();
+                        if(!std::isfinite(angle))return false;
+                        out.push_back(angle);
+                    }else out.push_back(value.GetInt32());
+                }
+            }
+        }
+        return true;
+    }
     bool collect(BaseDocument* doc,const Scope& scope){
         rows.clear();std::size_t budget=262144;
         std::size_t key_budget=8192;
@@ -188,7 +232,7 @@ struct Observation {
             row.name=item.node->GetName();row.type=item.node->GetType();row.parent=item.parent;row.object=item.object!=nullptr;
             if(item.object){
                 row.frozen_pos=copied(item.object->GetFrozenPos());row.frozen_rot=copied(item.object->GetFrozenRot());row.frozen_scale=copied(item.object->GetFrozenScale());
-                if(!observe_mesh(item.object,row.mesh,budget)||!equal_vector(row.frozen_pos,row.frozen_pos)||!equal_vector(row.frozen_rot,row.frozen_rot)||!equal_vector(row.frozen_scale,row.frozen_scale))return false;
+                if(!observe_mesh(item.object,row.mesh,budget)||!observe_mesh_tags(item.object,row.mesh_tags,budget)||!equal_vector(row.frozen_pos,row.frozen_pos)||!equal_vector(row.frozen_rot,row.frozen_rot)||!equal_vector(row.frozen_scale,row.frozen_scale))return false;
                 row.pos=copied(item.object->GetRelPos());row.rot=copied(item.object->GetRelRot());row.scale=copied(item.object->GetRelScale());
                 for(auto* tag=item.object->GetFirstTag();tag;tag=tag->GetNext()){
                     if(row.tag_types.size()>=1024)return false;
@@ -213,10 +257,11 @@ struct Observation {
         if(fps!=other.fps||!near(seconds,other.seconds)||rows.size()!=other.rows.size())return false;
         for(std::size_t i=0;i<rows.size();++i){
             const auto& a=rows[i];const auto& b=other.rows[i];
-            if(a.name!=b.name||a.type!=b.type||a.parent!=b.parent||a.object!=b.object||a.tag_types!=b.tag_types||a.tag_names!=b.tag_names||a.shader_types!=b.shader_types||a.shader_names!=b.shader_names||a.shader_parents!=b.shader_parents||a.track_ids!=b.track_ids||a.mesh.size()!=b.mesh.size()||
+            if(a.name!=b.name||a.type!=b.type||a.parent!=b.parent||a.object!=b.object||a.tag_types!=b.tag_types||a.tag_names!=b.tag_names||a.shader_types!=b.shader_types||a.shader_names!=b.shader_names||a.shader_parents!=b.shader_parents||a.track_ids!=b.track_ids||a.mesh.size()!=b.mesh.size()||a.mesh_tags.size()!=b.mesh_tags.size()||
                !equal_vector(a.frozen_pos,b.frozen_pos)||!equal_vector(a.frozen_rot,b.frozen_rot)||!equal_vector(a.frozen_scale,b.frozen_scale)||
                !equal_vector(a.pos,b.pos)||!equal_vector(a.rot,b.rot)||!equal_vector(a.scale,b.scale))return false;
             for(std::size_t j=0;j<a.mesh.size();++j)if(!near(a.mesh[j],b.mesh[j]))return false;
+            for(std::size_t j=0;j<a.mesh_tags.size();++j)if(!near(a.mesh_tags[j],b.mesh_tags[j]))return false;
             if(a.tracks.size()!=b.tracks.size())return false;
             for(std::size_t j=0;j<a.tracks.size();++j)if(!a.tracks[j].equal(b.tracks[j]))return false;
         }
@@ -245,6 +290,7 @@ public:
 #include "omni_external_simulation.h"
 #include "omni_external_nested_lists.h"
 #include "omni_external_modeling.h"
+#include "omni_modeling_results.h"
 namespace omni::external {
 class Owner {
     BaseDocument* doc;
@@ -407,7 +453,10 @@ public:
         }
         if(method==Method::modeling_command){
             if(evaluated()||cache_changed||structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
-            return modeling_owner.invoke(doc,scope,r,out,[&]{graphs.invalidate();tags.invalidate();nested.invalidate();});
+            auto invalidate=[&]{graphs.invalidate();tags.invalidate();nested.invalidate();};
+            if(r.count&&valid_arg<TextValue>(r.arguments[0])&&std::get<TextValue>(r.arguments[0]).value=="MCOMMAND_MAKEEDITABLE")
+                return modeling::convert(doc,scope,r,out,structure,invalidate);
+            return modeling_owner.invoke(doc,scope,r,out,invalidate);
         }
         if(NestedLists::factory_method(method)){
             if(evaluated()||cache_changed||structure.pending()||tags.pending())return Status::invalid_arguments;
@@ -446,7 +495,9 @@ public:
            method==Method::set_rot||method==Method::set_scale||method==Method::graph_set_real||method==Method::graph_connect||method==Method::graph_create_empty||method==Method::graph_add_child||method==Method::parameter_set||method==Method::graph_remove||method==Method::graph_group))return Status::invalid_arguments;
         if(StructureOwner::handles(method)){
             if((evaluated()||cache_changed)&&method!=Method::plugin_at)return Status::invalid_arguments;
-            return structure.invoke(doc,initial,scope,method,r,out,graphs,parameters);
+            const auto status=structure.invoke(doc,initial,scope,method,r,out,graphs,parameters);
+            if(status==Status::ok&&method==Method::remove_element)modeling_owner.forget_removed(initial);
+            return status;
         }
         if(structure.pending()&&method!=Method::first_object&&method!=Method::first_material&&method!=Method::get_type&&method!=Method::get_name&&
             method!=Method::down&&method!=Method::up&&method!=Method::next_object&&method!=Method::next_material)return Status::invalid_arguments;

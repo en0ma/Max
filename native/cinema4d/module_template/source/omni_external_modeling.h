@@ -34,10 +34,12 @@ inline bool settings(const Command& command,const native_call::RealBuffer& value
     return true;
 }
 inline bool geometry(PolygonObject* mesh,std::vector<double>& out){
-    if(!mesh||mesh->GetNgonCount()!=0||mesh->GetFirstTag()||mesh->GetFirstCTrack()||
-       mesh->GetFirstShader()||mesh->GetDown()||mesh->GetPointCount()<3||mesh->GetPolygonCount()<1)return false;
+    if(!mesh||mesh->GetNgonCount()!=0||mesh->GetPointCount()<3||mesh->GetPolygonCount()<1)return false;
     std::size_t budget=262144;
     return Observation::observe_mesh(mesh,out,budget);
+}
+inline bool editable(PolygonObject* mesh){
+    return mesh&&!mesh->GetFirstTag()&&!mesh->GetFirstCTrack()&&!mesh->GetFirstShader()&&!mesh->GetDown();
 }
 inline bool postcondition(const Command& command,PolygonObject* mesh,
     const std::vector<double>& before,const std::vector<double>& after,Int32 split_quads,Int32 previous_triangles){
@@ -66,6 +68,9 @@ class Owner {
     bool poisoned=false;
 public:
     bool valid()const{return !poisoned;}
+    void forget_removed(const Scope& scope){
+        edits.erase(std::remove_if(edits.begin(),edits.end(),[&](const Edit& e){return !scope.get(e.id);}),edits.end());
+    }
     bool verify(const Scope& scope)const{
         if(poisoned)return false;
         for(const auto& edit:edits){
@@ -87,7 +92,7 @@ public:
         std::vector<double> before;
         // Require a clean component state for complete topology replacement;
         // callers must not silently discard hidden/selected or tagged data.
-        if(!input.parse(r)||mesh->GetDocument()!=doc||!geometry(mesh,before)||!verify(scope)||
+        if(!input.parse(r)||mesh->GetDocument()!=doc||!editable(mesh)||!geometry(mesh,before)||!verify(scope)||
            !mesh->GetPointS()||mesh->GetPointS()->GetCount()||!mesh->GetPolygonS()||mesh->GetPolygonS()->GetCount()||
            !mesh->GetEdgeS()||mesh->GetEdgeS()->GetCount()||!mesh->GetPointH()||mesh->GetPointH()->GetCount()||
            !mesh->GetPolygonH()||mesh->GetPolygonH()->GetCount()||!mesh->GetEdgeH()||mesh->GetEdgeH()->GetCount()||
@@ -121,7 +126,7 @@ public:
         if(r.count!=4||!valid_arg<TextValue>(r.arguments[0])||!valid_arg<std::int32_t>(r.arguments[1])||
            !valid_arg<native_call::IndexBuffer>(r.arguments[2])||!valid_arg<native_call::RealBuffer>(r.arguments[3]))return Status::invalid_arguments;
         const auto* command=find_command(std::get<TextValue>(r.arguments[0]).value);
-        if(!command)return Status::invalid_arguments;
+        if(!command||command->post==Post::detached_polygon)return Status::invalid_arguments;
         const auto mode=std::get<std::int32_t>(r.arguments[1]);
         const auto& indices=std::get<native_call::IndexBuffer>(r.arguments[2]).values;
         if(mode<0||mode>3||(mode==0&&(!command->all||!indices.empty()))||
@@ -130,7 +135,7 @@ public:
         auto* mesh=static_cast<PolygonObject*>(entry->object);
         if(mesh->GetDocument()!=doc||mesh->GetPointCount()>4096||mesh->GetPolygonCount()>4096)return Status::invalid_arguments;
         std::vector<double> before;
-        if(!geometry(mesh,before)||!verify(scope))return Status::invalid_arguments;
+        if(!editable(mesh)||!geometry(mesh,before)||!verify(scope))return Status::invalid_arguments;
         const auto face_count=mesh->GetPolygonCount();
         ComponentSelection selection(mesh,mode);
         if(!selection.prepare(indices)||(command->post==Post::selection_inverse&&!selection.can_return_inverse()))return Status::invalid_arguments;
@@ -169,7 +174,7 @@ public:
                 if(!current||current->object!=mesh)return false;
                 if(data.result&&data.result->GetCount()!=0)return false;
                 std::vector<double> after;
-                if(!geometry(mesh,after)||!postcondition(*command,mesh,before,after,split_quads,previous_triangles))return false;
+                if(!editable(mesh)||!geometry(mesh,after)||!postcondition(*command,mesh,before,after,split_quads,previous_triangles))return false;
                 if(command->post==Post::selection_inverse&&!selection.observe(true,&selected_result))return false;
                 if(prior==edits.end())edits.push_back({r.receiver,std::move(after)});
                 else prior->mesh=std::move(after);

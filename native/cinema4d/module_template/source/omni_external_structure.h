@@ -11,11 +11,29 @@ class StructureOwner {
     std::uint32_t detached_id=0;
     std::uint32_t next=0x40000000u;
     std::size_t detached_count=0;
+    std::vector<double> detached_mesh;
+    std::vector<double> detached_mesh_tags;
     bool issue(Result& out,std::size_t count){
         if(next>=0x4ffffffeu)return false;
         detached_id=++next;detached_count=count;out=ResourceValue{detached_id};return true;
     }
-    void clear_id(){detached_id=0;detached_count=0;}
+    void clear_id(){detached_id=0;detached_count=0;detached_mesh.clear();detached_mesh_tags.clear();}
+    bool observe_detached_mesh(BaseObject* target){
+        std::size_t budget=262144;
+        detached_mesh.clear();detached_mesh_tags.clear();
+        return target&&target->GetType()==Opolygon&&Observation::observe_mesh(target,detached_mesh,budget)&&Observation::observe_mesh_tags(target,detached_mesh_tags,budget);
+    }
+    bool matches_detached_mesh(BaseObject* target)const{
+        if(detached_mesh.empty())return true;
+        std::vector<double> mesh;
+        std::vector<double> tags;
+        std::size_t budget=262144;
+        if(!Observation::observe_mesh(target,mesh,budget)||!Observation::observe_mesh_tags(target,tags,budget)||
+           mesh.size()!=detached_mesh.size()||tags.size()!=detached_mesh_tags.size())return false;
+        for(std::size_t i=0;i<mesh.size();++i)if(!near(mesh[i],detached_mesh[i]))return false;
+        for(std::size_t i=0;i<tags.size();++i)if(!near(tags[i],detached_mesh_tags[i]))return false;
+        return true;
+    }
     static bool reference(const Scope& scope,const native_call::Scalar& value,bool want_object,BaseList2D*& out){
         out=nullptr;
         if(valid_arg<native_call::NullValue>(value))return true;
@@ -47,6 +65,12 @@ class StructureOwner {
     }
 public:
     bool pending()const{return static_cast<bool>(object)||static_cast<bool>(material);}
+    Status adopt_polygon(OwnedResource<BaseObject,release_object>&& candidate,Result& out){
+        if(pending()||!candidate||candidate.get()->GetDocument()||candidate.get()->GetUp()||candidate.get()->GetNext()||candidate.get()->GetPred()||candidate.get()->GetDown()||
+           !observe_detached_mesh(candidate.get()))return Status::failed;
+        object=std::move(candidate);
+        return issue(out,1)?Status::ok:Status::failed;
+    }
     static bool handles(Method m){
         return m==Method::plugin_at||m==Method::alloc_polygon||m==Method::alloc_object||m==Method::alloc_material||
             m==Method::insert_object||m==Method::insert_material||m==Method::remove_element||
@@ -63,7 +87,7 @@ public:
             auto* mesh=PolygonObject::Alloc(input.points,input.polygons);
             if(!mesh)return Status::invalid_arguments;
             object=OwnedResource<BaseObject,release_object>(mesh);
-            if(mesh->GetDocument()||mesh->GetDown()||!input.write(mesh))return Status::failed;
+            if(mesh->GetDocument()||mesh->GetDown()||!input.write(mesh)||!observe_detached_mesh(mesh))return Status::failed;
             return issue(out,1)?Status::ok:Status::failed;
         }
         if(m==Method::alloc_object||m==Method::alloc_material){
@@ -124,7 +148,7 @@ public:
             const auto count=detached_count;
             auto result=transfer_to_host(object,[&](BaseObject* node){doc->InsertObject(node,p,pred,false,true);},[&](BaseObject* node){
                 return after.collect(doc,&before)&&after.entries.size()==before.entries.size()+count&&after.preserves(before,{})&&
-                    after.identity(node)&&node->GetUp()==expected_parent&&(!pred||node->GetPred()==pred);
+                    after.identity(node)&&node->GetUp()==expected_parent&&(!pred||node->GetPred()==pred)&&matches_detached_mesh(node);
             });
             clear_id();
             if(result!=TransferStatus::verified)return Status::failed;
