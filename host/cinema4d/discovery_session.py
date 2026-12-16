@@ -97,6 +97,10 @@ class DiscoverySession:
         self.dispatcher.pump(1)
         result=future.result()
         if result["status"]=="state_uncertain":self.scene.closed=True
+        if row is not None and row["effect"]=="write" and result["status"]=="verified":
+            # The managed checkpoint verifier does not yet persist additional
+            # discovery property receipts. Never label such a scene verified.
+            self.scene.discovery_writes_uncheckpointed=True
         return result
     def close(self):
         if get_ident()!=self.owner:raise RuntimeError("wrong discovery owner")

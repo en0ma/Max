@@ -181,6 +181,9 @@ def register(server,session,manifest=None,*,start_sequence=0,namespace=None,disc
                     if next_seq+1>RPC["SCENE_MAX"]:raise ValueError("scene request budget reserved for cleanup")
                     continue
                 op=row["opcode"]
+                if op==10 and discovery is not None and (getattr(discovery.scene,"discovery_writes_uncheckpointed",False) or
+                    any(r["id"] in discovered and r["effect"]=="write" for r,_,_,_,_ in flattened)):
+                    raise Rejected("discovery writes require independent checkpoint verification")
                 predicted=transaction_after(predicted,op)
                 next_seq+=1
                 if frame is not None: RPC["scene_request"](next_seq,op,*frame)

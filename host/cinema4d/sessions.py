@@ -279,7 +279,7 @@ class SceneSessions:
         session.close()
         owner.dispatcher.close_session(owner.session)
         owner.closed=True
-        if scene.closed:
+        if scene.closed or getattr(scene,"discovery_writes_uncheckpointed",False):
             scene.c4d.documents.KillDocument(scene.doc)
             del self.sessions[key]
         else:
@@ -290,7 +290,8 @@ class SceneSessions:
     def checkpoint(self,key):
         self._check()
         scene,owner=self.sessions[key]
-        if scene.transaction is not None or owner.closed: raise ValueError("scene not checkpointable")
+        if scene.transaction is not None or owner.closed or getattr(scene,"discovery_writes_uncheckpointed",False):
+            raise ValueError("scene not checkpointable")
         self.execute(key,rpc.scene_request(scene.seq+1,10))
         return self.store.publish(key,scene)
     def publish_closed(self,key):

@@ -17,4 +17,16 @@ int main() {
     assert(!result(p,native_call::Result{std::array<double,1>{1}}));
     const Policy rows[]={p,p};
     assert(find(rows,p.id)==nullptr);
+    const MutationPolicy mutation{"ob:writer","ob:getter",Value::real,3,-8,8,-10,10};
+    request.arguments[0]=native_call::VectorValue{1,2,3};
+    native_call::Result wanted;
+    assert(desired(mutation,request,wanted));
+    assert(matches(mutation,wanted,native_call::Result{native_call::VectorValue{1,2,3}}));
+    assert(!matches(mutation,wanted,native_call::Result{native_call::VectorValue{1,2,4}}));
+    request.arguments[0]=native_call::VectorValue{9,2,3};
+    assert(!desired(mutation,request,wanted));
+    request.arguments[0]=std::int32_t(3);
+    assert(!desired(mutation,request,wanted));
+    const MutationPolicy writers[]={mutation,mutation};
+    assert(find_mutation(writers,mutation.id)==nullptr);
 }

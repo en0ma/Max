@@ -538,7 +538,7 @@ class ExternalEditorTests(unittest.TestCase):
             c4d.BUILDFLAGS_NONE=0
             result=verify_agent_jobs(c4d,tmp,("a"*64,"fixture","b"*64),editor_options={"rules":{}})
             self.assertEqual(result,{"verified":True,"stages":3,"objects":5,"evaluated_geometry":True,"resumed":True,
-                "editable_mesh":True,"material_assignment":True})
+                "editable_mesh":True,"material_assignment":True,"direct_sdk_signatures_verified":True})
 
     def test_evaluated_geometry_and_paginated_scene_search(self):
         from host.cinema4d.external_owner import ExternalOwner

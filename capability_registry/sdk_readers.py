@@ -61,7 +61,7 @@ def reader_contracts(policy=()):
              "arguments":list(args),"result":result,"guard":guard,
              "effect":"read","runtime_enabled":False,
              "review_scope":"isolated_external_document",
-             "ownership":"borrowed_scoped_result" if result=="object_ref" else "copied_value"}
+             "ownership":"borrowed_scoped_result" if result in ("object_ref","material_ref") else "copied_value"}
         if review is not None:row["local_review_id"]=review
         rows.append(row)
     if len({r["id"] for r in rows})!=len(rows):raise ValueError("duplicate SDK reader contract")

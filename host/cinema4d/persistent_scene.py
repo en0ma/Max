@@ -260,6 +260,8 @@ class LiveScene:
     def execute(self,raw):
         if self.closed: raise RuntimeError("closed scene")
         op=RPC["scene_validate"](raw,self.seq+1)
+        if op==10 and getattr(self,"discovery_writes_uncheckpointed",False):
+            raise ValueError("discovery writes require independent checkpoint verification")
         self.seq+=1
         _,_,_,ident,x,y,z,index,_=RPC["REQ"].unpack(raw)
         self.c4d.documents.SetActiveDocument(self.doc)
