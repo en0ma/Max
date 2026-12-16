@@ -10,7 +10,9 @@ from host.cinema4d.contextual_session import DOCUMENT
 PARAMETER_TYPES={"bool":{"type":"boolean"},"int32":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"real":{"type":"number","minimum":-1e12,"maximum":1e12},"vector":{"type":"array","items":{"type":"number","minimum":-1e12,"maximum":1e12},"minItems":3,"maxItems":3},"text":{"type":"string","maxLength":94}}
 PARAMETER_VALUE={"oneOf":[{"type":"object","properties":{"kind":{"const":kind},"value":schema},"required":["kind","value"],"additionalProperties":False} for kind,schema in PARAMETER_TYPES.items()]}
 PATH=r"-?[0-9]+:-?[0-9]+:-?[0-9]+(?:/-?[0-9]+:-?[0-9]+:-?[0-9]+){0,15}"
-ARG={"text":{"type":"string","maxLength":94,"pattern":"^[ -~]*$"},"true":{"type":"boolean","const":True},
+ARG={"plugin_family":{"type":"integer","enum":[0,1],"description":"0=object, 1=material"},"plugin_index":{"type":"integer","minimum":0,"maximum":65535},
+     "positive_int32":{"type":"integer","minimum":1,"maximum":2147483647},
+     "detached_ref":{"type":"string"},"element_or_null":{"type":["string","null"]},"text":{"type":"string","maxLength":94,"pattern":"^[ -~]*$"},"true":{"type":"boolean","const":True},
      "vector":{"type":"array","items":{"type":"number","minimum":-1e7,"maximum":1e7},"minItems":3,"maxItems":3},
      "seconds":{"type":"number","minimum":0,"maximum":3600},
      "real":{"type":"number","minimum":-1e9,"maximum":1e9},"index":{"type":"integer","minimum":0,"maximum":511},
@@ -20,10 +22,10 @@ ARG={"text":{"type":"string","maxLength":94,"pattern":"^[ -~]*$"},"true":{"type"
      "evaluation_flags":{"type":"integer","enum":[0,1],"description":"0=NONE, 1=INTERNALRENDERER"},
      "sdk_id":{"type":"string","minLength":1,"maxLength":94,"pattern":"^[A-Za-z0-9._@-]+$"},
      "asset_index":{"type":"integer","minimum":0,"maximum":65535},
-     graph_array":{"type":"array","minItems":1,"maxItems":16,"uniqueItems":True,"items":{"type":"string"}},
+     "graph_array":{"type":"array","minItems":1,"maxItems":16,"uniqueItems":True,"items":{"type":"string"}},
      "description_index":{"type":"integer","minimum":0,"maximum":511},"none_flags":{"type":"integer","const":0},
      "desc_path":{"type":"string","maxLength":94,"pattern":"^"+PATH+"$"},"parameter_value":PARAMETER_VALUE}
-RESULT={"description":{"oneOf":[{"type":"null"},{"type":"object","properties":{"path":{"type":"string"},"label":{"type":"string"}},"required":["path","label"],"additionalProperties":False}]},
+RESULT={"plugin_type":{"type":["integer","null"]},"description":{"oneOf":[{"type":"null"},{"type":"object","properties":{"path":{"type":"string"},"label":{"type":"string"}},"required":["path","label"],"additionalProperties":False}]},
         "parameter_value":PARAMETER_VALUE,"optional_text":{"type":["string","null"]},"text":{"type":"string"},"int32":{"type":"integer"},"resource":{"type":["string","null"]},
         "void":{"type":"null"},"vector":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
         "seconds":{"type":"number"},"real":{"type":"number"},"bool":{"type":"boolean"}}
@@ -53,6 +55,9 @@ class ExternalSession:
                 row["verification_scope"]="static polygonized copy: polygon points/indices, hierarchy, transforms and names; not live solver state"
                 row["result_projection"]="artifact receipt for a native-owned polygonized document, not a pointer"
             if row["method"]=="evaluate":row["execution_constraint"]="start at frame 0, advance sequentially; at most frame 240; authored save disabled after evaluation"
+            if row["method"]=="plugin_at":row["result_projection"]="native registered plugin ID by index; 0=objects, 1=materials; null at end"
+            if row["method"] in ("alloc_object","alloc_material","remove_element"):row["ownership"]="detached resource; transfer or free before further edits"
+            if row["method"] in ("insert_object","insert_material"):row["ownership_transfer_receipt"]=True
             if row["method"]=="description_at":row["result_projection"]="visible supported native description row at index; complete id:dtype:creator path and label; null at end"
             if row["method"]=="parameter_get":row["result_projection"]="copied typed GeData value from exact currently visible description path"
             if row["method"]=="parameter_set":row["verification_scope"]="native enabling check, exact declared/runtime type, post-write readback and reopened value"
@@ -76,13 +81,18 @@ class ExternalSession:
                 if 0x80000000<n<=0xffffffff:return n
         elif re.fullmatch(self.namespace+r":e[1-9][0-9]{0,3}",value):
             n=int(value.split(":e")[1])
-            if 1<=n<=1024:return n
+            if 1<=n<=9999:return n
         raise ValueError("foreign external receiver")
+    def detached(self,value):
+        if type(value) is str and re.fullmatch(self.namespace+r":d[0-9]{10}",value):
+            n=int(value.split(":d")[1])
+            if 0x40000000<n<0x7ffffffe:return n
+        raise ValueError("foreign or invalid detached resource")
     def prepare(self,ident,args):
         row=self.rows.get(ident)
         if self.closed or row is None or type(args) is not dict or set(args)!={"receiver_id","arguments"}:raise ValueError("external call fields")
         self.receiver(row,args["receiver_id"])
-        if self.evaluated and row["method"] in ("save_copy","set_name","set_pos","set_rot","set_scale","graph_set_real","graph_connect","graph_create_empty","graph_add_child","parameter_set","graph_remove","graph_group"):
+        if self.evaluated and row["effect"]=="write" and row["method"] not in ("evaluate","polygonize","set_time"):
             raise ValueError("evaluated document cannot be saved as authored state")
         if row["method"]=="polygonize" and not self.evaluated:raise ValueError("evaluation required before polygonized export")
         values=args["arguments"]
@@ -90,7 +100,13 @@ class ExternalSession:
         for k,v in zip(row["arguments"],values):
             if k=="text":text_bytes(v);valid=True
             elif k=="sdk_id":valid=type(v) is str and len(v)<=94 and re.fullmatch(r"[A-Za-z0-9._@-]+",v) is not None
-            elif k=="asset_index":valid=type(v) is int and 0<=v<65536
+            elif k in ("asset_index","plugin_index"):valid=type(v) is int and 0<=v<65536
+            elif k=="plugin_family":valid=type(v) is int and v in (0,1)
+            elif k=="positive_int32":valid=type(v) is int and 1<=v<2**31
+            elif k=="detached_ref":self.detached(v);valid=True
+            elif k=="element_or_null":
+                if v is not None:self.receiver({"receiver":"element"},v)
+                valid=True
             elif k=="description_index":valid=type(v) is int and 0<=v<512
             elif k=="none_flags":valid=type(v) is int and v==0
             elif k=="desc_path":valid=type(v) is str and len(v)<=94 and re.fullmatch(PATH,v) is not None
@@ -124,7 +140,7 @@ class ExternalSession:
         return False
     def invoke(self,ident,args):
         ident,args=self.prepare(ident,args);row=self.rows[ident]
-        values=[(float(v["value"]) if v["kind"]=="real" else v["value"]) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else v for k,v in zip(row["arguments"],args["arguments"])]
+        values=[(float(v["value"]) if v["kind"]=="real" else v["value"]) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
         status,result=self.worker.exchange_contextual(ident,self.receiver(row,args["receiver_id"]),values)
         if status!="verified":return {"status":status}
         codec=row["result_type"]
@@ -140,14 +156,15 @@ class ExternalSession:
             elif len(result)==1 and type(result[0]) in (bool,int,float,str):
                 value={"kind":{bool:"bool",int:"int32",float:"real",str:"text"}[type(result[0])],"value":result[0]}
             else:raise RuntimeError("native parameter receipt")
-        elif codec in ("void","optional_text") and not result:value=None
+        elif codec in ("void","optional_text","plugin_type") and not result:value=None
         elif codec=="vector" and len(result)==3 and all(type(v) is float for v in result):value=result
         elif len(result)==1:
             value=result[0]
             if codec=="resource":
-                if type(value) is not ResourceArgument or not (0<=value.id<=1024 or 0x80000000<value.id<=0xffffffff):raise RuntimeError("external resource receipt")
-                value=(self.namespace+(":g" if value.id>0x80000000 else ":e")+str(value.id)) if value.id else None
-            elif type(value) is not {"text":str,"optional_text":str,"int32":int,"seconds":float,"real":float,"bool":bool}[codec]:raise RuntimeError("external result codec")
+                if type(value) is not ResourceArgument or not (0<=value.id<=9999 or 0x40000000<value.id<0x7ffffffe or 0x80000000<value.id<=0xffffffff):raise RuntimeError("external resource receipt")
+                prefix=":g" if value.id>0x80000000 else ":d" if value.id>0x40000000 else ":e"
+                value=(self.namespace+prefix+str(value.id)) if value.id else None
+            elif type(value) is not {"text":str,"optional_text":str,"plugin_type":int,"int32":int,"seconds":float,"real":float,"bool":bool}[codec]:raise RuntimeError("external result codec")
         else:raise RuntimeError("external result arity")
         out={"value":value}
         if row["method"]=="evaluate":

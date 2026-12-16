@@ -137,6 +137,7 @@ class ParameterOwner {
         out=VoidValue{};return Status::ok;
     }
 public:
+    bool references(std::uint32_t id)const{for(const auto& e:edits)if(e.receiver==id)return true;return false;}
     bool verify(const Scope& scope)const{
         for(const auto& edit:edits){
             const auto* e=scope.get(edit.receiver);
@@ -181,7 +182,7 @@ public:
         // Re-resolve membership and the complete description path before
         // dereferencing the receiver after a plugin parameter callback.
         Scope live;
-        if(!live.collect(document)||!scope.same_members(live))return Status::failed;
+        if(!live.collect(document,&scope)||!scope.same_members(live))return Status::failed;
         const auto* target=live.get(r.receiver);
         DescID current_id;
         BaseContainer current_metadata;

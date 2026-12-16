@@ -1,6 +1,6 @@
 #pragma once
 // External document owner: no synthetic names, root or managed-kind requirement.
-// IDs are session-local traversal identities, never pointers or persisted claims.
+// IDs are session-local monotonic element identities, never pointers or persisted claims.
 #include "omni_generated_external.h"
 #include "omni_native_artifacts.h"
 #include "omni_cinema_parameters.h"
@@ -26,41 +26,87 @@ using native_call::valid_arg;
 namespace fs=std::filesystem;
 constexpr std::uint32_t document_receiver=0x7fffffffu;
 constexpr std::size_t max_elements=1024;
+constexpr std::uint32_t max_element_id=9999;
 struct Element {
     BaseList2D* node=nullptr;
     BaseObject* object=nullptr;
     BaseMaterial* material=nullptr;
     std::uint32_t parent=0;
+    std::uint32_t id=0;
 };
 struct Scope {
     std::vector<Element> entries;
-    bool objects(BaseObject* first,std::uint32_t parent,unsigned depth) {
+    std::uint32_t high_water=0;
+    bool add(Element item,const Scope* prior) {
+        if(entries.size()>=max_elements||identity(item.node))return false;
+        item.id=prior?prior->identity(item.node):0;
+        if(!item.id){if(high_water>=max_element_id)return false;item.id=++high_water;}
+        entries.push_back(item);return true;
+    }
+    bool objects(BaseObject* first,std::uint32_t parent,unsigned depth,const Scope* prior) {
         if(depth>64)return false;
         for(auto* p=first;p;p=p->GetNext()) {
-            if(entries.size()>=max_elements||identity(p))return false;
-            entries.push_back({p,p,nullptr,parent});
-            if(p->GetDown()&&!objects(p->GetDown(),static_cast<std::uint32_t>(entries.size()),depth+1))return false;
+            if(!add({p,p,nullptr,parent,0},prior))return false;
+            const auto id=entries.back().id;
+            if(p->GetDown()&&!objects(p->GetDown(),id,depth+1,prior))return false;
         }
         return true;
     }
-    bool collect(BaseDocument* doc) {
-        if(!doc||!objects(doc->GetFirstObject(),0,0))return false;
-        for(auto* p=doc->GetFirstMaterial();p;p=p->GetNext()) {
-            if(entries.size()>=max_elements||identity(p))return false;
-            entries.push_back({p,nullptr,p,0});
-        }
+    bool collect(BaseDocument* doc,const Scope* prior=nullptr) {
+        entries.clear();high_water=prior?prior->high_water:0;
+        if(!doc||!objects(doc->GetFirstObject(),0,0,prior))return false;
+        for(auto* p=doc->GetFirstMaterial();p;p=p->GetNext())
+            if(!add({p,nullptr,p,0,0},prior))return false;
         return true;
     }
     std::uint32_t identity(const BaseList2D* p)const {
-        if(!p)return 0;
-        for(std::size_t i=0;i<entries.size();++i)if(entries[i].node==p)return static_cast<std::uint32_t>(i+1);
+        if(p)for(const auto& entry:entries)if(entry.node==p)return entry.id;
         return 0;
     }
-    const Element* get(std::uint32_t i)const{return i&&i<=entries.size()?&entries[i-1]:nullptr;}
+    const Element* get(std::uint32_t id)const{
+        if(id)for(const auto& entry:entries)if(entry.id==id)return &entry;
+        return nullptr;
+    }
     bool same_members(const Scope& other)const {
         if(entries.size()!=other.entries.size())return false;
         for(std::size_t i=0;i<entries.size();++i)
-            if(entries[i].node!=other.entries[i].node||entries[i].parent!=other.entries[i].parent)return false;
+            if(entries[i].node!=other.entries[i].node||entries[i].parent!=other.entries[i].parent||entries[i].id!=other.entries[i].id)return false;
+        return true;
+    }
+    // Reopened SDK pointers are different. Align only after independently
+    // observing matching traversal order, family and parent positions.
+    bool align(const Scope& source) {
+        if(entries.size()!=source.entries.size())return false;
+        for(std::size_t i=0;i<entries.size();++i){
+            const auto& a=entries[i];
+            const auto& b=source.entries[i];
+            if((a.object!=nullptr)!=(b.object!=nullptr)||a.node->GetType()!=b.node->GetType()||a.node->GetName()!=b.node->GetName())return false;
+            std::uint32_t parent=0;
+            if(a.parent){
+                if(a.parent>i)return false;
+                parent=source.entries[a.parent-1].id;
+            }
+            if(parent!=b.parent)return false;
+        }
+        for(std::size_t i=0;i<entries.size();++i){
+            entries[i].id=source.entries[i].id;
+            entries[i].parent=source.entries[i].parent;
+        }
+        high_water=source.high_water;return true;
+    }
+    bool preserves(const Scope& before,const std::vector<std::uint32_t>& removed)const {
+        std::size_t index=0;
+        for(const auto& old:before.entries){
+            if(std::find(removed.begin(),removed.end(),old.id)!=removed.end()){
+                if(get(old.id))return false;
+                continue;
+            }
+            while(index<entries.size()&&!before.get(entries[index].id))++index;
+            if(index==entries.size())return false;
+            const auto& actual=entries[index++];
+            if(actual.id!=old.id||actual.node!=old.node||actual.parent!=old.parent)return false;
+        }
+        for(;index<entries.size();++index)if(before.get(entries[index].id))return false;
         return true;
     }
 };
@@ -116,12 +162,14 @@ namespace omni::external {
 class GraphOwner {
 public:
     void invalidate(){}
+    bool references(std::uint32_t)const{return false;}
     bool verify(const Scope&)const{return true;}
     Status invoke(const Scope&,Method,const typed_wire::Request&,Result&){return Status::unknown_signature;}
 };
 }
 #endif
 #include "omni_external_parameters.h"
+#include "omni_external_structure.h"
 namespace omni::external {
 class Owner {
     BaseDocument* doc;
@@ -129,6 +177,7 @@ class Owner {
     Scope initial;
     GraphOwner graphs;
     ParameterOwner parameters;
+    StructureOwner structure;
     bool ready=false;
     bool saved=false;
     Int32 evaluated_frame=-1;
@@ -196,7 +245,7 @@ class Owner {
         Observation before;
         Observation after;
         Observation current;
-        if(saved||!before.collect(doc,scope)||!graphs.verify(scope)||!parameters.verify(scope))return false;
+        if(saved||structure.pending()||!before.collect(doc,scope)||!graphs.verify(scope)||!parameters.verify(scope))return false;
         const auto temp=directory/"external-staged.c4d";
         const auto target=directory/"external-result.c4d";
         if(fs::exists(temp)||fs::is_symlink(temp)||fs::exists(target)||fs::is_symlink(target))return false;
@@ -206,10 +255,10 @@ class Owner {
         auto* loaded=LoadDocument(path,SCENEFILTER::OBJECTS|SCENEFILTER::MATERIALS,nullptr);
         if(!loaded)return false;
         Scope reloaded;
-        const bool same=reloaded.collect(loaded)&&after.collect(loaded,reloaded)&&before.equal(after)&&graphs.verify(reloaded)&&parameters.verify(reloaded);
+        const bool same=reloaded.collect(loaded)&&reloaded.align(scope)&&after.collect(loaded,reloaded)&&before.equal(after)&&graphs.verify(reloaded)&&parameters.verify(reloaded);
         BaseDocument::Free(loaded);
         Scope live;
-        if(!same||!live.collect(doc)||!initial.same_members(live)||!current.collect(doc,live)||!before.equal(current)||!graphs.verify(live)||!parameters.verify(live))return false;
+        if(!same||!live.collect(doc,&initial)||!initial.same_members(live)||!current.collect(doc,live)||!before.equal(current)||!graphs.verify(live)||!parameters.verify(live))return false;
         fs::rename(temp,target);saved=true;return true;
     }
 public:
@@ -221,10 +270,16 @@ public:
         const auto* policy=find(r.identity());
         if(!policy)return Status::unknown_signature;
         Scope scope;
-        if(!scope.collect(doc)||!initial.same_members(scope))return Status::failed;
+        if(!scope.collect(doc,&initial)||!initial.same_members(scope))return Status::failed;
         const auto method=policy->method;
         if(evaluated()&&(method==Method::save_copy||method==Method::set_name||method==Method::set_pos||
            method==Method::set_rot||method==Method::set_scale||method==Method::graph_set_real||method==Method::graph_connect||method==Method::graph_create_empty||method==Method::graph_add_child||method==Method::parameter_set||method==Method::graph_remove||method==Method::graph_group))return Status::invalid_arguments;
+        if(StructureOwner::handles(method)){
+            if(evaluated()&&method!=Method::plugin_at)return Status::invalid_arguments;
+            return structure.invoke(doc,initial,scope,method,r,out,graphs,parameters);
+        }
+        if(structure.pending()&&method!=Method::first_object&&method!=Method::first_material&&method!=Method::get_type&&method!=Method::get_name&&
+            method!=Method::down&&method!=Method::up&&method!=Method::next_object&&method!=Method::next_material)return Status::invalid_arguments;
         if(method==Method::description_at||method==Method::parameter_get||method==Method::parameter_set)return parameters.invoke(scope,method,r,out,graphs);
         if(method==Method::get_graph||method==Method::graph_root||method==Method::graph_id||method==Method::graph_kind||
            method==Method::graph_find||method==Method::graph_ports||method==Method::graph_get_real||method==Method::graph_set_real||
@@ -248,7 +303,7 @@ public:
                 graphs.invalidate();
                 if(!doc->ExecutePasses(nullptr,true,true,true,flags==0?BUILDFLAGS::NONE:BUILDFLAGS::INTERNALRENDERER))return Status::failed;
                 Scope after;
-                if(!after.collect(doc)||!initial.same_members(after)||!near(doc->GetTime().Get(),BaseTime(frame,fps).Get()))return Status::failed;
+                if(!after.collect(doc,&initial)||!initial.same_members(after)||!near(doc->GetTime().Get(),BaseTime(frame,fps).Get()))return Status::failed;
                 evaluated_frame=frame;evaluation_fps=fps;out=true;return Status::ok;
             }
             if(method==Method::polygonize){

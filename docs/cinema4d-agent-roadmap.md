@@ -52,3 +52,5 @@ External authored-copy jobs now share the native stage controller and recovery l
 Shared value codecs now include signed Int64 and resource arrays with exact framing, size validation and no integer-to-handle conversion. Native methods accepting collection arguments still need receiver-specific ownership and verification policies.
 
 Graph deletion/grouping candidates now use the public Remove/MoveToGroup APIs and the shared resource array codec, with absence and membership readback and fresh leases. General nested topology edits and prior wire/default journal remapping remain incomplete. The SDK build identified a missing AssetDescription definition, addressed by the explicit assets header.
+
+External structural editing now uses monotonic element IDs, plugin-registry-driven object/material allocation, verified insertion, detach and explicit free. Existing resource identities are not reassigned when hierarchy order changes. Full link remapping, detached-subtree edited journal remapping and other factory classes remain open.

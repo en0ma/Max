@@ -180,7 +180,15 @@ SPECS = [
 {"method":"parameter_get","signature":"C4DAtom::GetParameter(const DescID&,GeData&,DESCFLAGS_GET) const -> Bool","receiver":"element","effect":"read","args":["desc_path","none_flags"],"result":"parameter_value"},
 {"method":"parameter_set","signature":"C4DAtom::SetParameter(const DescID&,const GeData&,DESCFLAGS_SET) -> Bool","receiver":"element","effect":"write","args":["desc_path","parameter_value","none_flags"],"result":"bool"},
 {"method":"graph_remove","signature":"GraphNodeFunctions::Remove() const -> Result<void>","receiver":"graph_node","effect":"write","args":[],"result":"void"},
-{"method":"graph_group","signature":"NodesGraphModelInterface::MoveToGroup(const NodeSystem&,const Id&,const Block<const GraphNode>&) -> Result<GraphNode>","receiver":"graph","effect":"write","args":["null","sdk_id","graph_array"],"result":"resource"}
+{"method":"graph_group","signature":"NodesGraphModelInterface::MoveToGroup(const NodeSystem&,const Id&,const Block<const GraphNode>&) -> Result<GraphNode>","receiver":"graph","effect":"write","args":["null","sdk_id","graph_array"],"result":"resource"},
+{"method":"plugin_at","signature":"FilterPluginList(AtomArray&,PLUGINTYPE,Bool) -> Bool","receiver":"document","effect":"read","args":["plugin_family","plugin_index","false"],"result":"plugin_type"},
+{"method":"alloc_object","signature":"BaseObject::Alloc(Int32) static -> BaseObject*","receiver":"document","effect":"write","args":["positive_int32"],"result":"resource"},
+{"method":"alloc_material","signature":"BaseMaterial::Alloc(Int32) static -> BaseMaterial*","receiver":"document","effect":"write","args":["positive_int32"],"result":"resource"},
+{"method":"insert_object","signature":"BaseDocument::InsertObject(BaseObject*,BaseObject*,BaseObject*,Bool,Bool) -> void","receiver":"document","effect":"write","args":["detached_ref","element_or_null","element_or_null","false","true"],"result":"resource"},
+{"method":"insert_material","signature":"BaseDocument::InsertMaterial(BaseMaterial*,BaseMaterial*,Bool) -> void","receiver":"document","effect":"write","args":["detached_ref","element_or_null","false"],"result":"resource"},
+{"method":"remove_element","signature":"GeListNode::Remove() -> void","receiver":"element","effect":"write","args":[],"result":"resource"},
+{"method":"free_object","signature":"BaseObject::Free(BaseObject*&) static -> void","receiver":"document","effect":"write","args":["detached_ref"],"result":"void"},
+{"method":"free_material","signature":"BaseMaterial::Free(BaseMaterial*&) static -> void","receiver":"document","effect":"write","args":["detached_ref"],"result":"void"}
 ]
 
 def rows():

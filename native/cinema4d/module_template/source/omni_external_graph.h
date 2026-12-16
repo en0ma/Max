@@ -117,6 +117,15 @@ class GraphOwner {
     }
 public:
     void invalidate(){leases.clear();}
+    bool references(std::uint32_t id)const{
+        for(const auto& x:edits)if(x.material==id)return true;
+        for(const auto& x:connections)if(x.material==id)return true;
+        for(const auto& x:created_graphs)if(x.material==id)return true;
+        for(const auto& x:created_nodes)if(x.material==id)return true;
+        for(const auto& x:removed_nodes)if(x.material==id)return true;
+        for(const auto& x:grouped_nodes)if(x.material==id)return true;
+        return false;
+    }
     bool verify(const Scope& scope)const{
         for(const auto& entry:removed_nodes){
             maxon::nodes::NodesGraphModelRef graph;
