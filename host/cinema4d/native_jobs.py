@@ -44,18 +44,23 @@ def refs(value,known,depth=0):
         if len(value)>4096:raise ValueError("native job array budget")
         for child in value:refs(child,known,depth+1)
 
-def resolve(value,results):
+def resolve(value,results,document=None):
     if type(value) is dict:
+        if value=={"$document":True} and document is not None:return document
         if "$result" in value:
             out=results[value["$result"]]
             for name in value["path"]:out=out[name]
             return out
-        return {k:resolve(v,results) for k,v in value.items()}
-    if type(value) is list:return [resolve(v,results) for v in value]
+        return {k:resolve(v,results,document) for k,v in value.items()}
+    if type(value) is list:return [resolve(v,results,document) for v in value]
     return value
 
-def validate(plan):
-    rows=contracts();by_id={r["id"]:r for r in rows+composition_catalog(rows)}
+def validate(plan,*,external=False):
+    if external:
+        from capability_registry.external import rows as external_rows
+        by_id={r['id']:r for r in external_rows() if r['method'] not in ('save_copy','polygonize','evaluate')}
+    else:
+        rows=contracts();by_id={r['id']:r for r in rows+composition_catalog(rows)}
     if type(plan) is not list or not 1<=len(plan)<=32:raise ValueError("native job stage budget")
     known=set()
     for stage in plan:
@@ -76,16 +81,36 @@ class NativeJob:
         self.root=Path(root);self.workspace=Path(workspace).resolve(strict=True)
         if self.root.is_symlink() or not self.root.is_dir():raise ValueError("invalid job directory")
         self.manifest=read(self.root/"job.json")
-        if set(self.manifest)!={"schema","contract","plan","plan_sha256"} or self.manifest["schema"]!=1 or self.manifest["contract"]!=contract_digest():
+        self.external=self.manifest.get("schema")==2
+        expected={"schema","contract","plan","plan_sha256"}|({"source_sha256"} if self.external else set())
+        if set(self.manifest)!=expected or self.manifest["schema"] not in (1,2) or self.manifest["contract"]!=self.contract(self.external):
             raise ValueError("native job contract mismatch")
-        self.plan=validate(self.manifest["plan"])
+        if self.external:
+            from host.cinema4d.native_checkpoints import digest,LIMIT
+            if digest(self.root/"source.c4d",LIMIT)!=self.manifest["source_sha256"]:raise ValueError("external job source changed")
+        self.plan=validate(self.manifest["plan"],external=self.external)
         if self.manifest["plan_sha256"]!=hashlib.sha256(encoded(self.plan)).hexdigest():raise ValueError("native job plan changed")
 
+    @staticmethod
+    def contract(external):
+        if not external:return contract_digest()
+        from host.cinema4d.external_checkpoint import contract
+        return contract()
+
     @classmethod
-    def create(cls,root,workspace,plan):
-        plan=validate(plan)
+    def create(cls,root,workspace,plan,*,source=None):
+        plan=validate(plan,external=source is not None)
         root=Path(root);root.mkdir(mode=0o700)
-        data={"schema":1,"contract":contract_digest(),"plan":plan,"plan_sha256":hashlib.sha256(encoded(plan)).hexdigest()}
+        data={"schema":2 if source is not None else 1,"contract":cls.contract(source is not None),"plan":plan,"plan_sha256":hashlib.sha256(encoded(plan)).hexdigest()}
+        if source is not None:
+            from host.cinema4d.native_checkpoints import digest,LIMIT
+            import shutil
+            source=Path(source)
+            if source.suffix.lower()!=".c4d":raise ValueError("C4D source required")
+            original=digest(source,LIMIT)
+            with source.open("rb") as src,(root/"source.c4d").open("xb") as dst:shutil.copyfileobj(src,dst,1024*1024)
+            if digest(root/"source.c4d",LIMIT)!=original or digest(source,LIMIT)!=original:raise ValueError("external source changed during staging")
+            data["source_sha256"]=original
         publish(root/"job.json",encoded(data))
         return cls(root,workspace)
 
@@ -99,8 +124,21 @@ class NativeJob:
         if path.is_symlink() or not path.is_dir():raise ValueError("invalid job checkpoint")
         return path
 
+    def load_checkpoint(self,cp,identity):
+        if self.external:
+            from host.cinema4d.external_checkpoint import load
+            return load(cp,identity[0],identity[2])
+        return load_checkpoint(cp,identity[0],identity[2])
+
+    def continuity(self,checkpoint,previous):
+        if self.external:
+            expected=previous["scene_sha256"] if previous else self.manifest["source_sha256"]
+            if checkpoint["input_sha256"]!=expected or (previous and checkpoint["identity"]!=previous["identity"]):raise ValueError("external checkpoint chain mismatch")
+        elif previous and (checkpoint["namespace"]!=previous["namespace"] or checkpoint["sequence"]<=previous["sequence"] or checkpoint["identity"]!=previous["identity"]):
+            raise ValueError("native job identity continuity")
+
     def status(self):
-        prior=None;results={};cursor=0
+        prior=None;results={};cursor=0;previous=None
         for i,stage in enumerate(self.plan):
             path=self.record_path(i)
             if not path.exists():
@@ -115,8 +153,9 @@ class NativeJob:
             if hashlib.sha256((cp/"checkpoint.json").read_bytes()).hexdigest()!=data["checkpoint_sha256"]:
                 raise ValueError("native job checkpoint record changed")
             identity=data["identity"]
-            checkpoint=load_checkpoint(cp,identity[0],identity[2])
+            checkpoint=self.load_checkpoint(cp,identity)
             if checkpoint["identity"]!=identity:raise ValueError("native job checkpoint identity changed")
+            self.continuity(checkpoint,previous);previous=checkpoint
             prior=data["checkpoint"];results.update(data["results"]);cursor=i+1
         return {"cursor":cursor,"complete":cursor==len(self.plan),"checkpoint":prior,
                 "results":results,"uncertain":cursor<len(self.plan) and self.pending_path(cursor).exists()}
@@ -157,13 +196,11 @@ class NativeJob:
         directory,identity,results=execute(self.plan[index],status["results"],prior)
         directory=Path(directory)
         if directory.resolve()!=self.checkpoint_path(directory.name).resolve():raise ValueError("native job output scope")
-        checkpoint=load_checkpoint(directory,identity[0],identity[2])
+        checkpoint=self.load_checkpoint(directory,identity)
         if checkpoint["identity"]!=list(identity):raise ValueError("native job output identity")
         if set(results)!={c["key"] for c in self.plan[index]}:raise ValueError("native job output keys")
-        if prior:
-            old=load_checkpoint(prior,identity[0],identity[2])
-            if checkpoint["namespace"]!=old["namespace"] or checkpoint["sequence"]<=old["sequence"]:
-                raise ValueError("native job identity continuity")
+        old=self.load_checkpoint(prior,identity) if prior else None
+        self.continuity(checkpoint,old)
         data={"index":index,"prior":status["checkpoint"],"checkpoint":directory.name,
             "checkpoint_sha256":hashlib.sha256((directory/"checkpoint.json").read_bytes()).hexdigest(),
             "results":results,"identity":list(identity),"plan_sha256":self.manifest["plan_sha256"]}
@@ -189,23 +226,35 @@ class LocalTools:
             self.functions[fn.__name__]=fn;return fn
         return bind
 
-def execute_stage(args,stage,prior_results,prior):
+def execute_stage(args,stage,prior_results,prior,*,job=None):
     from host.cinema4d.scene_mcp import register
     from host.cinema4d.native_mcp import enabled_opcodes
-    local=SimpleNamespace(**vars(args));local.resume=prior
+    local=SimpleNamespace(**vars(args));external=job is not None and job.external
+    local.resume=None if external else prior
+    local.input=(prior/"external-result.c4d" if prior else job.root/"source.c4d") if external else None
     with launch(local) as (worker,manifest,identity):
-        tools=LocalTools()
-        register(tools,Session(worker,manifest,identity),manifest,start_sequence=worker.sequence,
-                 namespace=worker.namespace,enabled_opcodes=enabled_opcodes(manifest))
+        if external and prior:
+            previous=job.load_checkpoint(prior,identity)
+            if previous["identity"]!=list(identity):raise ValueError("external resume host build changed")
+        tools=LocalTools();session=Session(worker,manifest,identity);discovery=None
+        if external:
+            from host.cinema4d.external_session import ExternalSession
+            discovery=ExternalSession(worker);session.discovery=discovery
+        register(tools,session,manifest,start_sequence=worker.sequence,
+                 namespace=worker.namespace,enabled_opcodes=[] if external else enabled_opcodes(manifest),discovery=discovery)
         results=dict(prior_results);stage_results={}
         invoke=tools.functions["invoke_capability"]
         for call in stage:
-            result=invoke(call["capability_id"],resolve(call["arguments"],results))
+            result=invoke(call["capability_id"],resolve(call["arguments"],results,worker.namespace+":document" if external else None))
             if result.isError or result.structuredContent["capability_id"]!=call["capability_id"]:raise RuntimeError("native job invocation failed")
             value=result.structuredContent["result"]
             results[call["key"]]=value;stage_results[call["key"]]=value
-        save_id=next(r["id"] for r in contracts() if r["opcode"]==10)
-        result=invoke(save_id,{})
+        if external:
+            save_id=next(r["id"] for r in discovery.rows.values() if r["method"]=="save_copy")
+            result=invoke(save_id,{"receiver_id":worker.namespace+":document","arguments":[]})
+        else:
+            save_id=next(r["id"] for r in contracts() if r["opcode"]==10)
+            result=invoke(save_id,{})
         if result.isError or worker.scene is None:raise RuntimeError("native job checkpoint not published")
         return worker.directory,identity,stage_results
 
@@ -215,15 +264,16 @@ def main():
     parser.add_argument("--job",type=Path,required=True)
     parser.add_argument("--workspace",type=Path,required=True)
     parser.add_argument("--plan",type=Path)
+    parser.add_argument("--input",type=Path,help="Create an external-document job from a trusted source copy")
     parser.add_argument("--cursor",type=int)
     for name in ("commandline","module","catalog","archive"):parser.add_argument("--"+name,type=Path)
     parser.add_argument("--confirm-authorized-host",action="store_true")
     args=parser.parse_args()
-    job=NativeJob.create(args.job,args.workspace,read(args.plan)) if args.action=="create" else NativeJob(args.job,args.workspace)
+    job=NativeJob.create(args.job,args.workspace,read(args.plan),source=args.input) if args.action=="create" else NativeJob(args.job,args.workspace)
     if args.action=="advance":
         if not args.confirm_authorized_host or any(getattr(args,k) is None for k in ("commandline","module","catalog","archive")):
             parser.error("advance requires the authorized native build and host")
-        job.advance(args.cursor,lambda stage,results,prior:execute_stage(args,stage,results,prior))
+        job.advance(args.cursor,lambda stage,results,prior:execute_stage(args,stage,results,prior,job=job))
     elif args.action=="recover":job.recover(args.cursor)
     print(json.dumps(job.status(),indent=2))
 if __name__=="__main__":main()

@@ -152,5 +152,8 @@ class ExternalSession:
             if value is not True:raise RuntimeError("external save receipt")
             path=self.worker.directory/("external-evaluated.c4d" if row["method"]=="polygonize" else "external-result.c4d")
             out["artifact"]={"path":str(path),"sha256":digest(path,512*1024*1024)}
+            if row["method"]=="save_copy" and getattr(self.worker,"identity",None) is not None:
+                from host.cinema4d.external_checkpoint import publish
+                publish(self.worker.directory,self.worker.identity,self.namespace,self.seq)
             self.worker.scene=out["artifact"];self.closed=True
         return {"status":"verified","result":out}

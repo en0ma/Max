@@ -46,3 +46,5 @@ Build gate: the previous CMake failure was for the incorrect plural `assets.fram
 Graph construction candidates now include empty graph creation, native supported-asset discovery and direct AddChild with default arguments, scoped post-commit node leases and asset identity/version verification after reopen. Additional template arguments, nested group construction, deletions and general typed attributes remain outstanding.
 
 External parameters now have common native description traversal and GeData read/write codecs, exact description path resolution and edited-value save/reopen verification. Custom data, resource links, arbitrary structural mutation and broader plugin side-effect verification still need native policy and evidence.
+
+External authored-copy jobs now share the native stage controller and recovery lock, bind every checkpoint to its exact input and output bytes and native build identity, and require fresh process-scoped resource discovery. Solver state is not resumable; the checkpoint verifies the bounded external observer, not complete plugin-state equivalence.
