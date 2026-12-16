@@ -47,7 +47,7 @@ Status convert(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r
     OwnedResource<BaseObject,release_object> owned(result);
     if(result->GetType()!=Opolygon||result->GetDown()||result->GetFirstCTrack()||result->GetFirstShader())return Status::failed;
     auto* mesh=static_cast<PolygonObject*>(result);
-    if(mesh->GetNgonCount()!=0||mesh->GetPointCount()<3||mesh->GetPolygonCount()<1)return Status::failed;
+    if(mesh->GetPointCount()<3||mesh->GetPolygonCount()<1)return Status::failed;
     seen=0;
     for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext()){
         if(++seen>2||(tag->GetType()!=Tuvw&&tag->GetType()!=Tphong)||tag->GetFirstCTrack()||tag->GetFirstShader())return Status::failed;

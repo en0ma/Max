@@ -13,22 +13,25 @@ class StructureOwner {
     std::size_t detached_count=0;
     std::vector<double> detached_mesh;
     std::vector<double> detached_mesh_tags;
+    std::vector<double> detached_topology;
     bool issue(Result& out,std::size_t count){
         if(next>=0x4ffffffeu)return false;
         detached_id=++next;detached_count=count;out=ResourceValue{detached_id};return true;
     }
-    void clear_id(){detached_id=0;detached_count=0;detached_mesh.clear();detached_mesh_tags.clear();}
+    void clear_id(){detached_id=0;detached_count=0;detached_mesh.clear();detached_mesh_tags.clear();detached_topology.clear();}
     bool observe_detached_mesh(BaseObject* target){
         std::size_t budget=262144;
-        detached_mesh.clear();detached_mesh_tags.clear();
-        return target&&target->GetType()==Opolygon&&Observation::observe_mesh(target,detached_mesh,budget)&&Observation::observe_mesh_tags(target,detached_mesh_tags,budget);
+        detached_mesh.clear();detached_mesh_tags.clear();detached_topology.clear();
+        return target&&target->GetType()==Opolygon&&Observation::observe_mesh(target,detached_mesh,budget)&&Observation::observe_mesh_tags(target,detached_mesh_tags,budget)&&mesh_topology::observe(static_cast<PolygonObject*>(target),detached_topology,budget);
     }
     bool matches_detached_mesh(BaseObject* target)const{
         if(detached_mesh.empty())return true;
         std::vector<double> mesh;
         std::vector<double> tags;
+        std::vector<double> topology;
         std::size_t budget=262144;
-        if(!Observation::observe_mesh(target,mesh,budget)||!Observation::observe_mesh_tags(target,tags,budget)||
+        if(target->GetType()!=Opolygon||!Observation::observe_mesh(target,mesh,budget)||!Observation::observe_mesh_tags(target,tags,budget)||
+           !mesh_topology::observe(static_cast<PolygonObject*>(target),topology,budget)||topology!=detached_topology||
            mesh.size()!=detached_mesh.size()||tags.size()!=detached_mesh_tags.size())return false;
         for(std::size_t i=0;i<mesh.size();++i)if(!near(mesh[i],detached_mesh[i]))return false;
         for(std::size_t i=0;i<tags.size();++i)if(!near(tags[i],detached_mesh_tags[i]))return false;

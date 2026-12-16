@@ -63,7 +63,7 @@ inline bool postcondition(const Command& command,PolygonObject* mesh,
     return triangles==previous_triangles+2*split_quads;
 }
 class Owner {
-    struct Edit {std::uint32_t id;std::vector<double> mesh;};
+    struct Edit {std::uint32_t id;std::vector<double> mesh;std::vector<double> topology;};
     std::vector<Edit> edits;
     bool poisoned=false;
 public:
@@ -79,6 +79,9 @@ public:
             std::vector<double> actual;
             if(!geometry(static_cast<PolygonObject*>(entry->object),actual)||actual.size()!=edit.mesh.size())return false;
             for(std::size_t i=0;i<actual.size();++i)if(!near(actual[i],edit.mesh[i]))return false;
+            std::vector<double> topology;
+            std::size_t budget=262144;
+            if(!mesh_topology::observe(static_cast<PolygonObject*>(entry->object),topology,budget)||topology!=edit.topology)return false;
         }
         return true;
     }
@@ -109,8 +112,11 @@ public:
                 if(!item||item->object!=mesh||!input.matches(mesh))return false;
                 std::vector<double> after;
                 if(!geometry(mesh,after))return false;
-                if(prior==edits.end())edits.push_back({r.receiver,std::move(after)});
-                else prior->mesh=std::move(after);
+                std::vector<double> topology;
+                std::size_t budget=262144;
+                if(!mesh_topology::observe(mesh,topology,budget))return false;
+                if(prior==edits.end())edits.push_back({r.receiver,std::move(after),std::move(topology)});
+                else {prior->mesh=std::move(after);prior->topology=std::move(topology);}
                 poisoned=false;
                 if(!verify(live)){poisoned=true;return false;}
                 return true;
@@ -176,8 +182,11 @@ public:
                 std::vector<double> after;
                 if(!editable(mesh)||!geometry(mesh,after)||!postcondition(*command,mesh,before,after,split_quads,previous_triangles))return false;
                 if(command->post==Post::selection_inverse&&!selection.observe(true,&selected_result))return false;
-                if(prior==edits.end())edits.push_back({r.receiver,std::move(after)});
-                else prior->mesh=std::move(after);
+                std::vector<double> topology;
+                std::size_t budget=262144;
+                if(!mesh_topology::observe(mesh,topology,budget))return false;
+                if(prior==edits.end())edits.push_back({r.receiver,std::move(after),std::move(topology)});
+                else {prior->mesh=std::move(after);prior->topology=std::move(topology);}
                 poisoned=false;
                 if(!verify(live)){poisoned=true;return false;}
                 return true;

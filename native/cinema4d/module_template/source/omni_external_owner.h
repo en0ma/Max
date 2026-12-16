@@ -22,6 +22,7 @@
 #include "maxon/nodesgraph.h"
 #include "maxon/assets.h"
 #endif
+#include "omni_mesh_topology.h"
 namespace omni::external {
 using native_call::Status;
 using native_call::Result;
@@ -138,6 +139,7 @@ struct Observation {
         std::vector<std::size_t> shader_parents;
         std::vector<double> mesh;
         std::vector<double> mesh_tags;
+        std::vector<double> topology;
         VectorValue frozen_pos{};
         VectorValue frozen_rot{};
         VectorValue frozen_scale{};
@@ -199,17 +201,24 @@ struct Observation {
                     for(const auto& v:{corners.a,corners.b,corners.c,corners.d})
                         for(auto x:copied(v)){if(!std::isfinite(x))return false;out.push_back(x);}
                 }
+                if(!mesh_topology::selection(&uvw->GetPinSelection(),4*count,out,budget))return false;
             }else if(tag->GetType()==Tphong){
                 if(budget<5)return false;
                 budget-=5;out.push_back(Tphong);
                 for(auto id:{PHONGTAG_PHONG_ANGLELIMIT,PHONGTAG_PHONG_ANGLE,PHONGTAG_PHONG_USEEDGES,PHONGTAG_STYLE}){
                     GeData value;
-                    if(!tag->GetParameter(DescID(DescLevel(id)),value,DESCFLAGS_GET::NONE))return false;
+                    DescID parameter;
+                    parameter.PushId(DescLevel(id));
+                    if(!tag->GetParameter(parameter,value,DESCFLAGS_GET::NONE))return false;
                     if(id==PHONGTAG_PHONG_ANGLE){
+                        if(value.GetType()!=DA_REAL)return false;
                         const auto angle=value.GetFloat();
                         if(!std::isfinite(angle))return false;
                         out.push_back(angle);
-                    }else out.push_back(value.GetInt32());
+                    }else {
+                        if(value.GetType()!=DA_LONG)return false;
+                        out.push_back(value.GetInt32());
+                    }
                 }
             }
         }
@@ -233,6 +242,7 @@ struct Observation {
             if(item.object){
                 row.frozen_pos=copied(item.object->GetFrozenPos());row.frozen_rot=copied(item.object->GetFrozenRot());row.frozen_scale=copied(item.object->GetFrozenScale());
                 if(!observe_mesh(item.object,row.mesh,budget)||!observe_mesh_tags(item.object,row.mesh_tags,budget)||!equal_vector(row.frozen_pos,row.frozen_pos)||!equal_vector(row.frozen_rot,row.frozen_rot)||!equal_vector(row.frozen_scale,row.frozen_scale))return false;
+                if(item.object->GetType()==Opolygon&&!mesh_topology::observe(static_cast<PolygonObject*>(item.object),row.topology,budget))return false;
                 row.pos=copied(item.object->GetRelPos());row.rot=copied(item.object->GetRelRot());row.scale=copied(item.object->GetRelScale());
                 for(auto* tag=item.object->GetFirstTag();tag;tag=tag->GetNext()){
                     if(row.tag_types.size()>=1024)return false;
@@ -257,7 +267,7 @@ struct Observation {
         if(fps!=other.fps||!near(seconds,other.seconds)||rows.size()!=other.rows.size())return false;
         for(std::size_t i=0;i<rows.size();++i){
             const auto& a=rows[i];const auto& b=other.rows[i];
-            if(a.name!=b.name||a.type!=b.type||a.parent!=b.parent||a.object!=b.object||a.tag_types!=b.tag_types||a.tag_names!=b.tag_names||a.shader_types!=b.shader_types||a.shader_names!=b.shader_names||a.shader_parents!=b.shader_parents||a.track_ids!=b.track_ids||a.mesh.size()!=b.mesh.size()||a.mesh_tags.size()!=b.mesh_tags.size()||
+            if(a.name!=b.name||a.type!=b.type||a.parent!=b.parent||a.object!=b.object||a.tag_types!=b.tag_types||a.tag_names!=b.tag_names||a.shader_types!=b.shader_types||a.shader_names!=b.shader_names||a.shader_parents!=b.shader_parents||a.track_ids!=b.track_ids||a.mesh.size()!=b.mesh.size()||a.mesh_tags.size()!=b.mesh_tags.size()||a.topology!=b.topology||
                !equal_vector(a.frozen_pos,b.frozen_pos)||!equal_vector(a.frozen_rot,b.frozen_rot)||!equal_vector(a.frozen_scale,b.frozen_scale)||
                !equal_vector(a.pos,b.pos)||!equal_vector(a.rot,b.rot)||!equal_vector(a.scale,b.scale))return false;
             for(std::size_t j=0;j<a.mesh.size();++j)if(!near(a.mesh[j],b.mesh[j]))return false;
