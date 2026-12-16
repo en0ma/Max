@@ -46,6 +46,7 @@ COMMANDS={
     ),"post":"growth"},
     "MCOMMAND_SELECTINVERSE":{"modes":("polygon","point","edge"),"settings":(),"post":"selection_inverse"},
     "MCOMMAND_DELETE":{"modes":("point","polygon"),"settings":(),"post":"shrink"},
+    "MCOMMAND_SPLIT":{"modes":("polygon",),"settings":(("MDATA_SPLIT_KEEPPOLYGONS","bool",1,1),),"post":"detached_polygon"},
     "MCOMMAND_JOIN":{"modes":("all",),"settings":(("MDATA_JOIN_MERGE_SELTAGS","bool",0,0),),"post":"detached_polygon"},
     "MCOMMAND_MAKEEDITABLE":{"modes":("all",),"settings":(),"post":"detached_polygon"},
     "MCOMMAND_CURRENTSTATETOOBJECT":{"modes":("all",),"settings":(

@@ -12,6 +12,7 @@ inline constexpr Command commands[]={
     {"ID_MODELING_EXTRUDE_INNER_TOOL", ID_MODELING_EXTRUDE_INNER_TOOL, false, true, false, false, Post::growth, 6, {{{MDATA_EXTRUDEINNER_OFFSET, SettingKind::real, 0.001, 1000}, {MDATA_EXTRUDEINNER_VARIANCE, SettingKind::real, 0, 0}, {MDATA_EXTRUDEINNER_SUBDIVISION, SettingKind::integer, 0, 0}, {MDATA_EXTRUDEINNER_CREATENGONS, SettingKind::boolean, 0, 0}, {MDATA_EXTRUDEINNER_PRESERVEGROUPS, SettingKind::boolean, 0, 1}, {MDATA_EXTRUDEINNER_ANGLE, SettingKind::real, 0, 3.141592653589793}}}},
     {"MCOMMAND_SELECTINVERSE", MCOMMAND_SELECTINVERSE, false, true, true, true, Post::selection_inverse, 0, {{}}},
     {"MCOMMAND_DELETE", MCOMMAND_DELETE, false, true, true, false, Post::shrink, 0, {{}}},
+    {"MCOMMAND_SPLIT", MCOMMAND_SPLIT, false, true, false, false, Post::detached_polygon, 1, {{{MDATA_SPLIT_KEEPPOLYGONS, SettingKind::boolean, 1, 1}}}},
     {"MCOMMAND_JOIN", MCOMMAND_JOIN, true, false, false, false, Post::detached_polygon, 1, {{{MDATA_JOIN_MERGE_SELTAGS, SettingKind::boolean, 0, 0}}}},
     {"MCOMMAND_MAKEEDITABLE", MCOMMAND_MAKEEDITABLE, true, false, false, false, Post::detached_polygon, 0, {{}}},
     {"MCOMMAND_CURRENTSTATETOOBJECT", MCOMMAND_CURRENTSTATETOOBJECT, true, false, false, false, Post::detached_polygon, 4, {{{MDATA_CURRENTSTATETOOBJECT_INHERITANCE, SettingKind::boolean, 0, 0}, {MDATA_CURRENTSTATETOOBJECT_KEEPANIMATION, SettingKind::boolean, 0, 0}, {MDATA_CURRENTSTATETOOBJECT_NOGENERATE, SettingKind::boolean, 0, 0}, {MDATA_CURRENTSTATETOOBJECT_LOD, SettingKind::real, 1, 1}}}},

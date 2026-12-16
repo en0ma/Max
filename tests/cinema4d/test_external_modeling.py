@@ -176,3 +176,17 @@ class ModelingTests(unittest.TestCase):
         w.data=(1,0,0,-1,-1,1,0,0,-1)
         with self.assertRaises(RuntimeError):s.invoke(ident,args)
         with self.assertRaises(ValueError):s.prepare(ident,{**args,"arguments":["private.unreviewed"]})
+
+    def test_native_split_keeps_source_and_returns_detached_resource(self):
+        from host.cinema4d.native_wire import ResourceArgument
+        class SplitWorker(Worker):
+            def exchange_contextual(self,ident,receiver,args):
+                super().exchange_contextual(ident,receiver,args)
+                return "verified",[ResourceArgument(0x40000001)]
+        w=SplitWorker();s=ExternalSession(w)
+        ident=next(r["id"] for r in s.rows.values() if r["method"]=="modeling_command")
+        args={"receiver_id":w.namespace+":e1","arguments":["MCOMMAND_SPLIT","polygon",[1,3],{"MDATA_SPLIT_KEEPPOLYGONS":True}]}
+        self.assertEqual(s.invoke(ident,args)["result"]["value"],w.namespace+":d1073741825")
+        self.assertEqual(w.last[1][2:], [IndexBufferArgument((1,3)),RealBufferArgument((1.,))])
+        for mode,indices,keep in (("all",[],True),("polygon",[],True),("polygon",[1],False)):
+            with self.assertRaises(ValueError):request("MCOMMAND_SPLIT",mode,indices,{"MDATA_SPLIT_KEEPPOLYGONS":keep})

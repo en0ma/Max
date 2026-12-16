@@ -33,6 +33,39 @@ inline bool join_source(BaseObject* source,Int32& points,Int32& faces){
     }
     return count>=2;
 }
+// Verify Split against the selected source faces by their actual ordered
+// corner positions, independent of native point numbering and face order.
+// Cyclic start-corner changes are allowed, reversed winding is not.
+using FaceCoordinates=std::array<double,13>;
+inline bool split_faces(const PolygonObject* mesh,const std::vector<std::int32_t>& indices,std::vector<FaceCoordinates>& out){
+    if(!mesh||mesh->GetNgonCount()||mesh->GetPointCount()<3||mesh->GetPointCount()>4096||
+       mesh->GetPolygonCount()<1||mesh->GetPolygonCount()>4096||indices.empty()||indices.size()>4096)return false;
+    const auto* points=mesh->GetPointR();
+    const auto* faces=mesh->GetPolygonR();
+    if(!points||!faces)return false;
+    for(auto index:indices){
+        if(index<0||index>=mesh->GetPolygonCount())return false;
+        const auto& face=faces[index];
+        const Int32 corners[]={face.a,face.b,face.c,face.d};
+        const Int32 count=face.c==face.d?3:4;
+        for(Int32 k=0;k<count;++k)if(corners[k]<0||corners[k]>=mesh->GetPointCount())return false;
+        FaceCoordinates canonical{};
+        for(Int32 start=0;start<count;++start){
+            FaceCoordinates candidate{};
+            candidate[0]=count;
+            for(Int32 k=0;k<count;++k){
+                const auto& p=points[corners[(start+k)%count]];
+                if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z))return false;
+                const auto offset=1+3*static_cast<std::size_t>(k);
+                candidate[offset]=p.x;candidate[offset+1]=p.y;candidate[offset+2]=p.z;
+            }
+            if(start==0||candidate<canonical)canonical=candidate;
+        }
+        out.push_back(canonical);
+    }
+    std::sort(out.begin(),out.end());
+    return true;
+}
 inline bool convertible_source(BaseObject* source,bool evaluated){
     if(!source||!convertible_tags(source))return false;
     if(primitive_source(source->GetType()))return !source->GetDown();
@@ -49,12 +82,16 @@ Status convert(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r
                Result& out,StructureOwner& structure,Invalidate invalidate){
     if(!GeIsMainThread()||structure.pending())return Status::invalid_arguments;
     if(r.count!=4||!valid_arg<TextValue>(r.arguments[0])||
-       !valid_arg<std::int32_t>(r.arguments[1])||std::get<std::int32_t>(r.arguments[1])!=0||
-       !valid_arg<native_call::IndexBuffer>(r.arguments[2])||!std::get<native_call::IndexBuffer>(r.arguments[2]).values.empty()||
+       !valid_arg<std::int32_t>(r.arguments[1])||
+       !valid_arg<native_call::IndexBuffer>(r.arguments[2])||
        !valid_arg<native_call::RealBuffer>(r.arguments[3]))return Status::invalid_arguments;
     const auto* command=find_command(std::get<TextValue>(r.arguments[0]).value);
     if(!command||command->post!=Post::detached_polygon)return Status::invalid_arguments;
     const bool evaluated=command->id==MCOMMAND_CURRENTSTATETOOBJECT;
+    const bool split=command->id==MCOMMAND_SPLIT;
+    const auto mode=std::get<std::int32_t>(r.arguments[1]);
+    const auto& indices=std::get<native_call::IndexBuffer>(r.arguments[2]).values;
+    if(split?(mode!=1||indices.empty()):(mode!=0||!indices.empty()))return Status::invalid_arguments;
     BaseContainer options;
     if(!settings(*command,std::get<native_call::RealBuffer>(r.arguments[3]),options))return Status::invalid_arguments;
     const auto* entry=scope.get(r.receiver);
@@ -63,7 +100,14 @@ Status convert(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r
     const bool join=command->id==MCOMMAND_JOIN;
     Int32 joined_points=0;
     Int32 joined_faces=0;
-    if(source->GetDocument()!=doc||!(join?join_source(source,joined_points,joined_faces):convertible_source(source,evaluated)))return Status::invalid_arguments;
+    if(source->GetDocument()!=doc)return Status::invalid_arguments;
+    std::vector<FaceCoordinates> selected_faces;
+    if(split){
+        if(source->GetType()!=Opolygon||!editable(static_cast<PolygonObject*>(source)))return Status::invalid_arguments;
+        auto* mesh=static_cast<PolygonObject*>(source);
+        ComponentSelection selection(mesh,1);
+        if(!selection.prepare(indices)||!split_faces(mesh,indices,selected_faces))return Status::invalid_arguments;
+    }else if(!(join?join_source(source,joined_points,joined_faces):convertible_source(source,evaluated)))return Status::invalid_arguments;
     Observation before;
     if(!before.collect(doc,scope))return Status::invalid_arguments;
     AutoAlloc<BaseDocument> scratch;
@@ -74,11 +118,15 @@ Status convert(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r
     if(!clone)return Status::failed;
     scratch->InsertObject(clone,nullptr,nullptr);
     if(clone->GetDocument()!=scratch)return Status::failed;
+    if(split){
+        ComponentSelection selection(static_cast<PolygonObject*>(clone),1);
+        if(!selection.prepare(indices)||!selection.apply())return Status::failed;
+    }
     ModelingCommandData data;
     data.doc=scratch;
     data.op=clone;
     data.bc=&options;
-    data.mode=MODELINGCOMMANDMODE::ALL;
+    data.mode=split?MODELINGCOMMANDMODE::POLYGONSELECTION:MODELINGCOMMANDMODE::ALL;
     data.flags=MODELINGCOMMANDFLAGS::NONE;
     invalidate();
     if(!SendModelingCommand(command->id,data)||!data.result)return Status::failed;
@@ -105,6 +153,13 @@ Status convert(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r
     auto* mesh=static_cast<PolygonObject*>(result);
     if(mesh->GetPointCount()<3||mesh->GetPolygonCount()<1)return Status::failed;
     if(join&&(mesh->GetPointCount()!=joined_points||mesh->GetPolygonCount()!=joined_faces||mesh->GetNgonCount()))return Status::failed;
+    if(split){
+        if(static_cast<std::size_t>(mesh->GetPolygonCount())!=indices.size())return Status::failed;
+        std::vector<std::int32_t> all;
+        for(Int32 i=0;i<mesh->GetPolygonCount();++i)all.push_back(i);
+        std::vector<FaceCoordinates> actual;
+        if(!split_faces(mesh,all,actual)||actual!=selected_faces)return Status::failed;
+    }
     std::size_t seen=0;
     for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext()){
         if(++seen>2||(tag->GetType()!=Tuvw&&tag->GetType()!=Tphong)||tag->GetFirstCTrack()||tag->GetFirstShader())return Status::failed;
