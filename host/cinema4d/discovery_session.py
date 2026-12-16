@@ -19,7 +19,7 @@ from host.cinema4d.native_wire import WireReadBackend
 FIELDS=("id","signature","review_id","argument_bounds","result_bounds")
 
 class DiscoverySession:
-    def __init__(self,scene,archive,object_evidence,link_evidence,manifest,identity,*,plugin_file,observer,permissions):
+    def __init__(self,scene,archive,object_evidence,link_evidence,manifest,identity,*,plugin_file,observer,permissions,discovery_persistence=None):
         sdk,host,binary=identity
         with Path(plugin_file).open("rb") as f:
             if hashlib.file_digest(f,"sha256").hexdigest()!=binary:raise ValueError("native plugin file identity mismatch")
@@ -38,6 +38,13 @@ class DiscoverySession:
                 raise ValueError("host review differs from compiled owner policy")
         available={r["id"]:r for r in plan(archive)[0]}
         bindings=[(describe_mutation if "readback_id" in r else describe)(available[r["id"]]) for r in selected]
+        if discovery_persistence is not None:
+            if discovery_persistence.identity!=tuple(identity) or discovery_persistence.marker!=link_evidence["owner_policy_sha256"]:
+                raise ValueError("discovery persistence identity mismatch")
+            prior=getattr(scene,"discovery_journal",None)
+            if prior is not None and prior.policy.digest!=discovery_persistence.digest:
+                raise ValueError("discovery persistence policy changed")
+            if prior is None:scene.discovery_journal=discovery_persistence.journal()
         self.scene=scene;self.owner=get_ident();self.closed=False
         self.namespace=scene.nonce
         def guard(kind,resource,signature,args):
@@ -98,9 +105,20 @@ class DiscoverySession:
         result=future.result()
         if result["status"]=="state_uncertain":self.scene.closed=True
         if row is not None and row["effect"]=="write" and result["status"]=="verified":
-            # The managed checkpoint verifier does not yet persist additional
-            # discovery property receipts. Never label such a scene verified.
-            self.scene.discovery_writes_uncheckpointed=True
+            journal=getattr(self.scene,"discovery_journal",None)
+            if journal is None:self.scene.discovery_writes_uncheckpointed=True
+            else:
+                try:journal.record(self.scene.doc,signature,int(receiver_id.split(":")[1]),result["result"]["value"])
+                except Exception:
+                    self.scene.closed=True
+                    return {"id":request["id"],"status":"state_uncertain"}
+        elif result["status"]=="verified":
+            journal=getattr(self.scene,"discovery_journal",None)
+            if journal is not None:
+                try:journal.verify(self.scene.doc)
+                except Exception:
+                    self.scene.closed=True
+                    return {"id":request["id"],"status":"state_uncertain"}
         return result
     def close(self):
         if get_ident()!=self.owner:raise RuntimeError("wrong discovery owner")

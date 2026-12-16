@@ -73,7 +73,7 @@ class LiveScene:
         self.closed=False
         self.seq=0
     @classmethod
-    def resume(cls,nonce,plugin_id,checkpoint,*,scene_path,receipt_path,preview_path):
+    def resume(cls,nonce,plugin_id,checkpoint,*,scene_path,receipt_path,preview_path,discovery_persistence=None):
         import c4d
         from host.cinema4d.sessions import restore_expected, canonical
         self=cls.__new__(cls)
@@ -83,6 +83,11 @@ class LiveScene:
         self.import_provenance=checkpoint.get("import_provenance")
         self.seq=checkpoint["sequence"]
         self.expected,self.materials=restore_expected(checkpoint)
+        if "discovery" in checkpoint:
+            if discovery_persistence is None:raise ValueError("discovery checkpoint requires local persistence policy")
+            self.discovery_journal=discovery_persistence.journal(checkpoint["discovery"])
+            if any(receiver not in self.expected for _,receiver in self.discovery_journal.entries):
+                raise ValueError("discovery checkpoint receiver missing")
         self.doc=c4d.documents.LoadDocument(str(checkpoint["path"]),c4d.SCENEFILTER_OBJECTS|c4d.SCENEFILTER_MATERIALS,None)
         if self.doc is None: raise RuntimeError("checkpoint load failed")
         self.root=self.doc.GetFirstObject()
@@ -113,7 +118,7 @@ class LiveScene:
         c4d.documents.SetActiveDocument(self.doc)
         return self
 
-    def verify(self,doc,name):
+    def verify(self,doc,name,*,verify_discovery=True):
         c4d=self.c4d
         root=doc.GetFirstObject()
         if root is None or root.GetName()!=name or root.GetType()!=c4d.Onull or root.GetNext() is not None:
@@ -176,6 +181,8 @@ class LiveScene:
                 obj=obj.GetNext()
         visit(root.GetDown(),0)
         if seen!=set(self.expected): raise RuntimeError("missing objects")
+        journal=getattr(self,"discovery_journal",None)
+        if verify_discovery and journal is not None:journal.verify(doc)
     def edit_state(self):
         c4d=self.c4d
         def vector(v): return (v.x,v.y,v.z)
@@ -251,7 +258,8 @@ class LiveScene:
                 raise RuntimeError("native discovery receipt missing")
             response=bytes.fromhex(name[len(receipt_prefix):])
             decode_result(raw,response)
-            self.verify(self.doc,name)
+            # The dispatcher records a newly verified value after the call.
+            self.verify(self.doc,name,verify_discovery=False)
             return response
         except Exception:
             self.closed=True
@@ -438,7 +446,11 @@ class LiveScene:
                     raise RuntimeError("scene save failed")
                 loaded=c4d.documents.LoadDocument(str(scene),c4d.SCENEFILTER_OBJECTS|c4d.SCENEFILTER_MATERIALS,None)
                 if loaded is None: raise RuntimeError("scene reopen failed")
-                self.verify(loaded,"OmniBridge Composed Scene")
+                try:self.verify(loaded,"OmniBridge Composed Scene")
+                finally:c4d.documents.KillDocument(loaded)
                 Path(self.receipt_path or os.environ["OMNI_COMPOSED_RECEIPT"]).write_text(json.dumps({"nonce":self.nonce,"objects":len(self.expected),"materials":len(self.materials),"calls":self.seq,"saved":True,"reopened":True,"preview":self.preview}),encoding="utf-8")
+                self.discovery_save_verified=True
                 print("OmniBridge: composed scene saved and reopened",flush=True)
+            journal=getattr(self,"discovery_journal",None)
+            if journal is not None:journal.verify(self.doc)
         return response

@@ -45,6 +45,12 @@ class Checkpoints:
         data={"schema":1,"identity":self.identity,"contract":contract_digest(),"sequence":scene.seq,
               "sha256":digest(path),"expected":canonical(scene.expected),"materials":canonical(scene.materials),
               "state":canonical(scene.edit_state())}
+        if getattr(scene,"discovery_writes_uncheckpointed",False):raise ValueError("unverified discovery writes")
+        journal=getattr(scene,"discovery_journal",None)
+        if journal is not None and journal.entries:
+            if not getattr(scene,"discovery_save_verified",False):raise ValueError("discovery save not verified")
+            journal.verify(scene.doc)
+            data["discovery"]=journal.snapshot()
         provenance=getattr(scene,"import_provenance",None)
         if provenance is not None: data["import_provenance"]=canonical(provenance)
         # Atomic publication only after verified scene save/reopen.
@@ -88,15 +94,22 @@ class SceneSessions:
         self.discovery_sessions={}
     def _check(self):
         if get_ident()!=self.owner: raise RuntimeError("wrong owner thread")
-    def open(self,checkpoint=None):
+    def open(self,checkpoint=None,*,discovery_persistence=None):
         self._check()
         if len(self.sessions)+len(self.external_editors)>=self.capacity: raise ValueError("session capacity exhausted")
         from host.cinema4d.scene_owner import SceneOwner
         key=secrets.token_hex(16)
         scene_path,receipt_path,preview_path,_=self.store.paths(key)
         kwargs=dict(scene_path=scene_path,receipt_path=receipt_path,preview_path=preview_path)
-        scene=(self.scene_type(key,self.plugin_id,**kwargs) if checkpoint is None else
-               self.scene_type.resume(key,self.plugin_id,self.store.load(checkpoint),**kwargs))
+        if discovery_persistence is not None:
+            if discovery_persistence.identity!=tuple(self.identity):raise ValueError("discovery persistence identity mismatch")
+            if checkpoint is None:raise ValueError("install discovery persistence when binding a new scene")
+            kwargs["discovery_persistence"]=discovery_persistence
+        data=self.store.load(checkpoint) if checkpoint is not None else None
+        if data is not None and "discovery" in data and discovery_persistence is None:
+            raise ValueError("discovery checkpoint requires local persistence policy")
+        scene=(self.scene_type(key,self.plugin_id,**kwargs) if data is None else
+               self.scene_type.resume(key,self.plugin_id,data,**kwargs))
         owner=SceneOwner(scene.execute,self.manifest,self.identity,start_sequence=scene.seq)
         self.sessions[key]=(scene,owner)
         return key
@@ -235,7 +248,7 @@ class SceneSessions:
                 if discovery is not None:discovery.close()
         register(server,Transport(),self.manifest,start_sequence=scene.seq,namespace=key,discovery=discovery)
         self.bound.add(key)
-    def bind_combined_mcp(self,key,server,archive,object_evidence,link_evidence,manifest,*,plugin_file,observer,permissions):
+    def bind_combined_mcp(self,key,server,archive,object_evidence,link_evidence,manifest,*,plugin_file,observer,permissions,discovery_persistence=None):
         """One generic MCP catalog over the managed and installed discovery routes."""
         self._check()
         if key in self.bound:raise ValueError("session already bound")
@@ -243,13 +256,13 @@ class SceneSessions:
         if scene.closed or owner.closed or scene.transaction is not None:raise ValueError("invalid discovery binding context")
         from host.cinema4d.discovery_session import DiscoverySession
         discovery=DiscoverySession(scene,archive,object_evidence,link_evidence,manifest,self.identity,
-            plugin_file=plugin_file,observer=observer,permissions=permissions)
+            plugin_file=plugin_file,observer=observer,permissions=permissions,discovery_persistence=discovery_persistence)
         try:self.bind_mcp(key,server,discovery=discovery)
         except Exception:
             discovery.close()
             raise
         return discovery
-    def bind_discovery_mcp(self,key,server,archive,object_evidence,link_evidence,manifest,*,plugin_file,observer,permissions):
+    def bind_discovery_mcp(self,key,server,archive,object_evidence,link_evidence,manifest,*,plugin_file,observer,permissions,discovery_persistence=None):
         """Trusted local configuration; exclusive binding to one managed scene."""
         self._check()
         if key in self.bound:raise ValueError("session already bound")
@@ -259,7 +272,7 @@ class SceneSessions:
         from host.cinema4d.discovery_session import DiscoverySession
         from host.cinema4d.discovery_mcp import register
         session=DiscoverySession(scene,archive,object_evidence,link_evidence,manifest,self.identity,
-            plugin_file=plugin_file,observer=observer,permissions=permissions)
+            plugin_file=plugin_file,observer=observer,permissions=permissions,discovery_persistence=discovery_persistence)
         try:register(server,session)
         except Exception:
             session.close()

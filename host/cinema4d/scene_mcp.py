@@ -182,7 +182,8 @@ def register(server,session,manifest=None,*,start_sequence=0,namespace=None,disc
                     continue
                 op=row["opcode"]
                 if op==10 and discovery is not None and (getattr(discovery.scene,"discovery_writes_uncheckpointed",False) or
-                    any(r["id"] in discovered and r["effect"]=="write" for r,_,_,_,_ in flattened)):
+                    (getattr(discovery.scene,"discovery_journal",None) is None and
+                     any(r["id"] in discovered and r["effect"]=="write" for r,_,_,_,_ in flattened))):
                     raise Rejected("discovery writes require independent checkpoint verification")
                 predicted=transaction_after(predicted,op)
                 next_seq+=1
