@@ -130,7 +130,7 @@ def launch(args):
     directory=workspace/("omni-"+secrets.token_hex(16))
     if not str(directory).isascii():raise ValueError("ASCII native workspace required")
     directory.mkdir(mode=0o700)
-    env={**os.environ,"g_additionalModulePath":str(module)}
+    env={**rpc.child_environment(os.environ),"g_additionalModulePath":str(module)}
     with tempfile.TemporaryFile() as log:
         process=subprocess.Popen([str(exe),"-omnibridge-native-lab",str(directory)],env=env,
             stdin=subprocess.DEVNULL,stdout=log,stderr=log)

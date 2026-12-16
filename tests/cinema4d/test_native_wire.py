@@ -36,7 +36,8 @@ class NativeWireTests(unittest.TestCase):
         self.assertFalse(backend.validate("BaseObject",namespace+":7",ident,(2,3)))
 
     def test_managed_object_reads_upgrade_without_changing_broker_contract(self):
-        from host.cinema4d.persistent_scene import RPC
+        from host.cinema4d import rpc_lab
+        RPC=vars(rpc_lab)
         from host.cinema4d.native_wire import managed_request,managed_response
         import math
         count=0
@@ -67,7 +68,8 @@ class NativeWireTests(unittest.TestCase):
             self.assertEqual(managed_request(raw,RPC)[:4],b"OB02")
 
     def test_managed_container_selectors_use_typed_arguments(self):
-        from host.cinema4d.persistent_scene import RPC
+        from host.cinema4d import rpc_lab
+        RPC=vars(rpc_lab)
         from host.cinema4d.native_wire import managed_request,managed_response
         for op,selector,tag,fmt,value in ((43,2,1,"<i",8),(44,1,2,"<d",100.0)):
             raw=RPC["scene_request"](10,op,1,selector)
@@ -81,7 +83,8 @@ class NativeWireTests(unittest.TestCase):
             with self.assertRaises(ValueError):managed_response(raw,native,wrong,RPC)
 
     def test_managed_vector_mutations_preserve_exact_units_and_readback(self):
-        from host.cinema4d.persistent_scene import RPC
+        from host.cinema4d import rpc_lab
+        RPC=vars(rpc_lab)
         from host.cinema4d.native_wire import managed_request,managed_response
         for op,wire,values in ((5,(9999,10000,10002),(-1.,0.,2.)),
                                (12,(500,1000,1500),(-.5,0.,.5)),

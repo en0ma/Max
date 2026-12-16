@@ -1,6 +1,6 @@
 # OmniBridge architecture atlas
 
-Five diagrams describe the architecture at the current research-preview stage. Each has an editable Excalidraw document and a matching SVG preview for GitHub. The SVGs use the same layout and palette as the drawing source; they are static previews, not screenshots.
+Five historical diagrams describe the earlier research-preview architecture. The [current README](../../README.md#architecture) supersedes their Python SDK host and licensing annotations. Each has an editable Excalidraw document and a matching SVG preview for GitHub. The SVGs use the same layout and palette as the drawing source; they are static previews, not screenshots.
 
 | Diagram | Editable source | Preview |
 | --- | --- | --- |
@@ -21,4 +21,4 @@ Download the corresponding raw `.excalidraw` file, open [Excalidraw](https://exc
 - Slate / dashed connectors: planned or unconnected integration.
 - Neutral: evidence, trust or execution boundary.
 
-Do not infer production integration from a connector between implemented components. Refer to the [evidence table in the project README](../../README.md#implementation--evidence) for the actual verification stage. The diagrams describe the native execution architecture; some annotations retain historical verification scope. PR #10 subsequently proved live headless Cinema 4D native execution, mailbox, RPC, MCP and city persistence. PR #11 adds the isolated scene owner routing and generic MCP interface; refer to the updated README for current evidence. The system and validation diagrams reflect the Cinema 4D-only scope. The [agent execution roadmap](../cinema4d-agent-roadmap.md) defines the current complex-scene targets.
+Do not infer production integration from a connector between implemented components. Refer to the [evidence table in the project README](../../README.md#evidence-and-roadmap) for the actual verification stage. The diagrams describe the native execution architecture; some annotations retain historical verification scope. PR #10 subsequently proved live headless Cinema 4D native execution, mailbox, RPC, MCP and city persistence. PR #11 adds the isolated scene owner routing and generic MCP interface; refer to the updated README for current evidence. The system and validation diagrams reflect the Cinema 4D-only scope. The [agent execution roadmap](../cinema4d-agent-roadmap.md) defines the current complex-scene targets.

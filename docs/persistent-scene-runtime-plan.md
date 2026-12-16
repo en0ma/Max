@@ -1,5 +1,8 @@
 # Persistent scene runtime and composable modelling
 
+> Historical implementation record, retained for evidence. The C++-only migration supersedes any earlier launch instructions, workflow names, Python SDK paths and coverage claims below. Use the [current roadmap](cinema4d-agent-roadmap.md) and [native licensed integration](local-licensed-integration.md).
+
+
 ## Verified baseline
 
 PR #10 is merged into main at `319029f38cc5e7c0c56f8ae5a78d9d71ca368219`. [Live run 49543593736](https://github.com/en0ma/Max/actions/runs/49543593736) verified Cinema 4D 2027.1.1, native C++ execution, headless worker-owner mailbox, authenticated cross-process RPC, MCP discovery and read/write, and creation of a 36-building editable city with save/reopen and artifact integrity checks. All 80 regression tests and four PR checks passed. License release remains unverified. Historical experiment notes below describe their original evidence scope; the current roadmap is defined in [Cinema 4D agent execution](cinema4d-agent-roadmap.md).

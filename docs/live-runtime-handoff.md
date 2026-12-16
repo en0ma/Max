@@ -1,5 +1,8 @@
 # Live runtime handoff
 
+> Historical implementation record, retained for evidence. The C++-only migration supersedes any earlier launch instructions, workflow names, Python SDK paths and coverage claims below. Use the [current roadmap](cinema4d-agent-roadmap.md) and [native licensed integration](local-licensed-integration.md).
+
+
 The native SDK, generated bindings, capability registry, dispatcher and mailbox remain in their existing main-branch locations. This integration adds the tested licensing and direct-account launcher changes from PRs 1, 3, 4, 5 and 6 without copying automatic secret-bearing PR triggers into main.
 
 ## Evidence
