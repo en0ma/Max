@@ -8,10 +8,17 @@ class DetachedGeometry {
         std::size_t parent=0;
         Int32 type=0;
         maxon::String name;
-        VectorValue pos{},rot{},scale{},frozen_pos{},frozen_rot{},frozen_scale{};
+        VectorValue pos{};
+        VectorValue rot{};
+        VectorValue scale{};
+        VectorValue frozen_pos{};
+        VectorValue frozen_rot{};
+        VectorValue frozen_scale{};
         std::vector<Int32> tag_types;
         std::vector<maxon::String> tag_names;
-        std::vector<double> mesh,tags,topology;
+        std::vector<double> mesh;
+        std::vector<double> tags;
+        std::vector<double> topology;
         bool equal(const Row& b)const{
             if(parent!=b.parent||type!=b.type||name!=b.name||tag_types!=b.tag_types||tag_names!=b.tag_names||
                !equal_vector(pos,b.pos)||!equal_vector(rot,b.rot)||!equal_vector(scale,b.scale)||

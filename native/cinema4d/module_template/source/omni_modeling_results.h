@@ -66,28 +66,68 @@ inline bool split_faces(const PolygonObject* mesh,const std::vector<std::int32_t
     std::sort(out.begin(),out.end());
     return true;
 }
-// Only self-contained static leaf operands. Native Boolean settings are
-// authored via the existing public description API, not a second wrapper.
-inline bool boolean_source(BaseObject* source){
-    if(source->GetFirstTag())return false;
-    std::size_t count=0;
-    for(auto* child=source->GetDown();child;child=child->GetNext()){
-        if(++count>2||child->GetDown()||!convertible_tags(child)||
-           !(primitive_source(child->GetType())||child->GetType()==Opolygon))return false;
+// Only documented, self-contained static geometry families. Never clone
+// arbitrary link-dependent generators or solver state into a scratch document.
+// The same recursive policy is used for primitive, SDS and Boolean operands.
+inline bool static_deformer(BaseObject* node){
+    if(!node||node->GetDown()||node->GetFirstTag()||node->GetFirstCTrack()||node->GetFirstShader())return false;
+    switch(node->GetType()){
+        case Obend:case Obulge:case Oshear:case Otaper:case Otwist:return true;
+        default:return false;
     }
-    return count==2;
 }
+class ClosedSource {
+    std::vector<const BaseObject*> seen;
+    std::size_t polygon_points=0;
+    std::size_t polygon_faces=0;
+    bool enter(BaseObject* node,unsigned depth){
+        if(!node||depth>=8||seen.size()>=32||std::find(seen.begin(),seen.end(),node)!=seen.end())return false;
+        seen.push_back(node);return true;
+    }
+    bool deformers(BaseObject* node,unsigned depth){
+        std::size_t count=0;
+        BaseObject* prev=nullptr;
+        for(auto* child=node->GetDown();child;child=child->GetNext()){
+            if(++count>8||child->GetUp()!=node||child->GetPred()!=prev||
+               !enter(child,depth+1)||!static_deformer(child))return false;
+            prev=child;
+        }
+        return true;
+    }
+    bool geometry(BaseObject* node,unsigned depth){
+        if(!enter(node,depth)||!convertible_tags(node))return false;
+        const auto type=node->GetType();
+        if(primitive_source(type)||type==Opolygon){
+            if(type==Opolygon){
+                auto* mesh=static_cast<PolygonObject*>(node);
+                const auto points=mesh->GetPointCount();
+                const auto faces=mesh->GetPolygonCount();
+                if(points<3||faces<1||points>65536||faces>65536)return false;
+                polygon_points+=static_cast<std::size_t>(points);
+                polygon_faces+=static_cast<std::size_t>(faces);
+                if(polygon_points>65536||polygon_faces>65536)return false;
+            }
+            return deformers(node,depth);
+        }
+        if((type!=Osds&&type!=Oboole&&type!=Obooleangenerator&&type!=Onull)||node->GetFirstTag())return false;
+        std::size_t count=0;
+        BaseObject* prev=nullptr;
+        for(auto* child=node->GetDown();child;child=child->GetNext()){
+            if(++count>16||child->GetUp()!=node||child->GetPred()!=prev||!geometry(child,depth+1))return false;
+            prev=child;
+        }
+        if(type==Osds)return count==1;
+        if(type==Oboole||type==Obooleangenerator)return count==2;
+        return count>=1;
+    }
+public:
+    bool accepts(BaseObject* source){return geometry(source,0);}
+};
 inline bool convertible_source(BaseObject* source,bool evaluated){
     if(!source||!convertible_tags(source))return false;
-    if(primitive_source(source->GetType()))return !source->GetDown();
-    if(!evaluated)return false;
-    if(source->GetType()==Opolygon)return !source->GetDown();
-    if(source->GetType()==Oboole||source->GetType()==Obooleangenerator)return boolean_source(source);
-    // A single static polygon child is a closed dependency graph for
-    // this bounded SDS case. Do not clone arbitrary linked generators.
-    if(source->GetType()!=Osds)return false;
-    auto* child=source->GetDown();
-    return child&&child->GetType()==Opolygon&&!child->GetNext()&&!child->GetDown()&&convertible_tags(child);
+    if(!evaluated)return primitive_source(source->GetType())&&!source->GetDown();
+    ClosedSource dependency;
+    return dependency.accepts(source);
 }
 template<class Invalidate>
 Status convert(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r,
