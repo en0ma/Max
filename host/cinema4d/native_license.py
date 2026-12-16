@@ -116,6 +116,8 @@ def run_native(args):
             args.proof["external_verified"]=False
             args.proof["external"]=run_external(args,path,identity)
             args.proof["external_verified"]=True
+            from host.cinema4d.native_modeling_acceptance import run_modeling
+            args.proof["modeling"]=run_modeling(args,identity)
             if getattr(args,"discovery_object_evidence",None):
                 from host.cinema4d.native_generated_acceptance import run_generated
                 args.proof["generated"]=run_generated(args,identity)

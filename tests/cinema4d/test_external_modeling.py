@@ -34,3 +34,14 @@ class ModelingTests(unittest.TestCase):
         self.assertEqual(request("MCOMMAND_SUBDIVIDE","all",[],options),[1.,1.,0.])
         for invalid in ({"MDATA_SUBDIVIDE_SUB":2},{"MDATA_SUBDIVIDE_HYPER":1},{"MDATA_SUBDIVIDE_SIMPLESUB":True}):
             with self.assertRaises(ValueError):request("MCOMMAND_SUBDIVIDE","all",[],{**options,**invalid})
+
+    def test_extrude_uses_same_canonical_route(self):
+        from capability_registry.modeling_commands import COMMANDS
+        w=Worker();s=ExternalSession(w)
+        ident=next(r["id"] for r in s.rows.values() if r["method"]=="modeling_command")
+        settings={name:bool(lo) if kind=="bool" else lo for name,kind,lo,hi in COMMANDS["ID_MODELING_EXTRUDE_TOOL"]["settings"]}
+        args={"receiver_id":w.namespace+":e1","arguments":["ID_MODELING_EXTRUDE_TOOL","polygon",[0],settings]}
+        self.assertTrue(s.invoke(ident,args)["result"]["value"])
+        self.assertEqual(w.last[1][0],"ID_MODELING_EXTRUDE_TOOL")
+        settings["MDATA_EXTRUDE_CREATENGONS"]=True
+        with self.assertRaises(ValueError):s.prepare(ident,args)

@@ -1,4 +1,10 @@
 #pragma once
+#include "modelingids.h"
+#if __has_include("description/toolextrude.h")
+#include "description/toolextrude.h"
+#else
+#include "c4d_objects/description/toolextrude.h"
+#endif
 #include "omni_generated_modeling.h"
 namespace omni::external::modeling {
 inline const Command* find_command(std::string_view symbol){
@@ -28,16 +34,19 @@ inline bool geometry(PolygonObject* mesh,std::vector<double>& out){
     return Observation::observe_mesh(mesh,out,budget);
 }
 inline bool postcondition(const Command& command,PolygonObject* mesh,
-    const std::vector<double>& before,const std::vector<double>& after,bool all){
+    const std::vector<double>& before,const std::vector<double>& after,Int32 split_quads,Int32 previous_triangles){
     if(before.size()<2||after.size()<2)return false;
     if(command.post==Post::growth)return after[0]>before[0]&&after[1]>before[1];
     if(command.post==Post::non_growth)return after[0]<=before[0]&&after[1]<=before[1];
-    if(after[0]!=before[0]||after[1]<before[1])return false;
-    if(all){
-        const auto* polys=mesh->GetPolygonR();
-        for(Int32 i=0;i<mesh->GetPolygonCount();++i)if(polys[i].c!=polys[i].d)return false;
-    }
-    return true;
+    if(after[0]!=before[0]||after[1]!=before[1]+split_quads)return false;
+    // Triangulation must preserve the exact input point positions and turn
+    // every selected quad into two triangles, without losing existing faces.
+    const auto point_tokens=2+3*static_cast<std::size_t>(before[0]);
+    for(std::size_t i=2;i<point_tokens;++i)if(!near(before[i],after[i]))return false;
+    const auto* polys=mesh->GetPolygonR();
+    Int32 triangles=0;
+    for(Int32 i=0;i<mesh->GetPolygonCount();++i)if(polys[i].c==polys[i].d)++triangles;
+    return triangles==previous_triangles+2*split_quads;
 }
 class Owner {
     struct Edit {std::uint32_t id;std::vector<double> mesh;};
@@ -78,6 +87,15 @@ public:
             if(i<0||i>=face_count||selected[static_cast<std::size_t>(i)])return Status::invalid_arguments;
             selected[static_cast<std::size_t>(i)]=true;
         }
+        Int32 split_quads=0;
+        Int32 previous_triangles=0;
+        if(command->post==Post::triangles){
+            const auto* polys=mesh->GetPolygonR();
+            for(Int32 i=0;i<face_count;++i){
+                if(polys[i].c==polys[i].d)++previous_triangles;
+                else if(mode==0||selected[static_cast<std::size_t>(i)])++split_quads;
+            }
+        }
         BaseContainer options;
         if(!settings(*command,std::get<native_call::RealBuffer>(r.arguments[3]),options))return Status::invalid_arguments;
         auto prior=std::find_if(edits.begin(),edits.end(),[&](const Edit& e){return e.id==r.receiver;});
@@ -107,7 +125,7 @@ public:
                 if(!current||current->object!=mesh)return false;
                 if(data.result&&data.result->GetCount()!=0)return false;
                 std::vector<double> after;
-                if(!geometry(mesh,after)||!postcondition(*command,mesh,before,after,mode==0))return false;
+                if(!geometry(mesh,after)||!postcondition(*command,mesh,before,after,split_quads,previous_triangles))return false;
                 if(prior==edits.end())edits.push_back({r.receiver,std::move(after)});
                 else prior->mesh=std::move(after);
                 poisoned=false;

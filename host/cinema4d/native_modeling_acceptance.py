@@ -1,0 +1,68 @@
+"""Licensed headless test of the public native modeling command route."""
+from copy import copy
+from pathlib import Path
+from capability_registry.scene_catalog import lab_catalog
+from host.cinema4d.native_mcp import Session,launch,enabled_opcodes
+from host.cinema4d.native_jobs import LocalTools
+from host.cinema4d.native_external_acceptance import bind,value
+from host.cinema4d.scene_mcp import register
+
+def run_modeling(args,expected_identity):
+    local=copy(args);local.input=None;local.resume=None
+    # Seed a small, static, tagless triangle mesh using the existing managed
+    # fixture. The subsequent external copy is not restricted to its counts.
+    with launch(local) as (worker,manifest,identity):
+        if identity!=expected_identity:raise RuntimeError("modeling fixture binary mismatch")
+        tools=LocalTools()
+        session=Session(worker,manifest,identity)
+        register(tools,session,manifest,start_sequence=worker.sequence,namespace=worker.namespace,
+                 enabled_opcodes=enabled_opcodes(manifest))
+        ids={r["name"]:r["id"] for r in lab_catalog(manifest)}
+        def call(method,arguments):
+            result=tools.functions["invoke_capability"](ids[method],arguments)
+            if result.isError:raise RuntimeError("modeling fixture construction failed")
+            return result.structuredContent["result"]
+        mesh=call("create_mesh",{"parent_id":"","points":4,"faces":2})["object_id"]
+        for i,point in enumerate(([0,0,0],[100,0,0],[100,100,0],[0,100,0])):
+            call("set_point",{"object_id":mesh,"index":i,"position":point})
+        call("set_triangle",{"object_id":mesh,"index":0,"vertices":[0,1,2]})
+        call("set_triangle",{"object_id":mesh,"index":1,"vertices":[0,2,3]})
+        call("save_scene",{})
+        local.input=Path(worker.scene["path"])
+    with launch(local) as (worker,manifest,identity):
+        if identity!=expected_identity:raise RuntimeError("modeling binary mismatch")
+        call,doc=bind(worker,manifest,identity)
+        root=value(call,"first_object",doc)
+        mesh=value(call,"down",root)
+        if not mesh:raise RuntimeError("modeling operand missing")
+        # No tool activation, UI document or mouse interaction.
+        options={"MDATA_EXTRUDE_OFFSET":10.0,"MDATA_EXTRUDE_VARIANCE":0.0,
+            "MDATA_EXTRUDE_SUBDIVISION":0.0,"MDATA_EXTRUDE_CREATENGONS":False,
+            "MDATA_EXTRUDE_PRESERVEGROUPS":True,"MDATA_EXTRUDE_CREATECAPS":False,
+            "MDATA_EXTRUDE_ANGLE":3.14,"MDATA_EXTRUDE_BEVEL":0.0,"MDATA_EXTRUDE_BEVEL_VARIANCE":0.0}
+        if value(call,"modeling_command",mesh,"ID_MODELING_EXTRUDE_TOOL","polygon",[0],options) is not True:
+            raise RuntimeError("native extrusion not verified")
+        if value(call,"modeling_command",mesh,"MCOMMAND_TRIANGULATE","all",[],{}) is not True:
+            raise RuntimeError("native triangulation not verified")
+        if value(call,"modeling_command",mesh,"MCOMMAND_SUBDIVIDE","all",[],{
+                "MDATA_SUBDIVIDE_SUB":1,"MDATA_SUBDIVIDE_SIMPLESUB":1,"MDATA_SUBDIVIDE_HYPER":False}) is not True:
+            raise RuntimeError("native subdivision not verified")
+        receipt=call("save_copy",doc)
+        if receipt["value"] is not True:raise RuntimeError("native modeled geometry save failed")
+        artifact=receipt["artifact"]
+        local.input=Path(artifact["path"])
+    with launch(local) as (worker,manifest,identity):
+        if identity!=expected_identity:raise RuntimeError("modeled reopen binary mismatch")
+        call,doc=bind(worker,manifest,identity)
+        root=value(call,"first_object",doc)
+        mesh=value(call,"down",root)
+        # Independent in-owner save/reopen checks compare exact mesh state.
+        # A fresh process also verifies the object is still native editable
+        # geometry and can be used by another native modeling operation.
+        if not mesh or value(call,"get_type",mesh)!=5100:
+            raise RuntimeError("modeled native polygon object missing after reopen")
+        if value(call,"modeling_command",mesh,"MCOMMAND_TRIANGULATE","all",[],{}) is not True:
+            raise RuntimeError("reopened geometry not usable by native command")
+    return {"native_extrusion_verified":True,"native_triangulation_verified":True,
+        "native_subdivision_verified":True,"native_save_reopen_geometry_verified":True,
+        "fresh_process_modeling_verified":True,"scene_sha256":artifact["sha256"]}

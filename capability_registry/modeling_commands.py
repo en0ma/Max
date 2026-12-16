@@ -15,6 +15,17 @@ COMMANDS={
         ("MDATA_SUBDIVIDE_SIMPLESUB","int",1,1),
         ("MDATA_SUBDIVIDE_HYPER","bool",0,0),
     ),"post":"growth"},
+    "ID_MODELING_EXTRUDE_TOOL":{"modes":("polygon",),"settings":(
+        ("MDATA_EXTRUDE_OFFSET","real",0.001,1000),
+        ("MDATA_EXTRUDE_VARIANCE","real",0,0),
+        ("MDATA_EXTRUDE_SUBDIVISION","real",0,0),
+        ("MDATA_EXTRUDE_CREATENGONS","bool",0,0),
+        ("MDATA_EXTRUDE_PRESERVEGROUPS","bool",0,1),
+        ("MDATA_EXTRUDE_CREATECAPS","bool",0,1),
+        ("MDATA_EXTRUDE_ANGLE","real",0,3.141592653589793),
+        ("MDATA_EXTRUDE_BEVEL","real",0,0),
+        ("MDATA_EXTRUDE_BEVEL_VARIANCE","real",0,0),
+    ),"post":"growth"},
     "MCOMMAND_OPTIMIZE":{"modes":("all",),"settings":(
         ("MDATA_OPTIMIZE_TOLERANCE","real",0,100),
         ("MDATA_OPTIMIZE_POINTS","bool",0,1),
@@ -48,7 +59,7 @@ def generated_header():
            "enum class SettingKind { boolean, integer, real };",
            "enum class Post { triangles, growth, non_growth };",
            "struct Setting { Int32 id; SettingKind kind; double lo; double hi; };",
-           "struct Command { std::string_view name; Int32 id; bool all; bool polygon; Post post; std::size_t count; std::array<Setting,8> settings; };",
+           "struct Command { std::string_view name; Int32 id; bool all; bool polygon; Post post; std::size_t count; std::array<Setting,12> settings; };",
            "inline constexpr Command commands[]={"]
     for name,row in COMMANDS.items():
         kinds={"bool":"boolean","int":"integer","real":"real"}

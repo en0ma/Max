@@ -342,7 +342,7 @@ def register(server,session,manifest=None,*,start_sequence=0,namespace=None,disc
         words=query.casefold().split()
         candidates=[r for r in observed.values() if all(w in (r["name"]+" "+r["description"]+" "+str(r.get("command_id",r.get("public_registry_id","")))).casefold() for w in words)][:50] if include_observed and words else []
         return CatalogResult(capabilities=[r for r in rows if all(w in " ".join([r["name"],r["description"],*r["native_symbols"],*r.get("host_api_symbols",[])]).casefold() for w in words)]+
-            [r for r in discovered.values() if all(w in r["signature"].casefold() for w in words)]+candidates)
+            [r for r in discovered.values() if all(w in " ".join([r["signature"],*r.get("native_command_policies",{})]).casefold() for w in words)]+candidates)
     @server.tool()
     def describe_capability(capability_id:str)->DescriptionResult:
         """Return capability ID and schema compiled from the reviewed Genome wire contract."""
