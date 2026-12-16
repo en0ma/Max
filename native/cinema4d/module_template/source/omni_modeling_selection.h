@@ -90,6 +90,18 @@ public:
         if(mode==3&&!mesh->SetSelectedEdges(&neighbor,target,EDGESELECTIONTYPE::SELECTION))return false;
         return observe(false);
     }
+    bool read_path(native_call::IndexBuffer& out)const{
+        if(mode!=3)return false;
+        BaseSelect* edges=mesh->GetSelectedEdges(&neighbor,EDGESELECTIONTYPE::SELECTION);
+        struct Guard {BaseSelect*& ptr;~Guard(){if(ptr)BaseSelect::Free(ptr);}} guard{edges};
+        if(!edges||edges->GetCount()<1||edges->GetCount()>static_cast<Int32>(native_call::bulk_limit))return false;
+        for(std::size_t i=0;i<desired.size();++i){
+            const bool selected=edges->IsSelected(static_cast<Int32>(i));
+            if(desired[i]&&!selected)return false;
+            if(selected)out.values.push_back(representatives[i]);
+        }
+        return out.values.size()==static_cast<std::size_t>(edges->GetCount())&&native_call::valid_buffer(out);
+    }
     bool can_return_inverse()const{
         return desired.size()-static_cast<std::size_t>(std::count(desired.begin(),desired.end(),true))<=native_call::bulk_limit;
     }

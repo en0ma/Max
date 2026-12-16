@@ -24,6 +24,13 @@
 #else
 #include "c4d_objects/description/toolbridge.h"
 #endif
+#if __has_include("description/toolloopselection.h")
+#include "description/toolloopselection.h"
+#include "description/toolringselection.h"
+#else
+#include "c4d_objects/description/toolloopselection.h"
+#include "c4d_objects/description/toolringselection.h"
+#endif
 #include "omni_generated_modeling.h"
 #include "omni_modeling_selection.h"
 #include "omni_tagged_triangulation.h"
@@ -451,7 +458,10 @@ public:
         const bool ngon_triangles=exact_tag_triangles&&mesh->GetNgonCount()!=0;
         if(ngon_triangles&&mode!=0)return Status::invalid_arguments;
         const bool phong_growth=tagged&&command->post==Post::growth;
-        if(group_mode){
+        const bool path_selection=command->post==Post::selection_path;
+        if(path_selection){
+            if(!position_editable(mesh)||indices.size()!=1||mode!=3)return Status::invalid_arguments;
+        }else if(group_mode){
             if(!static_leaf(mesh)||tagged)return Status::invalid_arguments;
         }else if(exact_tag_triangles){
             if(!static_leaf(mesh))return Status::invalid_arguments;
@@ -488,6 +498,29 @@ public:
         }
         BaseContainer options;
         if(!settings(*command,std::get<native_call::RealBuffer>(r.arguments[3]),options))return Status::invalid_arguments;
+        std::vector<double> path_topology,path_tags;
+        std::vector<const BaseTag*> path_members;
+        std::vector<maxon::String> path_names;
+        if(path_selection){
+            const auto seed=indices[0];
+            const auto* faces=mesh->GetPolygonR();
+            if(!faces||seed<0||seed/4>=face_count)return Status::invalid_arguments;
+            const auto& f=faces[seed/4];
+            const Int32 points[]={f.a,f.b,f.c,f.d};
+            const auto side=seed%4;
+            if(points[side]==points[(side+1)%4])return Status::invalid_arguments;
+            const bool loop=command->id==ID_MODELING_LOOP_TOOL;
+            options.SetInt32(loop?MDATA_LOOP_FIRST_VERTEX:MDATA_RING_FIRST_VERTEX,points[side]);
+            options.SetInt32(loop?MDATA_LOOP_SECOND_VERTEX:MDATA_RING_SECOND_VERTEX,points[(side+1)%4]);
+            options.SetInt32(loop?MDATA_LOOP_POLYGON_INDEX:MDATA_RING_POLYGON_INDEX,seed/4);
+            options.SetInt32(loop?MDATA_LOOP_SELECTION_TYPE:MDATA_RING_SELECTION_TYPE,SELECTION_NEW);
+            options.SetLink(loop?MDATA_LOOP_SEL_POLYGON_OBJECT:MDATA_RING_SEL_POLYGON_OBJECT,mesh);
+            std::size_t budget=262144;
+            if(!mesh_topology::observe(mesh,path_topology,budget,true)||!Observation::observe_mesh_tags(mesh,path_tags,budget))return Status::invalid_arguments;
+            for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext()){
+                path_members.push_back(tag);path_names.push_back(tag->GetName());
+            }
+        }
         BridgePolicy bridge;
         if(command->post==Post::bridge){
             if(!bridge.prepare(mesh,indices))return Status::invalid_arguments;
@@ -523,7 +556,18 @@ public:
                 if(data.result&&data.result->GetCount()!=0)return false;
                 std::vector<double> after;
                 if(!geometry(mesh,after))return false;
-                if(command->post==Post::ngon_merge){
+                if(path_selection){
+                    std::vector<double> actual_topology,actual_tags;
+                    std::vector<const BaseTag*> members;
+                    std::vector<maxon::String> names;
+                    std::size_t budget=262144;
+                    if(before!=after||!position_editable(mesh)||!mesh_topology::observe(mesh,actual_topology,budget,true)||
+                       !Observation::observe_mesh_tags(mesh,actual_tags,budget)||actual_topology!=path_topology||actual_tags!=path_tags)return false;
+                    for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext()){
+                        members.push_back(tag);names.push_back(tag->GetName());
+                    }
+                    if(members!=path_members||names!=path_names||!selection.read_path(selected_result))return false;
+                }else if(command->post==Post::ngon_merge){
                     if(!static_leaf(mesh)||mesh->GetFirstTag()||!ngon_creation(mesh,before,after))return false;
                 }else{
                     if(group_mode){
@@ -558,7 +602,7 @@ public:
                 return true;
             });
         if(status==Status::ok){
-            if(command->post==Post::selection_inverse)out=std::move(selected_result);
+            if(command->post==Post::selection_inverse||path_selection)out=std::move(selected_result);
             else out=true;
         }
         return status;

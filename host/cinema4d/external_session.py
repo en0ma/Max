@@ -118,8 +118,8 @@ class ExternalSession:
                 row["native_command_policies"]=COMMANDS
                 row["native_enum_choices"]=ENUM_VALUES
                 row["output_schema"]["properties"]["value"]={"oneOf":[{"type":"boolean"},{"type":"string","pattern":"^"+self.namespace+r":d[0-9]{10}$"},{"type":"array","items":{"type":"integer","minimum":0,"maximum":65535},"maxItems":4096,"uniqueItems":True}]}
-                row["selection_projection"]="point/polygon index or edge 4*face+side; unique shared edges; inverse returns current selected indices"
-                row["execution_constraint"]="In-place modeling: static tagless triangle/quad leaf; all-face triangulation also admits bounded UVW/Phong meshes with clean component state and verified corner remap. Make Editable / Current State to Object / Join / Split: clone supported self-contained primitives, bounded closed static primitive/polygon, SDS, two-operand Boolean, null and supported child deformer trees; Join requires a null with 2–16 tagless polygon children; Split uses selected faces of a tagless triangle/quad mesh; evaluated outputs may be a detached null/polygon hierarchy; source preserved. Explicit selection/settings; fail closed."
+                row["selection_projection"]="point/polygon/N-gon group index or edge 4*face+side; native inverse/loop/ring returns current selected indices; loop/ring takes one seed half-edge"
+                row["execution_constraint"]="Native policy-specific input, ownership, tag and topology verification; selected/all triangulation observes component state and supported corner/point tags, loop/ring use native edge seeds, other operations admit only reviewed remaps. Explicit settings; fail closed. See public-sdk-parity.md for outstanding restrictions."
                 row["verification_scope"]="Native geometry readback, command postconditions and independently reopened mesh comparison"
             self.rows[row["id"]]=row
     @property
@@ -297,7 +297,7 @@ class ExternalSession:
             if len(result)!=1 or type(result[0]) is not ResourceArgument or not 0x40000000<result[0].id<0x4ffffffe:
                 raise RuntimeError("native detached modeling result")
             value=self.namespace+":d"+str(result[0].id)
-        elif row["method"]=="modeling_command" and args["arguments"][0]=="MCOMMAND_SELECTINVERSE":
+        elif row["method"]=="modeling_command" and COMMANDS[args["arguments"][0]]["post"] in ("selection_inverse","selection_path"):
             if len(result)!=1 or type(result[0]) is not IndexBufferArgument:raise RuntimeError("native selection receipt")
             value=list(result[0].values)
             if len(value)>4096 or len(set(value))!=len(value) or any(type(i) is not int or not 0<=i<65536 for i in value):raise RuntimeError("native selection result bounds")

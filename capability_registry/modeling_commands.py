@@ -49,6 +49,16 @@ COMMANDS={
         ("MDATA_UNTRIANGULATE_NGONS","bool",1,1),
         ("MDATA_UNTRIANGULATE_ANGLE_RAD","real",0.0001,0.01),
     ),"post":"ngon_merge"},
+    "ID_MODELING_LOOP_TOOL":{"modes":("edge",),"settings":(
+        ("MDATA_LOOP_SEL_STOP_AT_SELECTIONS","bool",0,1),
+        ("MDATA_LOOP_SEL_STOP_AT_NON_QUADS","bool",0,1),
+        ("MDATA_LOOP_SEL_STOP_AT_POLES","bool",0,1),
+    ),"post":"selection_path"},
+    "ID_MODELING_RING_TOOL":{"modes":("edge",),"settings":(
+        ("MDATA_RING_SEL_STOP_AT_SELECTIONS","bool",0,1),
+        ("MDATA_RING_SEL_STOP_AT_NON_QUADS","bool",0,1),
+        ("MDATA_RING_SEL_STOP_AT_POLES","bool",0,1),
+    ),"post":"selection_path"},
     "MCOMMAND_SELECTINVERSE":{"modes":("polygon","point","edge","ngon"),"settings":(),"post":"selection_inverse"},
     "MCOMMAND_DELETE":{"modes":("point","polygon"),"settings":(),"post":"shrink"},
     "MCOMMAND_SPLIT":{"modes":("polygon",),"settings":(("MDATA_SPLIT_KEEPPOLYGONS","bool",1,1),),"post":"detached_polygon"},
@@ -116,6 +126,7 @@ def request(command,mode,selection,settings):
     if (mode=="all" and selection) or (mode!="all" and not selection and row["post"]!="selection_inverse"):
         raise ValueError("explicit component selection required")
     if row["post"]=="weld" and len(selection)<2:raise ValueError("weld needs at least two distinct points")
+    if row["post"]=="selection_path" and len(selection)!=1:raise ValueError("loop/ring requires one seed edge")
     if row["post"]=="bridge" and len(selection)!=2:raise ValueError("bridge requires two ordered distinct polygon indices")
     if type(settings) is not dict or set(settings)!={s[0] for s in row["settings"]}:
         raise ValueError("explicit public modeling settings required")
@@ -137,7 +148,7 @@ def generated_header():
     lines=["#pragma once","// Generated from capability_registry/modeling_commands.py.",
            "namespace omni::external::modeling {",
            "enum class SettingKind { boolean, integer, real, choice };",
-           "enum class Post { triangles, growth, non_growth, selection_inverse, shrink, detached_polygon, weld, point_growth, ngon_merge, bridge };",
+           "enum class Post { triangles, growth, non_growth, selection_inverse, shrink, detached_polygon, weld, point_growth, ngon_merge, bridge, selection_path };",
            "struct Setting { Int32 id; SettingKind kind; double lo; double hi; std::array<Int32,4> choices{}; };",
            "struct Command { std::string_view name; Int32 id; bool all; bool polygon; bool point; bool edge; Post post; std::size_t count; std::array<Setting,24> settings; };",
            "inline constexpr Command commands[]={"]

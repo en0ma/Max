@@ -291,3 +291,20 @@ class ModelingTests(unittest.TestCase):
         for selection in ([0],[1,1],[0,1,2]):
             with self.assertRaises(ValueError):request("ID_MODELING_BRIDGE_TOOL","polygon",selection,settings)
         with self.assertRaises(ValueError):request("ID_MODELING_BRIDGE_TOOL","polygon",[0,1],{**settings,"MDATA_BRIDGE_KEEP_POLYGONS":False})
+
+    def test_loop_and_ring_project_native_seed_and_return_selection(self):
+        from host.cinema4d.native_wire import IndexBufferArgument
+        class SelectionWorker(Worker):
+            def exchange_contextual(self,ident,receiver,args):
+                super().exchange_contextual(ident,receiver,args)
+                return "verified",[IndexBufferArgument((2,6,10))]
+        w=SelectionWorker();s=ExternalSession(w)
+        ident=next(r["id"] for r in s.rows.values() if r["method"]=="modeling_command")
+        for name in ("LOOP","RING"):
+            cmd="ID_MODELING_"+name+"_TOOL"
+            settings={"MDATA_"+name+"_SEL_STOP_AT_"+suffix:True for suffix in ("SELECTIONS","NON_QUADS","POLES")}
+            args={"receiver_id":w.namespace+":e1","arguments":[cmd,"edge",[2],settings]}
+            self.assertEqual(s.invoke(ident,args)["result"]["value"],[2,6,10])
+            self.assertEqual(w.last[1],[cmd,3,IndexBufferArgument((2,)),RealBufferArgument((1.,1.,1.))])
+            for mode,seed in (("polygon",[2]),("edge",[]),("edge",[2,6])):
+                with self.assertRaises(ValueError):request(cmd,mode,seed,settings)
