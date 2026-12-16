@@ -75,3 +75,32 @@ def merge_batch_evidence(registry,evidence):
             row["best_evidence"]=max((r["evidence"] for r in row["routes"]),key=LEVEL.get)
             row["routes"].sort(key=lambda r:(r["source"],r["evidence"],r.get("symbol","")))
     return registry
+
+
+def merge_link_evidence(registry,evidence):
+    """A link receipt cannot promote an uncompiled or mismatched signature."""
+    import re
+    from capability_registry.registry import merge_route,LEVEL
+    report=evidence["report"]
+    if (report.get("evidence")!="real_sdk_discovery_link_exports" or
+        not registry.get("sdk_archive_sha256") or report.get("archive_sha256")!=registry["sdk_archive_sha256"] or
+        report.get("runtime_enabled") is not False or not re.fullmatch(r"[a-f0-9]{64}",report.get("binary_sha256",""))):
+        raise ValueError("invalid discovery link evidence")
+    entries={row["id"]:row for row in registry["capabilities"]}
+    results=evidence["results"];seen=set()
+    if report.get("expected")!=len(results) or report.get("verified")!=sum(r["status"]=="linked_export" for r in results):
+        raise ValueError("invalid link counts")
+    for receipt in results:
+        ident=receipt["id"];sig=receipt["signature"];row=entries.get(ident)
+        if (ident in seen or ident!=key_for(sig) or row is None or row["signature"]!=sig or
+            receipt["symbol"]!="ob_batch_"+ident[3:] or receipt["status"] not in ("linked_export","missing_export") or
+            not any(route["source"]=="automatic_batch_compiler" and route["evidence"]=="object_compiled" for route in row["routes"])):
+            raise ValueError("link result without exact object evidence")
+        seen.add(ident)
+    for receipt in results:
+        if receipt["status"]=="linked_export":
+            merge_route(entries,receipt["signature"],"automatic_discovery_link","linked_export",symbol=receipt["symbol"])
+            row=entries[receipt["id"]]
+            row["best_evidence"]=max((r["evidence"] for r in row["routes"]),key=LEVEL.get)
+            row["routes"].sort(key=lambda r:(r["source"],r["evidence"],r.get("symbol","")))
+    return registry

@@ -45,3 +45,31 @@ class NativeBatchTests(unittest.TestCase):
             self.assertEqual(registry["capabilities"][0]["best_evidence"],"object_compiled")
             self.assertFalse(registry["capabilities"][0]["runtime_enabled"])
             with self.assertRaises(ValueError):merge_batch_evidence(registry,{"report":{**report,"archive_sha256":"b"*64},"results":results})
+
+    def test_discovery_link_staging_and_independent_exports(self):
+        import hashlib
+        from binding_codegen.native_link import stage,inspect_exports
+        from capability_registry.binding_discovery import candidates,merge,merge_batch_evidence,merge_link_evidence
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);archive=root/"sdk.zip"
+            with zipfile.ZipFile(archive,"w") as z:
+                z.writestr("cinema.framework/source/fixture.h","struct Extra { Int32 GetCount() const; };")
+            sha=hashlib.sha256(archive.read_bytes()).hexdigest()
+            results,_=compile_plan(plan(archive)[0],lambda code,attempt:(True,"ok"))
+            report={"evidence":"real_sdk_batch_object_compilation","archive_sha256":sha,
+                "selected":1,"counts":{"object_compiled":1},"linked":False,"runtime_enabled":False}
+            evidence={"report":report,"results":results}
+            source=root/"main.cpp";source.write_text("// disposable",encoding="utf-8")
+            staged=stage(archive,evidence,source)
+            symbol=staged["exports"][0]["symbol"]
+            self.assertIn('__declspec(dllexport) int '+symbol,(root/"omni_discovery_link_probe.h").read_text())
+            with self.assertRaises(ValueError):stage(archive,evidence,source)
+            linked=inspect_exports(staged,"  1 0 00001000 "+symbol+"\n","b"*64)
+            missing=inspect_exports(staged,"","b"*64)
+            self.assertEqual(missing["report"]["verified"],0)
+            registry={"sdk_archive_sha256":sha,"capabilities":[]};merge(registry,candidates(archive)[0])
+            with self.assertRaises(ValueError):merge_link_evidence(registry,linked)
+            merge_batch_evidence(registry,evidence)
+            merge_link_evidence(registry,linked)
+            self.assertEqual(registry["capabilities"][0]["best_evidence"],"linked_export")
+            self.assertFalse(registry["capabilities"][0]["runtime_enabled"])

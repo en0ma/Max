@@ -185,6 +185,17 @@ jobs:
           python -m binding_codegen.native_batch --archive $env:C4D_SDK_ARCHIVE --build $build --project $project.FullName --out $out --limit 32 --batch-size 8 --max-attempts 64
           if ($LASTEXITCODE -ne 0) { throw 'Native signature batch compilation failed' }
           Copy-Item (Join-Path $out 'batch-summary.json') native-batch-summary.json
+          # Stage into the disposable build only, after baseline binary was cached.
+          $main = Join-Path $work 'modules/omnibridge_probe/source/main.cpp'
+          $staged = Join-Path $out 'staged-exports.private.json'
+          python -m binding_codegen.native_link stage --archive $env:C4D_SDK_ARCHIVE --evidence (Join-Path $out 'batch-evidence.private.json') --source $main --out $staged
+          if ($LASTEXITCODE -ne 0) { throw 'Discovery wrapper staging failed' }
+          cmake --build $build --config Release --target omnibridge_probe --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'Disposable discovery link failed' }
+          $binary = Get-ChildItem (Join-Path $work 'sdk'),$build -Recurse -Filter 'omnibridge_probe*.xdl64' | Select-Object -First 1
+          if (-not $binary) { throw 'Discovery link binary missing' }
+          python -m binding_codegen.native_link verify --staged $staged --binary $binary.FullName --out (Join-Path $out 'link-evidence.private.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Discovery exports failed independent inspection' }
       - name: Verify real SDK discovery for reviewed scene contracts
         shell: pwsh
         run: |
@@ -200,6 +211,8 @@ jobs:
           $batch = Join-Path $env:RUNNER_TEMP 'omni-native-batch/batch-evidence.private.json'
           $extra = @()
           if (Test-Path $batch) { $extra = @('--batch-evidence',$batch) }
+          $link = Join-Path $env:RUNNER_TEMP 'omni-native-batch/link-evidence.private.json'
+          if (Test-Path $link) { $extra += @('--discovery-link-evidence',$link) }
           python -m capability_registry.registry --run-dir $index --out $genome --syntax-index (Join-Path $index 'syntax-index.private.json') --archive $env:C4D_SDK_ARCHIVE @extra
           if ($LASTEXITCODE -ne 0) { throw 'Real SDK semantic graph generation failed' }
           Copy-Item (Join-Path $genome 'capability-summary.json') genome-summary.json

@@ -138,6 +138,7 @@ def main():
     p.add_argument("--syntax-index",type=Path,help="Private syntax index from the same SDK run")
     p.add_argument("--archive",type=Path,help="Exact SDK archive for full supported-signature schema synthesis")
     p.add_argument("--batch-evidence",type=Path,help="Compile-only batch evidence from the same SDK build")
+    p.add_argument("--discovery-link-evidence",type=Path,help="Independent export evidence from a disposable discovery build")
     a=p.parse_args()
     from binding_codegen.typed import CONTRACTS
     registry,summary=build(a.run_dir,CONTRACTS)
@@ -158,11 +159,19 @@ def main():
             merge_batch_evidence(registry,evidence)
             registry["input_sha256"]["native-batch-evidence.private.json"]=digest(raw)
             summary["native_batch_compilation"]=evidence["report"]
+        if a.discovery_link_evidence is not None:
+            if a.batch_evidence is None:raise ValueError("link evidence requires batch evidence")
+            from capability_registry.binding_discovery import merge_link_evidence
+            raw=a.discovery_link_evidence.read_bytes()
+            evidence=json.loads(raw.decode("utf-8-sig"))
+            merge_link_evidence(registry,evidence)
+            registry["input_sha256"]["native-link-evidence.private.json"]=digest(raw)
+            summary["native_discovery_link"]=evidence["report"]
         rows=registry["capabilities"]
         summary.update(unique_signature_candidates=len(rows),best_evidence_counts=dict(Counter(r["best_evidence"] for r in rows)),
             routes=sum(len(r["routes"]) for r in rows),sdk_archive_sha256=archive_hash,
             generated_binding_schemas=len(proposals),binding_discovery_exclusions=excluded)
-    elif a.batch_evidence is not None:
+    elif a.batch_evidence is not None or a.discovery_link_evidence is not None:
         raise ValueError("batch evidence requires exact SDK archive")
     a.out.mkdir(parents=True,exist_ok=True)
     from capability_registry.genome import build_genome

@@ -1,0 +1,77 @@
+"""Stage object-verified discovery wrappers in a disposable plugin build.
+
+Link/export evidence is not a live route, and no generated export is added
+to the command carrier, permission registry or cached baseline plugin.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+from binding_codegen.native_batch import plan,render_batch
+from capability_registry.registry import key_for
+
+def stage(archive,evidence,source):
+    with archive.open("rb") as f:archive_hash=hashlib.file_digest(f,"sha256").hexdigest()
+    report=evidence["report"]
+    if (report.get("archive_sha256")!=archive_hash or report.get("evidence")!="real_sdk_batch_object_compilation"
+        or report.get("linked") is not False or report.get("runtime_enabled") is not False):
+        raise ValueError("invalid compile evidence")
+    rows={row["id"]:row for row in plan(archive)[0]}
+    selected=[];seen=set()
+    for receipt in evidence["results"]:
+        ident=receipt["id"]
+        if ident in seen or ident not in rows or receipt["signature"]!=rows[ident]["signature"]:
+            raise ValueError("invalid candidate receipt")
+        seen.add(ident)
+        if receipt["status"]=="object_compiled":selected.append(rows[ident])
+    if (len(seen)!=report["selected"] or len(selected)!=report["counts"].get("object_compiled",0)
+        or not selected or len(selected)>4096):
+        raise ValueError("invalid staged candidate count")
+    if source.name!="main.cpp" or not source.is_file():raise ValueError("disposable plugin source required")
+    header=source.with_name("omni_discovery_link_probe.h")
+    include='#include "omni_discovery_link_probe.h"'
+    original=source.read_text(encoding="utf-8-sig")
+    if header.exists() or include in original:raise ValueError("link probe already staged")
+    code=render_batch(selected).replace('extern "C" int ob_batch_', 'extern "C" __declspec(dllexport) int ob_batch_')
+    header.write_text(code,encoding="utf-8")
+    source.write_text(original+"\n"+include+"\n",encoding="utf-8")
+    return {"archive_sha256":archive_hash,"runtime_enabled":False,
+            "exports":[{"id":row["id"],"signature":row["signature"],"symbol":"ob_batch_"+row["id"][3:]} for row in selected]}
+
+def inspect_exports(staged,export_text,binary_sha256):
+    if staged.get("runtime_enabled") is not False or not re.fullmatch(r"[a-f0-9]{64}",binary_sha256):
+        raise ValueError("invalid link observation")
+    expected=staged["exports"];seen=set()
+    actual=set(re.findall(r"(?m)^\s*\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(ob_batch_[a-f0-9]{32})(?:\s|$)",export_text))
+    results=[]
+    for row in expected:
+        if row["id"]!=key_for(row["signature"]) or row["symbol"]!="ob_batch_"+row["id"][3:] or row["id"] in seen:
+            raise ValueError("invalid staged export identity")
+        seen.add(row["id"])
+        results.append({**row,"status":"linked_export" if row["symbol"] in actual else "missing_export"})
+    if actual-{r["symbol"] for r in expected}:raise ValueError("unexpected batch exports")
+    return {"report":{"evidence":"real_sdk_discovery_link_exports","archive_sha256":staged["archive_sha256"],
+        "binary_sha256":binary_sha256,"expected":len(expected),"verified":sum(r["status"]=="linked_export" for r in results),
+        "runtime_enabled":False},"results":results}
+
+def main():
+    p=argparse.ArgumentParser();sub=p.add_subparsers(dest="command",required=True)
+    a=sub.add_parser("stage")
+    for name in ("archive","evidence","source","out"):a.add_argument("--"+name,type=Path,required=True)
+    b=sub.add_parser("verify")
+    for name in ("staged","binary","out"):b.add_argument("--"+name,type=Path,required=True)
+    a=p.parse_args()
+    if a.command=="stage":
+        result=stage(a.archive,json.loads(a.evidence.read_text(encoding="utf-8-sig")),a.source)
+    else:
+        with a.binary.open("rb") as f:digest=hashlib.file_digest(f,"sha256").hexdigest()
+        proc=subprocess.run(["dumpbin.exe","/nologo","/exports",str(a.binary)],capture_output=True,text=True,errors="replace",timeout=60)
+        if proc.returncode:raise RuntimeError("export inspection failed")
+        result=inspect_exports(json.loads(a.staged.read_text(encoding="utf-8-sig")),proc.stdout,digest)
+    a.out.write_text(json.dumps(result,indent=2),encoding="utf-8")
+    if a.command=="verify":
+        print(json.dumps(result["report"],indent=2))
+        if result["report"]["verified"]!=result["report"]["expected"]:raise SystemExit(1)
+if __name__=="__main__":main()
