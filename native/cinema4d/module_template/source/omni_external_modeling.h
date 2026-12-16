@@ -78,6 +78,42 @@ public:
         return true;
     }
     template<class Invalidate>
+    Status resize(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r,Result& out,Invalidate invalidate){
+        if(poisoned||!GeIsMainThread())return Status::failed;
+        const auto* entry=scope.get(r.receiver);
+        if(!entry||!entry->object||entry->object->GetType()!=Opolygon)return Status::invalid_receiver;
+        auto* mesh=static_cast<PolygonObject*>(entry->object);
+        MeshInput input;
+        std::vector<double> before;
+        // Require a clean component state for complete topology replacement;
+        // callers must not silently discard hidden/selected or tagged data.
+        if(!input.parse(r)||mesh->GetDocument()!=doc||!geometry(mesh,before)||!verify(scope)||
+           !mesh->GetPointS()||mesh->GetPointS()->GetCount()||!mesh->GetPolygonS()||mesh->GetPolygonS()->GetCount()||
+           !mesh->GetEdgeS()||mesh->GetEdgeS()->GetCount()||!mesh->GetPointH()||mesh->GetPointH()->GetCount()||
+           !mesh->GetPolygonH()||mesh->GetPolygonH()->GetCount()||!mesh->GetEdgeH()||mesh->GetEdgeH()->GetCount()||
+           !mesh->GetPhongBreak()||mesh->GetPhongBreak()->GetCount())return Status::invalid_arguments;
+        auto prior=std::find_if(edits.begin(),edits.end(),[&](const Edit& e){return e.id==r.receiver;});
+        if(prior==edits.end()&&edits.size()>=64)return Status::invalid_arguments;
+        const auto status=native_command::execute_checked(
+            []{return true;},[&]{invalidate();poisoned=true;},
+            [&]{return mesh->ResizeObject(input.points,input.polygons)&&input.write(mesh);},
+            [&]{
+                Scope live;
+                if(!live.collect(doc,&scope)||!scope.same_members(live))return false;
+                const auto* item=live.get(r.receiver);
+                if(!item||item->object!=mesh||!input.matches(mesh))return false;
+                std::vector<double> after;
+                if(!geometry(mesh,after))return false;
+                if(prior==edits.end())edits.push_back({r.receiver,std::move(after)});
+                else prior->mesh=std::move(after);
+                poisoned=false;
+                if(!verify(live)){poisoned=true;return false;}
+                return true;
+            });
+        if(status==Status::ok)out=true;
+        return status;
+    }
+    template<class Invalidate>
     Status invoke(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r,Result& out,Invalidate invalidate){
         if(poisoned||!GeIsMainThread())return Status::failed;
         const auto* entry=scope.get(r.receiver);

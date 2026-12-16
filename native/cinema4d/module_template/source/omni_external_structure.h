@@ -48,7 +48,7 @@ class StructureOwner {
 public:
     bool pending()const{return static_cast<bool>(object)||static_cast<bool>(material);}
     static bool handles(Method m){
-        return m==Method::plugin_at||m==Method::alloc_object||m==Method::alloc_material||
+        return m==Method::plugin_at||m==Method::alloc_polygon||m==Method::alloc_object||m==Method::alloc_material||
             m==Method::insert_object||m==Method::insert_material||m==Method::remove_element||
             m==Method::free_object||m==Method::free_material;
     }
@@ -56,6 +56,16 @@ public:
                   GraphOwner& graphs,ParameterOwner& parameters){
         if(m!=Method::remove_element&&r.receiver!=document_receiver)return Status::invalid_receiver;
         if(m==Method::plugin_at)return plugin_at(r,out);
+        if(m==Method::alloc_polygon){
+            modeling::MeshInput input;
+            if(pending()||!input.parse(r))return Status::invalid_arguments;
+            graphs.invalidate();
+            auto* mesh=PolygonObject::Alloc(input.points,input.polygons);
+            if(!mesh)return Status::invalid_arguments;
+            object=OwnedResource<BaseObject,release_object>(mesh);
+            if(mesh->GetDocument()||mesh->GetDown()||!input.write(mesh))return Status::failed;
+            return issue(out,1)?Status::ok:Status::failed;
+        }
         if(m==Method::alloc_object||m==Method::alloc_material){
             if(pending()||r.count!=1||!valid_arg<std::int32_t>(r.arguments[0]))return Status::invalid_arguments;
             const auto type=std::get<std::int32_t>(r.arguments[0]);

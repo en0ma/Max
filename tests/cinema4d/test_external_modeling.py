@@ -61,3 +61,20 @@ class ModelingTests(unittest.TestCase):
         with self.assertRaises(ValueError):request("MCOMMAND_DELETE","edge",[0],{})
         with self.assertRaises(ValueError):request("MCOMMAND_DELETE","point",[],{})
         with self.assertRaises(ValueError):request("MCOMMAND_SELECTINVERSE",[],[],{})
+
+    def test_native_mesh_bulk_factory_and_resize(self):
+        from host.cinema4d.native_wire import ResourceArgument
+        class MeshWorker(Worker):
+            def exchange_contextual(self,ident,receiver,args):
+                super().exchange_contextual(ident,receiver,args)
+                return "verified",[ResourceArgument(0x40000001) if receiver==0x7fffffff else True]
+        w=MeshWorker();s=ExternalSession(w)
+        ids={r["method"]:r["id"] for r in s.rows.values()}
+        values=[4,1,[0,0,0,100,0,0,100,100,0,0,100,0],[0,1,2,3]]
+        args={"receiver_id":w.namespace+":document","arguments":values}
+        self.assertEqual(s.invoke(ids["alloc_polygon"],args)["result"]["value"],w.namespace+":d1073741825")
+        args["receiver_id"]=w.namespace+":e1"
+        self.assertTrue(s.invoke(ids["resize_polygon"],args)["result"]["value"])
+        self.assertEqual(w.last[1][2],RealBufferArgument(tuple(float(v) for v in values[2])))
+        for bad in ([4,1,values[2],[0,1,2,4]],[4,1,values[2],[0,1,2,0]],[4,1,values[2][:-1],values[3]],[True,1,values[2],values[3]]):
+            with self.assertRaises(ValueError):s.prepare(ids["resize_polygon"],{**args,"arguments":bad})

@@ -240,6 +240,7 @@ public:
 }
 #endif
 #include "omni_external_parameters.h"
+#include "omni_modeling_bulk.h"
 #include "omni_external_structure.h"
 #include "omni_external_simulation.h"
 #include "omni_external_nested_lists.h"
@@ -400,6 +401,10 @@ public:
 #endif
         }
         const auto method=policy->method;
+        if(method==Method::resize_polygon){
+            if(evaluated()||cache_changed||structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
+            return modeling_owner.resize(doc,scope,r,out,[&]{graphs.invalidate();tags.invalidate();nested.invalidate();});
+        }
         if(method==Method::modeling_command){
             if(evaluated()||cache_changed||structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
             return modeling_owner.invoke(doc,scope,r,out,[&]{graphs.invalidate();tags.invalidate();nested.invalidate();});

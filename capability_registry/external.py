@@ -208,7 +208,9 @@ SPECS = [
 {"method":"track_description","signature":"CTrack::GetDescriptionID() const -> const DescID&","receiver":"track","effect":"read","args":[],"result":"text"},
 {"method":"shader_down","signature":"BaseShader::GetDown() -> BaseShader*","receiver":"shader","effect":"read","args":[],"result":"resource"},
 {"method":"insert_under","signature":"GeListNode::InsertUnder(GeListNode*) -> void","receiver":"detached_shader","effect":"write","args":["shader_ref"],"result":"resource"},
-{"method":"modeling_command","signature":"SendModelingCommand(Int32,ModelingCommandData&) -> Bool","receiver":"object","effect":"write","args":["modeling_symbol","modeling_mode","modeling_selection","modeling_settings"],"result":"bool"}
+{"method":"modeling_command","signature":"SendModelingCommand(Int32,ModelingCommandData&) -> Bool","receiver":"object","effect":"write","args":["modeling_symbol","modeling_mode","modeling_selection","modeling_settings"],"result":"bool"},
+{"method":"alloc_polygon","signature":"PolygonObject::Alloc(Int32,Int32) static -> PolygonObject*","receiver":"document","effect":"write","args":["mesh_points","mesh_faces","mesh_coordinates","mesh_indices"],"result":"resource"},
+{"method":"resize_polygon","signature":"PolygonObject::ResizeObject(Int32,Int32) -> Bool","receiver":"object","effect":"write","args":["mesh_points","mesh_faces","mesh_coordinates","mesh_indices"],"result":"bool"}
 ]
 
 def rows():

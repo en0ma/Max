@@ -37,6 +37,10 @@ ARG={"description_message":{"type":"string","const":"MSG_DESCRIPTION_COMMAND"},"
      "graph_array":{"type":"array","minItems":1,"maxItems":16,"uniqueItems":True,"items":{"type":"string"}},
      "description_index":{"type":"integer","minimum":0,"maximum":511},"none_flags":{"type":"integer","const":0},
      "desc_path":{"type":"string","maxLength":94,"pattern":"^"+PATH+"$"},"parameter_value":PARAMETER_VALUE}
+ARG.update({"mesh_points":{"type":"integer","minimum":3,"maximum":1365},
+    "mesh_faces":{"type":"integer","minimum":1,"maximum":1024},
+    "mesh_coordinates":{"type":"array","minItems":9,"maxItems":4095,"items":{"type":"number","minimum":-1e7,"maximum":1e7}},
+    "mesh_indices":{"type":"array","minItems":4,"maxItems":4096,"items":{"type":"integer","minimum":0,"maximum":1364}}})
 ARG.update({"modeling_symbol":{"type":"string","enum":list(COMMANDS)},
     "modeling_mode":{"type":"string","enum":["all","polygon","point","edge"]},
     "modeling_selection":{"type":"array","items":{"type":"integer","minimum":0,"maximum":65535},"maxItems":4096,"uniqueItems":True},
@@ -78,7 +82,7 @@ class ExternalSession:
             if row["method"]=="cache_message":row["verification_scope"]="rigid-body internal cache object bake/clear; native cache-mode readback only; no persisted solver-state claim"
             if row["method"]=="evaluate":row["execution_constraint"]="start at frame 0, advance sequentially; at most frame 240; authored save disabled after evaluation"
             if row["method"]=="plugin_at":row["result_projection"]="native registered plugin ID by index; 0=objects, 1=materials, 2=tags, 3=shaders; null at end"
-            if row["method"] in ("alloc_object","alloc_material","alloc_tag","alloc_shader","alloc_track","remove_element"):row["ownership"]="detached resource; transfer or free before further edits"
+            if row["method"] in ("alloc_polygon","alloc_object","alloc_material","alloc_tag","alloc_shader","alloc_track","remove_element"):row["ownership"]="detached resource; transfer or free before further edits"
             if row["method"] in ("insert_object","insert_material","insert_tag","insert_shader","insert_track","insert_under"):row["ownership_transfer_receipt"]=True
             if row["method"]=="description_at":row["result_projection"]="visible supported native description row at index; complete id:dtype:creator path and label; null at end"
             if row["method"]=="parameter_get":row["result_projection"]="copied typed GeData value from exact currently visible description path"
@@ -90,6 +94,10 @@ class ExternalSession:
             if row["method"]=="graph_group":row["execution_constraint"]="selected live sibling nodes at any editable depth; journaled crossing wires require separate route verification"
             if row["method"]=="graph_remove":row["execution_constraint"]="editable nested node; subtree and affected journal entries removed; root is protected"
             if row["method"]=="graph_wires":row["result_projection"]="SDK value wire mode, not the full Wires struct"
+            if row["method"] in ("alloc_polygon","resize_polygon"):
+                row["native_symbols"]=["PolygonObject::Alloc" if row["method"]=="alloc_polygon" else "PolygonObject::ResizeObject","GetPointW","GetPolygonW","Message","GetPointR","GetPolygonR"]
+                row["result_projection"]="Complete counted point/triangle-quad buffers with native readback; allocation returns a detached lease"
+                row["verification_scope"]="Exact geometry dimensions, finite coordinates and valid triangle/quad indices; independent scene reopen after insertion"
             if row["method"]=="modeling_command":
                 row["native_command_policies"]=COMMANDS
                 row["output_schema"]["properties"]["value"]={"oneOf":[{"type":"boolean"},{"type":"array","items":{"type":"integer","minimum":0,"maximum":65535},"maxItems":4096,"uniqueItems":True}]}
@@ -141,6 +149,9 @@ class ExternalSession:
         if row["method"]=="polygonize" and not self.evaluated:raise ValueError("evaluation required before polygonized export")
         values=args["arguments"]
         if type(values) is not list or len(values)!=len(row["arguments"]):raise ValueError("external argument arity")
+        if row["method"] in ("alloc_polygon","resize_polygon"):
+            self.mesh_values(*values)
+            return ident,args
         if row["method"]=="modeling_command":
             modeling_request(*values)
             return ident,args
@@ -188,6 +199,18 @@ class ExternalSession:
             if not valid:raise ValueError("external argument codec")
         return ident,args
     @staticmethod
+    def mesh_values(points,faces,coordinates,indices):
+        if type(points) is not int or not 3<=points<=1365 or type(faces) is not int or not 1<=faces<=1024:
+            raise ValueError("native mesh dimensions")
+        if type(coordinates) is not list or len(coordinates)!=3*points or not all(type(v) in (int,float) and -1e7<=v<=1e7 and math.isfinite(v) for v in coordinates):
+            raise ValueError("native mesh coordinate buffer")
+        if type(indices) is not list or len(indices)!=4*faces or not all(type(i) is int and 0<=i<points for i in indices):
+            raise ValueError("native mesh polygon buffer")
+        for i in range(0,len(indices),4):
+            a,b,c,d=indices[i:i+4]
+            if len({a,b,c})!=3 or d in (a,b):raise ValueError("degenerate native polygon indices")
+        return [points,faces,RealBufferArgument(tuple(float(v) for v in coordinates)),IndexBufferArgument(tuple(indices))]
+    @staticmethod
     def valid_parameter(item):
         if type(item) is not dict or set(item)!={"kind","value"}:return False
         k,v=item["kind"],item["value"]
@@ -226,6 +249,8 @@ class ExternalSession:
     def invoke(self,ident,args):
         ident,args=self.prepare(ident,args);row=self.rows[ident]
         values=[self.encode_scoped_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"tag"},v)) if k=="tag_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"shader"},v)) if k in ("shader_or_null","shader_ref") and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
+        if row["method"] in ("alloc_polygon","resize_polygon"):
+            values=self.mesh_values(*args["arguments"])
         if row["method"]=="modeling_command":
             command,mode,selection,settings=args["arguments"]
             values=[command,["all","polygon","point","edge"].index(mode),IndexBufferArgument(tuple(selection)),RealBufferArgument(tuple(modeling_request(command,mode,selection,settings)))]
