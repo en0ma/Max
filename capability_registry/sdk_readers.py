@@ -25,6 +25,10 @@ SPECS=(
     ("polygon","GetPolygon",("integer",),"polygon","polygon_index"),
     ("polygon","GetAllPolygons",(),"polygon_array",None),
     ("spline","IsClosed",(),"boolean",None),
+    ("track","GetTrackCategory",(),"integer",None),
+    ("curve","GetKeyCount",(),"count",None),
+    ("key","GetValue",(),"float",None),
+    ("key","GetTime",(),"time_seconds",None),
 )
 
 def reader_contracts(policy=()):
@@ -40,10 +44,10 @@ def reader_contracts(policy=()):
         if type(item) is not dict or set(item)!={"receiver","method","arguments","result","guard","review_id"}:
             raise ValueError("invalid native reader policy entry")
         receiver,method,args,result,guard,review=(item[k] for k in ("receiver","method","arguments","result","guard","review_id"))
-        if (receiver not in ("node","object","point","polygon","spline","material") or
+        if (receiver not in ("node","object","point","polygon","spline","material","tag","shader","track","curve","key") or
             type(method) is not str or not re.fullmatch(r"(Get|Is|Has)[A-Za-z0-9_]{1,100}",method) or
             type(args) is not list or args not in ([],["integer"]) or
-            result not in ("text","integer","count","boolean","float","vector","matrix","object_ref","material_ref","vector_array","polygon_array") or
+            result not in ("text","integer","count","boolean","float","vector","matrix","object_ref","material_ref","vector_array","polygon_array","time_seconds") or
             type(review) is not str or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}",review) or
             (receiver,method) in existing):
             raise ValueError("unsupported native reader policy")
@@ -113,7 +117,7 @@ def local_writer_contracts(policy,readers):
             raise ValueError("invalid native writer policy entry")
         receiver,method,reader_id,bounds,review=(item[k] for k in ("receiver","method","reader_id","bounds","review_id"))
         read=available.get(reader_id) if type(reader_id) is str else None
-        if (read is None or receiver!=read["receiver"] or receiver=="node" or
+        if (read is None or receiver!=read["receiver"] or receiver not in ("object","point","polygon","spline","material") or
             type(method) is not str or not re.fullmatch(r"Set[A-Za-z0-9_]{1,100}",method) or method in existing or
             type(review) is not str or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}",review) or reader_id in used_readers):
             raise ValueError("unsupported native writer policy")

@@ -50,7 +50,7 @@ class GenomeTests(unittest.TestCase):
         writers=[r for r in rows if r.get("kind")=="native_signature" and r["effect"]=="write"]
         self.assertTrue(all(r["effect"]=="write" and not r["runtime_enabled"] for r in writers))
         self.assertEqual(next(r for r in writers if r["method"]=="SetRelPos")["readback"],"get_transform")
-        self.assertEqual(len(readers),16);self.assertEqual(len(writers),8)
+        self.assertEqual(len(readers),20);self.assertEqual(len(writers),8)
         bulk=next(r for r in writers if r["method"]=="SetAllPoints")
         self.assertEqual(bulk["input_schema"]["properties"]["a0"]["maxItems"],4096)
         external=[r for r in rows if r["document_mode"]=="external"]

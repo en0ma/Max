@@ -8,7 +8,8 @@ NAME={"type":"string","minLength":1,"maxLength":256}
 INDEX={"type":"integer","minimum":0,"maximum":MAX_GEOMETRY-1}
 VALUE={"anyOf":[{"type":"number"},{"type":"boolean"},{"type":"string"},VECTOR]}
 SCHEMAS={
-    "discover_sdk_methods":("read",{"receiver_id":IDENT},"Discover installed reviewed native SDK reader and writer signatures supported by a scoped object or material."),
+    "discover_sdk_methods":("read",{"receiver_id":IDENT},"Discover installed reviewed native SDK signatures supported by a scoped receiver."),
+    "discover_native_resources":("read",{"owner_id":IDENT,"offset":{"type":"integer","minimum":0,"maximum":4096},"limit":{"type":"integer","minimum":1,"maximum":128}},"Enumerate owner-scoped tag, shader, track, curve and key leases. Leases expire on writes and do not persist across checkpoints."),
     "inventory":("read",{}, "Inspect complete loaded object and material inventory with scoped IDs."),
     "search_scene":("read",{"query":{"type":"string","maxLength":128},"offset":{"type":"integer","minimum":0,"maximum":4096},"limit":{"type":"integer","minimum":1,"maximum":128}},"Search objects by name or type with stable handles, hierarchy and a bounded page."),
     "evaluate_geometry":("read",{"object_id":IDENT,"frame":{"type":"integer","minimum":-100000,"maximum":100000}},"Evaluate a disposable document clone at a frame and inspect actual generator/deformer point geometry, local bounds and topology counts."),

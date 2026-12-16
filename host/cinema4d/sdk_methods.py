@@ -9,11 +9,16 @@ from host.cinema4d.external_document import inventory,matrix
 from host.cinema4d.external_editor import Rejected,vec
 
 def receiver(editor,ident,doc=None):
+    if isinstance(ident,str) and ident.startswith(editor.namespace+":r"):
+        if doc is not None and doc is not editor.doc:raise Rejected("nested lease is not durable")
+        return editor.resource_leases.resolve(ident)
     material=isinstance(ident,str) and ident.startswith(editor.namespace+":m")
     return editor.locate(ident,material,doc=doc),material
 
 def supports(editor,obj,material,row):
     kind=row["receiver"]
+    if type(material) is str:
+        return row["effect"]=="read" and (kind==material or (kind=="node" and material in ("tag","shader","track")))
     if kind=="node":return True
     if kind=="material":return material
     if material:return False
@@ -90,7 +95,8 @@ def invoke(editor,ident,method_id,args,*,doc=None):
             raise RuntimeError("SDK reader nonfinite result")
     elif kind=="boolean":
         if type(value) is not bool:raise RuntimeError("SDK reader result type")
-    elif kind=="float":
+    elif kind in ("float","time_seconds"):
+        if kind=="time_seconds":value=value.Get()
         if type(value) not in (int,float) or not math.isfinite(value):raise RuntimeError("SDK reader float result")
     elif kind in ("integer","count"):
         if type(value) is not int or not -2147483648<=value<=2147483647 or (kind=="count" and not 0<=value<=1_000_000):

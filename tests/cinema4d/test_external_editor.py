@@ -1099,3 +1099,31 @@ class ExternalEditorTests(unittest.TestCase):
             self.assertEqual(loaded.root.child.GetPoint(0).x,.125)
 
 if __name__=="__main__":unittest.main()
+
+    def test_nested_sdk_resource_leases_revoke_on_write(self):
+        from host.cinema4d.external_owner import ExternalOwner
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"source.c4d";doc=Doc()
+            doc.root.child.InsertTag(Texture())
+            doc.materials[0].InsertShader(Shader(60))
+            save(doc,source)
+            editor=ExternalEditor.open(api(),source,root/"output",rules={})
+            owner=ExternalOwner(editor,("a"*64,"fixture","b"*64))
+            def call(name,**args):return owner.invoke(editor.by_name[name],args)
+            info=call("inventory");mesh=info["objects"][1]["object_id"];material=info["materials"][0]["material_id"]
+            def leases(ident):return call("discover_native_resources",owner_id=ident,offset=0,limit=32)["resources"]
+            tag=leases(mesh)[0];shader=leases(material)[0]
+            self.assertEqual(tag["family"],"tag");self.assertEqual(shader["family"],"shader")
+            self.assertEqual(leases(mesh)[0]["resource_id"],tag["resource_id"])
+            self.assertEqual(call("sdk.node.GetName",receiver_id=shader["resource_id"])["value"],"bitmap")
+            self.assertEqual(call("sdk.node.GetType",receiver_id=tag["resource_id"])["value"],20)
+            methods=call("discover_sdk_methods",receiver_id=tag["resource_id"])["methods"]
+            self.assertTrue(methods and all(row["effect"]=="read" for row in methods))
+            call("begin_edit_transaction")
+            with self.assertRaises(Rejected):call("sdk.node.GetName",receiver_id=shader["resource_id"])
+            fresh=leases(material)[0]["resource_id"]
+            self.assertNotEqual(fresh,shader["resource_id"])
+            call("rollback_edit_transaction")
+            with self.assertRaises(Rejected):call("sdk.node.GetName",receiver_id=fresh)
+            self.assertNotEqual(leases(material)[0]["resource_id"],fresh)
+            owner.close()

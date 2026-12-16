@@ -227,6 +227,8 @@ class ExternalEditor:
         self.next_material_id=len(self.material_order)+1
         self.edited={}; self.transaction=None; self.uncertain=False; self.closed=False
         self.before_edits={}
+        from host.cinema4d.resource_leases import ResourceLeases
+        self.resource_leases=ResourceLeases(self)
 
     @classmethod
     def new(cls,c4d,workspace,*,fps=24,**kwargs):
@@ -666,6 +668,9 @@ class ExternalEditor:
         if name=="get_resource_links":
             from host.cinema4d.sdk_links import read
             return read(self,args,doc)
+        if name=="discover_native_resources":
+            if doc is not self.doc:raise Rejected("nested leases are live only")
+            return self.resource_leases.list(args["owner_id"],args["offset"],args["limit"])
         if name=="discover_sdk_methods":
             from host.cinema4d.sdk_methods import discover
             return discover(self,args["receiver_id"])
@@ -1414,6 +1419,9 @@ class ExternalEditor:
             from host.cinema4d.sdk_methods import invoke
             return invoke(self,args["receiver_id"],row["id"],[args["a"+str(i)] for i in range(len(row["arguments"]))])
         if row["effect"]=="read": return self._read(name,args)
+        # Conservative revocation even for a rejected edit. Never let a
+        # wrapper survive an SDK mutation or whole-document rollback.
+        self.resource_leases.invalidate()
         if name in ("begin_edit_transaction","commit_edit_transaction","rollback_edit_transaction","save_scene","package_scene"):
             try: return self._control(name)
             except Rejected: raise
@@ -1502,6 +1510,7 @@ class ExternalEditor:
     def close(self):
         self.check()
         if self.transaction is not None: raise Rejected("active transaction")
+        self.resource_leases.invalidate()
         self.closed=True; self.doc=None
 
 def register(server,editor,owner):
