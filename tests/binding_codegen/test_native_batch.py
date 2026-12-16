@@ -531,3 +531,24 @@ int main(){
             proc=subprocess.run(["g++","-std=c++20","-Wall","-Wextra","-Werror","-I",str(root),"-I",str(include),str(source),"-o",str(binary)],capture_output=True,text=True,timeout=60)
             self.assertEqual(proc.returncode,0,proc.stderr)
             subprocess.run([str(binary)],check=True,timeout=10)
+
+    def test_managed_material_and_list_node_binding_families(self):
+        from binding_codegen.discovery_dispatch import generate_borrowed,generate
+        from binding_codegen.discovery_owner import generate as owner_policy
+        from capability_registry.scene_catalog import SCENE_LIMIT
+        with tempfile.TemporaryDirectory() as tmp:
+            archive=Path(tmp)/"sdk.zip"
+            with zipfile.ZipFile(archive,"w") as z:
+                z.writestr("cinema.framework/source/fixture.h",
+                    "struct BaseList2D { Int32 GetType() const; const BaseList2D* GetRelated() const; }; struct BaseMaterial { const BaseMaterial* GetRelated() const; Int32 GetCount() const; };")
+            rows,_=plan(archive)
+            _,reads=generate(rows)
+            _,borrowed=generate_borrowed(rows)
+            self.assertEqual({r["receiver"] for r in borrowed},{"BaseMaterial","BaseList2D"})
+            items=[{"id":r["id"],"signature":r["signature"],"review_id":"fixture",
+                "argument_bounds":[],"result_bounds":[0,SCENE_LIMIT] if r["result_type"]=="managed_resource" else [0,100],"guard":"none"}
+                for r in reads+borrowed]
+            code,reviewed=owner_policy(reads+borrowed,{"schema_version":1,"archive_sha256":"a"*64,"reviews":items},"a"*64)
+            self.assertEqual(len(reviewed),4)
+            self.assertIn("Receiver::material",code)
+            self.assertIn("Receiver::list_node",code)

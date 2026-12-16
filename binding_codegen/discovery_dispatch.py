@@ -11,6 +11,7 @@ from capability_registry.registry import key_for,signature
 # discovery filter: object-compiled signatures determine the remaining types.
 # Retain the owner types even when an empty review table is staged.
 OWNER_RECEIVERS=("BaseObject","PointObject","PolygonObject")
+MEMBERSHIP_RECEIVERS=(*OWNER_RECEIVERS,"BaseMaterial","BaseList2D")
 ARG_TYPES={"Int32":"std::int32_t","Float":"double","Float64":"double",
            "Bool":"bool","bool":"bool","Int64":"omni::native_call::Int64Value"}
 # Compound wrappers use a separate adapter family to expand copied values.
@@ -140,7 +141,7 @@ def describe_borrowed(row):
     from binding_codegen.borrowed_candidates import schema as borrowed_schema,ARGS
     src=row["source"];sig=borrowed_schema(src)["native_signature"]
     if row["signature"]!=sig or row["id"]!=key_for(sig):raise ValueError("borrowed identity mismatch")
-    if src["class"] not in OWNER_RECEIVERS or src["target"] not in OWNER_RECEIVERS:return None
+    if src["class"] not in MEMBERSHIP_RECEIVERS or src["target"] not in MEMBERSHIP_RECEIVERS:return None
     return {"id":row["id"],"signature":sig,"receiver":src["class"],
         "arguments":[ARGS[a][0] for a in src["args"]],"result_type":"managed_resource",
         "components":1,"target":src["target"],"symbol":"ob_batch_"+row["id"][3:]}

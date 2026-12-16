@@ -1,7 +1,7 @@
 #pragma once
 #include "omni_typed_wire.h"
 namespace omni::discovery_owner {
-enum class Receiver { object,point,polygon };
+enum class Receiver { object,point,polygon,material,list_node };
 enum class Guard { none,point_index,polygon_index,bounded_values };
 enum class Value { integer,real,boolean,wide,resource };
 struct ArgumentPolicy {

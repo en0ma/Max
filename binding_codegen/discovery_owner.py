@@ -55,7 +55,7 @@ def generate(bindings,manifest,archive_sha256,mutations=()):
             or not REVIEW.fullmatch(item["review_id"])):
             raise ValueError("owner review identity mismatch")
         receiver=binding["receiver"];args=binding["arguments"];guard=item["guard"]
-        if receiver not in ("BaseObject","PointObject","PolygonObject"):
+        if receiver not in ("BaseObject","PointObject","PolygonObject","BaseMaterial","BaseList2D"):
             raise ValueError("unsupported owner receiver")
         if not ((args==[] and guard=="none") or
                 (args==["std::int32_t"] and ((guard=="point_index" and receiver in ("PointObject","PolygonObject")) or
@@ -67,7 +67,7 @@ def generate(bindings,manifest,archive_sha256,mutations=()):
         limits=[list(bounds(pair,bound_kind(kind))) for pair,kind in zip(limits,args)]
         if guard in ("point_index","polygon_index") and limits[0][0]<0:raise ValueError("negative index bounds")
         if binding["result_type"]=="managed_resource":
-            if binding.get("target") not in ("BaseObject","PointObject","PolygonObject"):
+            if binding.get("target") not in ("BaseObject","PointObject","PolygonObject","BaseMaterial","BaseList2D"):
                 raise ValueError("unsupported borrowed target resolver")
             result=list(bounds(item["result_bounds"],"std::int32_t"))
             if result!=[0,SCENE_LIMIT]:raise ValueError("borrowed result requires full managed identity bounds")
@@ -82,7 +82,7 @@ def generate(bindings,manifest,archive_sha256,mutations=()):
            'namespace ob_discovered {','using namespace omni::discovery_owner;',
            f'inline constexpr std::array<Policy,{len(reads)}> policies = {{{{']
     for row in reads:
-        receiver={"BaseObject":"object","PointObject":"point","PolygonObject":"polygon"}[row["receiver"]]
+        receiver={"BaseObject":"object","PointObject":"point","PolygonObject":"polygon","BaseMaterial":"material","BaseList2D":"list_node"}[row["receiver"]]
         lo,hi=row["argument_bounds"][0] if row["guard"] in ("point_index","polygon_index") else (0,0)
         outlo,outhi=row["result_bounds"]
         kind={"std::int32_t":"integer","std::uint8_t":"boolean","double":"real","float":"real","std::int64_t":"wide","managed_resource":"resource"}[row["result_type"]]
