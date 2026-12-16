@@ -48,6 +48,12 @@ def build_genome(research,rows,syntax_records=(),compiler_observations=None):
                       "semantic_relationships":[],"runtime_enabled":False}
         if "binding_schema" in item:nodes[ident]["binding_schema"]=item["binding_schema"]
     generated=generated_routes(rows)
+    from capability_registry.contextual import rows as contextual_rows
+    contextual=contextual_rows()
+    for row in contextual:
+        ident,sig=row["id"],row["signature"]
+        node=nodes.setdefault(ident,{"id":ident,"signature":sig,"research_observation":None,"semantic_relationships":[],"runtime_enabled":False})
+        node["contextual_acceptance_contract"]=row
     for row in rows:
         for role,id_key,sig_key in (
             ("readback","related_signature_id","native_readback_signature"),

@@ -910,9 +910,12 @@ inline native_call::Status typed_discovery_write(BaseDocument* doc,BaseObject* r
     return Status::ok;
 }
 #endif
+} // namespace omni
+#include "omni_contextual_owner.h"
+namespace omni {
 // Shared native owner entrypoint. The old command carrier is only an
 // adapter; the native-only worker does not encode requests in scene names.
-inline bool persistent_scene_exchange(BaseDocument* doc,const std::string& input,std::string& response_text) {
+inline bool persistent_scene_exchange(BaseDocument* doc,const std::string& input,std::string& response_text,contextual::Owner* context=nullptr) {
     response_text.clear();
     if(!doc || !GeIsMainThread()) return false;
     auto* root=doc->GetFirstObject();
@@ -956,8 +959,12 @@ inline bool persistent_scene_exchange(BaseDocument* doc,const std::string& input
         typed_wire::Response response;
         auto owner=[&](const typed_wire::Request& decoded,native_call::Result& value) {
             const auto id=decoded.identity().substr(3);
+            if(context)if(const auto* policy=contextual::find(decoded.identity())) {
+                if(slot->transaction.active)return native_call::Status::invalid_arguments;
+                return context->invoke(root,*policy,decoded,value);
+            }
             const auto* write=signature_wire::write_policy(signature_wire::direct_writes,id);
-            if(write)return typed_scene_write(doc,root,slot->transaction,*write,decoded,value);
+            if(write) {if(context)context->invalidate();return typed_scene_write(doc,root,slot->transaction,*write,decoded,value);}
 #ifdef OMNI_REVIEWED_DISCOVERY_OWNER
             if(const auto* policy=discovery_owner::find_mutation(ob_discovered::mutations,decoded.identity()))
                 return typed_discovery_write(doc,root,slot->transaction,*policy,decoded,value);
@@ -1000,6 +1007,12 @@ inline bool persistent_scene_exchange(BaseDocument* doc,const std::string& input
     auto* slot=sessions.acquire(doc,nonce,seq,resume);
     if(!slot) return false;
     auto& transaction=slot->transaction;
+    if(context) {
+        const auto opcode=wire::read_u32(batch.frames[0],8);
+        // Reads are stable except preview/render evaluation; every other
+        // operation conservatively expires nested resource handles.
+        if(write||(!direct && opcode!=6&&opcode!=8&&opcode!=9&&opcode!=11&&opcode!=13&&opcode!=15&&opcode!=18&&opcode!=22&&opcode!=24&&opcode!=28&&opcode!=30&&opcode!=32&&opcode!=48&&opcode!=52&&opcode!=53))context->invalidate();
+    }
     wire::BatchResult result;
     auto execute=[&](const wire::Batch& in) {
         wire::BatchResult out;

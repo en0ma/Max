@@ -7,6 +7,7 @@ from copy import deepcopy
 from threading import get_ident
 
 def schemas(row):
+    if row.get("contextual"):return row["input_schema"],row["output_schema"]
     fields=[]
     for kind,limits in zip(row["arguments"],row["argument_bounds"]):
         field={"type":"integer" if kind=="std::int32_t" else "number","minimum":limits[0],"maximum":limits[1]}

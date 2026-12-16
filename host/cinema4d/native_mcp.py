@@ -21,7 +21,7 @@ import time
 
 from capability_registry.scene_catalog import load_manifest,lab_catalog
 from host.cinema4d import rpc_lab as rpc
-from host.cinema4d.native_wire import managed_request,managed_response
+from host.cinema4d.native_wire import managed_request,managed_response,encode_request,decode_result
 from host.cinema4d.scene_owner import SceneOwner
 
 def enabled_opcodes(manifest):
@@ -94,6 +94,23 @@ class NativeProcess:
             except Exception:
                 self.failed=True
                 raise
+    def exchange_contextual(self,ident,receiver,arguments):
+        with self.lock:
+            if self.failed or self.scene is not None:raise RuntimeError("native worker unavailable")
+            seq=self.sequence+1
+            if seq>=rpc.SCENE_MAX:raise ValueError("reserve native save sequence")
+            raw=encode_request(seq,ident,receiver,arguments)
+            self.sequence=seq
+            try:
+                publish(self.directory/(str(seq)+".request"),raw)
+                response=self.wait(str(seq)+".response",512)
+                try:return "verified",decode_result(raw,response)
+                except RuntimeError:
+                    if response[28] in (2,3):return "invalid_arguments",[]
+                    raise
+            except Exception:
+                self.failed=True
+                raise
     def close(self):
         with self.lock:
             if self.process.poll() is not None:return
@@ -115,11 +132,16 @@ class NativeProcess:
 
 class Session:
     def __init__(self,worker,manifest,identity):
-        self.worker=worker;self.lock=worker.lock
+        self.worker=worker;self.lock=worker.lock;self.manifest=manifest;self.identity=identity
         self.owner=SceneOwner(worker.execute,manifest,identity,start_sequence=worker.sequence)
     def exchange(self,raw):
         result=self.owner.execute(raw)
         return result,self.worker.preview
+    def invoke_discovery(self,ident,args):
+        result=self.discovery.invoke(ident,args)
+        self.owner.dispatcher.close_session(self.owner.session)
+        self.owner=SceneOwner(self.worker.execute,self.manifest,self.identity,start_sequence=self.worker.sequence)
+        return result
     def close(self):self.worker.close()
 
 @contextmanager
@@ -163,6 +185,7 @@ def main():
     parser.add_argument("--workspace",type=Path,required=True)
     parser.add_argument("--confirm-authorized-host",action="store_true")
     parser.add_argument("--resume",type=Path,help="Trusted local native checkpoint directory")
+    parser.add_argument("--contextual",action="store_true",help="Opt in to reviewed timeline/cache SDK signatures")
     parser.add_argument("--acceptance",action="store_true",help="Run existing managed MCP conformance instead of serving stdio")
     args=parser.parse_args()
     if args.acceptance and args.resume:parser.error("fresh scene required for acceptance")
@@ -182,6 +205,11 @@ def main():
             from host.cinema4d.scene_mcp import register
             server=FastMCP("OmniBridge native-only acceptance")
             session=Session(worker,manifest,identity)
-            register(server,session,manifest,start_sequence=worker.sequence,namespace=worker.namespace,enabled_opcodes=enabled_opcodes(manifest))
+            discovery=None
+            if args.contextual:
+                from host.cinema4d.contextual_session import ContextualSession
+                discovery=ContextualSession(worker)
+                session.discovery=discovery
+            register(server,session,manifest,start_sequence=worker.sequence,namespace=worker.namespace,enabled_opcodes=enabled_opcodes(manifest),discovery=discovery)
             server.run(transport="stdio")
 if __name__=="__main__":main()

@@ -65,17 +65,17 @@ inline bool supported(const std::string& raw,std::uint32_t sequence) {
         typed_wire::Request request{};
         if(!typed_wire::decode(std::span<const std::uint8_t>(bytes),request))return false;
         const auto id=request.identity().substr(3);
-        return signature_wire::read_policy(signature_wire::direct_reads,id) ||
+        return contextual::find(request.identity()) || signature_wire::read_policy(signature_wire::direct_reads,id) ||
                signature_wire::write_policy(signature_wire::direct_writes,id);
     }
     return false;
 }
-inline bool exchange(BaseDocument* doc,const std::string& nonce,const std::string& raw,std::string& result,bool resume=false) {
+inline bool exchange(BaseDocument* doc,const std::string& nonce,const std::string& raw,std::string& result,bool resume=false,contextual::Owner* context=nullptr) {
     constexpr char hex[]="0123456789abcdef";
     std::string challenge=(resume?"OmniBridge Resume Challenge ":"OmniBridge Session Challenge ")+nonce+" ";
     for(unsigned char b:raw){challenge+=hex[b>>4];challenge+=hex[b&15];}
     std::string receipt;
-    if(!persistent_scene_exchange(doc,challenge,receipt))return false;
+    if(!persistent_scene_exchange(doc,challenge,receipt,context))return false;
     const std::string prefix="OmniBridge Session Response "+nonce+" ";
     if(receipt.compare(0,prefix.size(),prefix)!=0 || (receipt.size()-prefix.size())%2 ||
        receipt.size()>prefix.size()+2*max_frame)return false;
@@ -138,6 +138,7 @@ inline bool run_native_worker(const std::string& workspace) {
         if(!publish(directory/"ready","OBN1 "+nonce+" "+std::to_string(GetC4DVersion())+" "+std::to_string(start)))return false;
         using Clock=std::chrono::steady_clock;
         auto deadline=Clock::now()+std::chrono::minutes(5);
+        contextual::Owner context(owned.doc);
         native_artifacts::State undo_state;
         bool undo_active=false;
         for(std::uint32_t seq=start+1;seq<=ob_scene::scene_limit;) {
@@ -157,7 +158,7 @@ inline bool run_native_worker(const std::string& workspace) {
             const auto op=raw.compare(0,4,"OB01")==0?word(raw,8):0;
             native_artifacts::State candidate;
             if(op==33 && !undo_active && !native_artifacts::observe(owned.doc,seq,candidate))return false;
-            if(!exchange(owned.doc,nonce,raw,result,resume&&seq==start+1))return false;
+            if(!exchange(owned.doc,nonce,raw,result,resume&&seq==start+1,&context))return false;
             const bool success=result.compare(0,4,"OB01")==0 && word(result,8)==0;
             if(success) {
                 if(op==33) {undo_state=std::move(candidate);undo_active=true;}
