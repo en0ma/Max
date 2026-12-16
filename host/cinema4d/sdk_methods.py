@@ -65,10 +65,10 @@ def invoke(editor,ident,method_id,args,*,doc=None):
     elif kind=="material_ref":
         if value is None:value=""
         else:
-            _,_,materials=inventory(doc)
-            matches=[ident for ident,(native,_) in zip(editor.material_order,materials) if native==value]
-            if len(matches)!=1:raise Rejected("SDK material result outside scoped document")
-            value=editor.mid(matches[0])
+            materials=doc.GetMaterials()
+            matches=[ident for ident,native in zip(editor.material_order,materials) if native==value]
+            if len(materials)!=len(editor.material_order) or len(matches)!=1:raise Rejected("SDK material result outside scoped document")
+            value=editor.oid(matches[0],True)
     elif kind=="vector_array":
         if type(value) not in (list,tuple) or len(value)!=count:raise RuntimeError("SDK point array length")
         value=[vec(v) for v in value]
@@ -174,6 +174,17 @@ def prepare_writer(editor,args):
     desired={**before,row["field"]:canonical[-1]}
     def mutate():
         function(*native)
+        if material and row["method"]=="SetName":
+            # Material names participate in the topology identity proof.
+            # Permit only the exact reviewed rename; no reordered or replaced
+            # native material may be silently accepted.
+            from host.cinema4d.external_editor import topology
+            objects,materials=editor.initial_topology
+            index=editor.material_order.index(int(args["receiver_id"].split(":m")[-1]))
+            expected=list(materials);expected[index]=(expected[index][0],canonical[-1])
+            if topology(editor.doc)!=(objects,expected) or editor.doc.GetMaterials()[index]!=obj:
+                raise RuntimeError("material rename topology mismatch")
+            editor.initial_topology=(objects,expected)
         if row["guard"] in ("point_index","polygon_index") or row["readback"] in ("_native_reader_value","get_mesh"):
             obj.Message(editor.c4d.MSG_UPDATE)
         if row["readback"]=="get_mesh":

@@ -374,6 +374,7 @@ class ExternalEditorTests(unittest.TestCase):
             restored=cp.restore(cp.save(editor))
             self.assertEqual(restored.invoke(restored.by_name["get_transform"],{"object_id":mesh})["position"],[4,5,6])
             self.assertEqual(restored.invoke(restored.by_name["get_mesh"],{"object_id":mesh})["points"][2],[5,6,7])
+            self.assertEqual(restored.invoke(restored.by_name["sdk.node.GetName"],{"receiver_id":material}),{"value":"Renamed material"})
             call("begin_edit_transaction")
             write("SetRelPos",[9,9,9]);call("rollback_edit_transaction")
             self.assertEqual(call("get_transform",object_id=mesh)["position"],[4,5,6])

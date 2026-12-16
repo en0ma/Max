@@ -349,7 +349,7 @@ def verify_agent_jobs(c4d,workspace,identity,*,editor_options=None,render_previe
     root=Path(workspace)/"agent-job-conformance"
     rules=primitive_factories(c4d)
     options={**(editor_options or {}),"resource_rules":rules}
-    checkpoints=ExternalCheckpoints(c4d,root,identity,policy_revision="primitive-benchmark-v1",
+    checkpoints=ExternalCheckpoints(c4d,root,identity,policy_revision="primitive-benchmark-v2",
         editor_options=options)
     editor=ExternalEditor.new(c4d,root,**options)
     def call(ident,operation,**args):
@@ -361,9 +361,11 @@ def verify_agent_jobs(c4d,workspace,identity,*,editor_options=None,render_previe
          call("cube","create_reviewed_object",factory="cube",parent_id=ref("root"),name="Product body"),
          call("camera","create_reviewed_object",factory="camera",parent_id="",name="Product camera"),
          call("light","create_reviewed_object",factory="light",parent_id="",name="Studio light")],
-        [call("pose","set_transform",object_id=ref("cube"),position=[0,50,0],rotation=[0,0,0],scale=[1,1,1]),
+        [call("pose","sdk.object.SetRelPos",receiver_id=ref("cube"),a0=[0,50,0]),
          call("base","create_polygon_mesh",name="Product base",parent_id=ref("root"),
               points=[[-100,0,-100],[-100,0,100],[100,0,100],[100,0,-100]],polygons=[[0,1,2,3]]),
+         call("base_points","sdk.polygon.SetAllPoints",receiver_id=ref("base"),
+              a0=[[-110,0,-110],[-110,0,110],[110,0,110],[110,0,-110]]),
          call("material","create_standard_material",name="Product finish",color=[.2,.4,.7]),
          call("assign","assign_standard_material",object_id=ref("cube"),material_id=material_ref("material")),
          call("assign_base","assign_standard_material",object_id=ref("base"),material_id=material_ref("material"))],
@@ -371,6 +373,10 @@ def verify_agent_jobs(c4d,workspace,identity,*,editor_options=None,render_previe
          call("samples","sample_evaluated_geometry",object_id=ref("cube"),frames=[0,12,24]),
          call("scene","search_scene",query="Product",offset=0,limit=16),
          call("base_geometry","get_mesh",object_id=ref("base")),
+         call("native_points","sdk.point.GetAllPoints",receiver_id=ref("base")),
+         call("native_faces","sdk.polygon.GetAllPolygons",receiver_id=ref("base")),
+         call("native_pose","sdk.object.GetRelPos",receiver_id=ref("cube")),
+         call("native_material_name","sdk.node.GetName",receiver_id=material_ref("material")),
          call("assigned","get_material_assignment",object_id=ref("cube")),
          call("assigned_base","get_material_assignment",object_id=ref("base")),
          call("finish","get_material_color",material_id=material_ref("material"))]
@@ -396,7 +402,11 @@ def verify_agent_jobs(c4d,workspace,identity,*,editor_options=None,render_previe
     outputs=result["results"]
     material=outputs["material"]["material_id"]
     if (outputs["assigned"]!={"material_id":material} or outputs["assigned_base"]!={"material_id":material} or
-        not close(outputs["finish"]["value"],[.2,.4,.7]) or outputs["base_geometry"]["polygons"]!=[[0,1,2,3]]):
+        not close(outputs["finish"]["value"],[.2,.4,.7]) or outputs["base_geometry"]["polygons"]!=[[0,1,2,3]] or
+        not close(outputs["native_points"]["value"],outputs["base_geometry"]["points"]) or
+        outputs["native_faces"]["value"]!=outputs["base_geometry"]["polygons"] or
+        not close(outputs["native_pose"]["value"],[0,50,0]) or outputs["native_material_name"]["value"]!="Product finish"):
+
         raise RuntimeError("product geometry or finish mismatch")
     resumed=checkpoints.restore(result["checkpoint"])
     info=resumed.describe()
@@ -405,7 +415,7 @@ def verify_agent_jobs(c4d,workspace,identity,*,editor_options=None,render_previe
         not all(any(r["object_id"]==outputs[key]["object_id"] for r in rows) for key in ("cube","base"))):
         raise RuntimeError("agent job checkpoint identity mismatch")
     evidence={"verified":True,"stages":len(plan),"objects":5,"evaluated_geometry":True,"resumed":True,
-              "editable_mesh":True,"material_assignment":True}
+              "editable_mesh":True,"material_assignment":True,"direct_sdk_signatures_verified":True}
     if render_previews:
         from host.cinema4d.job_artifacts import published_preview
         evidence["preview_frames"]=[published_preview(service,job,"preview",frame)["receipt"] for frame in (0,1)]
@@ -486,8 +496,8 @@ def verify_joint_jobs(c4d,workspace,identity):
         [call("root","create_reviewed_object",factory="joint",parent_id="",name="Root joint"),
          call("mid","create_reviewed_object",factory="joint",parent_id=ref("root"),name="Mid joint"),
          call("tip","create_reviewed_object",factory="joint",parent_id=ref("mid"),name="Tip joint"),
-         call("mid_pose","set_transform",object_id=ref("mid"),position=[0,50,0],rotation=[0,0,0],scale=[1,1,1]),
-         call("tip_pose","set_transform",object_id=ref("tip"),position=[0,50,0],rotation=[0,0,0],scale=[1,1,1]),
+         call("mid_pose","sdk.object.SetRelPos",receiver_id=ref("mid"),a0=[0,50,0]),
+         call("tip_pose","sdk.object.SetRelPos",receiver_id=ref("tip"),a0=[0,50,0]),
          call("mesh","create_polygon_mesh",name="Weighted strip",parent_id="",
               points=[[-10,0,0],[10,0,0],[10,50,0],[-10,50,0]],polygons=[[0,1,2,3]]),
          call("weights","create_skin_weights",object_id=ref("mesh"),joint_ids=[ref("root"),ref("mid")],
@@ -495,7 +505,9 @@ def verify_joint_jobs(c4d,workspace,identity):
         [call("start","upsert_vector_keyframe",object_id=ref("root"),channel="rotation",frame=0,value=[0,0,0],interpolation="linear"),
          call("end","upsert_vector_keyframe",object_id=ref("root"),channel="rotation",frame=24,value=[0,0,1.0],interpolation="linear")],
         [call("pose","sample_joint_pose",object_id=ref("root"),frames=[0,12,24]),
-         call("weights_read","get_skin_weights",object_id=ref("mesh"))]
+         call("weights_read","get_skin_weights",object_id=ref("mesh")),
+         call("native_joint_parent","sdk.object.GetUp",receiver_id=ref("tip")),
+         call("native_joint_position","sdk.object.GetRelPos",receiver_id=ref("tip"))]
     ]
     service=AgentJobs(checkpoints);job=service.create(editor,plan)
     service.advance(job);service=AgentJobs(checkpoints);service.advance(job);service.advance(job)
@@ -504,6 +516,7 @@ def verify_joint_jobs(c4d,workspace,identity):
     samples=[next(j for j in sample["joints"] if j["object_id"]==tip) for sample in poses["samples"]]
     if (result["status"]!="completed" or poses["joint_count"]!=3 or any(j["parent_id"]!=mid for j in samples) or
         close(samples[0]["global_matrix"][:3],samples[-1]["global_matrix"][:3]) or
+        out["native_joint_parent"]["value"]!=mid or not close(out["native_joint_position"]["value"],[0,50,0]) or
         out["weights_read"]["joint_ids"]!=[out["root"]["object_id"],mid] or
         not close(out["weights_read"]["weights"],[[1.,1.,0.,0.],[0.,0.,1.,1.]])):
         raise RuntimeError("joint pose conformance mismatch")
