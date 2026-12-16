@@ -3,7 +3,7 @@
 namespace omni::discovery_owner {
 enum class Receiver { object,point,polygon };
 enum class Guard { none,point_index,polygon_index,bounded_values };
-enum class Value { integer,real,boolean,wide };
+enum class Value { integer,real,boolean,wide,resource };
 struct ArgumentPolicy {
     Value value=Value::integer;
     std::size_t components=0;
@@ -118,10 +118,12 @@ inline bool result(const Policy& p,const native_call::Result& r) {
         if constexpr(std::is_same_v<T,bool>)return p.value==Value::boolean&&p.components==1&&value>=p.result_minimum&&value<=p.result_maximum;
         else if constexpr(std::is_same_v<T,native_call::Int64Value>)
             return p.value==Value::wide&&p.components==1&&value.value>=p.wide_minimum&&value.value<=p.wide_maximum;
+        else if constexpr(std::is_same_v<T,native_call::ResourceValue>)
+            return p.value==Value::resource&&p.components==1&&value.id>=p.result_minimum&&value.id<=p.result_maximum;
         else if constexpr(!native_call::numeric_result<T>)return false;
         else {
             constexpr bool integer=std::is_same_v<typename T::value_type,std::int32_t>;
-            if(p.value==Value::boolean||p.value==Value::wide||integer!=(p.value==Value::integer) || value.size()!=p.components)return false;
+            if(p.value==Value::boolean||p.value==Value::wide||p.value==Value::resource||integer!=(p.value==Value::integer) || value.size()!=p.components)return false;
             for(auto x:value)if(!std::isfinite(static_cast<double>(x)) || x<p.result_minimum || x>p.result_maximum)return false;
             return true;
         }

@@ -26,7 +26,7 @@ def argument_policy(kind,limits):
 def policy_digest(archive_sha256,reviews):
     return hashlib.sha256(json.dumps({"archive_sha256":archive_sha256,"reviews":reviews},
         sort_keys=True,separators=(",",":"),allow_nan=False).encode("utf-8")).hexdigest()
-from capability_registry.scene_catalog import contracts
+from capability_registry.scene_catalog import contracts,SCENE_LIMIT
 
 def generate(bindings,manifest,archive_sha256,mutations=()):
     if (type(manifest) is not dict or set(manifest)!={"schema_version","archive_sha256","reviews"}
@@ -66,7 +66,12 @@ def generate(bindings,manifest,archive_sha256,mutations=()):
         if type(limits) is not list or len(limits)!=len(args):raise ValueError("owner argument bounds")
         limits=[list(bounds(pair,bound_kind(kind))) for pair,kind in zip(limits,args)]
         if guard in ("point_index","polygon_index") and limits[0][0]<0:raise ValueError("negative index bounds")
-        result=list(bounds(item["result_bounds"],binding["result_type"]))
+        if binding["result_type"]=="managed_resource":
+            if binding.get("target") not in ("BaseObject","PointObject","PolygonObject"):
+                raise ValueError("unsupported borrowed target resolver")
+            result=list(bounds(item["result_bounds"],"std::int32_t"))
+            if result!=[0,SCENE_LIMIT]:raise ValueError("borrowed result requires full managed identity bounds")
+        else:result=list(bounds(item["result_bounds"],binding["result_type"]))
         reviews.append({**item,"argument_bounds":limits,"result_bounds":result,
                         "receiver":receiver,"components":binding["components"],"result_type":binding["result_type"]})
         seen.add(ident)
@@ -80,7 +85,7 @@ def generate(bindings,manifest,archive_sha256,mutations=()):
         receiver={"BaseObject":"object","PointObject":"point","PolygonObject":"polygon"}[row["receiver"]]
         lo,hi=row["argument_bounds"][0] if row["guard"] in ("point_index","polygon_index") else (0,0)
         outlo,outhi=row["result_bounds"]
-        kind={"std::int32_t":"integer","std::uint8_t":"boolean","double":"real","float":"real","std::int64_t":"wide"}[row["result_type"]]
+        kind={"std::int32_t":"integer","std::uint8_t":"boolean","double":"real","float":"real","std::int64_t":"wide","managed_resource":"resource"}[row["result_type"]]
         wide=(i64_literal(outlo),i64_literal(outhi)) if kind=="wide" else ("0","0")
         if kind=="wide":outlo,outhi=0,0
         args=available[row["id"]]["arguments"]

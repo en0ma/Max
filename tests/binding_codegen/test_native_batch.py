@@ -475,3 +475,59 @@ int main(){
             proc=subprocess.run(["g++","-std=c++20","-Wall","-Wextra","-Werror","-I",str(root),"-I",str(include),str(source),"-o",str(binary)],capture_output=True,text=True,timeout=60)
             self.assertEqual(proc.returncode,0,proc.stderr)
             subprocess.run([str(binary)],check=True,timeout=10)
+
+    def test_generated_managed_borrowed_dispatch(self):
+        import shutil
+        import subprocess
+        from binding_codegen.discovery_dispatch import generate_borrowed
+        from binding_codegen.discovery_owner import generate as owner_policy
+        from capability_registry.scene_catalog import SCENE_LIMIT
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);archive=root/"sdk.zip"
+            with zipfile.ZipFile(archive,"w") as z:
+                z.writestr("cinema.framework/source/fixture.h",
+                    "struct BaseObject { const BaseObject* GetRelated() const; }; struct Other { const BaseObject* GetRelated() const; };")
+            rows,_=plan(archive)
+            code,bindings=generate_borrowed(rows)
+            self.assertEqual(len(bindings),1)
+            row=bindings[0];self.assertEqual(row["receiver"],"BaseObject")
+            manifest={"schema_version":1,"archive_sha256":"a"*64,"reviews":[
+                {"id":row["id"],"signature":row["signature"],"review_id":"fixture",
+                "argument_bounds":[],"result_bounds":[0,SCENE_LIMIT],"guard":"none"}]}
+            policy,reviews=owner_policy(bindings,manifest,"a"*64)
+            self.assertIn("Value::resource",policy)
+            self.assertEqual(reviews[0]["result_type"],"managed_resource")
+            manifest["reviews"][0]["result_bounds"]=[0,1]
+            with self.assertRaises(ValueError):owner_policy(bindings,manifest,"a"*64)
+            if not shutil.which("g++"):self.skipTest("C++ compiler required")
+            (root/"c4d.h").write_text("""
+#pragma once
+namespace cinema {
+struct BaseObject {const BaseObject* p=nullptr;const BaseObject* GetRelated() const{return p;}};
+struct PointObject {};struct PolygonObject {};
+struct Other {const BaseObject* GetRelated() const{return nullptr;}};
+}
+""")
+            source=root/"main.cpp"
+            source.write_text(render_batch(rows)+"\n"+code+"""
+#include <cassert>
+int main(){
+    using namespace omni::native_call;
+    cinema::BaseObject a,b,c;a.p=&b;
+    ob_discovered_borrowed::Receivers receiver{static_cast<const cinema::BaseObject*>(&a)};
+    auto resolve=[&](const cinema::BaseObject* ptr,ResourceValue& id){if(ptr!=&b)return false;id.id=4;return true;};
+    Result result;
+    assert(ob_discovered_borrowed::invoke("TOKEN",receiver,{},resolve,result)==Status::ok);
+    assert(std::get<ResourceValue>(result).id==4);
+    a.p=&c;
+    assert(ob_discovered_borrowed::invoke("TOKEN",receiver,{},resolve,result)==Status::failed);
+    a.p=nullptr;
+    assert(ob_discovered_borrowed::invoke("TOKEN",receiver,{},resolve,result)==Status::ok);
+    assert(std::get<ResourceValue>(result).id==0);
+}
+""".replace("TOKEN",row["id"]))
+            include=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source"
+            binary=root/"fixture"
+            proc=subprocess.run(["g++","-std=c++20","-Wall","-Wextra","-Werror","-I",str(root),"-I",str(include),str(source),"-o",str(binary)],capture_output=True,text=True,timeout=60)
+            self.assertEqual(proc.returncode,0,proc.stderr)
+            subprocess.run([str(binary)],check=True,timeout=10)

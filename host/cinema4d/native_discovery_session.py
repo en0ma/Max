@@ -10,12 +10,12 @@ import json
 from pathlib import Path
 import re
 from binding_codegen.native_batch import plan
-from binding_codegen.discovery_dispatch import describe,describe_mutation
+from binding_codegen.discovery_dispatch import describe,describe_mutation,describe_borrowed
 from binding_codegen.discovery_owner import generate as generate_owner,policy_digest
 from capability_registry.binding_discovery import candidates,merge,merge_batch_evidence,merge_link_evidence
 from capability_registry.native_admission import argument_inside,inside
 from capability_registry.scene_catalog import SCENE_LIMIT
-from host.cinema4d.native_wire import encode_request,Int64Argument
+from host.cinema4d.native_wire import encode_request,Int64Argument,ResourceArgument
 
 def read_evidence(path):
     path=Path(path)
@@ -39,7 +39,7 @@ class NativeDiscoverySession:
         merge_batch_evidence(registry,objects);merge_link_evidence(registry,links)
         linked={r["id"] for r in links["results"] if r["status"]=="linked_export"}
         rows=[r for r in plan(archive)[0] if r["id"] in linked]
-        reads=[v for r in rows if (v:=describe(r)) is not None]
+        reads=[v for r in rows if (v:=describe(r) or describe_borrowed(r)) is not None]
         writes=[v for r in rows if (v:=describe_mutation(r)) is not None]
         installed=links.get("owner_reviews",[])
         if type(installed) is not list or not installed:raise ValueError("no compiled discovery reviews")
@@ -90,6 +90,12 @@ class NativeDiscoverySession:
         row=self.rows[ident];values=self.convert(row,args["arguments"])
         status,result=self.worker.exchange_contextual(ident,int(args["receiver_id"].split(":")[1]),values)
         if status!="verified":return {"status":status}
+        if row["result_type"]=="managed_resource":
+            if type(result) is not list or len(result)!=1 or type(result[0]) is not ResourceArgument or not 0<=result[0].id<=min(self.seq-1,SCENE_LIMIT):
+                self.worker.failed=True
+                raise RuntimeError("native borrowed result outside managed identities")
+            ident=result[0].id
+            return {"status":"verified","result":{"value":[self.namespace+":"+str(ident) if ident else None]}}
         if row["result_type"]=="std::int64_t" and type(result) is list:
             result=[str(v.value) if type(v) is Int64Argument else None for v in result]
         if (type(result) is not list or len(result)!=row["components"] or

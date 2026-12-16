@@ -131,7 +131,9 @@ struct Observation {
         std::vector<Int32> shader_types;
         std::vector<std::size_t> shader_parents;
         std::vector<double> mesh;
-        VectorValue frozen_pos{},frozen_rot{},frozen_scale{};
+        VectorValue frozen_pos{};
+        VectorValue frozen_rot{};
+        VectorValue frozen_scale{};
         std::vector<maxon::String> shader_names;
         std::vector<DescID> track_ids;
     };
@@ -143,14 +145,16 @@ struct Observation {
             if(seen.size()>=1024||std::find(seen.begin(),seen.end(),shader)!=seen.end())return false;
             seen.push_back(shader);
             row.shader_types.push_back(shader->GetType());row.shader_names.push_back(shader->GetName());row.shader_parents.push_back(parent);
-            if(auto* child=shader->GetDown();child&&!observe_shaders(child,seen.size(),row,seen,depth+1))return false;
+            auto* child=shader->GetDown();
+            if(child&&!observe_shaders(child,seen.size(),row,seen,depth+1))return false;
         }
         return true;
     }
     static bool observe_mesh(BaseObject* object,std::vector<double>& out,std::size_t& budget){
         if(object->GetType()!=Opolygon)return true;
         const auto* mesh=static_cast<const PolygonObject*>(object);
-        const auto count=mesh->GetPointCount(),faces=mesh->GetPolygonCount();
+        const auto count=mesh->GetPointCount();
+        const auto faces=mesh->GetPolygonCount();
         if(count<0||faces<0||count>65536||faces>65536)return false;
         const std::size_t size=2+3ull*count+4ull*faces;
         if(size>budget)return false;

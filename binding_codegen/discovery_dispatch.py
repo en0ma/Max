@@ -132,3 +132,29 @@ def generate_mutations(rows):
         '    return omni::native_call::dispatch_write(std::span<const Route>(routes),id,receiver,args);',
         '}','}'])
     return "\n".join(lines)+"\n",supported
+
+# These are owner-resolver families, not a per-method allowlist. Other class
+# pointer candidates still receive compile/link evidence, not runtime routes.
+def describe_borrowed(row):
+    if row["family"]!="borrowed":return None
+    from binding_codegen.borrowed_candidates import schema as borrowed_schema,ARGS
+    src=row["source"];sig=borrowed_schema(src)["native_signature"]
+    if row["signature"]!=sig or row["id"]!=key_for(sig):raise ValueError("borrowed identity mismatch")
+    if src["class"] not in OWNER_RECEIVERS or src["target"] not in OWNER_RECEIVERS:return None
+    return {"id":row["id"],"signature":sig,"receiver":src["class"],
+        "arguments":[ARGS[a][0] for a in src["args"]],"result_type":"managed_resource",
+        "components":1,"target":src["target"],"symbol":"ob_batch_"+row["id"][3:]}
+
+def generate_borrowed(rows):
+    bindings=[r for row in rows if (r:=describe_borrowed(row)) is not None]
+    if len({r["id"] for r in bindings})!=len(bindings):raise ValueError("duplicate borrowed binding")
+    bindings.sort(key=lambda r:r["id"])
+    lines=['#include "omni_native_call.h"','namespace ob_discovered_borrowed {',
+        'using Receivers = std::variant<'+', '.join("const cinema::"+cls+"*" for cls in receiver_types(bindings))+'>;',
+        'template<class Resolver> inline omni::native_call::Status invoke(std::string_view id,const Receivers& receiver,',
+        '    std::span<const omni::native_call::Scalar> args,Resolver resolve,omni::native_call::Result& result) {',
+        '    (void)id;(void)receiver;(void)args;(void)resolve;(void)result;']
+    for row in bindings:
+        lines.append(f'    if(id=="{row["id"]}")return {row["symbol"]}::ScopedBinding::invoke(receiver,args,resolve,result);')
+    lines.extend(['    return omni::native_call::Status::unknown_signature;','}','}'])
+    return "\n".join(lines)+"\n",bindings

@@ -7,6 +7,8 @@ from copy import deepcopy
 from threading import get_ident
 
 def value_schema(kind,limits):
+    if kind=="managed_resource":
+        return {"oneOf":[{"type":"null"},{"type":"string","pattern":"^[a-f0-9]{32}:[1-9][0-9]{0,9}$"}]}
     if kind in ("std::int64_t","omni::native_call::Int64Value"):
         return {"type":"string","pattern":"^(?:0|-?[1-9][0-9]{0,18})$",
                 "description":"Exact signed 64-bit decimal integer, inclusive bounds "+limits[0]+" to "+limits[1]}

@@ -773,8 +773,23 @@ inline native_call::Status typed_scene_read(BaseDocument* doc,BaseObject* root,
             receiver=node;points=node->GetPointCount();polygons=node->GetPolygonCount();
         }
         if(!discovery_owner::arguments(*review,request,points,polygons))return Status::invalid_arguments;
-        const auto status=ob_discovered::invoke(request.identity(),receiver,
-            std::span<const native_call::Scalar>(request.arguments.data(),request.count),result);
+        const auto args=std::span<const native_call::Scalar>(request.arguments.data(),request.count);
+        Status status=Status::failed;
+        if(review->value==discovery_owner::Value::resource) {
+            ob_discovered_borrowed::Receivers borrowed{static_cast<const BaseObject*>(object)};
+            if(review->receiver==Receiver::point)borrowed=static_cast<const PointObject*>(object);
+            else if(review->receiver==Receiver::polygon)borrowed=static_cast<const PolygonObject*>(object);
+            auto resolve=[&](const BaseObject* pointer,native_call::ResourceValue& out){
+                // Pointer equality against a fresh live tree only. Never
+                // dereference a borrowed result before membership is proven.
+                SceneNodes live;
+                if(!live.visit(root->GetDown(),0,0)||!live.precedes(request.sequence))return false;
+                const auto id=live.identity(pointer);
+                if(!id||!tree.contains(id)||tree.nodes[id-1]!=pointer)return false;
+                out.id=id;return true;
+            };
+            status=ob_discovered_borrowed::invoke(request.identity(),borrowed,args,resolve,result);
+        } else status=ob_discovered::invoke(request.identity(),receiver,args,result);
         if(status!=Status::ok || !discovery_owner::result(*review,result))return Status::failed;
         return Status::ok;
 #else
