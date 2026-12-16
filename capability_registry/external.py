@@ -1,0 +1,173 @@
+"""External document native acceptance contracts. No automatic admission."""
+from capability_registry.registry import key_for
+
+SPECS = [
+  {
+    "method": "first_object",
+    "signature": "BaseDocument::GetFirstObject() const -> BaseObject*",
+    "receiver": "document",
+    "effect": "read",
+    "args": [],
+    "result": "resource"
+  },
+  {
+    "method": "first_material",
+    "signature": "BaseDocument::GetFirstMaterial() const -> BaseMaterial*",
+    "receiver": "document",
+    "effect": "read",
+    "args": [],
+    "result": "resource"
+  },
+  {
+    "method": "down",
+    "signature": "BaseObject::GetDown() const -> const BaseObject*",
+    "receiver": "object",
+    "effect": "read",
+    "args": [],
+    "result": "resource"
+  },
+  {
+    "method": "next_object",
+    "signature": "BaseObject::GetNext() const -> const BaseObject*",
+    "receiver": "object",
+    "effect": "read",
+    "args": [],
+    "result": "resource"
+  },
+  {
+    "method": "up",
+    "signature": "BaseObject::GetUp() const -> const BaseObject*",
+    "receiver": "object",
+    "effect": "read",
+    "args": [],
+    "result": "resource"
+  },
+  {
+    "method": "next_material",
+    "signature": "BaseMaterial::GetNext() const -> const BaseMaterial*",
+    "receiver": "material",
+    "effect": "read",
+    "args": [],
+    "result": "resource"
+  },
+  {
+    "method": "get_type",
+    "signature": "C4DAtom::GetType() const -> Int32",
+    "receiver": "element",
+    "effect": "read",
+    "args": [],
+    "result": "int32"
+  },
+  {
+    "method": "get_name",
+    "signature": "BaseList2D::GetName() const -> String",
+    "receiver": "element",
+    "effect": "read",
+    "args": [],
+    "result": "text"
+  },
+  {
+    "method": "set_name",
+    "signature": "BaseList2D::SetName(const String&,Bool) -> void",
+    "receiver": "element",
+    "effect": "write",
+    "args": [
+      "text",
+      "true"
+    ],
+    "result": "void"
+  },
+  {
+    "method": "get_pos",
+    "signature": "BaseObject::GetRelPos() const -> Vector",
+    "receiver": "object",
+    "effect": "read",
+    "args": [],
+    "result": "vector"
+  },
+  {
+    "method": "set_pos",
+    "signature": "BaseObject::SetRelPos(const Vector&) -> void",
+    "receiver": "object",
+    "effect": "write",
+    "args": [
+      "vector"
+    ],
+    "result": "void"
+  },
+  {
+    "method": "get_rot",
+    "signature": "BaseObject::GetRelRot() const -> Vector",
+    "receiver": "object",
+    "effect": "read",
+    "args": [],
+    "result": "vector"
+  },
+  {
+    "method": "set_rot",
+    "signature": "BaseObject::SetRelRot(const Vector&) -> void",
+    "receiver": "object",
+    "effect": "write",
+    "args": [
+      "vector"
+    ],
+    "result": "void"
+  },
+  {
+    "method": "get_scale",
+    "signature": "BaseObject::GetRelScale() const -> Vector",
+    "receiver": "object",
+    "effect": "read",
+    "args": [],
+    "result": "vector"
+  },
+  {
+    "method": "set_scale",
+    "signature": "BaseObject::SetRelScale(const Vector&) -> void",
+    "receiver": "object",
+    "effect": "write",
+    "args": [
+      "vector"
+    ],
+    "result": "void"
+  },
+  {
+    "method": "save_copy",
+    "signature": "external.document.save_copy.v1",
+    "receiver": "document",
+    "effect": "write",
+    "args": [],
+    "result": "bool"
+  },
+  {
+    "method": "get_time",
+    "signature": "BaseDocument::GetTime() const -> const BaseTime&",
+    "receiver": "document",
+    "effect": "read",
+    "args": [],
+    "result": "seconds"
+  },
+  {
+    "method": "set_time",
+    "signature": "BaseDocument::SetTime(const BaseTime&) -> void",
+    "receiver": "document",
+    "effect": "write",
+    "args": [
+      "seconds"
+    ],
+    "result": "void"
+  }
+]
+
+def rows():
+    return [{"id":key_for(s["signature"]),"name":s["signature"],"signature":s["signature"],"method":s["method"],
+             "receiver":s["receiver"],"effect":s["effect"],"arguments":s["args"],"result_type":s["result"],
+             "runtime_enabled":False,"execution_strategy":"registered_command" if s["method"]=="save_copy" else "generated_cpp",
+             "acceptance_only":True,"contextual":True,"scope":"external_document_copy"} for s in SPECS]
+
+def generated_header():
+    out="#pragma once\n// Generated from capability_registry/external.py.\n#include <string_view>\nnamespace omni::external {\nenum class Method { "
+    out+=", ".join(s["method"] for s in SPECS)+" };\nstruct Policy { std::string_view id; Method method; };\ninline constexpr Policy policies[]={\n"
+    for s in SPECS:
+        out+='    {"'+key_for(s["signature"])+'",Method::'+s["method"]+'},\n'
+    return out+"};\ninline const Policy* find(std::string_view id) {for(const auto& p:policies)if(p.id==id)return &p;return nullptr;}\n}\n"

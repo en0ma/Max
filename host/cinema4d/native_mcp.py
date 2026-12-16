@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import subprocess
 import tempfile
 from threading import RLock
@@ -164,6 +165,15 @@ def launch(args):
         from host.cinema4d.native_checkpoints import load,stage
         checkpoint=load(args.resume,manifest["sdk_archive_sha256"],binary_hash)
         stage(args.resume,directory,checkpoint)
+    if getattr(args,"input",None) is not None:
+        if checkpoint is not None:raise ValueError("external input and managed resume are exclusive")
+        source=args.input
+        if source.is_symlink() or source.suffix.lower()!=".c4d" or not source.is_file() or not 0<source.stat().st_size<=512*1024*1024:
+            raise ValueError("trusted local C4D input required")
+        with source.open("rb") as src,(directory/"external-input.c4d").open("xb") as dst:
+            shutil.copyfileobj(src,dst,1024*1024)
+        from host.cinema4d.native_checkpoints import digest
+        if digest(source,512*1024*1024)!=digest(directory/"external-input.c4d",512*1024*1024):raise ValueError("external input changed during staging")
     env={**rpc.child_environment(os.environ),"g_additionalModulePath":str(module)}
     with tempfile.TemporaryFile() as log:
         process=subprocess.Popen([str(exe),"-omnibridge-native-lab",str(directory)],env=env,
@@ -184,11 +194,13 @@ def main():
     parser.add_argument("--archive",type=Path,required=True)
     parser.add_argument("--workspace",type=Path,required=True)
     parser.add_argument("--confirm-authorized-host",action="store_true")
+    parser.add_argument("--input",type=Path,help="Trusted local C4D document; edit a staged copy only")
     parser.add_argument("--resume",type=Path,help="Trusted local native checkpoint directory")
     parser.add_argument("--contextual",action="store_true",help="Opt in to reviewed timeline/cache SDK signatures")
     parser.add_argument("--acceptance",action="store_true",help="Run existing managed MCP conformance instead of serving stdio")
     args=parser.parse_args()
-    if args.acceptance and args.resume:parser.error("fresh scene required for acceptance")
+    if args.acceptance and (args.resume or args.input):parser.error("fresh scene required for acceptance")
+    if args.input and (args.resume or args.contextual):parser.error("external input is its own native document scope")
     with launch(args) as (worker,manifest,identity):
         if args.acceptance:
             report=rpc.run_exchange(worker.execute,sys.executable,
@@ -206,10 +218,14 @@ def main():
             server=FastMCP("OmniBridge native-only acceptance")
             session=Session(worker,manifest,identity)
             discovery=None
-            if args.contextual:
+            if args.input:
+                from host.cinema4d.external_session import ExternalSession
+                discovery=ExternalSession(worker)
+                session.discovery=discovery
+            elif args.contextual:
                 from host.cinema4d.contextual_session import ContextualSession
                 discovery=ContextualSession(worker)
                 session.discovery=discovery
-            register(server,session,manifest,start_sequence=worker.sequence,namespace=worker.namespace,enabled_opcodes=enabled_opcodes(manifest),discovery=discovery)
+            register(server,session,manifest,start_sequence=worker.sequence,namespace=worker.namespace,enabled_opcodes=[] if args.input else enabled_opcodes(manifest),discovery=discovery)
             server.run(transport="stdio")
 if __name__=="__main__":main()

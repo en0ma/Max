@@ -1,0 +1,82 @@
+"""External document scope through the same four MCP tools and OB03 transport."""
+import math
+import re
+from capability_registry.external import rows
+from host.cinema4d.native_wire import ResourceArgument,text_bytes
+from host.cinema4d.native_checkpoints import digest
+from capability_registry.scene_catalog import SCENE_LIMIT
+from host.cinema4d.contextual_session import DOCUMENT
+
+ARG={"text":{"type":"string","maxLength":94,"pattern":"^[ -~]*$"},"true":{"type":"boolean","const":True},
+     "vector":{"type":"array","items":{"type":"number","minimum":-1e7,"maximum":1e7},"minItems":3,"maxItems":3},
+     "seconds":{"type":"number","minimum":0,"maximum":3600}}
+RESULT={"text":{"type":"string"},"int32":{"type":"integer"},"resource":{"type":["string","null"]},
+        "void":{"type":"null"},"vector":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
+        "seconds":{"type":"number"},"bool":{"type":"boolean"}}
+
+class ExternalSession:
+    def __init__(self,worker):
+        self.worker=worker;self.scene=self;self.namespace=worker.namespace
+        self.closed=False;self.rows={}
+        for row in rows():
+            receiver={"type":"string","const":self.namespace+":document"} if row["receiver"]=="document" else {
+                "type":"string","pattern":"^"+self.namespace+r":e[1-9][0-9]{0,3}$"}
+            args=[ARG[a] for a in row["arguments"]]
+            row["input_schema"]={"type":"object","properties":{"receiver_id":receiver,
+                "arguments":{"type":"array","prefixItems":args,"items":False,"minItems":len(args),"maxItems":len(args)}},
+                "required":["receiver_id","arguments"],"additionalProperties":False}
+            row["output_schema"]={"type":"object","properties":{"value":RESULT[row["result_type"]]},
+                "required":["value"],"additionalProperties":False}
+            if row["method"]=="save_copy":
+                row["output_schema"]["properties"]["artifact"]={"type":"object","properties":{
+                    "path":{"type":"string"},"sha256":{"type":"string"}},"required":["path","sha256"],"additionalProperties":False}
+                row["output_schema"]["required"].append("artifact")
+                row["verification_scope"]="element names, types, hierarchy, local transforms, document time and FPS; not full scene equivalence"
+            self.rows[row["id"]]=row
+    @property
+    def seq(self):return self.worker.sequence
+    def reserve(self,count):
+        if self.closed or not 1<=count<=8 or self.seq+count>=SCENE_LIMIT:raise ValueError("external document sequence unavailable")
+    def receiver(self,row,value):
+        if type(value) is not str:raise ValueError("invalid external receiver")
+        if row["receiver"]=="document":
+            if value==self.namespace+":document":return DOCUMENT
+        elif re.fullmatch(self.namespace+r":e[1-9][0-9]{0,3}",value):
+            n=int(value.split(":e")[1])
+            if 1<=n<=1024:return n
+        raise ValueError("foreign external receiver")
+    def prepare(self,ident,args):
+        row=self.rows.get(ident)
+        if self.closed or row is None or type(args) is not dict or set(args)!={"receiver_id","arguments"}:raise ValueError("external call fields")
+        self.receiver(row,args["receiver_id"])
+        values=args["arguments"]
+        if type(values) is not list or len(values)!=len(row["arguments"]):raise ValueError("external argument arity")
+        for k,v in zip(row["arguments"],values):
+            if k=="text":text_bytes(v);valid=True
+            elif k=="true":valid=v is True
+            elif k=="seconds":valid=type(v) in (int,float) and 0<=v<=3600 and math.isfinite(v)
+            else:valid=type(v) is list and len(v)==3 and all(type(x) in (int,float) and abs(x)<=1e7 and math.isfinite(x) for x in v)
+            if not valid:raise ValueError("external argument codec")
+        return ident,args
+    def invoke(self,ident,args):
+        ident,args=self.prepare(ident,args);row=self.rows[ident]
+        values=[float(v) if k=="seconds" else v for k,v in zip(row["arguments"],args["arguments"])]
+        status,result=self.worker.exchange_contextual(ident,self.receiver(row,args["receiver_id"]),values)
+        if status!="verified":return {"status":status}
+        codec=row["result_type"]
+        if codec=="void" and not result:value=None
+        elif codec=="vector" and len(result)==3 and all(type(v) is float for v in result):value=result
+        elif len(result)==1:
+            value=result[0]
+            if codec=="resource":
+                if type(value) is not ResourceArgument or not 0<=value.id<=1024:raise RuntimeError("external resource receipt")
+                value=self.namespace+":e"+str(value.id) if value.id else None
+            elif type(value) is not {"text":str,"int32":int,"seconds":float,"bool":bool}[codec]:raise RuntimeError("external result codec")
+        else:raise RuntimeError("external result arity")
+        out={"value":value}
+        if row["method"]=="save_copy":
+            if value is not True:raise RuntimeError("external save receipt")
+            path=self.worker.directory/"external-result.c4d"
+            out["artifact"]={"path":str(path),"sha256":digest(path,512*1024*1024)}
+            self.worker.scene=out["artifact"];self.closed=True
+        return {"status":"verified","result":out}

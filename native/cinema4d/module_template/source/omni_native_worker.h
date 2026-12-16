@@ -4,6 +4,7 @@
 // Workspace is provisioned by a trusted local launcher with exclusive access.
 #include "omni_persistent_scene.h"
 #include "omni_native_artifacts.h"
+#include "omni_external_owner.h"
 #include <filesystem>
 #include <fstream>
 #include <chrono>
@@ -102,10 +103,17 @@ inline bool run_native_worker(const std::string& workspace) {
         for(char c:nonce)if(rpc_hex(c)<0)return false;
         // Resume only from the three fixed, locally staged checkpoint
         // files. Never load an agent-selected filesystem path.
-        const bool resume=!fs::is_empty(directory);
+        const bool external_input=fs::exists(directory/"external-input.c4d");
+        const bool resume=!external_input&&!fs::is_empty(directory);
         struct Owner { BaseDocument* doc=nullptr; ~Owner(){if(doc)BaseDocument::Free(doc);} } owned;
         std::uint32_t start=0;
-        if(resume) {
+        if(external_input) {
+            const auto source=directory/"external-input.c4d";
+            if(!fs::is_regular_file(source)||fs::is_symlink(source)||!fs::file_size(source)||fs::file_size(source)>512ull*1024*1024||
+               std::distance(fs::directory_iterator(directory),fs::directory_iterator{})!=1)return false;
+            owned.doc=LoadDocument(Filename(source.string().c_str()),SCENEFILTER::OBJECTS|SCENEFILTER::MATERIALS,nullptr);
+            if(!owned.doc)return false;
+        } else if(resume) {
             std::size_t entries=0;
             for(const auto& entry:fs::directory_iterator(directory)) {
                 const auto name=entry.path().filename().string();
@@ -132,6 +140,32 @@ inline bool run_native_worker(const std::string& workspace) {
             if(!root)return false;
             owned.doc->InsertObject(root,nullptr,nullptr);
             root->SetName(maxon::String("OmniBridge Native Scene"));
+        }
+        if(external_input) {
+            external::Owner external_owner(owned.doc,directory);
+            if(!external_owner.valid()||!publish(directory/"ready","OBN1 "+nonce+" "+std::to_string(GetC4DVersion())+" 0"))return false;
+            using Clock=std::chrono::steady_clock;
+            auto deadline=Clock::now()+std::chrono::minutes(5);
+            for(std::uint32_t seq=1;seq<=ob_scene::scene_limit;) {
+                if(Clock::now()>=deadline)return false;
+                const auto stop=directory/"stop";
+                if(fs::exists(stop)||fs::is_symlink(stop)) {
+                    std::string token;
+                    return read(stop,token,32)&&token==nonce&&publish(directory/"closed","OBN1 "+nonce);
+                }
+                const auto request=directory/(std::to_string(seq)+".request");
+                if(!fs::exists(request)&&!fs::is_symlink(request)) {std::this_thread::sleep_for(std::chrono::milliseconds(20));continue;}
+                std::string raw;
+                if(!read(request,raw,max_frame)||word(raw,4)!=seq)return false;
+                std::vector<std::uint8_t> bytes(raw.begin(),raw.end());
+                typed_wire::Response response;
+                if(!typed_wire::owner_exchange(bytes,[&](const typed_wire::Request& r,native_call::Result& v){return external_owner.invoke(r,v);},response))return false;
+                if(!publish(directory/(std::to_string(seq)+".response"),std::string(reinterpret_cast<const char*>(response.bytes.data()),response.size)))return false;
+                if(external_owner.complete())return publish(directory/"closed","OBN1 "+nonce);
+                if(response.bytes[28]==1||response.bytes[28]==4)return false;
+                ++seq;deadline=Clock::now()+std::chrono::minutes(5);
+            }
+            return publish(directory/"closed","OBN1 "+nonce);
         }
         // The bounded managed dispatcher operates on an explicitly owned
         // document. No active UI document is used.
