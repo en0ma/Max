@@ -32,3 +32,5 @@ Contextual acceptance candidates now invoke native timeline and evaluation metho
 A native detached object factory/insert pair now exercises the shared typed lease and ownership transfer machinery with reviewed managed object types. Additional factory families and external document ownership remain open. The native worker independently rejects save after unverified evaluation; job controllers use an exclusive OS lock around advancement and recovery.
 
 External document copy editing now has a separate native scope with name-independent traversal identities and independently reopened export verification for the supported authored properties. No source overwrite or synthetic renaming. This does not establish full external plugin, asset, topology, graph or simulation persistence equivalence.
+
+Native graph inspection and Float64 input-port default edits now use actual Maxon node references, native transactions, post-commit verification and an external copy reopen journal. This is a bounded graph binding family rather than unrestricted graph editing or evaluation.

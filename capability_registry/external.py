@@ -156,7 +156,16 @@ SPECS = [
       "seconds"
     ],
     "result": "void"
-  }
+  },
+{"method":"get_graph","signature":"NodeMaterial::GetGraph(const Id&) const -> Result<const NodesGraphModelRef&>","receiver":"material","effect":"read","args":["text"],"result":"resource"},
+{"method":"graph_root","signature":"GraphModelInterface::GetViewRoot() -> GraphNode","receiver":"graph","effect":"read","args":[],"result":"resource"},
+{"method":"graph_id","signature":"GraphNode::GetId() const -> const InternedId&","receiver":"graph_node","effect":"read","args":[],"result":"text"},
+{"method":"graph_kind","signature":"GraphNode::GetKind() const -> NODE_KIND","receiver":"graph_node","effect":"read","args":[],"result":"int32"},
+{"method":"graph_find","signature":"GraphNodeFunctions::FindChild(const Id&) const -> Result<GraphNode>","receiver":"graph_node","effect":"read","args":["text"],"result":"resource"},
+{"method":"graph_ports","signature":"GraphNodeFunctions::GetPortList(PORT_DIR) const -> Result<GraphNode>","receiver":"graph_node","effect":"read","args":["port_dir"],"result":"resource"},
+{"method":"graph_get_real","signature":"GraphNodeFunctions::GetDefaultValue<Float64>() const -> Result<const Float64&>","receiver":"graph_node","effect":"read","args":[],"result":"real"},
+{"method":"graph_set_real","signature":"GraphNodeFunctions::SetDefaultValue<Float64>(Float64) const -> Result<Bool>","receiver":"graph_node","effect":"write","args":["real"],"result":"bool"},
+{"method":"graph_child_at","signature":"GraphNodeFunctions::GetChildren(ValueReceiver<GraphNode>,NODE_KIND) const -> Result<Bool>","receiver":"graph_node","effect":"read","args":["index"],"result":"resource"}
 ]
 
 def rows():

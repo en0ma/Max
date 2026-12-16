@@ -175,7 +175,7 @@ def register(server,session,manifest=None,*,start_sequence=0,namespace=None,disc
         flattened=[item for _,steps in prepared for item in steps]
         discovery_count=sum(row["id"] in discovered for row,_,_,_,_ in flattened)
         if discovery_count:discovery.reserve(discovery_count)
-        if any(row.get("opcode")==10 for row,_,_,_,_ in flattened[:-1]): raise ValueError("save must be last")
+        if any(row.get("opcode")==10 or row.get("terminal") for row,_,_,_,_ in flattened[:-1]): raise ValueError("save must be last")
         for outer,steps in prepared:
             if outer.get("requires_transaction") and not predicted:
                 raise Rejected("write composition requires active transaction")
@@ -211,6 +211,8 @@ def register(server,session,manifest=None,*,start_sequence=0,namespace=None,disc
                 observed=discovery.scene.seq
                 if result["status"]=="verified" and observed==sequence+1:
                     sequence=observed
+                    if row.get("terminal"):
+                        closed=True;session.close()
                     return result["result"],[]
                 if result["status"] in ("invalid_arguments","no_verified_route","unknown_capability") and observed in (sequence,sequence+1):
                     sequence=observed

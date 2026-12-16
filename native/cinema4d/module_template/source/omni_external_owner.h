@@ -4,6 +4,7 @@
 #include "omni_generated_external.h"
 #include "omni_native_artifacts.h"
 #include <vector>
+#include "maxon/nodesgraph.h"
 namespace omni::external {
 using native_call::Status;
 using native_call::Result;
@@ -93,10 +94,14 @@ struct Observation {
         return true;
     }
 };
+} // namespace omni::external
+#include "omni_external_graph.h"
+namespace omni::external {
 class Owner {
     BaseDocument* doc;
     fs::path directory;
     Scope initial;
+    GraphOwner graphs;
     bool ready=false,saved=false;
     Status resource(const Scope& scope,const BaseList2D* p,Result& out){
         const auto id=scope.identity(p);
@@ -105,7 +110,7 @@ class Owner {
     }
     bool save(const Scope& scope){
         Observation before,after,current;
-        if(saved||!before.collect(doc,scope))return false;
+        if(saved||!before.collect(doc,scope)||!graphs.verify(scope))return false;
         const auto temp=directory/"external-staged.c4d",target=directory/"external-result.c4d";
         if(fs::exists(temp)||fs::is_symlink(temp)||fs::exists(target)||fs::is_symlink(target))return false;
         const Filename path(temp.string().c_str());
@@ -114,10 +119,10 @@ class Owner {
         auto* loaded=LoadDocument(path,SCENEFILTER::OBJECTS|SCENEFILTER::MATERIALS,nullptr);
         if(!loaded)return false;
         Scope reloaded;
-        const bool same=reloaded.collect(loaded)&&after.collect(loaded,reloaded)&&before.equal(after);
+        const bool same=reloaded.collect(loaded)&&after.collect(loaded,reloaded)&&before.equal(after)&&graphs.verify(reloaded);
         BaseDocument::Free(loaded);
         Scope live;
-        if(!same||!live.collect(doc)||!initial.same_members(live)||!current.collect(doc,live)||!before.equal(current))return false;
+        if(!same||!live.collect(doc)||!initial.same_members(live)||!current.collect(doc,live)||!before.equal(current)||!graphs.verify(live))return false;
         fs::rename(temp,target);saved=true;return true;
     }
 public:
@@ -131,6 +136,9 @@ public:
         Scope scope;
         if(!scope.collect(doc)||!initial.same_members(scope))return Status::failed;
         const auto method=policy->method;
+        if(method==Method::get_graph||method==Method::graph_root||method==Method::graph_id||method==Method::graph_kind||
+           method==Method::graph_find||method==Method::graph_ports||method==Method::graph_get_real||method==Method::graph_set_real||
+           method==Method::graph_child_at)return graphs.invoke(scope,method,r,out);
         const bool document=method==Method::first_object||method==Method::first_material||
             method==Method::save_copy||method==Method::get_time||method==Method::set_time;
         if(document){
@@ -139,6 +147,7 @@ public:
                 if(r.count!=1||!valid_arg<double>(r.arguments[0]))return Status::invalid_arguments;
                 const auto v=std::get<double>(r.arguments[0]);
                 if(v<0||v>3600)return Status::invalid_arguments;
+                graphs.invalidate();
                 doc->SetTime(BaseTime(v));
                 if(!near(doc->GetTime().Get(),v))return Status::failed;
                 out=VoidValue{};return Status::ok;
@@ -165,6 +174,7 @@ public:
         if(method==Method::set_name){
             if(r.count!=2||!valid_arg<TextValue>(r.arguments[0])||!valid_arg<bool>(r.arguments[1])||!std::get<bool>(r.arguments[1]))return Status::invalid_arguments;
             const maxon::String name(std::get<TextValue>(r.arguments[0]).value.c_str());
+            graphs.invalidate();
             e->node->SetName(name,true);
             if(e->node->GetName()!=name)return Status::failed;
             out=VoidValue{};return Status::ok;
@@ -184,6 +194,7 @@ public:
             if(r.count!=1||!valid_arg<VectorValue>(r.arguments[0]))return Status::invalid_arguments;
             const auto desired=std::get<VectorValue>(r.arguments[0]);
             for(auto v:desired)if(std::abs(v)>1e7||(method==Method::set_scale&&v<=0))return Status::invalid_arguments;
+            graphs.invalidate();
             const Vector v(desired[0],desired[1],desired[2]);
             if(method==Method::set_pos)object->SetRelPos(v);
             else if(method==Method::set_rot)object->SetRelRot(v);

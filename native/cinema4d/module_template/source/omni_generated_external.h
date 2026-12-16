@@ -2,7 +2,7 @@
 // Generated from capability_registry/external.py.
 #include <string_view>
 namespace omni::external {
-enum class Method { first_object, first_material, down, next_object, up, next_material, get_type, get_name, set_name, get_pos, set_pos, get_rot, set_rot, get_scale, set_scale, save_copy, get_time, set_time };
+enum class Method { first_object, first_material, down, next_object, up, next_material, get_type, get_name, set_name, get_pos, set_pos, get_rot, set_rot, get_scale, set_scale, save_copy, get_time, set_time, get_graph, graph_root, graph_id, graph_kind, graph_find, graph_ports, graph_get_real, graph_set_real, graph_child_at };
 struct Policy { std::string_view id; Method method; };
 inline constexpr Policy policies[]={
     {"ob:5b9a6f2df8545144839665e645f79965",Method::first_object},
@@ -23,6 +23,15 @@ inline constexpr Policy policies[]={
     {"ob:d3bf811966a6fd59d0deeac5b9ce097d",Method::save_copy},
     {"ob:a729757b4a098b3bd0142bead8309f03",Method::get_time},
     {"ob:44abee99e0e37668f81cbb9b649423a0",Method::set_time},
+    {"ob:c89dc6ee76f95ba7e431d9c70e5c5ea6",Method::get_graph},
+    {"ob:0df3af5697d51dafe840ae7d20a97f2e",Method::graph_root},
+    {"ob:996d2d4ecd054d32968c389d3cde4be1",Method::graph_id},
+    {"ob:4a5dcc75bf3dc3e4c25336584dfd4472",Method::graph_kind},
+    {"ob:8625126fd90baa6162776972de9b8f63",Method::graph_find},
+    {"ob:f86ad86e532d2019c3b83a1628c7774a",Method::graph_ports},
+    {"ob:ea40469a94e43235e4251155035fe7a4",Method::graph_get_real},
+    {"ob:922a4e95c84d84a36a954878e107a026",Method::graph_set_real},
+    {"ob:0cfe7ae2f59c2c25000ec5a9bcec6ee3",Method::graph_child_at},
 };
 inline const Policy* find(std::string_view id) {for(const auto& p:policies)if(p.id==id)return &p;return nullptr;}
 }
