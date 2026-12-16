@@ -31,9 +31,17 @@ class SignatureWireTests(unittest.TestCase):
     def test_direct_reads_are_generated_from_reviewed_signatures(self):
         from capability_registry.scene_catalog import TRANSACTION_READS
         header=signature_routes_header()
-        rows=[row for row in contracts() if row["execution_strategy"]=="generated_cpp" and row["effect"]=="read"
-              and row.get("native_numeric_read",{}).get("receiver","object")=="object"]
-        self.assertEqual(len(rows),13)
+        rows=[row for row in contracts() if row["execution_strategy"]=="generated_cpp" and row["effect"]=="read"]
+        self.assertEqual(len(rows),16)
         self.assertTrue(all(row["opcode"] in TRANSACTION_READS for row in rows))
         for row in rows:
             self.assertIn('{"'+row["id"][3:]+'","'+row["native_readback_signature"]+'"',header)
+
+    def test_direct_writers_have_independent_readback(self):
+        from capability_registry.scene_catalog import TRANSACTION_WRITES
+        header=signature_routes_header()
+        rows=[r for r in contracts() if r["execution_strategy"]=="generated_cpp" and r["effect"]=="write"]
+        self.assertEqual(len(rows),3)
+        self.assertTrue(all(r["opcode"] in TRANSACTION_WRITES for r in rows))
+        for r in rows:
+            self.assertIn('{"'+r["id"][3:]+'","'+r["native_setter_signature"]+'","'+r["native_readback_signature"]+'"',header)

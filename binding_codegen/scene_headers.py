@@ -26,13 +26,20 @@ def signature_routes_header():
             result="integer";count=1;lo=meta["minimum"];hi=meta["maximum"]
         elif "native_numeric_read" in row:
             meta=row["native_numeric_read"]
-            if meta["receiver"]!="object":continue
+            receiver=meta["receiver"]
+            if receiver=="container":receiver="container_int" if meta["parameter_type"]=="Int32" else "container_float"
             result="numeric";count=meta["count"];lo=meta["minimum"];hi=meta["maximum"]
         else:
             _,codec=vector_codec(row)
             result="vector";count=3;bias=codec["bias"];factor=codec["factor"]
             lo=codec["minimum"]+bias;hi=codec["maximum"]+bias
         lines.append(f'    {{"{row["id"][3:]}","{row["native_readback_signature"]}", ReceiverKind::{receiver}, ResultKind::{result}, {mask}, {count}, {lo}, {hi}, {bias}, {factor}}},')
+    lines.extend(["};","inline constexpr WritePolicy direct_writes[] = {"])
+    for row in rows:
+        if row["effect"]!="write":continue
+        _,codec=vector_codec(row)
+        bias=codec["bias"];lo=codec["minimum"]+bias;hi=codec["maximum"]+bias
+        lines.append(f'    {{"{row["id"][3:]}","{row["native_setter_signature"]}","{row["native_readback_signature"]}", {lo}, {hi}, {bias}, {codec["factor"]}}},')
     return "\n".join(lines+["};","}",""])
 
 def sources():

@@ -20,15 +20,22 @@ int main() {
         assert(selected==nullptr);
         assert(out==wire::Request{});
     }
-    std::size_t direct_count=0;
+    std::size_t read_count=0,write_count=0;
     for(const auto& route:signature_wire::managed_routes) {
-        const auto* policy=signature_wire::read_policy(signature_wire::direct_reads,route.id);
-        if(!policy) continue;
-        ++direct_count;
-        assert(!policy->signature.empty());
-        assert(policy->minimum<=policy->maximum);
+        const auto* read=signature_wire::read_policy(signature_wire::direct_reads,route.id);
+        const auto* write=signature_wire::write_policy(signature_wire::direct_writes,route.id);
+        assert(bool(read)!=bool(write));
+        if(read) {
+            ++read_count;
+            assert(!read->signature.empty());
+            assert(read->minimum<=read->maximum);
+        } else {
+            ++write_count;
+            assert(!write->signature.empty() && !write->readback.empty());
+            assert(write->minimum<=write->maximum);
+        }
     }
-    assert(direct_count==13);
+    assert(read_count==16 && write_count==3);
     signature_wire::Request bad{};
     wire::Request out{};
     assert(!signature_wire::decode(bad,signature_wire::managed_routes,out));

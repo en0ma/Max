@@ -115,7 +115,7 @@ struct SceneTransaction {
     }
     bool changed() const { return journal.changed(); }
 };
-// One owner policy interpreter for reviewed zero-argument native readers.
+// One owner policy interpreter for reviewed native readers.
 // The exact signature, receiver family and codec are generated data; no
 // operation number is used to choose the SDK method.
 inline wire::Response direct_scene_read(BaseDocument* doc,BaseObject* root,const SceneNodes& tree,
@@ -124,11 +124,21 @@ inline wire::Response direct_scene_read(BaseDocument* doc,BaseObject* root,const
     using namespace signature_wire;
     const auto seq=wire::read_u32(f,4),id=wire::read_u32(f,12);
     auto reply=[&](Code code,std::array<std::uint32_t,3> values={}) {return wire::response(seq,code,values);};
-    if(wire::read_u32(f,16)||wire::read_u32(f,20)||wire::read_u32(f,24)||
+    const auto x=wire::read_u32(f,16);
+    const bool container=policy.receiver==ReceiverKind::container_int || policy.receiver==ReceiverKind::container_float;
+    const bool time=policy.receiver==ReceiverKind::frame24;
+    if((x&&!container&&!time)||wire::read_u32(f,20)||wire::read_u32(f,24)||
        wire::read_u32(f,28)||wire::read_u32(f,32)) return reply(Code::invalid);
     const BaseObject* object=nullptr;
     ob_native::Receivers receiver{static_cast<const BaseObject*>(nullptr)};
-    if(policy.receiver==ReceiverKind::document) {
+    const BaseTime frame(static_cast<Int32>(time && x<=240?x:0),24);
+    std::array<omni::native_call::Scalar,2> arguments{};
+    std::span<const omni::native_call::Scalar> args{};
+    ob_scene::ScalarParameter parameter{};
+    if(time) {
+        if(id || x>240) return reply(Code::invalid);
+        receiver=&frame;
+    } else if(policy.receiver==ReceiverKind::document) {
         if(id) return reply(Code::invalid);
         receiver=static_cast<const BaseDocument*>(doc);
     } else {
@@ -142,6 +152,22 @@ inline wire::Response direct_scene_read(BaseDocument* doc,BaseObject* root,const
         case ReceiverKind::object: receiver=object; break;
         case ReceiverKind::point: receiver=static_cast<const PointObject*>(object); break;
         case ReceiverKind::polygon: receiver=static_cast<const PolygonObject*>(object); break;
+        case ReceiverKind::container_int:
+        case ReceiverKind::container_float: {
+            const bool real=policy.receiver==ReceiverKind::container_float;
+            if(!ob_scene::scalar_parameter(x,parameter) || object->GetType()!=parameter.kind || parameter.real!=real)
+                return reply(Code::invalid);
+            const auto* data=object->GetDataInstance();
+            if(!data) return reply(Code::uncertain);
+            const auto* entry=data->GetDataPointer(parameter.id);
+            if(!entry || entry->GetType()!=(real?DA_REAL:DA_LONG)) return reply(Code::invalid);
+            receiver=data;
+            arguments[0]=static_cast<std::int32_t>(parameter.id);
+            if(real) arguments[1]=-1.0;
+            else arguments[1]=std::int32_t(-1);
+            args=arguments;
+            break;
+        }
         default: return reply(Code::uncertain);
         }
     }
@@ -157,7 +183,7 @@ inline wire::Response direct_scene_read(BaseDocument* doc,BaseObject* root,const
         return reply(Code::ok,{target_id,0,0});
     }
     omni::native_call::Result result;
-    if(omni::native_call::dispatch(std::span<const ob_native::Route>(ob_native::routes),policy.signature,receiver,{},result)!=omni::native_call::Status::ok)
+    if(omni::native_call::dispatch(std::span<const ob_native::Route>(ob_native::routes),policy.signature,receiver,args,result)!=omni::native_call::Status::ok)
         return reply(Code::uncertain);
     if(policy.result==ResultKind::integer) {
         const auto* v=std::get_if<std::array<std::int32_t,1>>(&result);
@@ -172,20 +198,51 @@ inline wire::Response direct_scene_read(BaseDocument* doc,BaseObject* root,const
         return reply(Code::ok,encoded);
     }
     if(policy.result==ResultKind::numeric) {
-        const auto* v=std::get_if<std::array<double,12>>(&result);
-        if(!v || policy.count!=v->size()) return reply(Code::uncertain);
-        for(auto value:*v) if(!std::isfinite(value) || value<policy.minimum || value>policy.maximum) return reply(Code::uncertain);
+        std::array<double,12> values{};
+        if(policy.count==12) {
+            const auto* v=std::get_if<std::array<double,12>>(&result);
+            if(!v) return reply(Code::uncertain);
+            values=*v;
+        } else if(policy.count==1) {
+            if(const auto* v=std::get_if<std::array<double,1>>(&result)) values[0]=(*v)[0];
+            else if(const auto* v=std::get_if<std::array<std::int32_t,1>>(&result)) values[0]=(*v)[0];
+            else return reply(Code::uncertain);
+        } else return reply(Code::uncertain);
+        for(std::size_t i=0;i<policy.count;++i)
+            if(!std::isfinite(values[i]) || values[i]<policy.minimum || values[i]>policy.maximum) return reply(Code::uncertain);
+        if(container && (values[0]*parameter.factor<parameter.minimum-1e-5 ||
+            values[0]*parameter.factor>parameter.maximum+1e-5)) return reply(Code::uncertain);
         static_assert(sizeof(double)==8 && std::numeric_limits<double>::is_iec559);
-        payload.size=v->size()*8;
-        for(std::size_t i=0;i<v->size();++i) {
-            const auto bits=std::bit_cast<std::uint64_t>((*v)[i]);
+        payload.size=policy.count*8;
+        for(std::size_t i=0;i<policy.count;++i) {
+            const auto bits=std::bit_cast<std::uint64_t>(values[i]);
             for(std::size_t j=0;j<8;++j) payload.bytes[i*8+j]=static_cast<std::uint8_t>(bits>>(8*j));
         }
         return reply(Code::ok,{policy.count,0,0});
     }
     return reply(Code::uncertain);
 }
-inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wire::Request& f,SceneTransaction& transaction,wire::NumericPayload& payload,const signature_wire::ReadPolicy* direct=nullptr) {
+inline wire::Response direct_scene_write(BaseDocument* doc,const SceneNodes& tree,
+    SceneTransaction& transaction,const signature_wire::WritePolicy& policy,const wire::Request& f) {
+    using wire::Code;
+    const auto seq=wire::read_u32(f,4),id=wire::read_u32(f,12);
+    auto reply=[&](Code code,std::array<std::uint32_t,3> values={}) {return wire::response(seq,code,values);};
+    if(!id || wire::read_u32(f,28) || wire::read_u32(f,32)) return reply(Code::invalid);
+    if(!tree.contains(id)) return reply(Code::stale);
+    auto* object=tree.nodes[id-1];
+    const SceneVectorCodec codec{policy.minimum,policy.maximum,policy.bias,policy.factor};
+    const std::array<std::uint32_t,3> desired{wire::read_u32(f,16),wire::read_u32(f,20),wire::read_u32(f,24)};
+    std::array<double,3> decoded{},actual{};
+    std::array<std::uint32_t,3> encoded{};
+    if(!decode_scene_vector(codec,desired,decoded)) return reply(Code::invalid);
+    if(!transaction.remember(doc,object,id)) return reply(Code::uncertain);
+    if(!ob_native::write(policy.signature,object,decoded) ||
+       !ob_native::read<double,3>(policy.readback,static_cast<const BaseObject*>(object),{},actual.data(),3) ||
+       !encode_scene_vector(codec,actual,encoded) || encoded!=desired) return reply(Code::uncertain);
+    return reply(Code::ok,encoded);
+}
+inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wire::Request& f,SceneTransaction& transaction,wire::NumericPayload& payload,
+    const signature_wire::ReadPolicy* direct=nullptr,const signature_wire::WritePolicy* write=nullptr) {
     using wire::Code;
     const auto seq=wire::read_u32(f,4),op=wire::read_u32(f,8),id=wire::read_u32(f,12);
     const auto x=wire::read_u32(f,16),y=wire::read_u32(f,20),z=wire::read_u32(f,24);
@@ -197,7 +254,9 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
     if(!tree.visit(root->GetDown(),0,0) || !tree.precedes(seq)) return reply(Code::uncertain);
     SceneMaterials materials;
     if(!materials.collect(doc,seq,tree)) return reply(Code::uncertain);
+    if(direct && write) return reply(Code::uncertain);
     if(direct) return direct_scene_read(doc,root,tree,*direct,f,payload);
+    if(write) return direct_scene_write(doc,tree,transaction,*write,f);
     if(op==33 || op==34 || op==35) {
         if(id||x||y||z||index) return reply(Code::invalid);
         if(op==33) {
@@ -683,12 +742,15 @@ inline bool persistent_scene_command(BaseDocument* doc) {
         return true;
     };
     const signature_wire::ReadPolicy* direct=nullptr;
+    const signature_wire::WritePolicy* write=nullptr;
     if(input.size()==offset+80) {
         signature_wire::Request native{};
         const signature_wire::Route* selected=nullptr;
         if(!parse(native) || !signature_wire::decode(native,signature_wire::managed_routes,batch.frames[0],&selected))
             return false;
         direct=signature_wire::read_policy(signature_wire::direct_reads,selected->id);
+        write=signature_wire::write_policy(signature_wire::direct_writes,selected->id);
+        if(bool(direct)==bool(write)) return false;
     } else if(!parse(batch.frames[0])) return false;
     // The trusted host verifies the managed checkpoint before a resume.
     // The native side independently checks sequence, ownership and topology.
@@ -706,7 +768,7 @@ inline bool persistent_scene_command(BaseDocument* doc) {
     auto execute=[&](const wire::Batch& in) {
         wire::BatchResult out;
         if(in.count!=1) return out;
-        out.frames[0]=scene_dispatch(doc,root,in.frames[0],transaction,out.payloads[0],direct);
+        out.frames[0]=scene_dispatch(doc,root,in.frames[0],transaction,out.payloads[0],direct,write);
         out.count=1; out.completed=true;
         return out;
     };

@@ -8,7 +8,7 @@ namespace omni::signature_wire {
 // No executable text, pointer or caller-selected compatibility opcode.
 using Request=std::array<std::uint8_t,40>;
 struct Route { std::string_view id; std::uint32_t opcode; };
-enum class ReceiverKind { object, point, polygon, document };
+enum class ReceiverKind { object, point, polygon, document, frame24, container_int, container_float };
 enum class ResultKind { vector, integer, numeric, borrowed };
 struct ReadPolicy {
     std::string_view id,signature;
@@ -19,6 +19,19 @@ struct ReadPolicy {
 };
 inline const ReadPolicy* read_policy(std::span<const ReadPolicy> policies,std::string_view id) {
     const ReadPolicy* found=nullptr;
+    for(const auto& policy:policies) if(policy.id==id) {
+        if(found) return nullptr;
+        found=&policy;
+    }
+    return found;
+}
+struct WritePolicy {
+    std::string_view id,signature,readback;
+    std::uint32_t minimum,maximum;
+    double bias,factor;
+};
+inline const WritePolicy* write_policy(std::span<const WritePolicy> policies,std::string_view id) {
+    const WritePolicy* found=nullptr;
     for(const auto& policy:policies) if(policy.id==id) {
         if(found) return nullptr;
         found=&policy;
