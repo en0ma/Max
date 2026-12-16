@@ -262,6 +262,35 @@ inline bool read(std::string_view signature,const Receivers& receiver,std::initi
     return omni::native_call::copy_read<Out,Count>(std::span<const Route>(routes),signature,receiver,args,out,capacity);
 }
 }
+namespace ob_native {
+using MutableReceivers = std::variant<cinema::BaseObject*>;
+using WriteRoute = omni::native_call::WriteRoute<MutableReceivers>;
+using Setter = void (cinema::BaseObject::*)(const cinema::Vector&);
+inline bool write_SetRelPos(cinema::BaseObject* object,const omni::native_call::VectorValue& value) {
+    constexpr auto method=static_cast<Setter>(&cinema::BaseObject::SetRelPos);
+    (object->*method)(cinema::Vector(value[0],value[1],value[2]));
+    return true;
+}
+inline bool write_SetRelRot(cinema::BaseObject* object,const omni::native_call::VectorValue& value) {
+    constexpr auto method=static_cast<Setter>(&cinema::BaseObject::SetRelRot);
+    (object->*method)(cinema::Vector(value[0],value[1],value[2]));
+    return true;
+}
+inline bool write_SetRelScale(cinema::BaseObject* object,const omni::native_call::VectorValue& value) {
+    constexpr auto method=static_cast<Setter>(&cinema::BaseObject::SetRelScale);
+    (object->*method)(cinema::Vector(value[0],value[1],value[2]));
+    return true;
+}
+inline constexpr WriteRoute writes[] = {
+    {"BaseObject::SetRelPos(const Vector&) -> void", &omni::native_call::WriteBinding<write_SetRelPos, cinema::BaseObject, omni::native_call::VectorValue>::invoke<MutableReceivers>},
+    {"BaseObject::SetRelRot(const Vector&) -> void", &omni::native_call::WriteBinding<write_SetRelRot, cinema::BaseObject, omni::native_call::VectorValue>::invoke<MutableReceivers>},
+    {"BaseObject::SetRelScale(const Vector&) -> void", &omni::native_call::WriteBinding<write_SetRelScale, cinema::BaseObject, omni::native_call::VectorValue>::invoke<MutableReceivers>},
+};
+inline bool write(std::string_view signature,cinema::BaseObject* object,const omni::native_call::VectorValue& value) {
+    const std::array<omni::native_call::Scalar,1> args{value};
+    return omni::native_call::dispatch_write(std::span<const WriteRoute>(writes),signature,MutableReceivers{object},args)==omni::native_call::Status::ok;
+}
+}
 namespace ob_scene {
 constexpr std::uint32_t scene_limit = 1024;
 inline bool readback(std::uint32_t opcode,const cinema::BaseObject* object,double* out) {
@@ -276,13 +305,12 @@ inline bool readback(std::uint32_t opcode,const cinema::BaseObject* object,doubl
     default: return false;
     }
 }
-using Setter = void (cinema::BaseObject::*)(const cinema::Vector&);
-inline Setter setter(std::uint32_t opcode) {
+inline std::string_view setter(std::uint32_t opcode) {
     switch(opcode) {
-    case 5: return static_cast<Setter>(&cinema::BaseObject::SetRelPos);
-    case 12: return static_cast<Setter>(&cinema::BaseObject::SetRelRot);
-    case 14: return static_cast<Setter>(&cinema::BaseObject::SetRelScale);
-    default: return nullptr;
+    case 5: return "BaseObject::SetRelPos(const Vector&) -> void";
+    case 12: return "BaseObject::SetRelRot(const Vector&) -> void";
+    case 14: return "BaseObject::SetRelScale(const Vector&) -> void";
+    default: return {};
     }
 }
 inline bool codec(std::uint32_t opcode,omni::SceneVectorCodec& out) {

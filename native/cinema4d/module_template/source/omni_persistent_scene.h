@@ -539,16 +539,16 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
     if(vector_operation) {
         auto setter=ob_scene::setter(op);
         const std::array<std::uint32_t,3> desired{x,y,z};
-        if(setter) {
+        if(!setter.empty()) {
             std::array<double,3> decoded{};
             if(!decode_scene_vector(codec,desired,decoded)) return reply(Code::invalid);
             if(!transaction.remember(doc,object,id)) return reply(Code::uncertain);
-            (object->*setter)(Vector(decoded[0],decoded[1],decoded[2]));
+            if(!ob_native::write(setter,object,decoded)) return reply(Code::uncertain);
         } else if(x||y||z) return reply(Code::invalid);
         std::array<double,3> value{};
         std::array<std::uint32_t,3> actual{};
         if(!ob_scene::readback(op,object,value.data()) || !encode_scene_vector(codec,value,actual)) return reply(Code::uncertain);
-        if(setter && actual!=desired) return reply(Code::uncertain);
+        if(!setter.empty() && actual!=desired) return reply(Code::uncertain);
         return reply(Code::ok,actual);
     }
     if(object->GetType()!=Ocube) return reply(Code::invalid);

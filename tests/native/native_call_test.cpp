@@ -2,7 +2,7 @@
 #include <cassert>
 #include <limits>
 using namespace omni::native_call;
-struct Object { int calls=0; };
+struct Object { int calls=0; VectorValue position{}; };
 struct Container {};
 using Receivers=std::variant<const Object*,const Container*>;
 int read_vector(const Object*,double* out,std::uint32_t n) {
@@ -13,6 +13,7 @@ int read_int(const Container*,std::int32_t id,std::int32_t fallback,std::int32_t
 }
 int read_float(const Container*,double value,double* out,std::uint32_t) {out[0]=value;return 1;}
 int bad(const Object*,double* out,std::uint32_t) {out[0]=std::numeric_limits<double>::infinity();return 1;}
+bool set_vector(Object* object,const VectorValue& value) {++object->calls;object->position=value;return true;}
 int main() {
     const Route<Receivers> routes[]={
         {"Object::GetVector() const -> Vector",&Binding<read_vector,Object,double,3>::invoke<Receivers>},
@@ -46,4 +47,19 @@ int main() {
     assert(out[0]==1.25);
     const Route<Receivers> duplicates[]={routes[0],routes[0]};
     assert(dispatch(std::span<const Route<Receivers>>(duplicates),s,o,{},result)==Status::failed);
+    using Mutable=std::variant<Object*,Container*>;
+    const WriteRoute<Mutable> writes[]={{"Object::SetVector(const Vector&) -> void",
+        &WriteBinding<set_vector,Object,VectorValue>::invoke<Mutable>}};
+    std::span<const WriteRoute<Mutable>> write_table(writes);
+    const auto write=writes[0].signature;
+    std::array<Scalar,1> vector{VectorValue{1,2,3}};
+    assert(dispatch_write(write_table,write,Mutable{&container},vector)==Status::invalid_receiver);
+    assert(dispatch_write(write_table,write,Mutable{&obj},{})==Status::invalid_arguments);
+    assert(dispatch_write(write_table,s,Mutable{&obj},vector)==Status::unknown_signature);
+    vector[0]=VectorValue{1,2,std::numeric_limits<double>::infinity()};
+    assert(dispatch_write(write_table,write,Mutable{&obj},vector)==Status::invalid_arguments);
+    assert(obj.calls==0);
+    vector[0]=VectorValue{1,2,3};
+    assert(dispatch_write(write_table,write,Mutable{&obj},vector)==Status::ok);
+    assert(obj.calls==1 && obj.position[2]==3);
 }

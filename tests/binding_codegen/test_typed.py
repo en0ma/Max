@@ -113,6 +113,8 @@ class TypedTests(unittest.TestCase):
             self.assertEqual(rows[op]["native_setter_signature"],sig)
             self.assertEqual(rows[op]["native_setter_signature_id"],key_for(sig))
             self.assertIn("static_cast<Setter>(&cinema::BaseObject::"+method+")",scene_header())
+            self.assertIn('case '+str(op)+': return "'+sig+'";',scene_header())
+            self.assertIn('{"'+sig+'", &omni::native_call::WriteBinding<',scene_header())
     def test_vec3(self):
         c=next(c for c in CONTRACTS if c[1]=="GetRelPos")
         symbol,code=generate(c)

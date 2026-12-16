@@ -14,7 +14,8 @@
 #include <initializer_list>
 
 namespace omni::native_call {
-using Scalar = std::variant<std::int32_t,double>;
+using VectorValue = std::array<double,3>;
+using Scalar = std::variant<std::int32_t,double,VectorValue>;
 using Result = std::variant<std::monostate,std::array<std::int32_t,1>,
     std::array<double,1>,std::array<double,3>,std::array<double,12>>;
 enum class Status { ok, unknown_signature, invalid_receiver, invalid_arguments, failed };
@@ -29,6 +30,8 @@ inline bool valid_arg(const Scalar& value) {
     const auto* item=std::get_if<T>(&value);
     if(!item) return false;
     if constexpr (std::is_same_v<T,double>) return std::isfinite(*item);
+    if constexpr (std::is_same_v<T,VectorValue>)
+        for(const auto component:*item) if(!std::isfinite(component)) return false;
     return true;
 }
 template<auto Function,class Receiver,class Out,std::size_t Count,class... Args>
@@ -63,6 +66,39 @@ inline Status dispatch(std::span<const Route<Receivers>> routes,std::string_view
         found=&route;
     }
     return found?found->invoke(receiver,args,result):Status::unknown_signature;
+}
+// Mutations have an intentionally separate dispatch entry point and mutable
+// receiver set. The owner must authorize effect, record undo and independently
+// verify readback before treating an ok result as a committed edit.
+template<class Receivers>
+struct WriteRoute {
+    std::string_view signature;
+    Status (*invoke)(const Receivers&,std::span<const Scalar>);
+};
+template<auto Function,class Receiver,class... Args>
+struct WriteBinding {
+    template<class Receivers,std::size_t... I>
+    static Status run(const Receivers& receiver,std::span<const Scalar> args,std::index_sequence<I...>) {
+        const auto* object=std::get_if<Receiver*>(&receiver);
+        if(!object || !*object) return Status::invalid_receiver;
+        if(args.size()!=sizeof...(Args) || !(valid_arg<Args>(args[I]) && ...))
+            return Status::invalid_arguments;
+        return Function(*object,std::get<Args>(args[I])...)?Status::ok:Status::failed;
+    }
+    template<class Receivers>
+    static Status invoke(const Receivers& receiver,std::span<const Scalar> args) {
+        return run(receiver,args,std::index_sequence_for<Args...>{});
+    }
+};
+template<class Receivers>
+inline Status dispatch_write(std::span<const WriteRoute<Receivers>> routes,std::string_view signature,
+                             const Receivers& receiver,std::span<const Scalar> args) {
+    const WriteRoute<Receivers>* found=nullptr;
+    for(const auto& route:routes) if(route.signature==signature) {
+        if(found) return Status::failed;
+        found=&route;
+    }
+    return found?found->invoke(receiver,args):Status::unknown_signature;
 }
 template<class Out,std::size_t Count,class Receivers>
 inline bool copy_read(std::span<const Route<Receivers>> routes,std::string_view signature,

@@ -201,3 +201,7 @@ The direct method interpreter now copies native polygon values and encodes trian
 ### Generic typed native C++ reader ABI (P2/P3)
 
 The generated C++ scene reader table now uses exact canonical SDK signature strings to select a typed native callable. A reusable SDK-independent ABI validates receiver variant, scalar argument types/arity, finite inputs and copied outputs; no remote pointers enter the ABI. Existing managed vector/scalar/matrix/container reads now flow through this table after their existing document/type/context guards. Existing opcodes remain a compatibility transport, not the reader's internal identity. The new C++ fixture checks receiver mismatch, null receiver, unknown/duplicate signatures, arity/type rejection, nonfinite values, output capacity and exact copying. This is an initial scalar-input reader ABI, not yet a universal transport, writer ABI or admission of arbitrary discovered methods.
+
+### Typed C++ mutation dispatch
+
+The three existing native transform setters now resolve exact signature strings to a generated mutable receiver dispatch table. The common ABI validates vector arity/type/finiteness before calling an SDK setter; existing scene bounds, document identity, undo and independent readback remain at the owner boundary. The const reader and mutable writer entrypoints are intentionally separate effect boundaries. A generic C++ fixture verifies that invalid arguments or receiver mismatches do not perform mutations. This extends the shared compiled binding ABI rather than adding a creative tool or operation.
