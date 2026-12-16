@@ -37,7 +37,7 @@ ARG={"description_message":{"type":"string","const":"MSG_DESCRIPTION_COMMAND"},"
      "graph_array":{"type":"array","minItems":1,"maxItems":16,"uniqueItems":True,"items":{"type":"string"}},
      "description_index":{"type":"integer","minimum":0,"maximum":511},"none_flags":{"type":"integer","const":0},
      "desc_path":{"type":"string","maxLength":94,"pattern":"^"+PATH+"$"},"parameter_value":PARAMETER_VALUE}
-ARG.update({"mesh_offset":{"type":"integer","minimum":0,"maximum":65535},"mesh_slice_count":{"type":"integer","minimum":1,"maximum":4096}})
+ARG.update({"mesh_offset":{"type":"integer","minimum":0,"maximum":2147483647},"mesh_slice_count":{"type":"integer","minimum":1,"maximum":4096}})
 ARG.update({"mesh_write_coordinates":{"type":"array","minItems":3,"maxItems":4095,"items":{"type":"number","minimum":-1e7,"maximum":1e7}}})
 ARG.update({"mesh_points":{"type":"integer","minimum":3,"maximum":1365},
     "mesh_faces":{"type":"integer","minimum":1,"maximum":1024},
@@ -45,14 +45,14 @@ ARG.update({"mesh_points":{"type":"integer","minimum":3,"maximum":1365},
     "mesh_indices":{"type":"array","minItems":4,"maxItems":4096,"items":{"type":"integer","minimum":0,"maximum":1364}}})
 ARG.update({"modeling_symbol":{"type":"string","enum":list(COMMANDS)},
     "modeling_mode":{"type":"string","enum":["all","polygon","point","edge","ngon"]},
-    "modeling_selection":{"type":"array","items":{"type":"integer","minimum":0,"maximum":65535},"maxItems":4096,"uniqueItems":True},
+    "modeling_selection":{"type":"array","items":{"type":"integer","minimum":0,"maximum":2147483647},"maxItems":4096,"uniqueItems":True},
     "modeling_settings":{"type":"object","additionalProperties":{"anyOf":[{"type":["boolean","integer","number","string"]},{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}}]}}})
 RESULT={"plugin_type":{"type":["integer","null"]},"description":{"oneOf":[{"type":"null"},{"type":"object","properties":{"path":{"type":"string"},"label":{"type":"string"}},"required":["path","label"],"additionalProperties":False}]},
         "parameter_value":PARAMETER_VALUE,"optional_text":{"type":["string","null"]},"text":{"type":"string"},"int32":{"type":"integer"},"resource":{"type":["string","null"]},
         "void":{"type":"null"},"vector":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
         "seconds":{"type":"number"},"real":{"type":"number"},"bool":{"type":"boolean"},
         "real_buffer":{"type":"array","items":{"type":"number"},"maxItems":4096},
-        "index_buffer":{"type":"array","items":{"type":"integer","minimum":0,"maximum":65535},"maxItems":4096}}
+        "index_buffer":{"type":"array","items":{"type":"integer","minimum":0,"maximum":2147483647},"maxItems":4096}}
 
 RESULT["modeling_description"]={"type":"object","properties":{"registered_description_loaded":{"type":"boolean"},"description_source":{"enum":["tool_plugin","registered_resource"]},"settings":{"type":"array","items":{"type":"object","properties":{"symbol":{"type":"string"},"type_status":{"enum":["missing","matches","mismatch"]},"hidden":{"type":["boolean","null"]},"editable":{"type":["boolean","null"]},"choices_match":{"type":["boolean","null"]}},"required":["symbol","type_status","hidden","editable","choices_match"],"additionalProperties":False}}},"required":["registered_description_loaded","settings"],"additionalProperties":False}
 
@@ -117,7 +117,7 @@ class ExternalSession:
             if row["method"]=="modeling_command":
                 row["native_command_policies"]=COMMANDS
                 row["native_enum_choices"]=ENUM_VALUES
-                row["output_schema"]["properties"]["value"]={"oneOf":[{"type":"boolean"},{"type":"string","pattern":"^"+self.namespace+r":d[0-9]{10}$"},{"type":"array","items":{"type":"integer","minimum":0,"maximum":65535},"maxItems":4096,"uniqueItems":True}]}
+                row["output_schema"]["properties"]["value"]={"oneOf":[{"type":"boolean"},{"type":"string","pattern":"^"+self.namespace+r":d[0-9]{10}$"},{"type":"array","items":{"type":"integer","minimum":0,"maximum":2147483647},"maxItems":4096,"uniqueItems":True}]}
                 row["selection_projection"]="point/polygon/N-gon group index or edge 4*face+side; native inverse/loop/ring returns current selected indices; loop/ring takes one seed half-edge"
                 row["execution_constraint"]="Native policy-specific input, ownership, tag and topology verification; selected/all triangulation observes component state and supported corner/point tags, loop/ring use native edge seeds, other operations admit only reviewed remaps. Explicit settings; fail closed. See public-sdk-parity.md for outstanding restrictions."
                 row["verification_scope"]="Native geometry readback, command postconditions and independently reopened mesh comparison"
@@ -181,7 +181,7 @@ class ExternalSession:
         if row["method"] in ("mesh_point_slice","mesh_face_slice","mesh_group_slice"):
             offset,count=values
             width={"mesh_point_slice":3,"mesh_face_slice":4,"mesh_group_slice":1}[row["method"]]
-            if type(offset) is not int or not 0<=offset<65536 or type(count) is not int or not 1<=count<=4096//width or offset+count>65536:
+            if type(offset) is not int or not 0<=offset<=2147483647 or type(count) is not int or not 1<=count<=4096//width or offset+count>2147483647:
                 raise ValueError("native mesh slice bounds")
             return ident,args
         for k,v in zip(row["arguments"],values):
@@ -229,7 +229,7 @@ class ExternalSession:
         return ident,args
     @staticmethod
     def point_write_values(offset,values):
-        if type(offset) is not int or not 0<=offset<65536 or type(values) is not list or not 3<=len(values)<=4095 or len(values)%3 or offset+len(values)//3>65536 or not all(type(v) in (int,float) and -1e7<=v<=1e7 and math.isfinite(v) for v in values):
+        if type(offset) is not int or not 0<=offset<=2147483647 or type(values) is not list or not 3<=len(values)<=4095 or len(values)%3 or offset+len(values)//3>2147483647 or not all(type(v) in (int,float) and -1e7<=v<=1e7 and math.isfinite(v) for v in values):
             raise ValueError("native writable point slice")
         return [offset,RealBufferArgument(tuple(float(v) for v in values))]
     @staticmethod
@@ -300,7 +300,7 @@ class ExternalSession:
         elif row["method"]=="modeling_command" and COMMANDS[args["arguments"][0]]["post"] in ("selection_inverse","selection_path"):
             if len(result)!=1 or type(result[0]) is not IndexBufferArgument:raise RuntimeError("native selection receipt")
             value=list(result[0].values)
-            if len(value)>4096 or len(set(value))!=len(value) or any(type(i) is not int or not 0<=i<65536 for i in value):raise RuntimeError("native selection result bounds")
+            if len(value)>4096 or len(set(value))!=len(value) or any(type(i) is not int or not 0<=i<=2147483647 for i in value):raise RuntimeError("native selection result bounds")
         elif codec=="modeling_description":
             if len(result)!=1 or type(result[0]) is not IndexBufferArgument:raise RuntimeError("native modeling description receipt")
             data=result[0].values
@@ -320,7 +320,7 @@ class ExternalSession:
             if len(result)!=1 or type(result[0]) is not kind or len(result[0].values)!=args["arguments"][1]*width:
                 raise RuntimeError("native mesh slice receipt")
             value=list(result[0].values)
-            if codec=="index_buffer" and any(type(i) is not int or not 0<=i<65536 for i in value):raise RuntimeError("native mesh index bounds")
+            if codec=="index_buffer" and any(type(i) is not int or not 0<=i<=2147483647 for i in value):raise RuntimeError("native mesh index bounds")
             if codec=="real_buffer" and any(type(x) is not float or not math.isfinite(x) for x in value):raise RuntimeError("native mesh coordinate bounds")
         elif codec=="description":
             if not result:value=None
