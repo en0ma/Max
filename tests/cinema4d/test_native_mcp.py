@@ -74,3 +74,48 @@ class NativeMcpTests(unittest.TestCase):
             with self.assertRaises(ValueError):load(source,identity[0],"d"*64)
             (source/"scene.state").write_bytes(b"OBS1"+struct.pack("<d",2))
             with self.assertRaises(ValueError):load(source,identity[0],identity[2])
+
+
+    def test_native_generated_discovery_manifest_and_receipt(self):
+        import hashlib
+        import zipfile
+        from binding_codegen.native_batch import plan,compile_plan
+        from binding_codegen.native_link import stage,inspect_exports
+        from host.cinema4d.native_discovery_session import NativeDiscoverySession
+        from host.cinema4d.native_wire import RESULT_HEADER
+        import struct
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);archive=root/"sdk.zip"
+            with zipfile.ZipFile(archive,"w") as z:
+                z.writestr("cinema.framework/source/fixture.h","struct BaseObject { Float GetReviewed() const; void SetReviewed(Float value); };")
+            sdk=hashlib.sha256(archive.read_bytes()).hexdigest();binary="b"*64
+            rows,_=plan(archive)
+            getter=next(r for r in rows if "::GetReviewed(" in r["signature"])
+            setter=next(r for r in rows if "::SetReviewed(" in r["signature"])
+            read={"id":getter["id"],"signature":getter["signature"],"review_id":"fixture-read","argument_bounds":[],"result_bounds":[-10,10]}
+            write={"id":setter["id"],"signature":setter["signature"],"review_id":"fixture-write","argument_bounds":[[-10,10]],"result_bounds":[-10,10],"readback_id":getter["id"]}
+            receipts,_=compile_plan(rows,lambda code,attempt:(True,"ok"))
+            objects={"report":{"evidence":"real_sdk_batch_object_compilation","archive_sha256":sdk,"selected":2,"counts":{"object_compiled":2},"linked":False,"runtime_enabled":False},"results":receipts}
+            source=root/"main.cpp";source.write_text("// fixture")
+            staged=stage(archive,objects,source,{"schema_version":1,"archive_sha256":sdk,"reviews":[{**read,"guard":"none"},{**write,"guard":"value_write"}]})
+            exports="\n".join(f" {i+1} 0 00001000 {r['symbol']}" for i,r in enumerate(staged["exports"]))
+            exports+="\n 99 0 00001000 ob_owner_"+staged["owner_policy_sha256"]
+            links=inspect_exports(staged,exports,binary)
+            manifest={"schema_version":1,"archive_sha256":sdk,"binary_sha256":binary,"host_build":"2027000","reviews":[read,write]}
+            directory=root/("omni-"+"a"*32);directory.mkdir()
+            worker=native_mcp.NativeProcess(directory,Process(),timeout=.01)
+            worker.identity=(sdk,"2027000",binary)
+            (directory/"ready").write_bytes(("OBN1 "+worker.nonce+" 2027000 0 D"+staged["owner_policy_sha256"]).encode())
+            self.assertEqual(worker.ready(),"2027000")
+            session=NativeDiscoverySession(worker,archive,objects,links,manifest)
+            self.assertEqual(set(session.rows),{getter["id"],setter["id"]})
+            self.assertTrue(session.rows[setter["id"]]["checkpoint_observed"])
+            receiver=worker.namespace+":1"
+            with self.assertRaises(ValueError):session.prepare(setter["id"],{"receiver_id":receiver,"arguments":[True]})
+            with self.assertRaises(ValueError):session.prepare(getter["id"],{"receiver_id":"c"*32+":1","arguments":[]})
+            (directory/"1.response").write_bytes(RESULT_HEADER.pack(b"OR03",1,bytes.fromhex(setter["id"][3:]),1,0,2)+struct.pack("<d",4.0))
+            self.assertEqual(session.invoke(setter["id"],{"receiver_id":receiver,"arguments":[4]}),{"status":"verified","result":{"value":[4.0]}})
+            self.assertEqual(session.seq,1)
+            with self.assertRaises(ValueError):NativeDiscoverySession(worker,archive,objects,links,{**manifest,"reviews":[{**read,"result_bounds":[-9,9]}]})
+            worker.discovery_marker="0"*64
+            with self.assertRaises(ValueError):NativeDiscoverySession(worker,archive,objects,links,manifest)

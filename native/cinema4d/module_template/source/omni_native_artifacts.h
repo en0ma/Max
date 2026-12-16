@@ -128,19 +128,141 @@ inline bool observe(BaseDocument* doc,std::uint32_t sequence,State& state) {
     }
     return true;
 }
-inline bool save_verified(BaseDocument* doc,const fs::path& directory,std::uint32_t sequence) {
+// A journal entry is a logical managed identity, compiled policy index and
+// copied requested value. The SDK getter is invoked independently of the
+// write receipt on the live document, reopened document and resumed document.
+// No pointers are serialized. The checkpoint is already bound to the binary.
+class DiscoveryJournal {
+#ifdef OMNI_REVIEWED_DISCOVERY_OWNER
+    struct Entry {std::uint32_t receiver=0;std::size_t policy=0;native_call::Result wanted;};
+    std::vector<Entry> entries;
+    static bool observe_entry(const SceneNodes& tree,const Entry& entry) {
+        if(entry.policy>=ob_discovered::mutations.size()||!tree.contains(entry.receiver))return false;
+        auto* object=tree.nodes[entry.receiver-1];
+        if(!scene_kind(object)||object->GetDown()||object->GetFirstTag()||object->GetFirstCTrack())return false;
+        const auto& policy=ob_discovered::mutations[entry.policy];
+        ob_discovered::Receivers reader{static_cast<const BaseObject*>(object)};
+        native_call::Result actual;
+        return ob_discovered::invoke(policy.readback,reader,{},actual)==native_call::Status::ok&&
+            discovery_owner::matches(policy,entry.wanted,actual);
+    }
+    static bool tree_for(BaseDocument* doc,std::uint32_t seq,SceneNodes& tree) {
+        auto* root=doc?doc->GetFirstObject():nullptr;
+        return root&&root->GetType()==Onull&&!root->GetNext()&&tree.visit(root->GetDown(),0,0)&&tree.precedes(seq);
+    }
+    static bool integer(double v,std::size_t max) {
+        return std::isfinite(v)&&v>=0&&v<=static_cast<double>(max)&&std::floor(v)==v;
+    }
+#endif
+public:
+    bool verify(BaseDocument* doc,std::uint32_t seq)const {
+#ifdef OMNI_REVIEWED_DISCOVERY_OWNER
+        if(entries.empty())return true;
+        SceneNodes tree;
+        if(!tree_for(doc,seq,tree))return false;
+        for(const auto& entry:entries)if(!observe_entry(tree,entry))return false;
+#else
+        (void)doc;(void)seq;
+#endif
+        return true;
+    }
+    bool record(BaseDocument* doc,std::uint32_t seq,const std::string& raw) {
+#ifdef OMNI_REVIEWED_DISCOVERY_OWNER
+        std::vector<std::uint8_t> bytes(raw.begin(),raw.end());
+        typed_wire::Request request;
+        if(!typed_wire::decode(bytes,request)||request.sequence!=seq)return false;
+        const auto* policy=discovery_owner::find_mutation(ob_discovered::mutations,request.identity());
+        if(!policy)return true;
+        Entry entry{request.receiver,static_cast<std::size_t>(policy-ob_discovered::mutations.data()),{}};
+        if(!discovery_owner::desired(*policy,request,entry.wanted))return false;
+        SceneNodes tree;
+        if(!tree_for(doc,seq,tree)||!observe_entry(tree,entry))return false;
+        for(auto& prior:entries)if(prior.receiver==entry.receiver&&prior.policy==entry.policy) {
+            prior=std::move(entry);return verify(doc,seq);
+        }
+        if(entries.size()>=256)return false;
+        entries.push_back(std::move(entry));
+        return verify(doc,seq);
+#else
+        (void)doc;(void)seq;(void)raw;return true;
+#endif
+    }
+    bool append(State& state)const {
+#ifdef OMNI_REVIEWED_DISCOVERY_OWNER
+        if(entries.empty())return true;
+        if(!state.add(-3)||!state.add(static_cast<double>(entries.size())))return false;
+        for(const auto& entry:entries) {
+            if(!state.add(entry.receiver)||!state.add(static_cast<double>(entry.policy)))return false;
+            const bool copied=std::visit([&](const auto& value) {
+                using T=std::decay_t<decltype(value)>;
+                if constexpr(native_call::numeric_result<T>) {
+                    for(auto x:value)if(!state.add(static_cast<double>(x)))return false;
+                    return true;
+                } else return false;
+            },entry.wanted);
+            if(!copied)return false;
+        }
+#else
+        (void)state;
+#endif
+        return true;
+    }
+    bool restore(BaseDocument* doc,std::uint32_t seq,const State& expected,const State& base) {
+        if(expected.values.size()<base.values.size())return false;
+        State prefix;
+        prefix.values.assign(expected.values.begin(),expected.values.begin()+base.values.size());
+        if(!prefix.equal(base))return false;
+        std::size_t pos=base.values.size();
+        if(pos==expected.values.size())return true; // earlier empty-journal snapshot
+#ifdef OMNI_REVIEWED_DISCOVERY_OWNER
+        const auto& values=expected.values;
+        if(values.size()-pos<2||values[pos++]!=-3||!integer(values[pos],256)||values[pos]==0)return false;
+        const auto count=static_cast<std::size_t>(values[pos++]);
+        if(!entries.empty())return false;
+        for(std::size_t i=0;i<count;++i) {
+            if(values.size()-pos<2||!integer(values[pos],ob_scene::scene_limit)||values[pos]==0||
+               !integer(values[pos+1],ob_discovered::mutations.size())||values[pos+1]>=ob_discovered::mutations.size())return false;
+            Entry entry{static_cast<std::uint32_t>(values[pos]),static_cast<std::size_t>(values[pos+1]),{}};
+            pos+=2;
+            const auto& policy=ob_discovered::mutations[entry.policy];
+            if(values.size()-pos<policy.components)return false;
+            typed_wire::Request request{};request.count=1;
+            if(policy.value==discovery_owner::Value::integer&&policy.components==1) {
+                const auto v=values[pos];
+                if(v<INT32_MIN||v>INT32_MAX||std::floor(v)!=v)return false;
+                request.arguments[0]=static_cast<std::int32_t>(v);
+            } else if(policy.value==discovery_owner::Value::real&&policy.components==1)request.arguments[0]=values[pos];
+            else if(policy.value==discovery_owner::Value::real&&policy.components==3) {
+                native_call::VectorValue v{};std::copy_n(values.begin()+pos,v.size(),v.begin());request.arguments[0]=v;
+            } else if(policy.value==discovery_owner::Value::real&&policy.components==12) {
+                native_call::MatrixValue v{};std::copy_n(values.begin()+pos,v.size(),v.begin());request.arguments[0]=v;
+            } else return false;
+            if(!discovery_owner::desired(policy,request,entry.wanted))return false;
+            for(const auto& prior:entries)if(prior.receiver==entry.receiver&&prior.policy==entry.policy)return false;
+            entries.push_back(std::move(entry));pos+=policy.components;
+        }
+        return pos==values.size()&&verify(doc,seq);
+#else
+        (void)doc;(void)seq;return false;
+#endif
+    }
+};
+inline bool observe_with_journal(BaseDocument* doc,std::uint32_t sequence,State& state,const DiscoveryJournal& journal) {
+    return observe(doc,sequence,state)&&journal.verify(doc,sequence)&&journal.append(state);
+}
+inline bool save_verified(BaseDocument* doc,const fs::path& directory,std::uint32_t sequence,const DiscoveryJournal& journal={}) {
     const auto target=directory/"scene.c4d",staged=directory/"scene-staged.c4d";
     if(fs::exists(target)||fs::is_symlink(target)||fs::exists(staged)||fs::is_symlink(staged))return false;
     State before,after,original;
-    if(!observe(doc,sequence,before))return false;
+    if(!observe_with_journal(doc,sequence,before,journal))return false;
     const Filename path(staged.string().c_str());
     if(!SaveDocument(doc,path,SAVEDOCUMENTFLAGS::DONTADDTORECENTLIST,FORMAT_C4DEXPORT))return false;
     if(!fs::is_regular_file(staged)||fs::is_symlink(staged)||!fs::file_size(staged)||fs::file_size(staged)>512ull*1024*1024)return false;
     auto* loaded=LoadDocument(path,SCENEFILTER::OBJECTS|SCENEFILTER::MATERIALS,nullptr);
     if(!loaded)return false;
-    const bool same=observe(loaded,sequence,after)&&before.equal(after);
+    const bool same=observe_with_journal(loaded,sequence,after,journal)&&before.equal(after);
     BaseDocument::Free(loaded);
-    if(!same||!observe(doc,sequence,original)||!before.equal(original))return false;
+    if(!same||!observe_with_journal(doc,sequence,original,journal)||!before.equal(original))return false;
     fs::rename(staged,target);
     return true;
 }

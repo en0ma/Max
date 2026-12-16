@@ -73,5 +73,5 @@ def generate(bindings,manifest,archive_sha256,mutations=()):
         kind="integer" if row["result_type"]=="std::int32_t" else "real"
         lines.append(f'    {{"{row["id"]}","{row["readback_id"]}", Value::{kind}, {row["components"]}, {float(lo)!r}, {float(hi)!r}, {float(outlo)!r}, {float(outhi)!r}}},')
     marker=policy_digest(archive_sha256,reviews)
-    lines.extend(['}};','}',f'extern "C" __declspec(dllexport) int ob_owner_{marker}() {{ return 1; }}'])
+    lines.extend(['}};',f'inline constexpr std::string_view policy_marker="{marker}";','}',f'extern "C" __declspec(dllexport) int ob_owner_{marker}() {{ return 1; }}'])
     return "\n".join(lines)+"\n",reviews

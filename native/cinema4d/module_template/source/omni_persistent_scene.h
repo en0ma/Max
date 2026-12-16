@@ -966,8 +966,11 @@ inline bool persistent_scene_exchange(BaseDocument* doc,const std::string& input
             const auto* write=signature_wire::write_policy(signature_wire::direct_writes,id);
             if(write) {if(context)context->invalidate();return typed_scene_write(doc,root,slot->transaction,*write,decoded,value);}
 #ifdef OMNI_REVIEWED_DISCOVERY_OWNER
-            if(const auto* policy=discovery_owner::find_mutation(ob_discovered::mutations,decoded.identity()))
+            if(const auto* policy=discovery_owner::find_mutation(ob_discovered::mutations,decoded.identity())) {
+                if(slot->transaction.active)return native_call::Status::invalid_arguments;
+                if(context)context->invalidate();
                 return typed_discovery_write(doc,root,slot->transaction,*policy,decoded,value);
+            }
 #endif
             // Discovery reviews are admitted only outside edit transactions.
             if(slot->transaction.active && !signature_wire::read_policy(signature_wire::direct_reads,id))

@@ -42,7 +42,7 @@ class NativeProcess:
         self.nonce=self.directory.name[5:]
         self.process=process;self.timeout=timeout;self.checkpoint=checkpoint;self.identity=None
         self.namespace=checkpoint["namespace"] if checkpoint else self.nonce
-        self.external=external;self.graph_available=False
+        self.external=external;self.graph_available=False;self.discovery_marker=None
         self.sequence=checkpoint["sequence"] if checkpoint else 0;self.failed=False
         self.lock=RLock();self.preview=None;self.scene=None
     def wait(self,name,limit):
@@ -59,11 +59,13 @@ class NativeProcess:
             time.sleep(.02)
     def ready(self):
         data=self.wait("ready",128).decode("ascii")
-        match=re.fullmatch("OBN1 "+self.nonce+r" ([1-9][0-9]{0,15}) (0|[1-9][0-9]{0,3})(?: G([01]))?",data)
+        match=re.fullmatch("OBN1 "+self.nonce+r" ([1-9][0-9]{0,15}) (0|[1-9][0-9]{0,3})(?: G([01]))?(?: D([0-9a-f]{64}))?",data)
         if match is None or int(match.group(2))!=self.sequence or (self.checkpoint and match.group(1)!=self.checkpoint["identity"][1]):
             raise RuntimeError("native startup identity mismatch")
         if self.external!=(match.group(3) is not None):raise RuntimeError("native document mode mismatch")
         self.graph_available=match.group(3)=="1"
+        self.discovery_marker=match.group(4)
+        if self.external and self.discovery_marker:raise RuntimeError("external discovery mode mismatch")
         return match.group(1)
     def execute(self,raw):
         with self.lock:
@@ -207,10 +209,16 @@ def main():
     parser.add_argument("--input",type=Path,help="Trusted local C4D document; edit a staged copy only")
     parser.add_argument("--resume",type=Path,help="Trusted local native checkpoint directory")
     parser.add_argument("--contextual",action="store_true",help="Opt in to reviewed timeline/cache SDK signatures")
+    parser.add_argument("--discovery-object-evidence",type=Path)
+    parser.add_argument("--discovery-link-evidence",type=Path)
+    parser.add_argument("--discovery-reviews",type=Path,help="Trusted local binary-bound native signature review manifest")
     parser.add_argument("--acceptance",action="store_true",help="Run existing managed MCP conformance instead of serving stdio")
     args=parser.parse_args()
     if args.acceptance and (args.resume or args.input):parser.error("fresh scene required for acceptance")
     if args.input and (args.resume or args.contextual):parser.error("external input is its own native document scope")
+    discovery_files=(args.discovery_object_evidence,args.discovery_link_evidence,args.discovery_reviews)
+    if any(discovery_files) and (not all(discovery_files) or args.input or args.contextual or args.acceptance):
+        parser.error("three discovery evidence files required in managed native discovery mode")
     with launch(args) as (worker,manifest,identity):
         if args.acceptance:
             report=rpc.run_exchange(worker.execute,sys.executable,
@@ -231,6 +239,10 @@ def main():
             if args.input:
                 from host.cinema4d.external_session import ExternalSession
                 discovery=ExternalSession(worker)
+                session.discovery=discovery
+            elif all(discovery_files):
+                from host.cinema4d.native_discovery_session import NativeDiscoverySession,read_evidence
+                discovery=NativeDiscoverySession(worker,args.archive,*(read_evidence(p) for p in discovery_files))
                 session.discovery=discovery
             elif args.contextual:
                 from host.cinema4d.contextual_session import ContextualSession

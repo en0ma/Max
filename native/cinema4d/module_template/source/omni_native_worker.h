@@ -67,10 +67,10 @@ inline bool supported(const std::string& raw,std::uint32_t sequence) {
         if(!typed_wire::decode(std::span<const std::uint8_t>(bytes),request))return false;
         const auto id=request.identity().substr(3);
 #ifdef OMNI_REVIEWED_DISCOVERY_OWNER
-        // Permit only compiled, locally reviewed readers here. The native
-        // dispatcher still checks membership, guard, transaction and result.
-        // Unobserved writes remain blocked.
-        if(discovery_owner::find(ob_discovered::policies,request.identity()))return true;
+        // The native owner verifies reviewed signatures and the worker
+        // journals independently read-back mutations before issuing receipts.
+        if(discovery_owner::find(ob_discovered::policies,request.identity()) ||
+           discovery_owner::find_mutation(ob_discovered::mutations,request.identity()))return true;
 #endif
         return contextual::find(request.identity()) || signature_wire::read_policy(signature_wire::direct_reads,id) ||
                signature_wire::write_policy(signature_wire::direct_writes,id);
@@ -113,6 +113,7 @@ inline bool run_native_worker(const std::string& workspace) {
         const bool resume=!external_input&&!fs::is_empty(directory);
         struct Owner { BaseDocument* doc=nullptr; ~Owner(){if(doc)BaseDocument::Free(doc);} } owned;
         std::uint32_t start=0;
+        native_artifacts::DiscoveryJournal journal;
         if(external_input) {
             const auto source=directory/"external-input.c4d";
             if(!fs::is_regular_file(source)||fs::is_symlink(source)||!fs::file_size(source)||fs::file_size(source)>512ull*1024*1024||
@@ -137,7 +138,8 @@ inline bool run_native_worker(const std::string& workspace) {
             owned.doc=LoadDocument(Filename(source.string().c_str()),SCENEFILTER::OBJECTS|SCENEFILTER::MATERIALS,nullptr);
             native_artifacts::State expected,actual;
             if(!owned.doc||!native_artifacts::decode_state(raw_state,expected)||
-               !native_artifacts::observe(owned.doc,start,actual)||!expected.equal(actual))return false;
+               !native_artifacts::observe(owned.doc,start,actual)||
+               !journal.restore(owned.doc,start,expected,actual))return false;
         } else {
             owned.doc=BaseDocument::Alloc();
             if(!owned.doc)return false;
@@ -175,7 +177,11 @@ inline bool run_native_worker(const std::string& workspace) {
         }
         // The bounded managed dispatcher operates on an explicitly owned
         // document. No active UI document is used.
-        if(!publish(directory/"ready","OBN1 "+nonce+" "+std::to_string(GetC4DVersion())+" "+std::to_string(start)))return false;
+        std::string ready="OBN1 "+nonce+" "+std::to_string(GetC4DVersion())+" "+std::to_string(start);
+#ifdef OMNI_REVIEWED_DISCOVERY_OWNER
+        ready+=" D"+std::string(ob_discovered::policy_marker);
+#endif
+        if(!publish(directory/"ready",ready))return false;
         using Clock=std::chrono::steady_clock;
         auto deadline=Clock::now()+std::chrono::minutes(5);
         contextual::Owner context(owned.doc);
@@ -198,25 +204,28 @@ inline bool run_native_worker(const std::string& workspace) {
             const auto op=raw.compare(0,4,"OB01")==0?word(raw,8):0;
             if(op==10&&!context.checkpointable())return false;
             native_artifacts::State candidate;
-            if(op==33 && !undo_active && !native_artifacts::observe(owned.doc,seq,candidate))return false;
+            if(op==33 && !undo_active && !native_artifacts::observe_with_journal(owned.doc,seq,candidate,journal))return false;
             if(!exchange(owned.doc,nonce,raw,result,resume&&seq==start+1,&context))return false;
             const bool success=result.compare(0,4,"OB01")==0 && word(result,8)==0;
+            const bool typed_success=result.compare(0,4,"OR03")==0 && result.size()>=32 && result[28]==0;
+            if(typed_success&&!journal.record(owned.doc,seq,raw))return false;
             if(success) {
                 if(op==33) {undo_state=std::move(candidate);undo_active=true;}
                 if(op==34) {if(!undo_active)return false;undo_active=false;}
                 if(op==35) {
                     native_artifacts::State restored;
-                    if(!undo_active||!native_artifacts::observe(owned.doc,seq,restored)||!undo_state.equal(restored))return false;
+                    if(!undo_active||!native_artifacts::observe_with_journal(owned.doc,seq,restored,journal)||!undo_state.equal(restored))return false;
                     undo_active=false;
                 }
                 if(op==10) {
                     native_artifacts::State saved;
-                    if(undo_active||!native_artifacts::save_verified(owned.doc,directory,seq)||
-                       !native_artifacts::observe(owned.doc,seq,saved)||
+                    if(undo_active||!native_artifacts::save_verified(owned.doc,directory,seq,journal)||
+                       !native_artifacts::observe_with_journal(owned.doc,seq,saved,journal)||
                        !publish(directory/"scene.state",native_artifacts::encode_state(saved)))return false;
                 }
                 if(op==36 && !native_artifacts::preview_verified(owned.doc,directory,seq,word(raw,12),word(raw,16),word(raw,20)))return false;
             }
+            if(!undo_active&&(success||typed_success)&&!journal.verify(owned.doc,seq))return false;
             if(!publish(directory/(std::to_string(seq)+".response"),result))return false;
             if(success && op==10)return publish(directory/"closed","OBN1 "+nonce);
             ++seq;
