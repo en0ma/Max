@@ -2,7 +2,10 @@
 #include <cassert>
 #include <limits>
 using namespace omni::native_call;
-struct Object { int calls=0; VectorValue position{}; };
+struct Object {
+    int calls=0; VectorValue position{}; const Object* child=nullptr;
+    const Object* get_child() const {return child;}
+};
 struct Container {};
 using Receivers=std::variant<const Object*,const Container*>;
 int read_vector(const Object*,double* out,std::uint32_t n) {
@@ -62,4 +65,19 @@ int main() {
     vector[0]=VectorValue{1,2,3};
     assert(dispatch_write(write_table,write,Mutable{&obj},vector)==Status::ok);
     assert(obj.calls==1 && obj.position[2]==3);
+    const BorrowedRoute<Receivers,Object> refs[]={{"Object::GetChild() const -> const Object*",
+        &BorrowedBinding<&Object::get_child,Object,Object>::invoke<Receivers>}};
+    std::span<const BorrowedRoute<Receivers,Object>> ref_table(refs);
+    Object child,foreign;
+    auto resolve=[&](const Object* value,std::uint32_t& id) {
+        if(value!=&child)return false;
+        id=42;return true;
+    };
+    std::uint32_t id=9;
+    assert(dispatch_borrowed(ref_table,refs[0].signature,o,resolve,id)==Status::ok && id==0);
+    obj.child=&child;
+    assert(dispatch_borrowed(ref_table,refs[0].signature,o,resolve,id)==Status::ok && id==42);
+    obj.child=&foreign;
+    assert(dispatch_borrowed(ref_table,refs[0].signature,o,resolve,id)==Status::failed && id==0);
+    assert(dispatch_borrowed(ref_table,refs[0].signature,c,resolve,id)==Status::invalid_receiver && id==0);
 }

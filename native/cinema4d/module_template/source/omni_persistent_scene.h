@@ -279,12 +279,15 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         if(!id || x || y || z || index) return reply(Code::invalid);
         if(!tree.contains(id)) return reply(Code::stale);
         const auto getter=ob_scene::resource_getter(op);
-        if(!getter) return reply(Code::uncertain);
+        if(getter.empty()) return reply(Code::uncertain);
         const auto* object=tree.nodes[id-1];
-        const auto* target=(object->*getter)();
-        if(!target || target==root) return reply(Code::ok);
-        const auto target_id=tree.identity(target);
-        if(!target_id || target_id==id) return reply(Code::uncertain);
+        std::uint32_t target_id=0;
+        auto resolve=[&](const BaseObject* target,std::uint32_t& scoped) {
+            if(target==root) { scoped=0; return true; }
+            scoped=tree.identity(target);
+            return scoped && scoped!=id;
+        };
+        if(!ob_native::read_borrowed(getter,object,resolve,target_id)) return reply(Code::uncertain);
         return reply(Code::ok,{target_id,0,0});
     }
     if(ob_scene::numeric_operation(op)) {

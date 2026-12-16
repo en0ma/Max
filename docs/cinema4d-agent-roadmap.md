@@ -209,3 +209,7 @@ The three existing native transform setters now resolve exact signature strings 
 ### Batched compile verification for discovered native signatures
 
 The batch compiler enumerates supported syntax candidates, emits independent namespaced native wrappers by canonical signature and compiles bounded windows using the actual SDK build's MSVC flags. Failed groups are bisected to obtain per-signature results. Untested signatures remain explicitly deferred. Fresh PR native builds run an initial 32-signature window and merge exact archive-matched successful object receipts into the Genome; cached plugin checks do not fabricate new compilation evidence. Private source and receipts remain local. Full-window compilation, linkage of arbitrary candidates, owner-context admission and licensed execution remain separate work.
+
+### Shared native borrowed-result binding family
+
+Managed GetUp/GetDown/GetNext now use a generated signature-keyed borrowed-result dispatch table. Native pointers remain inside the typed call and are immediately translated by the trusted document owner into existing scoped IDs. Null/root results preserve the previous null semantics, and foreign, self or stale targets fail closed. The fixture checks null, valid, foreign and mismatched-receiver results. Together with scalar/vector/matrix readers and vector setters, this moves the existing managed generated methods onto reusable binding families while retaining the compatibility opcode transport.

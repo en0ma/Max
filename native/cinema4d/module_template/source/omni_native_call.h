@@ -100,6 +100,43 @@ inline Status dispatch_write(std::span<const WriteRoute<Receivers>> routes,std::
     }
     return found?found->invoke(receiver,args):Status::unknown_signature;
 }
+// A borrowed result is translated by the trusted document owner before
+// returning an identity. It is never exported as a native address.
+template<class Receivers,class Target>
+struct BorrowedRoute {
+    std::string_view signature;
+    Status (*invoke)(const Receivers&,const Target*&);
+};
+template<auto Method,class Receiver,class Target>
+struct BorrowedBinding {
+    template<class Receivers>
+    static Status invoke(const Receivers& receiver,const Target*& result) {
+        const auto* object=std::get_if<const Receiver*>(&receiver);
+        if(!object || !*object) return Status::invalid_receiver;
+        result=((*object)->*Method)();
+        return Status::ok;
+    }
+};
+template<class Receivers,class Target,class Resolver>
+inline Status dispatch_borrowed(std::span<const BorrowedRoute<Receivers,Target>> routes,
+                                std::string_view signature,const Receivers& receiver,
+                                Resolver resolve,std::uint32_t& result) {
+    result=0;
+    const BorrowedRoute<Receivers,Target>* found=nullptr;
+    for(const auto& route:routes) if(route.signature==signature) {
+        if(found) return Status::failed;
+        found=&route;
+    }
+    if(!found) return Status::unknown_signature;
+    const Target* target=nullptr;
+    auto status=found->invoke(receiver,target);
+    if(status!=Status::ok) return status;
+    if(!target) return Status::ok;
+    std::uint32_t scoped=0;
+    if(!resolve(target,scoped)) return Status::failed;
+    result=scoped;
+    return Status::ok;
+}
 template<class Out,std::size_t Count,class Receivers>
 inline bool copy_read(std::span<const Route<Receivers>> routes,std::string_view signature,
                       const Receivers& receiver,std::initializer_list<Scalar> args,

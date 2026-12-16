@@ -89,6 +89,8 @@ class TypedTests(unittest.TestCase):
         for op,c in routes.items():
             self.assertEqual(rows[op]["id"],key_for(signature(c[0],c[1],c[2],c[4])))
             self.assertIn("static_cast<ResourceGetter>(&cinema::BaseObject::"+c[1]+")",scene_header())
+            self.assertIn('case '+str(op)+': return "'+signature(c[0],c[1],c[2],c[4])+'";',scene_header())
+            self.assertIn("omni::native_call::BorrowedBinding<",scene_header())
 
     def test_scene_scalar_bindings_are_canonical(self):
         from binding_codegen.typed import scene_scalar_bindings

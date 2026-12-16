@@ -291,6 +291,19 @@ inline bool write(std::string_view signature,cinema::BaseObject* object,const om
     return omni::native_call::dispatch_write(std::span<const WriteRoute>(writes),signature,MutableReceivers{object},args)==omni::native_call::Status::ok;
 }
 }
+namespace ob_native {
+using ResourceGetter = const cinema::BaseObject* (cinema::BaseObject::*)() const;
+using BorrowedRoute = omni::native_call::BorrowedRoute<Receivers,cinema::BaseObject>;
+inline constexpr BorrowedRoute borrowed[] = {
+    {"BaseObject::GetUp() const -> const BaseObject*", &omni::native_call::BorrowedBinding<static_cast<ResourceGetter>(&cinema::BaseObject::GetUp), cinema::BaseObject, cinema::BaseObject>::invoke<Receivers>},
+    {"BaseObject::GetDown() const -> const BaseObject*", &omni::native_call::BorrowedBinding<static_cast<ResourceGetter>(&cinema::BaseObject::GetDown), cinema::BaseObject, cinema::BaseObject>::invoke<Receivers>},
+    {"BaseObject::GetNext() const -> const BaseObject*", &omni::native_call::BorrowedBinding<static_cast<ResourceGetter>(&cinema::BaseObject::GetNext), cinema::BaseObject, cinema::BaseObject>::invoke<Receivers>},
+};
+template<class Resolver>
+inline bool read_borrowed(std::string_view signature,const cinema::BaseObject* object,Resolver resolve,std::uint32_t& result) {
+    return omni::native_call::dispatch_borrowed(std::span<const BorrowedRoute>(borrowed),signature,Receivers{object},resolve,result)==omni::native_call::Status::ok;
+}
+}
 namespace ob_scene {
 constexpr std::uint32_t scene_limit = 1024;
 inline bool readback(std::uint32_t opcode,const cinema::BaseObject* object,double* out) {
@@ -447,13 +460,12 @@ inline bool resource_operation(std::uint32_t opcode) {
     default: return false;
     }
 }
-using ResourceGetter = const cinema::BaseObject* (cinema::BaseObject::*)() const;
-inline ResourceGetter resource_getter(std::uint32_t opcode) {
+inline std::string_view resource_getter(std::uint32_t opcode) {
     switch(opcode) {
-    case 45: return static_cast<ResourceGetter>(&cinema::BaseObject::GetUp);
-    case 46: return static_cast<ResourceGetter>(&cinema::BaseObject::GetDown);
-    case 47: return static_cast<ResourceGetter>(&cinema::BaseObject::GetNext);
-    default: return nullptr;
+    case 45: return "BaseObject::GetUp() const -> const BaseObject*";
+    case 46: return "BaseObject::GetDown() const -> const BaseObject*";
+    case 47: return "BaseObject::GetNext() const -> const BaseObject*";
+    default: return {};
     }
 }
 }
