@@ -13,9 +13,9 @@ PARAMETER_TYPES.update({"int64":{"type":"string","pattern":"^-?(0|[1-9][0-9]{0,1
     "time":{"type":"object","properties":{"numerator":{"type":"integer","minimum":-(2**53-1),"maximum":2**53-1},"denominator":{"type":"integer","minimum":1,"maximum":2**53-1}},"required":["numerator","denominator"],"additionalProperties":False}})
 PARAMETER_VALUE={"oneOf":[{"type":"object","properties":{"kind":{"const":kind},"value":schema},"required":["kind","value"],"additionalProperties":False} for kind,schema in PARAMETER_TYPES.items()]}
 PATH=r"-?[0-9]+:-?[0-9]+:-?[0-9]+(?:/-?[0-9]+:-?[0-9]+:-?[0-9]+){0,15}"
-ARG={"description_message":{"type":"string","const":"MSG_DESCRIPTION_COMMAND"},"plugin_family":{"type":"integer","enum":[0,1],"description":"0=object, 1=material"},"plugin_index":{"type":"integer","minimum":0,"maximum":65535},
+ARG={"description_message":{"type":"string","const":"MSG_DESCRIPTION_COMMAND"},"plugin_family":{"type":"integer","enum":[0,1,2],"description":"0=object, 1=material, 2=tag"},"plugin_index":{"type":"integer","minimum":0,"maximum":65535},
      "positive_int32":{"type":"integer","minimum":1,"maximum":2147483647},
-     "detached_ref":{"type":"string"},"element_or_null":{"type":["string","null"]},"text":{"type":"string","maxLength":94,"pattern":"^[ -~]*$"},"true":{"type":"boolean","const":True},
+     "tag_or_null":{"type":["string","null"]},"detached_ref":{"type":"string"},"element_or_null":{"type":["string","null"]},"text":{"type":"string","maxLength":94,"pattern":"^[ -~]*$"},"true":{"type":"boolean","const":True},
      "vector":{"type":"array","items":{"type":"number","minimum":-1e7,"maximum":1e7},"minItems":3,"maxItems":3},
      "seconds":{"type":"number","minimum":0,"maximum":3600},
      "real":{"type":"number","minimum":-1e9,"maximum":1e9},"index":{"type":"integer","minimum":0,"maximum":511},
@@ -61,9 +61,9 @@ class ExternalSession:
                 row["result_projection"]="artifact receipt for a native-owned polygonized document, not a pointer"
             if row["method"]=="cache_message":row["verification_scope"]="rigid-body internal cache object bake/clear; native cache-mode readback only; no persisted solver-state claim"
             if row["method"]=="evaluate":row["execution_constraint"]="start at frame 0, advance sequentially; at most frame 240; authored save disabled after evaluation"
-            if row["method"]=="plugin_at":row["result_projection"]="native registered plugin ID by index; 0=objects, 1=materials; null at end"
-            if row["method"] in ("alloc_object","alloc_material","remove_element"):row["ownership"]="detached resource; transfer or free before further edits"
-            if row["method"] in ("insert_object","insert_material"):row["ownership_transfer_receipt"]=True
+            if row["method"]=="plugin_at":row["result_projection"]="native registered plugin ID by index; 0=objects, 1=materials, 2=tags; null at end"
+            if row["method"] in ("alloc_object","alloc_material","alloc_tag","remove_element"):row["ownership"]="detached resource; transfer or free before further edits"
+            if row["method"] in ("insert_object","insert_material","insert_tag"):row["ownership_transfer_receipt"]=True
             if row["method"]=="description_at":row["result_projection"]="visible supported native description row at index; complete id:dtype:creator path and label; null at end"
             if row["method"]=="parameter_get":row["result_projection"]="copied typed GeData value from exact currently visible description path"
             if row["method"]=="parameter_set":row["verification_scope"]="native enabling check, exact declared/runtime type, post-write readback and reopened value"
@@ -113,7 +113,10 @@ class ExternalSession:
             elif k=="text":text_bytes(v);valid=True
             elif k=="sdk_id":valid=type(v) is str and len(v)<=94 and re.fullmatch(r"[A-Za-z0-9._@-]+",v) is not None
             elif k in ("asset_index","plugin_index"):valid=type(v) is int and 0<=v<65536
-            elif k=="plugin_family":valid=type(v) is int and v in (0,1)
+            elif k=="plugin_family":valid=type(v) is int and v in (0,1,2)
+            elif k=="tag_or_null":
+                if v is not None:self.receiver({"receiver":"tag"},v)
+                valid=True
             elif k=="positive_int32":valid=type(v) is int and 1<=v<2**31
             elif k=="detached_ref":self.detached(v);valid=True
             elif k=="element_or_null":
@@ -161,7 +164,7 @@ class ExternalSession:
         return v
     def invoke(self,ident,args):
         ident,args=self.prepare(ident,args);row=self.rows[ident]
-        values=[self.encode_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
+        values=[self.encode_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"tag"},v)) if k=="tag_or_null" and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
         status,result=self.worker.exchange_contextual(ident,self.receiver(row,args["receiver_id"]),values)
         if status!="verified":return {"status":status}
         codec=row["result_type"]

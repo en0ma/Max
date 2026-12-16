@@ -2,7 +2,11 @@
 // A tag is a borrowed, epoch-limited resource, not an attached element ID.
 // The owner verifies current membership on every access. No pointer crosses OB03.
 namespace omni::external {
+inline void release_tag(BaseTag*& tag){BaseTag::Free(tag);}
 class TagOwner {
+    OwnedResource<BaseTag,release_tag> detached;
+    std::uint32_t detached_id=0;
+    std::uint32_t next_owned=0x50000000u;
     struct Lease {std::uint32_t id,owner;BaseTag* tag;};
     std::vector<Lease> leases;
     std::uint32_t next=0x20000000u;
@@ -29,6 +33,60 @@ class TagOwner {
         enabled=v.GetInt32()!=0;return true;
     }
 public:
+    bool pending()const{return static_cast<bool>(detached);}
+    static bool factory_method(Method m){return m==Method::alloc_tag||m==Method::free_tag||m==Method::insert_tag;}
+    Status factory(const Scope& scope,Method m,const typed_wire::Request& r,Result& out,GraphOwner& graphs){
+        if(m!=Method::insert_tag&&r.receiver!=document_receiver)return Status::invalid_receiver;
+        if(m==Method::alloc_tag){
+            if(detached||r.count!=1||!valid_arg<std::int32_t>(r.arguments[0])||next_owned>=0x5ffffffeu)return Status::invalid_arguments;
+            const auto type=std::get<std::int32_t>(r.arguments[0]);
+            if(type<=0||!FindPlugin(type,PLUGINTYPE::TAG))return Status::invalid_arguments;
+            graphs.invalidate();invalidate();
+            detached=OwnedResource<BaseTag,release_tag>(BaseTag::Alloc(type));
+            if(!detached)return Status::invalid_arguments;
+            if(detached.get()->GetType()!=type||detached.get()->GetDocument()||detached.get()->GetObject())return Status::failed;
+            detached_id=++next_owned;out=ResourceValue{detached_id};return Status::ok;
+        }
+        if(!detached||!r.count||!valid_arg<ResourceValue>(r.arguments[0])||
+            std::get<ResourceValue>(r.arguments[0]).id!=detached_id)return Status::invalid_arguments;
+        if(m==Method::free_tag){
+            if(r.count!=1)return Status::invalid_arguments;
+            graphs.invalidate();invalidate();detached.reset();detached_id=0;out=VoidValue{};return Status::ok;
+        }
+        const auto* owner=scope.get(r.receiver);
+        if(!owner||!owner->object)return Status::invalid_receiver;
+        if(r.count!=2)return Status::invalid_arguments;
+        BaseTag* pred=nullptr;
+        if(!valid_arg<native_call::NullValue>(r.arguments[1])){
+            if(!valid_arg<ResourceValue>(r.arguments[1]))return Status::invalid_arguments;
+            pred=resolve(scope,std::get<ResourceValue>(r.arguments[1]).id);
+            if(!pred||pred->GetObject()!=owner->object)return Status::invalid_receiver;
+        }
+        auto* object=owner->object;
+        auto* doc=object->GetDocument();
+        if(!doc)return Status::invalid_receiver;
+        std::vector<const BaseTag*> prior;
+        for(auto* tag=object->GetFirstTag();tag;tag=tag->GetNext()){
+            if(prior.size()>=1023)return Status::invalid_arguments;
+            prior.push_back(tag);
+        }
+        auto* inserted=detached.get();
+        graphs.invalidate();invalidate();
+        const auto result=transfer_to_host(detached,[&](BaseTag* tag){object->InsertTag(tag,pred);},[&](BaseTag* tag){
+            Scope live;
+            if(!live.collect(doc,&scope)||!live.same_members(scope))return false;
+            std::size_t i=0;
+            bool found=false;
+            for(auto* actual=object->GetFirstTag();actual;actual=actual->GetNext()){
+                if(actual==tag){if(found)return false;found=true;continue;}
+                if(i>=prior.size()||prior[i++]!=actual)return false;
+            }
+            return found&&i==prior.size()&&tag->GetObject()==object&&tag->GetDocument()==doc&&(!pred||tag->GetPred()==pred);
+        });
+        detached_id=0;
+        if(result!=TransferStatus::verified)return Status::failed;
+        return issue(scope,inserted,out);
+    }
     void invalidate(){leases.clear();}
     static bool is_tag(std::uint32_t id){return id>0x20000000u&&id<0x30000000u;}
     Status read(const Scope& scope,Method m,const typed_wire::Request& r,Result& out,ParameterOwner& params,GraphOwner& graphs){

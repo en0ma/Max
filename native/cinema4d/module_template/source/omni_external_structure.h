@@ -12,7 +12,7 @@ class StructureOwner {
     std::uint32_t next=0x40000000u;
     std::size_t detached_count=0;
     bool issue(Result& out,std::size_t count){
-        if(next>=0x7ffffffdu)return false;
+        if(next>=0x4ffffffeu)return false;
         detached_id=++next;detached_count=count;out=ResourceValue{detached_id};return true;
     }
     void clear_id(){detached_id=0;detached_count=0;}
@@ -34,14 +34,14 @@ class StructureOwner {
         if(r.count!=3||!valid_arg<std::int32_t>(r.arguments[0])||!valid_arg<std::int32_t>(r.arguments[1])||!flag(r.arguments[2],false))return Status::invalid_arguments;
         const auto family=std::get<std::int32_t>(r.arguments[0]);
         const auto index=std::get<std::int32_t>(r.arguments[1]);
-        if(family<0||family>1||index<0||index>=65536)return Status::invalid_arguments;
+        if(family<0||family>2||index<0||index>=65536)return Status::invalid_arguments;
         AutoAlloc<AtomArray> entries;
-        if(!entries||!FilterPluginList(*entries,family==0?PLUGINTYPE::OBJECT:PLUGINTYPE::MATERIAL,false))return Status::failed;
+        const auto type=family==0?PLUGINTYPE::OBJECT:family==1?PLUGINTYPE::MATERIAL:PLUGINTYPE::TAG;
+        if(!entries||!FilterPluginList(*entries,type,false))return Status::failed;
         if(index>=entries->GetCount()){out=VoidValue{};return Status::ok;}
         const auto* atom=entries->GetIndex(index);
         if(!atom)return Status::failed;
         const auto* plugin=static_cast<const BasePlugin*>(atom);
-        const auto type=family==0?PLUGINTYPE::OBJECT:PLUGINTYPE::MATERIAL;
         if(plugin->GetPluginType()!=type||plugin->GetID()<=0||!FindPlugin(plugin->GetID(),type))return Status::failed;
         out=std::array<std::int32_t,1>{plugin->GetID()};return Status::ok;
     }
