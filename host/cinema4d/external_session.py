@@ -38,7 +38,7 @@ ARG={"description_message":{"type":"string","const":"MSG_DESCRIPTION_COMMAND"},"
      "description_index":{"type":"integer","minimum":0,"maximum":511},"none_flags":{"type":"integer","const":0},
      "desc_path":{"type":"string","maxLength":94,"pattern":"^"+PATH+"$"},"parameter_value":PARAMETER_VALUE}
 ARG.update({"modeling_symbol":{"type":"string","enum":list(COMMANDS)},
-    "modeling_mode":{"type":"string","enum":["all","polygon"]},
+    "modeling_mode":{"type":"string","enum":["all","polygon","point","edge"]},
     "modeling_selection":{"type":"array","items":{"type":"integer","minimum":0,"maximum":65535},"maxItems":4096,"uniqueItems":True},
     "modeling_settings":{"type":"object","additionalProperties":{"type":["boolean","integer","number"]}}})
 RESULT={"plugin_type":{"type":["integer","null"]},"description":{"oneOf":[{"type":"null"},{"type":"object","properties":{"path":{"type":"string"},"label":{"type":"string"}},"required":["path","label"],"additionalProperties":False}]},
@@ -92,6 +92,8 @@ class ExternalSession:
             if row["method"]=="graph_wires":row["result_projection"]="SDK value wire mode, not the full Wires struct"
             if row["method"]=="modeling_command":
                 row["native_command_policies"]=COMMANDS
+                row["output_schema"]["properties"]["value"]={"oneOf":[{"type":"boolean"},{"type":"array","items":{"type":"integer","minimum":0,"maximum":65535},"maxItems":4096,"uniqueItems":True}]}
+                row["selection_projection"]="point/polygon index or edge 4*face+side; unique shared edges; inverse returns current selected indices"
                 row["execution_constraint"]="In-place native modeling; static tagless triangle/quad polygon leaf; explicit selection and settings; fail closed on uncertain mutation"
                 row["verification_scope"]="Native geometry readback, command postconditions and independently reopened mesh comparison"
             self.rows[row["id"]]=row
@@ -226,11 +228,15 @@ class ExternalSession:
         values=[self.encode_scoped_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"tag"},v)) if k=="tag_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"shader"},v)) if k in ("shader_or_null","shader_ref") and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
         if row["method"]=="modeling_command":
             command,mode,selection,settings=args["arguments"]
-            values=[command,0 if mode=="all" else 1,IndexBufferArgument(tuple(selection)),RealBufferArgument(tuple(modeling_request(command,mode,selection,settings)))]
+            values=[command,["all","polygon","point","edge"].index(mode),IndexBufferArgument(tuple(selection)),RealBufferArgument(tuple(modeling_request(command,mode,selection,settings)))]
         status,result=self.worker.exchange_contextual(ident,self.receiver(row,args["receiver_id"]),values)
         if status!="verified":return {"status":status}
         codec=row["result_type"]
-        if codec=="description":
+        if row["method"]=="modeling_command" and args["arguments"][0]=="MCOMMAND_SELECTINVERSE":
+            if len(result)!=1 or type(result[0]) is not IndexBufferArgument:raise RuntimeError("native selection receipt")
+            value=list(result[0].values)
+            if len(value)>4096 or len(set(value))!=len(value) or any(type(i) is not int or not 0<=i<65536 for i in value):raise RuntimeError("native selection result bounds")
+        elif codec=="description":
             if not result:value=None
             elif len(result)==1 and type(result[0]) is str and "|" in result[0]:
                 path,label=result[0].split("|",1)

@@ -43,7 +43,9 @@ def signature_routes_header():
     return "\n".join(lines+["};","}",""])
 
 def sources():
+    from capability_registry.modeling_commands import generated_header as modeling_header
     return {
+        "omni_generated_modeling.h":modeling_header(),
         "omni_generated_scene_bindings.h":scene_header(),
         "omni_generated_scalar_parameters.h":scalar_parameter_header(),
         "omni_generated_transaction_policy.h":transaction_policy_header(),

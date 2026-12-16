@@ -45,3 +45,19 @@ class ModelingTests(unittest.TestCase):
         self.assertEqual(w.last[1][0],"ID_MODELING_EXTRUDE_TOOL")
         settings["MDATA_EXTRUDE_CREATENGONS"]=True
         with self.assertRaises(ValueError):s.prepare(ident,args)
+
+    def test_point_edge_and_polygon_selection_inversion(self):
+        class SelectionWorker(Worker):
+            def exchange_contextual(self,ident,receiver,args):
+                super().exchange_contextual(ident,receiver,args)
+                return "verified",[IndexBufferArgument((2,3))]
+        w=SelectionWorker();s=ExternalSession(w)
+        ident=next(r["id"] for r in s.rows.values() if r["method"]=="modeling_command")
+        for mode,wire in (("polygon",1),("point",2),("edge",3)):
+            args={"receiver_id":w.namespace+":e1","arguments":["MCOMMAND_SELECTINVERSE",mode,[0,1],{}]}
+            self.assertEqual(s.invoke(ident,args)["result"]["value"],[2,3])
+            self.assertEqual(w.last[1][1],wire)
+        self.assertEqual(request("MCOMMAND_SELECTINVERSE","edge",[],{}),[])
+        with self.assertRaises(ValueError):request("MCOMMAND_DELETE","edge",[0],{})
+        with self.assertRaises(ValueError):request("MCOMMAND_DELETE","point",[],{})
+        with self.assertRaises(ValueError):request("MCOMMAND_SELECTINVERSE",[],[],{})

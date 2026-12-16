@@ -5,7 +5,13 @@
 #else
 #include "c4d_objects/description/toolextrude.h"
 #endif
+#if __has_include("description/toolextrudeinner.h")
+#include "description/toolextrudeinner.h"
+#else
+#include "c4d_objects/description/toolextrudeinner.h"
+#endif
 #include "omni_generated_modeling.h"
+#include "omni_modeling_selection.h"
 namespace omni::external::modeling {
 inline const Command* find_command(std::string_view symbol){
     for(const auto& item:commands)if(item.name==symbol)return &item;
@@ -36,6 +42,12 @@ inline bool geometry(PolygonObject* mesh,std::vector<double>& out){
 inline bool postcondition(const Command& command,PolygonObject* mesh,
     const std::vector<double>& before,const std::vector<double>& after,Int32 split_quads,Int32 previous_triangles){
     if(before.size()<2||after.size()<2)return false;
+    if(command.post==Post::selection_inverse){
+        if(before.size()!=after.size())return false;
+        for(std::size_t i=0;i<before.size();++i)if(!near(before[i],after[i]))return false;
+        return true;
+    }
+    if(command.post==Post::shrink)return after[0]<=before[0]&&after[1]<=before[1]&&(after[0]<before[0]||after[1]<before[1]);
     if(command.post==Post::growth)return after[0]>before[0]&&after[1]>before[1];
     if(command.post==Post::non_growth)return after[0]<=before[0]&&after[1]<=before[1];
     if(after[0]!=before[0]||after[1]!=before[1]+split_quads)return false;
@@ -76,24 +88,23 @@ public:
         if(!command)return Status::invalid_arguments;
         const auto mode=std::get<std::int32_t>(r.arguments[1]);
         const auto& indices=std::get<native_call::IndexBuffer>(r.arguments[2]).values;
-        if((mode==0&&(!command->all||!indices.empty()))||(mode==1&&(!command->polygon||indices.empty()))||mode<0||mode>1)return Status::invalid_arguments;
+        if(mode<0||mode>3||(mode==0&&(!command->all||!indices.empty()))||
+           (mode==1&&!command->polygon)||(mode==2&&!command->point)||(mode==3&&!command->edge)||
+           (mode!=0&&indices.empty()&&command->post!=Post::selection_inverse))return Status::invalid_arguments;
         auto* mesh=static_cast<PolygonObject*>(entry->object);
         if(mesh->GetDocument()!=doc||mesh->GetPointCount()>4096||mesh->GetPolygonCount()>4096)return Status::invalid_arguments;
         std::vector<double> before;
         if(!geometry(mesh,before)||!verify(scope))return Status::invalid_arguments;
         const auto face_count=mesh->GetPolygonCount();
-        std::vector<bool> selected(static_cast<std::size_t>(face_count),false);
-        for(auto i:indices){
-            if(i<0||i>=face_count||selected[static_cast<std::size_t>(i)])return Status::invalid_arguments;
-            selected[static_cast<std::size_t>(i)]=true;
-        }
+        ComponentSelection selection(mesh,mode);
+        if(!selection.prepare(indices)||(command->post==Post::selection_inverse&&!selection.can_return_inverse()))return Status::invalid_arguments;
         Int32 split_quads=0;
         Int32 previous_triangles=0;
         if(command->post==Post::triangles){
             const auto* polys=mesh->GetPolygonR();
             for(Int32 i=0;i<face_count;++i){
                 if(polys[i].c==polys[i].d)++previous_triangles;
-                else if(mode==0||selected[static_cast<std::size_t>(i)])++split_quads;
+                else if(mode==0||selection.selected(i))++split_quads;
             }
         }
         BaseContainer options;
@@ -104,18 +115,15 @@ public:
         data.doc=doc;
         data.op=mesh;
         data.bc=&options;
-        data.mode=mode==0?MODELINGCOMMANDMODE::ALL:MODELINGCOMMANDMODE::POLYGONSELECTION;
+        data.mode=mode==0?MODELINGCOMMANDMODE::ALL:mode==1?MODELINGCOMMANDMODE::POLYGONSELECTION:
+            mode==2?MODELINGCOMMANDMODE::POINTSELECTION:MODELINGCOMMANDMODE::EDGESELECTION;
         data.flags=MODELINGCOMMANDFLAGS::NONE;
+        native_call::IndexBuffer selected_result;
         const auto status=native_command::execute_checked(
-            [&]{return mesh->GetPolygonS()!=nullptr;},
+            []{return true;},
             [&]{invalidate();poisoned=true;},
             [&]{
-                if(mode==1){
-                    auto* selection=mesh->GetPolygonS();
-                    selection->DeselectAll();
-                    for(auto index:indices)if(!selection->Select(index))return false;
-                    if(selection->GetCount()!=static_cast<Int32>(indices.size()))return false;
-                }
+                if(!selection.apply())return false;
                 return SendModelingCommand(command->id,data);
             },
             [&]{
@@ -126,13 +134,17 @@ public:
                 if(data.result&&data.result->GetCount()!=0)return false;
                 std::vector<double> after;
                 if(!geometry(mesh,after)||!postcondition(*command,mesh,before,after,split_quads,previous_triangles))return false;
+                if(command->post==Post::selection_inverse&&!selection.observe(true,&selected_result))return false;
                 if(prior==edits.end())edits.push_back({r.receiver,std::move(after)});
                 else prior->mesh=std::move(after);
                 poisoned=false;
                 if(!verify(live)){poisoned=true;return false;}
                 return true;
             });
-        if(status==Status::ok)out=true;
+        if(status==Status::ok){
+            if(command->post==Post::selection_inverse)out=std::move(selected_result);
+            else out=true;
+        }
         return status;
     }
 };
