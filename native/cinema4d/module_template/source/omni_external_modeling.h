@@ -210,7 +210,7 @@ inline bool position_editable(PolygonObject* mesh){
            tag->GetFirstCTrack()||tag->GetFirstShader())return false;
     return true;
 }
-// A first same-mesh bridge uses two disjoint quad faces. The native tool
+// A first same-mesh bridge uses two disjoint faces of equal arity. The native tool
 // supplies the side polygons; the observer checks the original faces,
 // original points and each edge of the two source rings independently.
 struct BridgePolicy {
@@ -219,6 +219,8 @@ struct BridgePolicy {
     std::vector<Face> original;
     Face start{};
     Face end{};
+    std::size_t arity=0;
+    static std::size_t corners(const Face& f){return f[2]==f[3]?3:4;}
     static Edge edge(Int32 a,Int32 b){return {std::min(a,b),std::max(a,b)};}
     static bool contains(const Face& f,Int32 p){return std::find(f.begin(),f.end(),p)!=f.end();}
     static Face canonical(Face f){
@@ -237,8 +239,10 @@ struct BridgePolicy {
             const auto& f=faces[i];original.push_back(canonical({f.a,f.b,f.c,f.d}));
         }
         start=original[indices[0]];end=original[indices[1]];
+        arity=corners(start);
+        if(corners(end)!=arity)return false;
         for(const auto& f:{start,end}){
-            for(std::size_t i=0;i<4;++i)for(std::size_t j=0;j<i;++j)if(f[i]==f[j])return false;
+            for(std::size_t i=0;i<arity;++i)for(std::size_t j=0;j<i;++j)if(f[i]==f[j])return false;
         }
         for(auto p:start)if(contains(end,p))return false;
         // Only isolated source faces: no already-shared boundary edges.
@@ -250,7 +254,7 @@ struct BridgePolicy {
         return std::adjacent_find(original.begin(),original.end())==original.end();
     }
     bool verify(PolygonObject* mesh,const std::vector<double>& before,const std::vector<double>& after)const{
-        if(before.size()<2||after.size()<2||after[0]!=before[0]||after[1]!=before[1]+4)return false;
+        if(before.size()<2||after.size()<2||after[0]!=before[0]||after[1]!=before[1]+arity)return false;
         const auto point_end=2+3*static_cast<std::size_t>(before[0]);
         if(!std::equal(before.begin()+2,before.begin()+point_end,after.begin()+2))return false;
         const auto* faces=mesh->GetPolygonR();
@@ -263,7 +267,7 @@ struct BridgePolicy {
         if(!std::includes(actual.begin(),actual.end(),original.begin(),original.end()))return false;
         std::vector<Face> sides;
         std::set_difference(actual.begin(),actual.end(),original.begin(),original.end(),std::back_inserter(sides));
-        if(sides.size()!=4)return false;
+        if(sides.size()!=arity)return false;
         std::vector<Edge> a_edges,b_edges,cross;
         for(const auto& face:sides){
             unsigned a=0,b=0;
@@ -277,10 +281,10 @@ struct BridgePolicy {
             }
             if(a!=2||b!=2)return false;
         }
-        auto boundary=[](const Face& f){std::vector<Edge> edges;for(std::size_t i=0;i<4;++i)edges.push_back(edge(f[i],f[(i+1)%4]));std::sort(edges.begin(),edges.end());return edges;};
+        auto boundary=[](const Face& f){std::vector<Edge> edges;for(std::size_t i=0;i<corners(f);++i)edges.push_back(edge(f[i],f[(i+1)%corners(f)]));std::sort(edges.begin(),edges.end());return edges;};
         std::sort(a_edges.begin(),a_edges.end());std::sort(b_edges.begin(),b_edges.end());std::sort(cross.begin(),cross.end());
-        if(a_edges!=boundary(start)||b_edges!=boundary(end)||cross.size()!=8)return false;
-        for(std::size_t i=0;i<8;i+=2)if(cross[i]!=cross[i+1]||(i&&cross[i]==cross[i-1]))return false;
+        if(a_edges!=boundary(start)||b_edges!=boundary(end)||cross.size()!=2*arity)return false;
+        for(std::size_t i=0;i<cross.size();i+=2)if(cross[i]!=cross[i+1]||(i&&cross[i]==cross[i-1]))return false;
         return true;
     }
 };
