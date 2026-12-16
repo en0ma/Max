@@ -1126,4 +1126,39 @@ class ExternalEditorTests(unittest.TestCase):
             self.assertNotEqual(leases(material)[0]["resource_id"],fresh)
             owner.close()
 
+    def test_sequential_evaluation_reuses_clone_and_compares_replays(self):
+        from unittest.mock import patch
+        from host.cinema4d.observation import sample_sequential_geometry
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"source.c4d";save(Doc(),source)
+            c4d=api();c4d.BaseTime=lambda frame,fps:(frame,fps);c4d.BUILDFLAGS_NONE=0
+            editor=ExternalEditor.open(c4d,source,root/"output",rules={})
+            ident=editor.describe()["objects"][1]["object_id"]
+            clones=[]
+            def clone(doc,*args):
+                result=copy.deepcopy(doc);clones.append(result);return result
+            def passes(doc,*args):
+                doc.root.child.points[0].x+=1
+                return True
+            with patch.object(Doc,"GetClone",clone),patch.object(Doc,"SetTime",lambda doc,time:setattr(doc,"time",time)),patch.object(Doc,"ExecutePasses",passes):
+                result=sample_sequential_geometry(editor,ident,0,3)
+                self.assertEqual(len(clones),2)
+                self.assertTrue(result["observed_replay_matches"])
+                self.assertEqual(len({r["geometry_sha256"] for r in result["samples"]}),4)
+                self.assertFalse(result["simulation_solver_verified"])
+                self.assertEqual(editor.locate(ident).points[0].x,0)
+                with self.assertRaises(Rejected):sample_sequential_geometry(editor,ident,0,16)
+                def mismatch(doc,*args):
+                    doc.root.child.points[0].x+=1 if doc is clones[-2] else 2
+                    return True
+                # One deterministic but different initial state per clone.
+                def different_clone(doc,*args):
+                    result=clone(doc,*args)
+                    result.root.child.points[0].x=len(clones)
+                    return result
+                with patch.object(Doc,"GetClone",different_clone):
+                    second=sample_sequential_geometry(editor,ident,0,1)
+                    self.assertEqual(second["mismatched_frames"],[0,1])
+                    self.assertFalse(second["observed_replay_matches"])
+
 if __name__=="__main__":unittest.main()

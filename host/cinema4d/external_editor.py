@@ -691,6 +691,9 @@ class ExternalEditor:
         if name=="evaluate_geometry":
             from host.cinema4d.observation import evaluate_geometry
             return evaluate_geometry(self,args["object_id"],args["frame"])
+        if name=="sample_sequential_geometry":
+            from host.cinema4d.observation import sample_sequential_geometry
+            return sample_sequential_geometry(self,args["object_id"],args["first"],args["last"])
         if name=="sample_evaluated_geometry":
             from host.cinema4d.observation import sample_evaluated_geometry
             return sample_evaluated_geometry(self,args["object_id"],args["frames"])

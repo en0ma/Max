@@ -34,6 +34,19 @@ def evaluate_geometry(editor,ident,frame,*,limits=None,include_transform=False):
     clone.SetTime(c4d.BaseTime(frame,fps))
     if clone.ExecutePasses(None,True,True,True,c4d.BUILDFLAGS_NONE) is False:
         raise RuntimeError("scene evaluation failed")
+    result=observe_cache(c4d,source,(node_limit,point_limit,polygon_limit))
+    if observed_state(editor.doc,c4d)!=before:raise RuntimeError("evaluation changed source scene")
+    result.update(object_id=ident,frame=frame,fps=fps,simulation_replay_verified=False)
+    if include_transform:
+        transform=list(matrix(source.GetMg()))
+        if len(transform)!=12 or any(not math.isfinite(v) for v in transform):
+            raise RuntimeError("invalid evaluated transform")
+        result["source_global_matrix"]=transform
+    return result
+
+
+def observe_cache(c4d,source,limits):
+    node_limit,point_limit,polygon_limit=limits
     leaves=[];nodes=0;points=0;polygons=0
     def visit(obj,depth,origin):
         nonlocal nodes,points,polygons
@@ -67,15 +80,54 @@ def evaluate_geometry(editor,ident,frame,*,limits=None,include_transform=False):
             visit(child,depth+1,origin)
             child=child.GetNext()
     visit(source,0,"source")
-    if observed_state(editor.doc,c4d)!=before:raise RuntimeError("evaluation changed source scene")
-    result={"object_id":ident,"frame":frame,"fps":fps,"points":points,"polygons":polygons,
-            "evaluated_nodes":nodes,"geometry":leaves,"simulation_replay_verified":False}
-    if include_transform:
-        transform=list(matrix(source.GetMg()))
-        if len(transform)!=12 or any(not math.isfinite(v) for v in transform):
-            raise RuntimeError("invalid evaluated transform")
-        result["source_global_matrix"]=transform
-    return result
+    return {"points":points,"polygons":polygons,"evaluated_nodes":nodes,"geometry":leaves}
+
+
+def sample_sequential_geometry(editor,ident,first,last):
+    """Compare two consecutive-frame replays from equivalent fresh clones.
+
+    This verifies repeatability of observed geometry/matrices in this bounded
+    interval, not solver correctness, cache baking, or every simulation state.
+    """
+    from host.cinema4d.external_editor import topology
+    editor.check()
+    if editor.transaction is not None:raise Rejected("evaluate at a committed boundary")
+    if type(first) is not int or type(last) is not int or not -100000<=first<=last<=100000 or last-first>=16:
+        raise Rejected("sequential evaluation frame budget")
+    c4d=editor.c4d;editor.locate(ident)
+    before=observed_state(editor.doc,c4d);expected_topology=topology(editor.doc)
+    fps=editor.doc.GetFps()
+    if not 1<=fps<=1000:raise Rejected("invalid document FPS")
+    runs=[];totals=[0,0,0]
+    for repeat in range(2):
+        clone=editor.doc.GetClone(c4d.COPYFLAGS_NONE)
+        if clone is None or clone is editor.doc or topology(clone)!=expected_topology:
+            raise RuntimeError("invalid sequential evaluation clone")
+        source=editor.locate(ident,doc=clone);samples=[]
+        for frame in range(first,last+1):
+            limits=tuple(min(maximum,budget-used) for maximum,budget,used in zip(
+                (MAX_NODES,MAX_POINTS,MAX_POLYGONS),(MAX_SAMPLE_NODES,MAX_SAMPLE_POINTS,MAX_SAMPLE_POLYGONS),totals))
+            if min(limits)<1:raise Rejected("sequential aggregate evaluation budget")
+            clone.SetTime(c4d.BaseTime(frame,fps))
+            if clone.ExecutePasses(None,True,True,True,c4d.BUILDFLAGS_NONE) is False:
+                raise RuntimeError("sequential evaluation failed")
+            if topology(clone)!=expected_topology:raise RuntimeError("sequential evaluated topology changed")
+            result=observe_cache(c4d,source,limits)
+            for i,k in enumerate(("evaluated_nodes","points","polygons")):totals[i]+=result[k]
+            transform=list(matrix(source.GetMg()))
+            if len(transform)!=12 or any(not math.isfinite(v) for v in transform):
+                raise RuntimeError("invalid sequential transform")
+            fingerprint=hashlib.sha256(json.dumps(result["geometry"],sort_keys=True,
+                separators=(",",":"),allow_nan=False).encode()).hexdigest()
+            samples.append({"frame":frame,"geometry_sha256":fingerprint,"points":result["points"],
+                "polygons":result["polygons"],"source_global_matrix":transform})
+        runs.append(samples)
+    if observed_state(editor.doc,c4d)!=before:raise RuntimeError("sequential evaluation changed source scene")
+    mismatches=[a["frame"] for a,b in zip(*runs) if a!=b]
+    return {"object_id":ident,"fps":fps,"first":first,"last":last,"samples":runs[0],
+            "comparison_samples":runs[1],"mismatched_frames":mismatches,
+            "observed_replay_matches":not mismatches,"evaluation_mode":"two_sequential_clone_passes",
+            "simulation_solver_verified":False,"cache_bake_verified":False}
 
 
 def sample_evaluated_geometry(editor,ident,frames):
