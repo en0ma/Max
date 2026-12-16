@@ -2,7 +2,7 @@
 
 The embedding supplies the exact plugin file and host identity, its licensed
 Cinema 4D LiveScene, and an independent observer. The plugin is never loaded
-or replaced by this adapter. This is not a public MCP endpoint.
+or replaced by this adapter. A trusted embedding can bind the four generic MCP tools.
 """
 import hashlib
 import json
@@ -63,8 +63,26 @@ class DiscoverySession:
         allowed={"effect:read"}|{"capability:"+r["id"] for r in self.inventory["capabilities"]}
         if not permitted<=allowed:raise ValueError("unknown discovery permission")
         self.dispatcher=Dispatcher(Linker(self.inventory,routes,acceptance_mode=True),handlers)
-        self.dispatcher.open_session(self.namespace,lambda:Context(sdk,host,binary,self.namespace,SCOPE,permitted,True))
+        self.context=Context(sdk,host,binary,self.namespace,SCOPE,permitted,True)
+        self.dispatcher.open_session(self.namespace,lambda:self.context)
         self.counter=0
+        self.rows={r["id"]:r for r in self.inventory["capabilities"] if
+            self.dispatcher.linker.resolve(r["id"],self.context).status=="resolved"}
+    def prepare(self,signature,arguments):
+        """Owner-thread, side-effect-free validation for MCP batch preflight."""
+        if get_ident()!=self.owner or self.closed or self.scene.closed:raise RuntimeError("discovery session unavailable")
+        if type(signature) is not str or signature not in self.rows or type(arguments) is not dict:
+            raise ValueError("unknown or unauthorized discovery signature")
+        decision=self.dispatcher.linker.resolve(signature,self.context)
+        if decision.status!="resolved" or not self.dispatcher.handlers[decision.route_id].validate(arguments):
+            raise ValueError("discovery arguments rejected")
+        return signature,arguments
+    def reserve(self,count):
+        from host.cinema4d.rpc_lab import SCENE_MAX
+        if type(count) is not int or not 1<=count<=8 or self.scene.seq+count+1>SCENE_MAX:
+            raise ValueError("discovery scene request budget")
+        if self.counter+count>self.dispatcher.session_budget:
+            raise ValueError("discovery dispatcher request budget")
     def invoke(self,signature,receiver_id,arguments):
         if get_ident()!=self.owner or self.closed or self.scene.closed:raise RuntimeError("discovery session unavailable")
         self.counter+=1
@@ -77,5 +95,6 @@ class DiscoverySession:
         return result
     def close(self):
         if get_ident()!=self.owner:raise RuntimeError("wrong discovery owner")
+        if self.closed:return
         self.dispatcher.close_session(self.namespace)
         self.closed=True

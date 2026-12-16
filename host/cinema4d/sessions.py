@@ -85,6 +85,7 @@ class SceneSessions:
         self.bound=set()
         self.external_editors={}
         self.external_owners={}
+        self.discovery_sessions={}
     def _check(self):
         if get_ident()!=self.owner: raise RuntimeError("wrong owner thread")
     def open(self,checkpoint=None):
@@ -215,6 +216,44 @@ class SceneSessions:
             def close(self): pass
         register(server,Transport(),self.manifest,start_sequence=scene.seq,namespace=key)
         self.bound.add(key)
+    def bind_discovery_mcp(self,key,server,archive,object_evidence,link_evidence,manifest,*,plugin_file,observer,permissions):
+        """Trusted local configuration; exclusive binding to one managed scene."""
+        self._check()
+        if key in self.bound:raise ValueError("session already bound")
+        scene,owner=self.sessions[key]
+        if scene.closed or owner.closed or scene.transaction is not None:
+            raise ValueError("invalid discovery binding context")
+        from host.cinema4d.discovery_session import DiscoverySession
+        from host.cinema4d.discovery_mcp import register
+        session=DiscoverySession(scene,archive,object_evidence,link_evidence,manifest,self.identity,
+            plugin_file=plugin_file,observer=observer,permissions=permissions)
+        try:register(server,session)
+        except Exception:
+            session.close()
+            raise
+        self.discovery_sessions[key]=session
+        self.bound.add(key)
+        return session
+    def close_discovery_mcp(self,key):
+        """Release exclusive discovery binding or discard an uncertain document.
+
+        A healthy scene can continue with the compatibility owner at its
+        current sequence; it no longer qualifies for fresh acceptance evidence.
+        """
+        self._check()
+        scene,owner=self.sessions[key]
+        session=self.discovery_sessions[key]
+        session.close()
+        owner.dispatcher.close_session(owner.session)
+        owner.closed=True
+        if scene.closed:
+            scene.c4d.documents.KillDocument(scene.doc)
+            del self.sessions[key]
+        else:
+            from host.cinema4d.scene_owner import SceneOwner
+            self.sessions[key]=(scene,SceneOwner(scene.execute,self.manifest,self.identity,start_sequence=scene.seq))
+        del self.discovery_sessions[key]
+        self.bound.discard(key)
     def checkpoint(self,key):
         self._check()
         scene,owner=self.sessions[key]
@@ -230,6 +269,7 @@ class SceneSessions:
     def retire(self,key):
         self._check()
         scene,owner=self.sessions[key]
+        if key in self.discovery_sessions:raise ValueError("close discovery binding first")
         if not scene.closed or scene.transaction is not None: raise ValueError("scene must be saved before retirement")
         scene.c4d.documents.KillDocument(scene.doc)
         del self.sessions[key]

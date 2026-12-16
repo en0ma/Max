@@ -45,10 +45,25 @@ class DiscoverySessionTests(unittest.TestCase):
             with self.assertRaises(ValueError):create({**manifest,"reviews":[{**review,"result_bounds":[-9,9]}]})
             with self.assertRaises(ValueError):create(evidence={**linked,"owner_policy_verified":False})
             session=create();resource=scene.nonce+":7"
-            self.assertEqual(session.invoke(ident,resource,[4])["status"],"invalid_arguments")
+            from host.cinema4d.discovery_mcp import register
+            class Server:
+                def __init__(self):self.tools={}
+                def tool(self):
+                    def decorate(fn):self.tools[fn.__name__]=fn;return fn
+                    return decorate
+            server=Server();register(server,session)
+            self.assertEqual(set(server.tools),{"search_capabilities","describe_capability","invoke_capability","invoke_batch"})
+            self.assertEqual(server.tools["search_capabilities"]("GetReviewedPoint")["capabilities"][0]["id"],ident)
+            self.assertEqual(server.tools["describe_capability"](ident)["input_schema"]["properties"]["arguments"]["prefixItems"][0]["maximum"],8)
+            call=lambda value:{"capability_id":ident,"arguments":{"receiver_id":resource,"arguments":[value]}}
+            with self.assertRaises(ValueError):server.tools["invoke_batch"]([call(1),call(4)])
             self.assertEqual(scene.seq,9)
+            self.assertTrue(server.tools["invoke_batch"]([call(1),call(2)])["completed"])
+            self.assertEqual(scene.seq,11)
+            self.assertEqual(session.invoke(ident,resource,[4])["status"],"invalid_arguments")
+            self.assertEqual(scene.seq,11)
             self.assertEqual(session.invoke(ident,resource,[2])["result"],{"value":[1.,2.,3.]})
-            self.assertEqual(scene.seq,10)
+            self.assertEqual(scene.seq,12)
             mismatch=True
             self.assertEqual(session.invoke(ident,resource,[2])["status"],"state_uncertain")
             self.assertTrue(scene.closed)
