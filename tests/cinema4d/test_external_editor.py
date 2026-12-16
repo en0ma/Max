@@ -1148,6 +1148,16 @@ class ExternalEditorTests(unittest.TestCase):
                 self.assertFalse(result["simulation_solver_verified"])
                 self.assertEqual(editor.locate(ident).points[0].x,0)
                 with self.assertRaises(Rejected):sample_sequential_geometry(editor,ident,0,16)
+                warm=editor.invoke(editor.by_name["sample_sequential_geometry_warmup"],
+                    {"object_id":ident,"warmup_first":-2,"first":0,"last":1})
+                self.assertEqual(warm["warmup_frames"],2)
+                self.assertEqual(warm["warmup_mismatched_frames"],[])
+                self.assertEqual([s["frame"] for s in warm["samples"]],[0,1])
+                self.assertEqual(warm["samples"][1]["geometry_sha256"],result["samples"][3]["geometry_sha256"])
+                self.assertTrue(warm["observed_replay_matches"])
+                self.assertEqual(editor.locate(ident).points[0].x,0)
+                with self.assertRaises(Rejected):sample_sequential_geometry(editor,ident,0,1,warmup_first=-17)
+                with self.assertRaises(Rejected):sample_sequential_geometry(editor,ident,0,1,warmup_first=1)
                 def mismatch(doc,*args):
                     doc.root.child.points[0].x+=1 if doc is clones[-2] else 2
                     return True
@@ -1172,12 +1182,19 @@ class ExternalEditorTests(unittest.TestCase):
             c4d.BaseTag=lambda kind:Node(kind,"")
             def shader_initialize(node,values):node.path=values[0]
             def shader_observe(doc,owner,node):return node.path
-            def tag_initialize(node,values):node.custom=values[0]
+            allocated=[]
+            def tag_allocate(api,values):
+                allocated.append(values[0])
+                node=api.BaseTag(80 if values[0]!=9 else 81)
+                node.custom=values[0]
+                return node
+            def tag_initialize(node,values):
+                if node.custom!=values[0]:raise RuntimeError("constructor value mismatch")
             def tag_observe(doc,owner,node):return node.custom
             def expected(values):return values[0]
             rules={"attached_factories":{
                 "fixture-tag":{"family":"tag","type":80,"owner":"object","owner_type":3,"review_id":"tag-v1",
-                    "inputs":[{"type":"number","minimum":0,"maximum":10}],"initialize":tag_initialize,"expected":expected,"observe":tag_observe},
+                    "inputs":[{"type":"number","minimum":0,"maximum":10}],"allocate":tag_allocate,"initialize":tag_initialize,"expected":expected,"observe":tag_observe},
                 "fixture-shader":{"family":"shader","type":60,"owner":"material","owner_type":4,"review_id":"shader-v1",
                     "inputs":[{"type":"string","minLength":1,"maxLength":40}],"initialize":shader_initialize,"expected":expected,"observe":shader_observe}}}
             options={"rules":{},"resource_rules":rules}
@@ -1190,7 +1207,11 @@ class ExternalEditorTests(unittest.TestCase):
             with self.assertRaises(Rejected):call("create_attached_resource",**tag)
             call("begin_edit_transaction")
             with self.assertRaises(Rejected):call("create_attached_resource",**{**tag,"values":[11]})
+            self.assertEqual(allocated,[])
+            with self.assertRaises(Rejected):call("create_attached_resource",**{**tag,"values":[9]})
+            self.assertEqual(call("get_attached_resources",owner_id=mesh,factory="fixture-tag")["members"],[])
             call("create_attached_resource",**tag)
+            self.assertEqual(allocated,[9,5])
             call("create_attached_resource",**shader)
             with self.assertRaises(Rejected):call("create_attached_resource",**tag)
             call("commit_edit_transaction")

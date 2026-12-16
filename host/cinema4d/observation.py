@@ -83,7 +83,7 @@ def observe_cache(c4d,source,limits):
     return {"points":points,"polygons":polygons,"evaluated_nodes":nodes,"geometry":leaves}
 
 
-def sample_sequential_geometry(editor,ident,first,last):
+def sample_sequential_geometry(editor,ident,first,last,*,warmup_first=None):
     """Compare two consecutive-frame replays from equivalent fresh clones.
 
     This verifies repeatability of observed geometry/matrices in this bounded
@@ -94,6 +94,10 @@ def sample_sequential_geometry(editor,ident,first,last):
     if editor.transaction is not None:raise Rejected("evaluate at a committed boundary")
     if type(first) is not int or type(last) is not int or not -100000<=first<=last<=100000 or last-first>=16:
         raise Rejected("sequential evaluation frame budget")
+    explicit_warmup=warmup_first is not None
+    start=warmup_first if explicit_warmup else first
+    if type(start) is not int or not -100000<=start<=first or first-start>16:
+        raise Rejected("sequential evaluation warm-up budget")
     c4d=editor.c4d;editor.locate(ident)
     before=observed_state(editor.doc,c4d);expected_topology=topology(editor.doc)
     fps=editor.doc.GetFps()
@@ -104,7 +108,7 @@ def sample_sequential_geometry(editor,ident,first,last):
         if clone is None or clone is editor.doc or topology(clone)!=expected_topology:
             raise RuntimeError("invalid sequential evaluation clone")
         source=editor.locate(ident,doc=clone);samples=[]
-        for frame in range(first,last+1):
+        for frame in range(start,last+1):
             limits=tuple(min(maximum,budget-used) for maximum,budget,used in zip(
                 (MAX_NODES,MAX_POINTS,MAX_POLYGONS),(MAX_SAMPLE_NODES,MAX_SAMPLE_POINTS,MAX_SAMPLE_POLYGONS),totals))
             if min(limits)<1:raise Rejected("sequential aggregate evaluation budget")
@@ -124,10 +128,15 @@ def sample_sequential_geometry(editor,ident,first,last):
         runs.append(samples)
     if observed_state(editor.doc,c4d)!=before:raise RuntimeError("sequential evaluation changed source scene")
     mismatches=[a["frame"] for a,b in zip(*runs) if a!=b]
-    return {"object_id":ident,"fps":fps,"first":first,"last":last,"samples":runs[0],
-            "comparison_samples":runs[1],"mismatched_frames":mismatches,
+    skip=first-start
+    result={"object_id":ident,"fps":fps,"first":first,"last":last,"samples":runs[0][skip:],
+            "comparison_samples":runs[1][skip:],"mismatched_frames":[f for f in mismatches if f>=first],
             "observed_replay_matches":not mismatches,"evaluation_mode":"two_sequential_clone_passes",
             "simulation_solver_verified":False,"cache_bake_verified":False}
+    if explicit_warmup:
+        result.update(warmup_first=start,warmup_frames=skip,
+            warmup_mismatched_frames=[f for f in mismatches if f<first])
+    return result
 
 
 def sample_evaluated_geometry(editor,ident,frames):

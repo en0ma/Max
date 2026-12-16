@@ -21,3 +21,18 @@ class GraphPlanTests(unittest.TestCase):
             with self.assertRaises(Rejected):compile_plan(rule,first["after"],bad)
         foreign={"nodes":[["b","asset.b"],["c","asset.c"]],"edges":[["unreviewed/out","b/in"]]}
         with self.assertRaises(Rejected):compile_plan(rule,foreign,[{"op":"replace_input","source":"c/out","target":"b/in"}])
+
+    def test_disconnect_requires_exact_reviewed_single_input(self):
+        rule={"dynamic_nodes":{
+            "a":{"id":"a","path":"a","asset":"asset.a","ports":{"a/out":"output"},"removable":True},
+            "b":{"id":"b","path":"b","asset":"asset.b","ports":{"b/in":"input"},"removable":False}},
+            "dynamic_edges":[["a/out","b/in"]]}
+        before={"nodes":[["a","asset.a"],["b","asset.b"]],"edges":[["a/out","b/in"]]}
+        step={"op":"disconnect","source":"a/out","target":"b/in"}
+        result=compile_plan(rule,before,[step,{"op":"remove","node":"a"}])
+        self.assertEqual(result["after"],{"nodes":[["b","asset.b"]],"edges":[]})
+        self.assertEqual(before["edges"],[["a/out","b/in"]])
+        for edges in ([],[["a/out","b/in"],["foreign/out","b/in"]]):
+            with self.assertRaises(Rejected):compile_plan(rule,{**before,"edges":edges},[step])
+        with self.assertRaises(Rejected):compile_plan(rule,before,[{**step,"source":"foreign/out"}])
+        with self.assertRaises(Rejected):compile_plan(rule,before,[step,step])

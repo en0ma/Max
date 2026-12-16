@@ -694,9 +694,10 @@ class ExternalEditor:
         if name=="evaluate_geometry":
             from host.cinema4d.observation import evaluate_geometry
             return evaluate_geometry(self,args["object_id"],args["frame"])
-        if name=="sample_sequential_geometry":
+        if name in ("sample_sequential_geometry","sample_sequential_geometry_warmup"):
             from host.cinema4d.observation import sample_sequential_geometry
-            return sample_sequential_geometry(self,args["object_id"],args["first"],args["last"])
+            return sample_sequential_geometry(self,args["object_id"],args["first"],args["last"],
+                warmup_first=args.get("warmup_first"))
         if name=="sample_evaluated_geometry":
             from host.cinema4d.observation import sample_evaluated_geometry
             return sample_evaluated_geometry(self,args["object_id"],args["frames"])
@@ -953,14 +954,20 @@ class ExternalEditor:
                         node=graph.GetNode(maxon.NodePath(step["path"]))
                         if not node.IsValid() or node.IsRoot(): raise RuntimeError("node deletion target")
                         node.Remove()
-                    elif op in ("connect","replace_input"):
+                    elif op in ("connect","replace_input","disconnect"):
                         src=graph.GetNode(maxon.NodePath(step["source"]))
                         dst=graph.GetNode(maxon.NodePath(step["target"]))
                         if not src.IsValid() or not dst.IsValid() or src.GetKind()!=maxon.NODE_KIND.OUTPORT or dst.GetKind()!=maxon.NODE_KIND.INPORT:
                             raise RuntimeError("graph port identity mismatch")
-                        if op=="replace_input": dst.RemoveConnections(maxon.PORT_DIR.INPUT,maxon.Wires.All())
-                        if not src.IsConnectable(dst): raise RuntimeError("incompatible graph connection")
-                        src.Connect(dst)
+                        if op=="disconnect":
+                            pair=[step["source"],step["target"]]
+                            incoming=[edge for edge in self._graph_state(graph)["edges"] if edge[1]==step["target"]]
+                            if incoming!=[pair]:raise RuntimeError("graph disconnect precondition changed")
+                            dst.RemoveConnections(maxon.PORT_DIR.INPUT,maxon.Wires.All())
+                        else:
+                            if op=="replace_input": dst.RemoveConnections(maxon.PORT_DIR.INPUT,maxon.Wires.All())
+                            if not src.IsConnectable(dst): raise RuntimeError("incompatible graph connection")
+                            src.Connect(dst)
                     else: raise RuntimeError("invalid installed graph recipe")
                 if self._graph_state(graph)!=recipe["after"]: raise RuntimeError("graph topology verification failed")
                 transaction.Commit()

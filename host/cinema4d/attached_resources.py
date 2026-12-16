@@ -20,7 +20,8 @@ def rule_for(editor,token):
         type(rule.get("owner_type")) is not int or type(rule.get("review_id")) is not str or
         not 1<=len(rule["review_id"])<=128 or type(rule.get("inputs")) is not list or len(rule["inputs"])>16 or
         any(not callable(rule.get(k)) for k in ("initialize","expected","observe")) or
-        ("link" in rule and not callable(rule["link"]))):
+        ("link" in rule and not callable(rule["link"])) or
+        ("allocate" in rule and not callable(rule["allocate"]))):
         raise Rejected("unreviewed attached resource factory")
     return rule
 
@@ -71,11 +72,19 @@ def create(editor,args):
     if len(old_nodes)>=MAX_MEMBERS or any(r["name"]==args["name"] for r in before["members"]):
         raise Rejected("duplicate or full attached resource collection")
     wanted=copied(rule["expected"](values))
-    factory=getattr(editor.c4d,"BaseTag" if rule["family"]=="tag" else "BaseShader",None)
-    if not callable(factory):raise Rejected("native attached allocator unavailable")
-    node=factory(rule["type"])
+    # A reviewed allocator can adapt typed constructor arguments (for
+    # example a size-dependent tag). The callback receives no owner or
+    # document and cannot be selected by an agent-supplied SDK name.
+    if "allocate" in rule:
+        node=rule["allocate"](editor.c4d,values)
+    else:
+        factory=getattr(editor.c4d,"BaseTag" if rule["family"]=="tag" else "BaseShader",None)
+        if not callable(factory):raise Rejected("native attached allocator unavailable")
+        node=factory(rule["type"])
     if node is None or node.GetType()!=rule["type"] or (callable(getattr(node,"GetDocument",None)) and node.GetDocument() is not None):
         raise Rejected("attached allocation did not return detached resource")
+    if any(existing==node for existing in old_nodes):
+        raise Rejected("attached allocator returned an existing member")
     node.SetName(args["name"])
     rule["initialize"](node,values)
     record_key=("get_attached_resources",json.dumps(base,sort_keys=True))
