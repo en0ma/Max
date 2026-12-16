@@ -74,7 +74,9 @@ struct Observation {
         Int32 type=0;
         std::uint32_t parent=0;
         bool object=false;
-        VectorValue pos{},rot{},scale{};
+        VectorValue pos{};
+        VectorValue rot{};
+        VectorValue scale{};
     };
     std::vector<Row> rows;
     Int32 fps=0;double seconds=0;
@@ -123,8 +125,10 @@ class Owner {
     fs::path directory;
     Scope initial;
     GraphOwner graphs;
-    bool ready=false,saved=false;
-    Int32 evaluated_frame=-1,evaluation_fps=0;
+    bool ready=false;
+    bool saved=false;
+    Int32 evaluated_frame=-1;
+    Int32 evaluation_fps=0;
     bool evaluated()const{return evaluated_frame>=0;}
     // The polygonized artifact is a separately owned static copy. This
     // observer covers polygon points and indices, not live solver internals.
@@ -133,7 +137,8 @@ class Owner {
             if(!e.object)continue;
             if(e.object->GetType()!=Opolygon)continue;
             const auto* mesh=static_cast<const PolygonObject*>(e.object);
-            const auto count=mesh->GetPointCount(),faces=mesh->GetPolygonCount();
+            const auto count=mesh->GetPointCount();
+            const auto faces=mesh->GetPolygonCount();
             if(count<0||faces<0||count>65536||faces>65536||values.size()+2+3ull*count+4ull*faces>262144)return false;
             const auto* points=mesh->GetPointR();const auto* polygons=mesh->GetPolygonR();
             if((count&&!points)||(faces&&!polygons))return false;
@@ -160,9 +165,14 @@ class Owner {
         auto* clone=doc->Polygonize(false);
         if(!clone||clone==doc)return false;
         struct Guard {BaseDocument* doc;~Guard(){BaseDocument::Free(doc);}} owned{clone};
-        Scope scope;Observation before,after;std::vector<double> points,loaded_points;
+        Scope scope;
+        Observation before;
+        Observation after;
+        std::vector<double> points;
+        std::vector<double> loaded_points;
         if(!scope.collect(clone)||!before.collect(clone,scope)||!geometry(scope,points))return false;
-        const auto staged=directory/"evaluated-staged.c4d",target=directory/"external-evaluated.c4d";
+        const auto staged=directory/"evaluated-staged.c4d";
+        const auto target=directory/"external-evaluated.c4d";
         if(fs::exists(staged)||fs::is_symlink(staged)||fs::exists(target)||fs::is_symlink(target))return false;
         const Filename path(staged.string().c_str());
         if(!SaveDocument(clone,path,SAVEDOCUMENTFLAGS::DONTADDTORECENTLIST,FORMAT_C4DEXPORT)||
@@ -179,9 +189,12 @@ class Owner {
         out=ResourceValue{id};return Status::ok;
     }
     bool save(const Scope& scope){
-        Observation before,after,current;
+        Observation before;
+        Observation after;
+        Observation current;
         if(saved||!before.collect(doc,scope)||!graphs.verify(scope))return false;
-        const auto temp=directory/"external-staged.c4d",target=directory/"external-result.c4d";
+        const auto temp=directory/"external-staged.c4d";
+        const auto target=directory/"external-result.c4d";
         if(fs::exists(temp)||fs::is_symlink(temp)||fs::exists(target)||fs::is_symlink(target))return false;
         const Filename path(temp.string().c_str());
         if(!SaveDocument(doc,path,SAVEDOCUMENTFLAGS::DONTADDTORECENTLIST,FORMAT_C4DEXPORT)||

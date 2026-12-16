@@ -1,10 +1,12 @@
 #pragma once
+#if OMNI_GRAPH_AVAILABLE
 // Included inside the external owner implementation, after Scope/near.
 // Maxon graph references are owner-local and never serialized as addresses.
 namespace omni::external {
 class GraphOwner {
     struct Lease {
-        std::uint32_t id=0,material=0;
+        std::uint32_t id=0;
+        std::uint32_t material=0;
         std::string space;
         maxon::nodes::NodesGraphModelRef graph;
         maxon::GraphNode node;
@@ -19,7 +21,8 @@ class GraphOwner {
     struct Connection {
         std::uint32_t material=0;
         std::string space;
-        maxon::NodePath source,target;
+        maxon::NodePath source;
+        maxon::NodePath target;
         maxon::Wires wires;
     };
     std::vector<Lease> leases;
@@ -77,7 +80,8 @@ public:
         for(const auto& connection:connections){
             maxon::nodes::NodesGraphModelRef graph;
             if(!lookup(scope,connection.material,connection.space,graph))return false;
-            const auto source=graph.GetNode(connection.source),target=graph.GetNode(connection.target);
+            const auto source=graph.GetNode(connection.source);
+            const auto target=graph.GetNode(connection.target);
             if(!source.IsValid()||!target.IsValid())return false;
             auto actual=source.GetWires(target);
             if(actual==maxon::FAILED||actual.GetValue()!=connection.wires)return false;
@@ -160,7 +164,8 @@ public:
             auto incoming=target.GetConnections(maxon::PORT_DIR::INPUT,[&](const maxon::GraphConnection&)->maxon::Result<maxon::Bool>{occupied=true;return false;});
             if(incoming==maxon::FAILED)return Status::failed;
             if(occupied)return Status::invalid_arguments;
-            const auto src_path=node.GetPath(),dst_path=target.GetPath();
+            const auto src_path=node.GetPath();
+            const auto dst_path=target.GetPath();
             auto tx=current.BeginTransaction();
             if(tx==maxon::FAILED)return Status::failed;
             if(node.Connect(target,maxon::WIRE_MODE::CONNECT_DEFAULT,false)==maxon::FAILED)return Status::failed;
@@ -204,3 +209,4 @@ public:
     }
 };
 }
+#endif
