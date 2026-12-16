@@ -27,3 +27,5 @@ Run `python -m binding_codegen.coverage --archive sdk.zip --out private-coverage
 | Continuous acceptance | Actual SDK build and separately authorized licensed creative scenarios; compare exact scene invariants and rendered artifacts. |
 
 All agent actions remain search_capabilities, describe_capability, invoke_capability and invoke_batch. No per-creative-workflow wrapper or automatic elevation from discovery. A complete coverage ledger ultimately also needs runtime plugin/command availability and licensed invocation receipts; neither can be inferred from syntax.
+
+Bulk transport increment: typed flat binary64 and signed Int32 buffers now traverse the existing correlated OB03 mailbox with an explicit element and aggregate frame bound. This does not by itself expose any new geometry function; attach reviewed shape/count and SDK buffer ownership adapters next.

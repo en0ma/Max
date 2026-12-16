@@ -2,6 +2,7 @@
 // SDK-independent typed native reader ABI. Receiver pointers are resolved
 // by a trusted owner before invocation; the wire never carries a pointer.
 #include <array>
+#include <vector>
 #include <cmath>
 #include <cstdint>
 #include <span>
@@ -93,9 +94,20 @@ inline bool valid_utf8(const Utf8Value& text) {
     }
     return true;
 }
-using Scalar = std::variant<std::int32_t,double,VectorValue,MatrixValue,bool,ResourceValue,TextValue,NullValue,Int64Value,ResourceArray,TimeValue,Utf8Value,FlaggedLinks>;
+// Flat bulk value buffers, never addresses. Shape belongs to the reviewed
+// signature's adapter, not the sender's choice of a native pointer.
+constexpr std::size_t bulk_limit=4096;
+struct RealBuffer {std::vector<double> values;};
+struct IndexBuffer {std::vector<std::int32_t> values;};
+inline bool valid_buffer(const RealBuffer& b){
+    if(b.values.size()>bulk_limit)return false;
+    for(auto v:b.values)if(!std::isfinite(v))return false;
+    return true;
+}
+inline bool valid_buffer(const IndexBuffer& b){return b.values.size()<=bulk_limit;}
+using Scalar = std::variant<std::int32_t,double,VectorValue,MatrixValue,bool,ResourceValue,TextValue,NullValue,Int64Value,ResourceArray,TimeValue,Utf8Value,FlaggedLinks,RealBuffer,IndexBuffer>;
 using Result = std::variant<std::monostate,std::array<std::int32_t,1>,
-    std::array<double,1>,std::array<double,3>,std::array<double,12>,bool,ResourceValue,TextValue,VoidValue,Int64Value,ResourceArray,TimeValue,Utf8Value,FlaggedLinks>;
+    std::array<double,1>,std::array<double,3>,std::array<double,12>,bool,ResourceValue,TextValue,VoidValue,Int64Value,ResourceArray,TimeValue,Utf8Value,FlaggedLinks,RealBuffer,IndexBuffer>;
 template<class T> inline constexpr bool numeric_result =
     std::is_same_v<T,std::array<std::int32_t,1>> || std::is_same_v<T,std::array<double,1>> ||
     std::is_same_v<T,VectorValue> || std::is_same_v<T,MatrixValue>;
@@ -117,6 +129,7 @@ inline bool valid_arg(const Scalar& value) {
     if constexpr (std::is_same_v<T,ResourceArray>) return valid_resources(*item);
     if constexpr (std::is_same_v<T,TimeValue>) return valid_time(*item);
     if constexpr (std::is_same_v<T,FlaggedLinks>) return valid_links(*item);
+    if constexpr (std::is_same_v<T,RealBuffer>||std::is_same_v<T,IndexBuffer>) return valid_buffer(*item);
     if constexpr (std::is_same_v<T,VectorValue> || std::is_same_v<T,MatrixValue>)
         for(const auto component:*item) if(!std::isfinite(component)) return false;
     return true;

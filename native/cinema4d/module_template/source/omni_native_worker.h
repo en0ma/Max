@@ -15,7 +15,7 @@
 namespace omni {
 namespace native_worker {
 namespace fs=std::filesystem;
-constexpr std::size_t max_frame=512;
+constexpr std::size_t max_frame=typed_wire::max_request;
 inline bool publish(const fs::path& path,const std::string& data) {
     auto temporary=path;temporary+=".tmp";
     if(fs::exists(path)||fs::is_symlink(path)||fs::exists(temporary)||fs::is_symlink(temporary))return false;

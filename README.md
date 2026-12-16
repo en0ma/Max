@@ -158,3 +158,5 @@ The nested value observer has a standalone native regression fixture covering ex
 ### Public SDK parity work
 
 See [public SDK parity](docs/public-sdk-parity.md) for the coverage and execution strategy. The offline coverage ledger joins syntax observations and exact candidate/object/link evidence without presenting an unsupported percentage of Cinema 4D functionality. Managed contextual and generated discovery sessions can now be installed together with one native owner and sequence; external input remains a separate scope. Canonical collisions with existing contextual routes are rejected at owner policy generation.
+
+OB03 now supports explicit bounded binary64 and signed Int32 bulk buffers (up to 4096 scalar elements, 64 KiB aggregate request cap). The original nonbulk argument budget is retained. The C++ mailbox and worker and external Python transport validate lengths, kinds, finite floats and receipt correlation; no addresses cross the wire. These are transport building blocks, not permission to access arbitrary SDK buffers. Larger geometry authoring still requires generated counted-buffer adapters and independent structural verification.

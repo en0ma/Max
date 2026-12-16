@@ -22,7 +22,7 @@ import time
 
 from capability_registry.scene_catalog import load_manifest,lab_catalog
 from host.cinema4d import rpc_lab as rpc
-from host.cinema4d.native_wire import managed_request,managed_response,encode_request,decode_result
+from host.cinema4d.native_wire import managed_request,managed_response,encode_request,decode_result,MAX_RESPONSE
 from host.cinema4d.scene_owner import SceneOwner
 
 def enabled_opcodes(manifest):
@@ -109,7 +109,7 @@ class NativeProcess:
             self.sequence=seq
             try:
                 publish(self.directory/(str(seq)+".request"),raw)
-                response=self.wait(str(seq)+".response",512)
+                response=self.wait(str(seq)+".response",MAX_RESPONSE)
                 try:return "verified",decode_result(raw,response)
                 except RuntimeError:
                     if response[28] in (2,3):return "invalid_arguments",[]

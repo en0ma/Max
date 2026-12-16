@@ -136,3 +136,23 @@ class NativeWireTests(unittest.TestCase):
             with self.assertRaises(ValueError):encode_request(9,ident,42,[bad])
         for bad in (receipt(9,b"0"),receipt(10,b"\x01"),receipt(10,struct.pack("<BI",1,0))):
             with self.assertRaises(ValueError):decode_result(raw,bad)
+
+    def test_bounded_bulk_buffers_preserve_exact_types_and_legacy_budget(self):
+        from host.cinema4d.native_wire import RealBufferArgument,IndexBufferArgument,BULK_LIMIT
+        ident="ob:"+"a"*32
+        reals=RealBufferArgument(tuple(float(i) for i in range(BULK_LIMIT)))
+        indices=IndexBufferArgument((-2147483648,0,2147483647))
+        raw=encode_request(1,ident,2,[reals,indices])
+        self.assertGreater(len(raw),32000)
+        self.assertEqual(raw[32],14)
+        self.assertEqual(struct.unpack_from("<I",raw,33)[0],BULK_LIMIT)
+        def receipt(tag,payload):return RESULT_HEADER.pack(b"OR03",1,bytes.fromhex(ident[3:]),2,0,tag)+payload
+        self.assertEqual(decode_result(raw,receipt(14,raw[33:37+8*BULK_LIMIT])),[reals])
+        self.assertEqual(decode_result(raw,receipt(15,struct.pack("<Iiii",3,*indices.values))),[indices])
+        for invalid in (RealBufferArgument((float("nan"),)),RealBufferArgument((True,)),IndexBufferArgument((True,)),
+                        IndexBufferArgument((2**31,)),IndexBufferArgument((1,)*(BULK_LIMIT+1))):
+            with self.assertRaises(ValueError):encode_request(1,ident,2,[invalid])
+        with self.assertRaises(ValueError):encode_request(1,ident,2,[reals,reals])
+        with self.assertRaises(ValueError):encode_request(1,ident,2,[indices,[0]*12,[0]*12])
+        with self.assertRaises(ValueError):decode_result(raw,receipt(14,struct.pack("<I",1)))
+        with self.assertRaises(ValueError):decode_result(raw,receipt(14,struct.pack("<Id",1,float("inf"))))

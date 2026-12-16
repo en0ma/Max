@@ -10,9 +10,29 @@ RESOURCE=re.compile(r"[a-f0-9]{32}:[1-9][0-9]{0,9}")
 HEADER=struct.Struct("<4sI16sIB3x")
 RESULT_HEADER=struct.Struct("<4sI16sIBB2x")
 MAX_ARGS=6
-MAX_REQUEST=32+25*MAX_ARGS
-MAX_RESPONSE=32+96
+SMALL_REQUEST=32+25*MAX_ARGS
+SMALL_RESPONSE=32+96
+BULK_LIMIT=4096
+MAX_REQUEST=65536
+MAX_RESPONSE=32+4+8*BULK_LIMIT
 MAX_TEXT=94
+
+@dataclass(frozen=True)
+class RealBufferArgument:
+    values:tuple
+
+@dataclass(frozen=True)
+class IndexBufferArgument:
+    values:tuple
+
+def buffer_payload(value):
+    values=value.values
+    if type(values) is not tuple or len(values)>BULK_LIMIT:raise ValueError("native buffer count")
+    if type(value) is RealBufferArgument:
+        if not all(floating(v) for v in values):raise ValueError("native real buffer value")
+        return 14,struct.pack("<I",len(values))+struct.pack("<"+"d"*len(values),*values)
+    if not all(type(v) is int and -(2**31)<=v<2**31 for v in values):raise ValueError("native index buffer value")
+    return 15,struct.pack("<I",len(values))+struct.pack("<"+"i"*len(values),*values)
 
 @dataclass(frozen=True)
 class ResourceArgument:
@@ -77,8 +97,11 @@ def encode_request(sequence,signature,receiver,arguments):
         raise ValueError("invalid typed request identity")
     if type(arguments) not in (tuple,list) or len(arguments)>MAX_ARGS:raise ValueError("typed argument limit")
     parts=[HEADER.pack(b"OB03",sequence,bytes.fromhex(signature[3:]),receiver,len(arguments))]
+    bulk_bytes=0
     for value in arguments:
-        if type(value) is bool:parts.append(struct.pack("<BB",5,int(value)))
+        if type(value) in (RealBufferArgument,IndexBufferArgument):
+            tag,payload=buffer_payload(value);parts.append(bytes([tag])+payload);bulk_bytes+=len(payload)+1
+        elif type(value) is bool:parts.append(struct.pack("<BB",5,int(value)))
         elif type(value) is ResourceArgument and uint32(value.id):parts.append(struct.pack("<BI",6,value.id))
         elif type(value) is Int64Argument and type(value.value) is int and -(2**63)<=value.value<2**63:
             parts.append(struct.pack("<Bq",9,value.value))
@@ -102,7 +125,7 @@ def encode_request(sequence,signature,receiver,arguments):
             parts.append(struct.pack("<B12d",4,*value))
         else:raise ValueError("unsupported typed argument")
     raw=b"".join(parts)
-    if len(raw)>MAX_REQUEST:raise ValueError("typed request byte budget")
+    if len(raw)>MAX_REQUEST or len(raw)-bulk_bytes>SMALL_REQUEST:raise ValueError("typed request byte budget")
     return raw
 
 def decode_result(request,response):
@@ -119,6 +142,15 @@ def decode_result(request,response):
         if tag or len(response)!=32:raise ValueError("invalid typed rejection")
         raise RuntimeError("native typed call rejected: "+str(status))
     payload=response[32:]
+    if len(response)>SMALL_RESPONSE and tag not in (14,15):raise ValueError("native small result budget")
+    if tag in (14,15):
+        if len(payload)<4:raise ValueError("native buffer header")
+        count=struct.unpack_from("<I",payload)[0];stride=8 if tag==14 else 4
+        if count>BULK_LIMIT or len(payload)!=4+stride*count:raise ValueError("native buffer size")
+        values=struct.unpack_from("<"+("d" if tag==14 else "i")*count,payload,4)
+        value=RealBufferArgument(values) if tag==14 else IndexBufferArgument(values)
+        buffer_payload(value)
+        return [value]
     if tag==5:
         if payload not in (b"\0",b"\1"):raise ValueError("invalid native Boolean")
         return [payload==b"\1"]

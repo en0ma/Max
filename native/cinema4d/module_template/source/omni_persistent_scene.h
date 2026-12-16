@@ -996,8 +996,8 @@ inline bool persistent_scene_exchange(BaseDocument* doc,const std::string& input
     // All three frame versions share one sequence/nonce ledger.
     static SceneSessions<BaseDocument,SceneTransaction> sessions;
     if(typed) {
-        std::array<std::uint8_t,typed_wire::max_request> storage{};
-        auto raw=std::span<std::uint8_t>(storage.data(),(input.size()-offset)/2);
+        std::vector<std::uint8_t> storage((input.size()-offset)/2);
+        auto raw=std::span<std::uint8_t>(storage);
         typed_wire::Request request;
         if(!parse(raw) || !typed_wire::decode(raw,request) || request.sequence>ob_scene::scene_limit) return false;
         SceneNodes initial;

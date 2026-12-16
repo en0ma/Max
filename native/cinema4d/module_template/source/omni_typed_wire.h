@@ -5,8 +5,9 @@
 namespace omni::typed_wire {
 // Bounded OB03 typed invocation envelope. Addresses use a complete Genome ID and
 // an owner-scoped integer, never a native pointer. This codec grants no authority.
-constexpr std::size_t header_size=32,max_args=6,max_request=header_size+max_args*25,max_response=header_size+96;
-enum class Tag : std::uint8_t { none=0,i32=1,f64=2,vector=3,matrix=4,boolean=5,resource=6,text=7,empty=8,i64=9,resources=10,time=11,utf8=12,flagged_links=13 };
+constexpr std::size_t header_size=32,max_args=6,small_request=header_size+max_args*25,small_response=header_size+96;
+constexpr std::size_t max_request=65536,max_response=header_size+4+8*native_call::bulk_limit;
+enum class Tag : std::uint8_t { none=0,i32=1,f64=2,vector=3,matrix=4,boolean=5,resource=6,text=7,empty=8,i64=9,resources=10,time=11,utf8=12,flagged_links=13,real_buffer=14,index_buffer=15 };
 static_assert(sizeof(double)==8 && std::numeric_limits<double>::is_iec559);
 struct Request {
     std::uint32_t sequence=0,receiver=0;
@@ -37,6 +38,20 @@ inline bool read_links(std::span<const std::uint8_t> bytes,std::size_t& p,native
     }
     return native_call::valid_links(value);
 }
+template<class Buffer>
+inline bool read_buffer(std::span<const std::uint8_t> bytes,std::size_t& p,Buffer& out){
+    constexpr std::size_t stride=std::is_same_v<Buffer,native_call::RealBuffer>?8:4;
+    if(p>bytes.size()||bytes.size()-p<4)return false;
+    const auto count=u32(bytes,p);p+=4;
+    if(count>native_call::bulk_limit||count>(bytes.size()-p)/stride)return false;
+    out.values.clear();out.values.reserve(count);
+    for(std::uint32_t i=0;i<count;++i){
+        if constexpr(std::is_same_v<Buffer,native_call::RealBuffer>)out.values.push_back(f64(bytes,p));
+        else out.values.push_back(std::bit_cast<std::int32_t>(u32(bytes,p)));
+        p+=stride;
+    }
+    return native_call::valid_buffer(out);
+}
 inline bool decode(std::span<const std::uint8_t> bytes,Request& out) {
     out={};
     if(bytes.size()<header_size || bytes.size()>max_request || u32(bytes,0)!=0x3330424f ||
@@ -50,6 +65,7 @@ inline bool decode(std::span<const std::uint8_t> bytes,Request& out) {
         candidate.id[3+2*i]=hex[bytes[8+i]>>4];candidate.id[4+2*i]=hex[bytes[8+i]&15];
     }
     std::size_t p=header_size;
+    std::size_t bulk_bytes=0;
     for(std::size_t i=0;i<candidate.count;++i) {
         if(p>=bytes.size())return false;
         const auto tag=static_cast<Tag>(bytes[p++]);
@@ -60,6 +76,16 @@ inline bool decode(std::span<const std::uint8_t> bytes,Request& out) {
             if(bytes.size()-p<8)return false;
             const auto v=f64(bytes,p);if(!std::isfinite(v))return false;
             candidate.arguments[i]=v;p+=8;
+        } else if(tag==Tag::real_buffer) {
+            const auto start=p;
+            native_call::RealBuffer value;
+            if(!read_buffer(bytes,p,value))return false;
+            bulk_bytes+=p-start+1;candidate.arguments[i]=std::move(value);
+        } else if(tag==Tag::index_buffer) {
+            const auto start=p;
+            native_call::IndexBuffer value;
+            if(!read_buffer(bytes,p,value))return false;
+            bulk_bytes+=p-start+1;candidate.arguments[i]=std::move(value);
         } else if(tag==Tag::vector) {
             if(bytes.size()-p<24)return false;
             native_call::VectorValue value{};
@@ -117,8 +143,8 @@ inline bool decode(std::span<const std::uint8_t> bytes,Request& out) {
         } else if(tag==Tag::empty)candidate.arguments[i]=native_call::NullValue{};
         else return false;
     }
-    if(p!=bytes.size())return false;
-    out=candidate;return true;
+    if(p!=bytes.size()||bytes.size()-bulk_bytes>small_request)return false;
+    out=std::move(candidate);return true;
 }
 inline std::uint8_t status_code(native_call::Status status) {
     switch(status) {
@@ -180,6 +206,16 @@ inline bool encode(std::span<const std::uint8_t> original,native_call::Status st
                 put(bytes,out.size,std::bit_cast<std::uint32_t>(value.flags[i]),4);out.size+=4;
             }
             return true;
+        } else if constexpr(std::is_same_v<T,native_call::RealBuffer>||std::is_same_v<T,native_call::IndexBuffer>) {
+            if(!native_call::valid_buffer(value))return false;
+            constexpr bool real=std::is_same_v<T,native_call::RealBuffer>;
+            bytes[29]=static_cast<std::uint8_t>(real?Tag::real_buffer:Tag::index_buffer);
+            put(bytes,out.size,value.values.size(),4);out.size+=4;
+            for(auto v:value.values){
+                if constexpr(real){put(bytes,out.size,std::bit_cast<std::uint64_t>(v),8);out.size+=8;}
+                else {put(bytes,out.size,std::bit_cast<std::uint32_t>(v),4);out.size+=4;}
+            }
+            return true;
         } else if constexpr(std::is_same_v<T,native_call::ResourceArray>) {
             if(!native_call::valid_resources(value))return false;
             bytes[29]=static_cast<std::uint8_t>(Tag::resources);
@@ -199,14 +235,24 @@ inline bool encode(std::span<const std::uint8_t> original,native_call::Status st
         }
     },result);
     if(!valid)return false;
-    response=out;return true;
+    if(out.size>small_response&&bytes[29]!=static_cast<std::uint8_t>(Tag::real_buffer)&&bytes[29]!=static_cast<std::uint8_t>(Tag::index_buffer))return false;
+    response=std::move(out);return true;
 }
 inline bool valid_result_payload(std::span<const std::uint8_t> bytes) {
     if(bytes.size()<header_size||bytes.size()>max_response)return false;
     const auto tag=static_cast<Tag>(bytes[29]);
     const auto n=bytes.size()-header_size;
     if(bytes[28])return tag==Tag::none&&n==0;
+    if(bytes.size()>small_response&&tag!=Tag::real_buffer&&tag!=Tag::index_buffer)return false;
     switch(tag) {
+        case Tag::real_buffer:{
+            std::size_t p=header_size;native_call::RealBuffer value;
+            return read_buffer(bytes,p,value)&&p==bytes.size();
+        }
+        case Tag::index_buffer:{
+            std::size_t p=header_size;native_call::IndexBuffer value;
+            return read_buffer(bytes,p,value)&&p==bytes.size();
+        }
         case Tag::i32: case Tag::resource:return n==4;
         case Tag::boolean:return n==1&&bytes[header_size]<=1;
         case Tag::empty:return n==0;
