@@ -35,6 +35,19 @@ class ModelingTests(unittest.TestCase):
         for invalid in ({"MDATA_SUBDIVIDE_SUB":2},{"MDATA_SUBDIVIDE_HYPER":1},{"MDATA_SUBDIVIDE_SIMPLESUB":True}):
             with self.assertRaises(ValueError):request("MCOMMAND_SUBDIVIDE","all",[],{**options,**invalid})
 
+    def test_knife_vector_settings_use_existing_native_route(self):
+        w=Worker();s=ExternalSession(w)
+        ident=next(r["id"] for r in s.rows.values() if r["method"]=="modeling_command")
+        settings={"MDATA_KNIFE_P1":[0,1,2],"MDATA_KNIFE_V1":[0,0,1],
+                  "MDATA_KNIFE_P2":[3,4,5],"MDATA_KNIFE_V2":[0,0,1],"MDATA_KNIFE_ANGLE":0.0}
+        args={"receiver_id":w.namespace+":e1","arguments":["MCOMMAND_KNIFE","all",[],settings]}
+        self.assertTrue(s.invoke(ident,args)["result"]["value"])
+        self.assertEqual(w.last[1],["MCOMMAND_KNIFE",0,IndexBufferArgument(()),
+                         RealBufferArgument((0.,1.,2.,0.,0.,1.,3.,4.,5.,0.,0.,1.,0.))])
+        for bad in ([1,2],[True,2,3],[1,float("inf"),3],"1,2,3"):
+            with self.assertRaises(ValueError):
+                request("MCOMMAND_KNIFE","all",[],{**settings,"MDATA_KNIFE_P1":bad})
+
     def test_extrude_uses_same_canonical_route(self):
         from capability_registry.modeling_commands import COMMANDS
         w=Worker();s=ExternalSession(w)

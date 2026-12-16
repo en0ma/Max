@@ -40,10 +40,20 @@ inline const Command* find_command(std::string_view symbol){
     return nullptr;
 }
 inline bool settings(const Command& command,const native_call::RealBuffer& values,BaseContainer& out){
-    if(values.values.size()!=command.count)return false;
+    std::size_t width=0;
+    for(std::size_t i=0;i<command.count;++i)width+=command.settings[i].kind==SettingKind::vector?3:1;
+    if(values.values.size()!=width)return false;
+    std::size_t cursor=0;
     for(std::size_t i=0;i<command.count;++i){
         const auto& setting=command.settings[i];
-        const auto v=values.values[i];
+        if(setting.kind==SettingKind::vector){
+            const auto x=values.values[cursor++];
+            const auto y=values.values[cursor++];
+            const auto z=values.values[cursor++];
+            for(auto v:{x,y,z})if(!std::isfinite(v)||v<setting.lo||v>setting.hi)return false;
+            out.SetVector(setting.id,Vector(x,y,z));continue;
+        }
+        const auto v=values.values[cursor++];
         if(!std::isfinite(v)||v<setting.lo||v>setting.hi)return false;
         if(setting.kind==SettingKind::boolean){
             if(v!=0&&v!=1)return false;
@@ -95,7 +105,7 @@ inline Status describe(const typed_wire::Request& r,Result& out){
             const auto offset=1+4*i;
             if(result.values[offset]!=0)return Status::failed;
             const auto dtype=id[0].dtype;
-            const auto expected=setting.kind==SettingKind::boolean?DTYPE_BOOL:setting.kind==SettingKind::real?DTYPE_REAL:DTYPE_LONG;
+            const auto expected=setting.kind==SettingKind::boolean?DTYPE_BOOL:setting.kind==SettingKind::real?DTYPE_REAL:setting.kind==SettingKind::vector?DTYPE_VECTOR:DTYPE_LONG;
             result.values[offset]=dtype==expected?1:2;
             result.values[offset+1]=info->GetBool(DESC_HIDE)?1:0;
             const auto* editable=info->GetDataPointer(DESC_EDITABLE);

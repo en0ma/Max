@@ -1,11 +1,12 @@
 #pragma once
 // Generated from capability_registry/modeling_commands.py.
 namespace omni::external::modeling {
-enum class SettingKind { boolean, integer, real, choice };
+enum class SettingKind { boolean, integer, real, choice, vector };
 enum class Post { triangles, growth, non_growth, selection_inverse, shrink, detached_polygon, weld, point_growth, ngon_merge, bridge, selection_path };
 struct Setting { Int32 id; SettingKind kind; double lo; double hi; std::array<Int32,4> choices{}; };
 struct Command { std::string_view name; Int32 id; bool all; bool polygon; bool point; bool edge; Post post; std::size_t count; std::array<Setting,24> settings; };
 inline constexpr Command commands[]={
+    {"MCOMMAND_KNIFE", MCOMMAND_KNIFE, true, true, false, false, Post::growth, 5, {{{MDATA_KNIFE_P1, SettingKind::vector, -1.7976931348623157e+308, 1.7976931348623157e+308}, {MDATA_KNIFE_V1, SettingKind::vector, -1.7976931348623157e+308, 1.7976931348623157e+308}, {MDATA_KNIFE_P2, SettingKind::vector, -1.7976931348623157e+308, 1.7976931348623157e+308}, {MDATA_KNIFE_V2, SettingKind::vector, -1.7976931348623157e+308, 1.7976931348623157e+308}, {MDATA_KNIFE_ANGLE, SettingKind::real, -1.7976931348623157e+308, 1.7976931348623157e+308}}}},
     {"MCOMMAND_TRIANGULATE", MCOMMAND_TRIANGULATE, true, true, false, false, Post::triangles, 0, {{}}},
     {"MCOMMAND_SUBDIVIDE", MCOMMAND_SUBDIVIDE, true, true, false, false, Post::growth, 3, {{{MDATA_SUBDIVIDE_SUB, SettingKind::integer, 1, 1}, {MDATA_SUBDIVIDE_SIMPLESUB, SettingKind::integer, 1, 1}, {MDATA_SUBDIVIDE_HYPER, SettingKind::boolean, 0, 0}}}},
     {"ID_MODELING_EXTRUDE_TOOL", ID_MODELING_EXTRUDE_TOOL, false, true, false, false, Post::growth, 9, {{{MDATA_EXTRUDE_OFFSET, SettingKind::real, 0.001, 1000}, {MDATA_EXTRUDE_VARIANCE, SettingKind::real, 0, 0}, {MDATA_EXTRUDE_SUBDIVISION, SettingKind::real, 0, 0}, {MDATA_EXTRUDE_CREATENGONS, SettingKind::boolean, 0, 0}, {MDATA_EXTRUDE_PRESERVEGROUPS, SettingKind::boolean, 0, 1}, {MDATA_EXTRUDE_CREATECAPS, SettingKind::boolean, 0, 1}, {MDATA_EXTRUDE_ANGLE, SettingKind::real, 0, 3.141592653589793}, {MDATA_EXTRUDE_BEVEL, SettingKind::real, 0, 0}, {MDATA_EXTRUDE_BEVEL_VARIANCE, SettingKind::real, 0, 0}}}},

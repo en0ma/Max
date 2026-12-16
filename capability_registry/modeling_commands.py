@@ -19,6 +19,13 @@ ENUM_VALUES={
 }
 
 COMMANDS={
+    "MCOMMAND_KNIFE":{"modes":("all","polygon"),"settings":(
+        ("MDATA_KNIFE_P1","vector",-1.7976931348623157e+308,1.7976931348623157e+308),
+        ("MDATA_KNIFE_V1","vector",-1.7976931348623157e+308,1.7976931348623157e+308),
+        ("MDATA_KNIFE_P2","vector",-1.7976931348623157e+308,1.7976931348623157e+308),
+        ("MDATA_KNIFE_V2","vector",-1.7976931348623157e+308,1.7976931348623157e+308),
+        ("MDATA_KNIFE_ANGLE","real",-1.7976931348623157e+308,1.7976931348623157e+308),
+    ),"post":"growth"},
     "MCOMMAND_TRIANGULATE":{"modes":("all","polygon"),"settings":(),"post":"triangles"},
     "MCOMMAND_SUBDIVIDE":{"modes":("all","polygon"),"settings":(
         ("MDATA_SUBDIVIDE_SUB","int",1,1),
@@ -133,6 +140,11 @@ def request(command,mode,selection,settings):
     values=[]
     for name,kind,lo,hi in row["settings"]:
         v=settings[name]
+        if kind=="vector":
+            if type(v) is not list or len(v)!=3 or not all(type(x) in (int,float) and lo<=x<=hi and math.isfinite(x) for x in v):
+                raise ValueError("invalid modeling vector "+name)
+            values.extend(float(x) for x in v)
+            continue
         if kind=="enum":
             choices=ENUM_VALUES[name]
             if type(v) is not str or v not in choices:raise ValueError("unsupported public modeling enum "+name)
@@ -147,13 +159,13 @@ def request(command,mode,selection,settings):
 def generated_header():
     lines=["#pragma once","// Generated from capability_registry/modeling_commands.py.",
            "namespace omni::external::modeling {",
-           "enum class SettingKind { boolean, integer, real, choice };",
+           "enum class SettingKind { boolean, integer, real, choice, vector };",
            "enum class Post { triangles, growth, non_growth, selection_inverse, shrink, detached_polygon, weld, point_growth, ngon_merge, bridge, selection_path };",
            "struct Setting { Int32 id; SettingKind kind; double lo; double hi; std::array<Int32,4> choices{}; };",
            "struct Command { std::string_view name; Int32 id; bool all; bool polygon; bool point; bool edge; Post post; std::size_t count; std::array<Setting,24> settings; };",
            "inline constexpr Command commands[]={"]
     for name,row in COMMANDS.items():
-        kinds={"bool":"boolean","int":"integer","real":"real","enum":"choice"}
+        kinds={"bool":"boolean","int":"integer","real":"real","enum":"choice","vector":"vector"}
         fields=", ".join("{"+f"{s}, SettingKind::{kinds[k]}, {lo}, {hi}"+(", {"+", ".join(ENUM_VALUES[s])+"}" if k=="enum" else "")+"}" for s,k,lo,hi in row["settings"])
         modes=", ".join("true" if m in row["modes"] else "false" for m in ("all","polygon","point","edge"))
         lines.append(f'    {{"{name}", {name}, {modes}, Post::{row["post"]}, {len(row["settings"])}, {{{{{fields}}}}}}},')

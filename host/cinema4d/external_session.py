@@ -46,7 +46,7 @@ ARG.update({"mesh_points":{"type":"integer","minimum":3,"maximum":1365},
 ARG.update({"modeling_symbol":{"type":"string","enum":list(COMMANDS)},
     "modeling_mode":{"type":"string","enum":["all","polygon","point","edge","ngon"]},
     "modeling_selection":{"type":"array","items":{"type":"integer","minimum":0,"maximum":65535},"maxItems":4096,"uniqueItems":True},
-    "modeling_settings":{"type":"object","additionalProperties":{"type":["boolean","integer","number","string"]}}})
+    "modeling_settings":{"type":"object","additionalProperties":{"anyOf":[{"type":["boolean","integer","number","string"]},{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}}]}}})
 RESULT={"plugin_type":{"type":["integer","null"]},"description":{"oneOf":[{"type":"null"},{"type":"object","properties":{"path":{"type":"string"},"label":{"type":"string"}},"required":["path","label"],"additionalProperties":False}]},
         "parameter_value":PARAMETER_VALUE,"optional_text":{"type":["string","null"]},"text":{"type":"string"},"int32":{"type":"integer"},"resource":{"type":["string","null"]},
         "void":{"type":"null"},"vector":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
