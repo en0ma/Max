@@ -2,7 +2,7 @@
 // Generated from capability_registry/external.py.
 #include <string_view>
 namespace omni::external {
-enum class Method { first_object, first_material, down, next_object, up, next_material, get_type, get_name, set_name, get_pos, set_pos, get_rot, set_rot, get_scale, set_scale, save_copy, get_time, set_time, get_graph, graph_root, graph_id, graph_kind, graph_find, graph_ports, graph_get_real, graph_set_real, graph_child_at, graph_connectable, graph_connect, graph_wires, get_fps, evaluate, polygonize, abs_pos, graph_create_empty, graph_asset_at, graph_add_child, description_at, parameter_get, parameter_set, graph_remove, graph_group, plugin_at, alloc_object, alloc_material, insert_object, insert_material, remove_element, free_object, free_material, first_tag, next_tag, cache_message, alloc_tag, insert_tag, free_tag };
+enum class Method { first_object, first_material, down, next_object, up, next_material, get_type, get_name, set_name, get_pos, set_pos, get_rot, set_rot, get_scale, set_scale, save_copy, get_time, set_time, get_graph, graph_root, graph_id, graph_kind, graph_find, graph_ports, graph_get_real, graph_set_real, graph_child_at, graph_connectable, graph_connect, graph_wires, get_fps, evaluate, polygonize, abs_pos, graph_create_empty, graph_asset_at, graph_add_child, description_at, parameter_get, parameter_set, graph_remove, graph_group, plugin_at, alloc_object, alloc_material, insert_object, insert_material, remove_element, free_object, free_material, first_tag, next_tag, cache_message, alloc_tag, insert_tag, free_tag, alloc_shader, free_shader, insert_shader, first_shader, next_shader, alloc_track, free_track, insert_track, first_track, next_track, track_description };
 struct Policy { std::string_view id; Method method; };
 inline constexpr Policy policies[]={
     {"ob:5b9a6f2df8545144839665e645f79965",Method::first_object},
@@ -61,6 +61,17 @@ inline constexpr Policy policies[]={
     {"ob:11f0f6fd4cabf06301f2e8623aaad9ca",Method::alloc_tag},
     {"ob:03b891f1fa0a10387d53c13aa17d7399",Method::insert_tag},
     {"ob:ce5c9fc6929f2485a0e4d53c3b2438a8",Method::free_tag},
+    {"ob:aa5267106421c7ebeaf873c4df5f524d",Method::alloc_shader},
+    {"ob:e8e1c3c2a29b9c6ed2f4b00a1c943798",Method::free_shader},
+    {"ob:fe2e636b06060671ec16c73e8c710afd",Method::insert_shader},
+    {"ob:b7c5253a39014bc3692d8bc3d5f3809a",Method::first_shader},
+    {"ob:7882c13a16ff050db80db400abb61bc9",Method::next_shader},
+    {"ob:711e6a7eb82a30b539f6a3b7b710ba57",Method::alloc_track},
+    {"ob:37533782125897c57794e3ede9c25d24",Method::free_track},
+    {"ob:f5c58ec0d7a1f71126b8a9d4b675cb4b",Method::insert_track},
+    {"ob:5d6c967ccf3b562d449243db61b1d36a",Method::first_track},
+    {"ob:304b91571909421acad9e9f4bfa7440e",Method::next_track},
+    {"ob:2984d20d0a40bc166e9a4db0f8d87ffd",Method::track_description},
 };
 inline const Policy* find(std::string_view id) {for(const auto& p:policies)if(p.id==id)return &p;return nullptr;}
 }

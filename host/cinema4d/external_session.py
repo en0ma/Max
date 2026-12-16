@@ -13,9 +13,9 @@ PARAMETER_TYPES.update({"link":{"type":["string","null"]},"int64":{"type":"strin
     "time":{"type":"object","properties":{"numerator":{"type":"integer","minimum":-(2**53-1),"maximum":2**53-1},"denominator":{"type":"integer","minimum":1,"maximum":2**53-1}},"required":["numerator","denominator"],"additionalProperties":False}})
 PARAMETER_VALUE={"oneOf":[{"type":"object","properties":{"kind":{"const":kind},"value":schema},"required":["kind","value"],"additionalProperties":False} for kind,schema in PARAMETER_TYPES.items()]}
 PATH=r"-?[0-9]+:-?[0-9]+:-?[0-9]+(?:/-?[0-9]+:-?[0-9]+:-?[0-9]+){0,15}"
-ARG={"description_message":{"type":"string","const":"MSG_DESCRIPTION_COMMAND"},"plugin_family":{"type":"integer","enum":[0,1,2],"description":"0=object, 1=material, 2=tag"},"plugin_index":{"type":"integer","minimum":0,"maximum":65535},
+ARG={"description_message":{"type":"string","const":"MSG_DESCRIPTION_COMMAND"},"plugin_family":{"type":"integer","enum":[0,1,2,3],"description":"0=object, 1=material, 2=tag, 3=shader"},"plugin_index":{"type":"integer","minimum":0,"maximum":65535},
      "positive_int32":{"type":"integer","minimum":1,"maximum":2147483647},
-     "tag_or_null":{"type":["string","null"]},"detached_ref":{"type":"string"},"element_or_null":{"type":["string","null"]},"text":{"type":"string","maxLength":94,"pattern":"^[ -~]*$"},"true":{"type":"boolean","const":True},
+     "shader_or_null":{"type":["string","null"]},"tag_or_null":{"type":["string","null"]},"detached_ref":{"type":"string"},"element_or_null":{"type":["string","null"]},"text":{"type":"string","maxLength":94,"pattern":"^[ -~]*$"},"true":{"type":"boolean","const":True},
      "vector":{"type":"array","items":{"type":"number","minimum":-1e7,"maximum":1e7},"minItems":3,"maxItems":3},
      "seconds":{"type":"number","minimum":0,"maximum":3600},
      "real":{"type":"number","minimum":-1e9,"maximum":1e9},"index":{"type":"integer","minimum":0,"maximum":511},
@@ -43,7 +43,8 @@ class ExternalSession:
                 "type":"string","pattern":"^"+self.namespace+r":e[1-9][0-9]{0,3}$"}
             if row["receiver"] in ("graph","graph_node"):receiver={"type":"string","pattern":"^"+self.namespace+r":g[0-9]{10}$"}
             if row["receiver"]=="tag":receiver={"type":"string","pattern":"^"+self.namespace+r":t[0-9]{9}$"}
-            if row["method"] in ("get_type","description_at","parameter_get"):receiver={"type":"string","pattern":"^"+self.namespace+r":(e[1-9][0-9]{0,3}|t[0-9]{9})$"}
+            if row["receiver"] in ("shader","track"):receiver={"type":"string","pattern":"^"+self.namespace+(":s" if row["receiver"]=="shader" else ":a")+r"[0-9]{9}$"}
+            if row["method"] in ("get_type","description_at","parameter_get"):receiver={"type":"string","pattern":"^"+self.namespace+r":(e[1-9][0-9]{0,3}|[tsa][0-9]{9})$"}
             args=[ARG[a] for a in row["arguments"]]
             row["input_schema"]={"type":"object","properties":{"receiver_id":receiver,
                 "arguments":{"type":"array","prefixItems":args,"items":False,"minItems":len(args),"maxItems":len(args)}},
@@ -62,9 +63,9 @@ class ExternalSession:
                 row["result_projection"]="artifact receipt for a native-owned polygonized document, not a pointer"
             if row["method"]=="cache_message":row["verification_scope"]="rigid-body internal cache object bake/clear; native cache-mode readback only; no persisted solver-state claim"
             if row["method"]=="evaluate":row["execution_constraint"]="start at frame 0, advance sequentially; at most frame 240; authored save disabled after evaluation"
-            if row["method"]=="plugin_at":row["result_projection"]="native registered plugin ID by index; 0=objects, 1=materials, 2=tags; null at end"
-            if row["method"] in ("alloc_object","alloc_material","alloc_tag","remove_element"):row["ownership"]="detached resource; transfer or free before further edits"
-            if row["method"] in ("insert_object","insert_material","insert_tag"):row["ownership_transfer_receipt"]=True
+            if row["method"]=="plugin_at":row["result_projection"]="native registered plugin ID by index; 0=objects, 1=materials, 2=tags, 3=shaders; null at end"
+            if row["method"] in ("alloc_object","alloc_material","alloc_tag","alloc_shader","alloc_track","remove_element"):row["ownership"]="detached resource; transfer or free before further edits"
+            if row["method"] in ("insert_object","insert_material","insert_tag","insert_shader","insert_track"):row["ownership_transfer_receipt"]=True
             if row["method"]=="description_at":row["result_projection"]="visible supported native description row at index; complete id:dtype:creator path and label; null at end"
             if row["method"]=="parameter_get":row["result_projection"]="copied typed GeData value from exact currently visible description path"
             if row["method"]=="parameter_set":row["verification_scope"]="native enabling check, exact declared/runtime type, post-write readback and reopened value"
@@ -91,7 +92,12 @@ class ExternalSession:
         elif re.fullmatch(self.namespace+r":t[0-9]{9}",value):
             n=int(value.split(":t")[1])
             if (row["receiver"]=="tag" or row.get("method") in ("get_type","description_at","parameter_get")) and 0x20000000<n<0x30000000:return n
-        elif row["receiver"]!="tag" and re.fullmatch(self.namespace+r":e[1-9][0-9]{0,3}",value):
+        elif re.fullmatch(self.namespace+r":[sa][0-9]{9}",value):
+            prefix=value[len(self.namespace)+1];n=int(value[len(self.namespace)+2:])
+            family="shader" if prefix=="s" else "track"
+            bounds=(0x30000000,0x34000000) if prefix=="s" else (0x34000000,0x38000000)
+            if (row["receiver"]==family or row.get("method") in ("get_type","description_at","parameter_get")) and bounds[0]<n<bounds[1]:return n
+        elif row["receiver"] not in ("tag","shader","track") and re.fullmatch(self.namespace+r":e[1-9][0-9]{0,3}",value):
             n=int(value.split(":e")[1])
             if 1<=n<=9999:return n
         raise ValueError("foreign external receiver")
@@ -117,7 +123,10 @@ class ExternalSession:
             elif k=="text":text_bytes(v);valid=True
             elif k=="sdk_id":valid=type(v) is str and len(v)<=94 and re.fullmatch(r"[A-Za-z0-9._@-]+",v) is not None
             elif k in ("asset_index","plugin_index"):valid=type(v) is int and 0<=v<65536
-            elif k=="plugin_family":valid=type(v) is int and v in (0,1,2)
+            elif k=="plugin_family":valid=type(v) is int and v in (0,1,2,3)
+            elif k=="shader_or_null":
+                if v is not None:self.receiver({"receiver":"shader"},v)
+                valid=True
             elif k=="tag_or_null":
                 if v is not None:self.receiver({"receiver":"tag"},v)
                 valid=True
@@ -171,7 +180,7 @@ class ExternalSession:
         return v
     def invoke(self,ident,args):
         ident,args=self.prepare(ident,args);row=self.rows[ident]
-        values=[(ResourceArgument(self.receiver({"receiver":"element"},v["value"])) if v["value"] is not None else None) if k=="parameter_value" and v["kind"]=="link" else self.encode_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"tag"},v)) if k=="tag_or_null" and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
+        values=[(ResourceArgument(self.receiver({"receiver":"element"},v["value"])) if v["value"] is not None else None) if k=="parameter_value" and v["kind"]=="link" else self.encode_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"tag"},v)) if k=="tag_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"shader"},v)) if k=="shader_or_null" and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
         status,result=self.worker.exchange_contextual(ident,self.receiver(row,args["receiver_id"]),values)
         if status!="verified":return {"status":status}
         codec=row["result_type"]
@@ -198,8 +207,8 @@ class ExternalSession:
         elif len(result)==1:
             value=result[0]
             if codec=="resource":
-                if type(value) is not ResourceArgument or not (0<=value.id<=9999 or 0x20000000<value.id<0x30000000 or 0x40000000<value.id<0x7ffffffe or 0x80000000<value.id<=0xffffffff):raise RuntimeError("external resource receipt")
-                prefix=":g" if value.id>0x80000000 else ":d" if value.id>0x40000000 else ":t" if value.id>0x20000000 else ":e"
+                if type(value) is not ResourceArgument or not (0<=value.id<=9999 or 0x20000000<value.id<0x30000000 or 0x30000000<value.id<0x34000000 or 0x34000000<value.id<0x38000000 or 0x40000000<value.id<0x7ffffffe or 0x80000000<value.id<=0xffffffff):raise RuntimeError("external resource receipt")
+                prefix=":g" if value.id>0x80000000 else ":d" if value.id>0x40000000 else ":a" if value.id>0x34000000 else ":s" if value.id>0x30000000 else ":t" if value.id>0x20000000 else ":e"
                 value=(self.namespace+prefix+str(value.id)) if value.id else None
             elif type(value) is not {"text":str,"optional_text":str,"plugin_type":int,"int32":int,"seconds":float,"real":float,"bool":bool}[codec]:raise RuntimeError("external result codec")
         else:raise RuntimeError("external result arity")

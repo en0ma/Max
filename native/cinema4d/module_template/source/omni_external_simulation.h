@@ -172,7 +172,7 @@ public:
         }
         if(m==Method::description_at)return ParameterOwner::describe_tag(tag,r,out);
         if(m==Method::parameter_get){
-            Scope local;
+            Scope local=scope;
             local.entries.push_back({tag,nullptr,nullptr,0,r.receiver});
             return params.invoke(local,m,r,out,graphs);
         }

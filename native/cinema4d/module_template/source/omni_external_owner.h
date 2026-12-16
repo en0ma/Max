@@ -128,6 +128,9 @@ struct Observation {
         VectorValue scale{};
         std::vector<Int32> tag_types;
         std::vector<maxon::String> tag_names;
+        std::vector<Int32> shader_types;
+        std::vector<maxon::String> shader_names;
+        std::vector<DescID> track_ids;
     };
     std::vector<Row> rows;
     Int32 fps=0;double seconds=0;
@@ -145,6 +148,14 @@ struct Observation {
                 }
                 if(!equal_vector(row.pos,row.pos)||!equal_vector(row.rot,row.rot)||!equal_vector(row.scale,row.scale))return false;
             }
+            for(auto* shader=item.node->GetFirstShader();shader;shader=shader->GetNext()){
+                if(row.shader_types.size()>=1024)return false;
+                row.shader_types.push_back(shader->GetType());row.shader_names.push_back(shader->GetName());
+            }
+            for(auto* track=item.node->GetFirstCTrack();track;track=track->GetNext()){
+                if(row.track_ids.size()>=1024)return false;
+                row.track_ids.push_back(track->GetDescriptionID());
+            }
             rows.push_back(std::move(row));
         }
         return true;
@@ -153,7 +164,7 @@ struct Observation {
         if(fps!=other.fps||!near(seconds,other.seconds)||rows.size()!=other.rows.size())return false;
         for(std::size_t i=0;i<rows.size();++i){
             const auto& a=rows[i];const auto& b=other.rows[i];
-            if(a.name!=b.name||a.type!=b.type||a.parent!=b.parent||a.object!=b.object||a.tag_types!=b.tag_types||a.tag_names!=b.tag_names||
+            if(a.name!=b.name||a.type!=b.type||a.parent!=b.parent||a.object!=b.object||a.tag_types!=b.tag_types||a.tag_names!=b.tag_names||a.shader_types!=b.shader_types||a.shader_names!=b.shader_names||a.track_ids!=b.track_ids||
                !equal_vector(a.pos,b.pos)||!equal_vector(a.rot,b.rot)||!equal_vector(a.scale,b.scale))return false;
         }
         return true;
@@ -178,6 +189,7 @@ public:
 #include "omni_external_parameters.h"
 #include "omni_external_structure.h"
 #include "omni_external_simulation.h"
+#include "omni_external_nested_lists.h"
 namespace omni::external {
 class Owner {
     BaseDocument* doc;
@@ -187,6 +199,7 @@ class Owner {
     ParameterOwner parameters;
     StructureOwner structure;
     TagOwner tags;
+    NestedLists nested;
     bool cache_changed=false;
     bool ready=false;
     bool saved=false;
@@ -252,7 +265,7 @@ class Owner {
         out=ResourceValue{id};return Status::ok;
     }
     bool save_cached(const Scope& scope){
-        if(saved||evaluated()||!cache_changed||!tags.baked()||structure.pending()||tags.pending()||!tags.verify_caches(scope))return false;
+        if(saved||evaluated()||!cache_changed||!tags.baked()||structure.pending()||tags.pending()||nested.pending()||!tags.verify_caches(scope))return false;
         Observation before;
         Observation after;
         if(!before.collect(doc,scope)||!graphs.verify(scope)||!parameters.verify(scope))return false;
@@ -281,7 +294,7 @@ class Owner {
         Observation before;
         Observation after;
         Observation current;
-        if(saved||cache_changed||structure.pending()||tags.pending()||!before.collect(doc,scope)||!graphs.verify(scope)||!parameters.verify(scope))return false;
+        if(saved||cache_changed||structure.pending()||tags.pending()||nested.pending()||!before.collect(doc,scope)||!graphs.verify(scope)||!parameters.verify(scope))return false;
         const auto temp=directory/"external-staged.c4d";
         const auto target=directory/"external-result.c4d";
         if(fs::exists(temp)||fs::is_symlink(temp)||fs::exists(target)||fs::is_symlink(target))return false;
@@ -308,14 +321,26 @@ public:
         Scope scope;
         if(!scope.collect(doc,&initial)||!initial.same_members(scope))return Status::failed;
         const auto method=policy->method;
+        if(NestedLists::factory_method(method)){
+            if(evaluated()||cache_changed||structure.pending()||tags.pending())return Status::invalid_arguments;
+            tags.invalidate();
+            return nested.factory(scope,method,r,out,graphs);
+        }
+        if(NestedLists::read_method(method)||NestedLists::is_nested(r.receiver)){
+            if(structure.pending()||tags.pending())return Status::invalid_arguments;
+            return nested.read(scope,method,r,out,parameters,graphs);
+        }
+        if(nested.pending())return Status::invalid_arguments;
         if(TagOwner::factory_method(method)){
             if(evaluated()||cache_changed||structure.pending())return Status::invalid_arguments;
+            nested.invalidate();
             return tags.factory(scope,method,r,out,graphs);
         }
         if(tags.pending()&&method!=Method::first_tag&&method!=Method::next_tag&&method!=Method::first_object&&
             method!=Method::down&&method!=Method::up&&method!=Method::next_object&&method!=Method::get_type&&method!=Method::get_name)return Status::invalid_arguments;
         if(method==Method::cache_message){
             if(evaluated()||structure.pending())return Status::invalid_arguments;
+            nested.invalidate();
             return tags.message(doc,scope,r,out,graphs,cache_changed);
         }
         if(method==Method::first_tag||method==Method::next_tag||TagOwner::is_tag(r.receiver)){
@@ -328,7 +353,7 @@ public:
            method==Method::graph_set_real||method==Method::graph_connect||method==Method::graph_create_empty||
            method==Method::graph_add_child||method==Method::graph_remove||method==Method::graph_group||
            method==Method::evaluate||method==Method::polygonize||method==Method::save_copy||
-           (StructureOwner::handles(method)&&method!=Method::plugin_at))tags.invalidate();
+           (StructureOwner::handles(method)&&method!=Method::plugin_at)){tags.invalidate();nested.invalidate();}
         if((evaluated()||cache_changed)&&(method==Method::set_name||method==Method::set_pos||
            method==Method::set_rot||method==Method::set_scale||method==Method::graph_set_real||method==Method::graph_connect||method==Method::graph_create_empty||method==Method::graph_add_child||method==Method::parameter_set||method==Method::graph_remove||method==Method::graph_group))return Status::invalid_arguments;
         if(StructureOwner::handles(method)){

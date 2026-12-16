@@ -191,6 +191,11 @@ class ParameterOwner {
         out=VoidValue{};return Status::ok;
     }
 public:
+    static std::string description_path(const DescID& id){return path_for(id);}
+    static bool track_description(BaseList2D* node,const std::string& path,DescID& id){
+        BaseContainer metadata;Int32 dtype=0;
+        return resolve(node,path,id,metadata,dtype)==Lookup::found&&metadata.GetInt32(DESC_ANIMATE)!=DESC_ANIMATE_OFF;
+    }
     static Status describe_tag(BaseTag* tag,const typed_wire::Request& r,Result& out){return describe(tag,r,out,tag->GetType()==Trigidbody);}
     bool references(std::uint32_t id)const{for(const auto& e:edits)if(e.receiver==id||(id&&e.link_target==id))return true;return false;}
     bool verify(const Scope& scope)const{

@@ -34,9 +34,9 @@ class StructureOwner {
         if(r.count!=3||!valid_arg<std::int32_t>(r.arguments[0])||!valid_arg<std::int32_t>(r.arguments[1])||!flag(r.arguments[2],false))return Status::invalid_arguments;
         const auto family=std::get<std::int32_t>(r.arguments[0]);
         const auto index=std::get<std::int32_t>(r.arguments[1]);
-        if(family<0||family>2||index<0||index>=65536)return Status::invalid_arguments;
+        if(family<0||family>3||index<0||index>=65536)return Status::invalid_arguments;
         AutoAlloc<AtomArray> entries;
-        const auto type=family==0?PLUGINTYPE::OBJECT:family==1?PLUGINTYPE::MATERIAL:PLUGINTYPE::TAG;
+        const auto type=family==0?PLUGINTYPE::OBJECT:family==1?PLUGINTYPE::MATERIAL:family==2?PLUGINTYPE::TAG:PLUGINTYPE::SHADER;
         if(!entries||!FilterPluginList(*entries,type,false))return Status::failed;
         if(index>=entries->GetCount()){out=VoidValue{};return Status::ok;}
         const auto* atom=entries->GetIndex(index);

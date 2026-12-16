@@ -194,7 +194,18 @@ SPECS = [
 {"method":"cache_message","signature":"C4DAtom::Message(Int32,void*) -> Bool","receiver":"tag","effect":"write","args":["description_message","desc_path"],"result":"bool"},
 {"method":"alloc_tag","signature":"BaseTag::Alloc(Int32) static -> BaseTag*","receiver":"document","effect":"write","args":["positive_int32"],"result":"resource"},
 {"method":"insert_tag","signature":"BaseObject::InsertTag(BaseTag*,BaseTag*) -> void","receiver":"object","effect":"write","args":["detached_ref","tag_or_null"],"result":"resource"},
-{"method":"free_tag","signature":"BaseTag::Free(BaseTag*&) static -> void","receiver":"document","effect":"write","args":["detached_ref"],"result":"void"}
+{"method":"free_tag","signature":"BaseTag::Free(BaseTag*&) static -> void","receiver":"document","effect":"write","args":["detached_ref"],"result":"void"},
+{"method":"alloc_shader","signature":"BaseShader::Alloc(Int32) static -> BaseShader*","receiver":"document","effect":"write","args":["positive_int32"],"result":"resource"},
+{"method":"free_shader","signature":"BaseShader::Free(BaseShader*&) static -> void","receiver":"document","effect":"write","args":["detached_ref"],"result":"void"},
+{"method":"insert_shader","signature":"BaseList2D::InsertShader(BaseShader*,BaseShader*) -> void","receiver":"element","effect":"write","args":["detached_ref","shader_or_null"],"result":"resource"},
+{"method":"first_shader","signature":"BaseList2D::GetFirstShader() const -> BaseShader*","receiver":"element","effect":"read","args":[],"result":"resource"},
+{"method":"next_shader","signature":"BaseShader::GetNext() -> BaseShader*","receiver":"shader","effect":"read","args":[],"result":"resource"},
+{"method":"alloc_track","signature":"CTrack::Alloc(BaseList2D*,const DescID&) static -> CTrack*","receiver":"element","effect":"write","args":["desc_path"],"result":"resource"},
+{"method":"free_track","signature":"CTrack::Free(CTrack*&) static -> void","receiver":"document","effect":"write","args":["detached_ref"],"result":"void"},
+{"method":"insert_track","signature":"BaseList2D::InsertTrackSorted(CTrack*) -> void","receiver":"element","effect":"write","args":["detached_ref"],"result":"resource"},
+{"method":"first_track","signature":"BaseList2D::GetFirstCTrack() const -> const CTrack*","receiver":"element","effect":"read","args":[],"result":"resource"},
+{"method":"next_track","signature":"CTrack::GetNext() const -> CTrack*","receiver":"track","effect":"read","args":[],"result":"resource"},
+{"method":"track_description","signature":"CTrack::GetDescriptionID() const -> const DescID&","receiver":"track","effect":"read","args":[],"result":"text"}
 ]
 
 def rows():
