@@ -43,7 +43,7 @@ def stage(archive,evidence,source,owner_manifest=None):
     if owner_header.exists():raise ValueError("owner policy already staged")
     if owner_manifest is not None:
         from binding_codegen.discovery_owner import generate as generate_owner,policy_digest
-        owner_code,reviews=generate_owner(compatible,owner_manifest,archive_hash)
+        owner_code,reviews=generate_owner(compatible,owner_manifest,archive_hash,write_candidates)
         owner_digest=policy_digest(archive_hash,reviews)
     header.write_text("#pragma once\n"+code+"\n"+dispatch+"\n"+mutations,encoding="utf-8")
     if owner_code is not None:owner_header.write_text(owner_code,encoding="utf-8")

@@ -866,6 +866,50 @@ inline native_call::Status typed_scene_write(BaseDocument* doc,BaseObject* root,
     if(status==Status::ok)result=actual;
     return status;
 }
+#ifdef OMNI_REVIEWED_DISCOVERY_OWNER
+// Standalone nonstructural mutations are admitted only for an isolated,
+// static, tagless leaf. A local semantic review must establish that the
+// setter does not overlap managed state or change topology.
+inline native_call::Status typed_discovery_write(BaseDocument* doc,BaseObject* root,
+    SceneTransaction& transaction,const discovery_owner::MutationPolicy& policy,
+    const typed_wire::Request& request,native_call::Result& result) {
+    using native_call::Status;
+    if(!GeIsMainThread() || !doc || !root || transaction.active)return Status::invalid_arguments;
+    native_call::Result wanted;
+    if(!discovery_owner::desired(policy,request,wanted))return Status::invalid_arguments;
+    SceneNodes tree;SceneMaterials materials;
+    if(!tree.visit(root->GetDown(),0,0) || !tree.precedes(request.sequence) ||
+       !materials.collect(doc,request.sequence,tree))return Status::failed;
+    if(!tree.contains(request.receiver))return Status::invalid_receiver;
+    auto* object=tree.nodes[request.receiver-1];
+    if(!scene_kind(object) || object->GetDown() || object->GetFirstTag() || object->GetFirstCTrack())
+        return Status::invalid_arguments;
+    ob_discovered::Receivers reader{static_cast<const BaseObject*>(object)};
+    ob_discovered_mutation::Receivers writer{object};
+    native_call::Result before;
+    if(ob_discovered::invoke(policy.readback,reader,{},before)!=Status::ok ||
+       !discovery_owner::matches(policy,before,before))return Status::failed;
+    if(!doc->StartUndo())return Status::failed;
+    if(!doc->AddUndo(UNDOTYPE::CHANGE_NOCHILDREN,object)) {
+        doc->EndUndo();return Status::failed;
+    }
+    const auto status=ob_discovered_mutation::invoke(request.identity(),writer,
+        std::span<const native_call::Scalar>(request.arguments.data(),request.count));
+    SceneNodes after;SceneMaterials after_materials;
+    const bool verified=status==Status::ok &&
+        after.visit(root->GetDown(),0,0) && after.precedes(request.sequence) &&
+        after.nodes==tree.nodes && after.parents==tree.parents &&
+        after_materials.collect(doc,request.sequence,after) && after_materials.nodes==materials.nodes &&
+        ob_discovered::invoke(policy.readback,reader,{},result)==Status::ok &&
+        discovery_owner::matches(policy,wanted,result);
+    if(!doc->EndUndo())return Status::failed;
+    if(!verified) {
+        doc->DoUndo(); // uncertainty always retires this isolated native session
+        return Status::failed;
+    }
+    return Status::ok;
+}
+#endif
 inline bool persistent_scene_command(BaseDocument* doc) {
     if(!doc || !GeIsMainThread()) return false;
     auto* root=doc->GetFirstObject();
@@ -915,6 +959,10 @@ inline bool persistent_scene_command(BaseDocument* doc) {
             const auto id=decoded.identity().substr(3);
             const auto* write=signature_wire::write_policy(signature_wire::direct_writes,id);
             if(write)return typed_scene_write(doc,root,slot->transaction,*write,decoded,value);
+#ifdef OMNI_REVIEWED_DISCOVERY_OWNER
+            if(const auto* policy=discovery_owner::find_mutation(ob_discovered::mutations,decoded.identity()))
+                return typed_discovery_write(doc,root,slot->transaction,*policy,decoded,value);
+#endif
             // Discovery reviews are admitted only outside edit transactions.
             if(slot->transaction.active && !signature_wire::read_policy(signature_wire::direct_reads,id))
                 return native_call::Status::invalid_arguments;

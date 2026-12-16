@@ -13,16 +13,23 @@ def policy_digest(archive_sha256,reviews):
         sort_keys=True,separators=(",",":"),allow_nan=False).encode("utf-8")).hexdigest()
 from capability_registry.scene_catalog import contracts
 
-def generate(bindings,manifest,archive_sha256):
+def generate(bindings,manifest,archive_sha256,mutations=()):
     if (type(manifest) is not dict or set(manifest)!={"schema_version","archive_sha256","reviews"}
         or manifest["schema_version"]!=1 or manifest["archive_sha256"]!=archive_sha256):
         raise ValueError("invalid owner review manifest")
     items=manifest["reviews"]
     if type(items) is not list or len(items)>1024:raise ValueError("owner review limit")
     available={r["id"]:r for r in bindings}
+    writable={r["id"]:r for r in mutations}
     existing={r["id"] for r in contracts()}
     seen=set();reviews=[]
     for item in items:
+        if type(item) is dict and item.get("guard")=="value_write":
+            from capability_registry.native_mutation_review import describe_review
+            reviewed=describe_review(item,writable,available,existing)
+            if reviewed["id"] in seen:raise ValueError("duplicate owner review")
+            seen.add(reviewed["id"]);reviews.append(reviewed)
+            continue
         if type(item) is not dict or set(item)!={"id","signature","review_id","argument_bounds","result_bounds","guard"}:
             raise ValueError("invalid owner review")
         ident=item["id"]
@@ -48,15 +55,23 @@ def generate(bindings,manifest,archive_sha256):
                         "receiver":receiver,"components":binding["components"],"result_type":binding["result_type"]})
         seen.add(ident)
     reviews.sort(key=lambda r:r["id"])
+    reads=[r for r in reviews if r["guard"]!="value_write"]
+    writes=[r for r in reviews if r["guard"]=="value_write"]
     lines=['#pragma once','#include "omni_discovery_link_probe.h"','#include "omni_discovery_owner_policy.h"',
            'namespace ob_discovered {','using namespace omni::discovery_owner;',
-           f'inline constexpr std::array<Policy,{len(reviews)}> policies = {{{{']
-    for row in reviews:
+           f'inline constexpr std::array<Policy,{len(reads)}> policies = {{{{']
+    for row in reads:
         receiver={"BaseObject":"object","PointObject":"point","PolygonObject":"polygon"}[row["receiver"]]
         lo,hi=row["argument_bounds"][0] if row["argument_bounds"] else (0,0)
         outlo,outhi=row["result_bounds"]
         kind="integer" if row["result_type"]=="std::int32_t" else "real"
         lines.append(f'    {{"{row["id"]}", Receiver::{receiver}, Guard::{row["guard"]}, Value::{kind}, {row["components"]}, {lo}, {hi}, {float(outlo)!r}, {float(outhi)!r}}},')
+    lines.extend(['}};',f'inline constexpr std::array<MutationPolicy,{len(writes)}> mutations = {{{{'])
+    for row in writes:
+        lo,hi=row["argument_bounds"][0]
+        outlo,outhi=row["result_bounds"]
+        kind="integer" if row["result_type"]=="std::int32_t" else "real"
+        lines.append(f'    {{"{row["id"]}","{row["readback_id"]}", Value::{kind}, {row["components"]}, {float(lo)!r}, {float(hi)!r}, {float(outlo)!r}, {float(outhi)!r}}},')
     marker=policy_digest(archive_sha256,reviews)
     lines.extend(['}};','}',f'extern "C" __declspec(dllexport) int ob_owner_{marker}() {{ return 1; }}'])
     return "\n".join(lines)+"\n",reviews

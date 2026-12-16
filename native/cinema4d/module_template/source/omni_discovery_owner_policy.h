@@ -13,6 +13,61 @@ struct Policy {
     std::int32_t minimum,maximum;
     double result_minimum,result_maximum;
 };
+struct MutationPolicy {
+    std::string_view id,readback;
+    Value value;
+    std::size_t components;
+    double minimum,maximum,result_minimum,result_maximum;
+};
+inline const MutationPolicy* find_mutation(std::span<const MutationPolicy> rows,std::string_view id) {
+    const MutationPolicy* found=nullptr;
+    for(const auto& row:rows)if(row.id==id) {
+        if(found)return nullptr;
+        found=&row;
+    }
+    return found;
+}
+inline bool desired(const MutationPolicy& policy,const typed_wire::Request& request,native_call::Result& out) {
+    out=std::monostate{};
+    if(request.count!=1)return false;
+    native_call::Result candidate;
+    const auto& value=request.arguments[0];
+    if(const auto* v=std::get_if<std::int32_t>(&value))candidate=std::array<std::int32_t,1>{*v};
+    else if(const auto* v=std::get_if<double>(&value))candidate=std::array<double,1>{*v};
+    else if(const auto* v=std::get_if<native_call::VectorValue>(&value))candidate=*v;
+    else if(const auto* v=std::get_if<native_call::MatrixValue>(&value))candidate=*v;
+    else return false;
+    const bool valid=std::visit([&](const auto& values) {
+        using T=std::decay_t<decltype(values)>;
+        if constexpr(std::is_same_v<T,std::monostate>)return false;
+        else {
+            if(values.size()!=policy.components ||
+               (std::is_same_v<typename T::value_type,std::int32_t>)!=(policy.value==Value::integer))return false;
+            for(auto x:values)if(!std::isfinite(static_cast<double>(x)) || x<policy.minimum || x>policy.maximum ||
+                x<policy.result_minimum || x>policy.result_maximum)return false;
+            return true;
+        }
+    },candidate);
+    if(valid)out=candidate;
+    return valid;
+}
+inline bool matches(const MutationPolicy& policy,const native_call::Result& wanted,const native_call::Result& actual) {
+    if(wanted.index()!=actual.index())return false;
+    return std::visit([&](const auto& values) {
+        using T=std::decay_t<decltype(values)>;
+        if constexpr(std::is_same_v<T,std::monostate>)return false;
+        else {
+            const auto* got=std::get_if<T>(&actual);
+            if(!got || values.size()!=policy.components)return false;
+            for(std::size_t i=0;i<values.size();++i) {
+                const double a=values[i],b=(*got)[i];
+                if(!std::isfinite(b) || b<policy.result_minimum || b>policy.result_maximum ||
+                   std::fabs(a-b)>std::max(1e-12,1e-12*std::max(std::fabs(a),std::fabs(b))))return false;
+            }
+            return true;
+        }
+    },wanted);
+}
 inline const Policy* find(std::span<const Policy> rows,std::string_view id) {
     const Policy* found=nullptr;
     for(const auto& row:rows)if(row.id==id) {
