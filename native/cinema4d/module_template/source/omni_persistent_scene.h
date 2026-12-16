@@ -4,6 +4,10 @@
 #include "omni_generated_signature_routes.h"
 #include "omni_typed_wire.h"
 #include "omni_typed_mailbox.h"
+#if __has_include("omni_discovery_owner.h")
+#include "omni_discovery_owner.h"
+#define OMNI_REVIEWED_DISCOVERY_OWNER 1
+#endif
 #include "omni_generated_scalar_parameters.h"
 #include "omni_generated_transaction_policy.h"
 #include "omni_undo_journal.h"
@@ -725,7 +729,38 @@ inline native_call::Status typed_scene_read(BaseDocument* doc,BaseObject* root,
     using namespace signature_wire;
     if(!GeIsMainThread() || !doc || !root) return Status::failed;
     const auto* policy=read_policy(direct_reads,request.identity().substr(3));
-    if(!policy) return Status::unknown_signature;
+    if(!policy) {
+#ifdef OMNI_REVIEWED_DISCOVERY_OWNER
+        const auto* review=discovery_owner::find(ob_discovered::policies,request.identity());
+        if(!review)return Status::unknown_signature;
+        SceneNodes tree;SceneMaterials materials;
+        if(!tree.visit(root->GetDown(),0,0) || !tree.precedes(request.sequence) ||
+           !materials.collect(doc,request.sequence,tree))return Status::failed;
+        if(!tree.contains(request.receiver))return Status::invalid_receiver;
+        auto* object=tree.nodes[request.receiver-1];
+        const auto kind=scene_kind(object);
+        if(!kind)return Status::invalid_receiver;
+        using discovery_owner::Receiver;
+        ob_discovered::Receivers receiver{static_cast<const BaseObject*>(object)};
+        std::int32_t points=0,polygons=0;
+        if(review->receiver==Receiver::point) {
+            if(kind!=7 && kind!=8)return Status::invalid_receiver;
+            const auto* node=static_cast<const PointObject*>(object);
+            receiver=node;points=node->GetPointCount();
+        } else if(review->receiver==Receiver::polygon) {
+            if(kind!=7)return Status::invalid_receiver;
+            const auto* node=static_cast<const PolygonObject*>(object);
+            receiver=node;points=node->GetPointCount();polygons=node->GetPolygonCount();
+        }
+        if(!discovery_owner::arguments(*review,request,points,polygons))return Status::invalid_arguments;
+        const auto status=ob_discovered::invoke(request.identity(),receiver,
+            std::span<const native_call::Scalar>(request.arguments.data(),request.count),result);
+        if(status!=Status::ok || !discovery_owner::result(*review,result))return Status::failed;
+        return Status::ok;
+#else
+        return Status::unknown_signature;
+#endif
+    }
     const bool container=policy->receiver==ReceiverKind::container_int || policy->receiver==ReceiverKind::container_float;
     if(request.count!=(container?1u:0u) || (!container && policy->receiver!=ReceiverKind::object &&
        policy->receiver!=ReceiverKind::point && policy->receiver!=ReceiverKind::polygon) ||

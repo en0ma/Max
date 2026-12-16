@@ -93,3 +93,32 @@ class NativeBatchTests(unittest.TestCase):
             self.assertNotIn("IsReady",code)
             with self.assertRaises(ValueError):generate([rows[0],rows[0]])
             self.assertEqual(generate([])[1],[])
+
+    def test_reviewed_owner_policy_is_opt_in_and_guarded(self):
+        import hashlib
+        from binding_codegen.native_link import stage
+        from binding_codegen.discovery_owner import generate
+        from binding_codegen.discovery_dispatch import generate as dispatch
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);archive=root/"sdk.zip"
+            with zipfile.ZipFile(archive,"w") as z:
+                z.writestr("cinema.framework/source/fixture.h",
+                    "struct PointObject { Vector GetReviewedPoint(Int32 i) const; }; struct BaseObject { Float GetReviewedValue() const; };")
+            sha=hashlib.sha256(archive.read_bytes()).hexdigest()
+            rows,_=plan(archive);_,bindings=dispatch(rows)
+            row=next(r for r in rows if "::GetReviewedPoint(" in r["signature"])
+            review={"id":row["id"],"signature":row["signature"],"review_id":"local-review",
+                "argument_bounds":[[0,15]],"result_bounds":[-100,100],"guard":"point_index"}
+            manifest={"schema_version":1,"archive_sha256":sha,"reviews":[review]}
+            code,reviews=generate(bindings,manifest,sha)
+            self.assertIn('Guard::point_index',code)
+            self.assertEqual(len(reviews),1)
+            with self.assertRaises(ValueError):generate(bindings,{**manifest,"reviews":[{**review,"guard":"none"}]},sha)
+            with self.assertRaises(ValueError):generate(bindings,{**manifest,"archive_sha256":"b"*64},sha)
+            results,_=compile_plan(rows,lambda code,attempt:(True,"ok"))
+            evidence={"report":{"evidence":"real_sdk_batch_object_compilation","archive_sha256":sha,
+                "selected":len(rows),"counts":{"object_compiled":len(rows)},"linked":False,"runtime_enabled":False},"results":results}
+            source=root/"main.cpp";source.write_text("// disposable")
+            staged=stage(archive,evidence,source,manifest)
+            self.assertEqual(staged["owner_reviews"],reviews)
+            self.assertEqual((root/"omni_discovery_owner.h").read_text(),code)

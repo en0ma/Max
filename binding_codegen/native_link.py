@@ -12,7 +12,7 @@ import subprocess
 from binding_codegen.native_batch import plan,render_batch
 from capability_registry.registry import key_for
 
-def stage(archive,evidence,source):
+def stage(archive,evidence,source,owner_manifest=None):
     with archive.open("rb") as f:archive_hash=hashlib.file_digest(f,"sha256").hexdigest()
     report=evidence["report"]
     if (report.get("archive_sha256")!=archive_hash or report.get("evidence")!="real_sdk_batch_object_compilation"
@@ -37,9 +37,16 @@ def stage(archive,evidence,source):
     code=render_batch(selected).replace('extern "C" int ob_batch_', 'extern "C" __declspec(dllexport) int ob_batch_')
     from binding_codegen.discovery_dispatch import generate
     dispatch,compatible=generate(selected)
-    header.write_text(code+"\n"+dispatch,encoding="utf-8")
+    owner_header=source.with_name("omni_discovery_owner.h")
+    owner_code=None;reviews=[]
+    if owner_header.exists():raise ValueError("owner policy already staged")
+    if owner_manifest is not None:
+        from binding_codegen.discovery_owner import generate as generate_owner
+        owner_code,reviews=generate_owner(compatible,owner_manifest,archive_hash)
+    header.write_text("#pragma once\n"+code+"\n"+dispatch,encoding="utf-8")
+    if owner_code is not None:owner_header.write_text(owner_code,encoding="utf-8")
     source.write_text(original+"\n"+include+"\n",encoding="utf-8")
-    return {"archive_sha256":archive_hash,"runtime_enabled":False,
+    return {"archive_sha256":archive_hash,"runtime_enabled":False,"owner_reviews":reviews,
             "dispatch_candidates":compatible,
             "exports":[{"id":row["id"],"signature":row["signature"],"symbol":"ob_batch_"+row["id"][3:]} for row in selected]}
 
@@ -57,17 +64,20 @@ def inspect_exports(staged,export_text,binary_sha256):
     if actual-{r["symbol"] for r in expected}:raise ValueError("unexpected batch exports")
     return {"report":{"evidence":"real_sdk_discovery_link_exports","archive_sha256":staged["archive_sha256"],
         "binary_sha256":binary_sha256,"expected":len(expected),"verified":sum(r["status"]=="linked_export" for r in results),
-        "runtime_enabled":False,"typed_dispatch_candidates":len(staged.get("dispatch_candidates",[]))},"results":results}
+        "runtime_enabled":False,"typed_dispatch_candidates":len(staged.get("dispatch_candidates",[]))},"results":results,
+        "owner_reviews":staged.get("owner_reviews",[])}
 
 def main():
     p=argparse.ArgumentParser();sub=p.add_subparsers(dest="command",required=True)
     a=sub.add_parser("stage")
     for name in ("archive","evidence","source","out"):a.add_argument("--"+name,type=Path,required=True)
+    a.add_argument("--owner-manifest",type=Path,help="Trusted local pre-link owner review manifest")
     b=sub.add_parser("verify")
     for name in ("staged","binary","out"):b.add_argument("--"+name,type=Path,required=True)
     a=p.parse_args()
     if a.command=="stage":
-        result=stage(a.archive,json.loads(a.evidence.read_text(encoding="utf-8-sig")),a.source)
+        manifest=json.loads(a.owner_manifest.read_text(encoding="utf-8-sig")) if a.owner_manifest else None
+        result=stage(a.archive,json.loads(a.evidence.read_text(encoding="utf-8-sig")),a.source,manifest)
     else:
         with a.binary.open("rb") as f:digest=hashlib.file_digest(f,"sha256").hexdigest()
         proc=subprocess.run(["dumpbin.exe","/nologo","/exports",str(a.binary)],capture_output=True,text=True,errors="replace",timeout=60)

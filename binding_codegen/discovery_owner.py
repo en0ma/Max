@@ -1,0 +1,55 @@
+"""Generate a reviewed owner-side native reader policy for a local SDK build.
+
+The pre-link policy pins the archive and signature; the resulting binary must
+still be independently linked, hashed and admitted by the host. No agent can
+supply this policy through a request.
+"""
+from capability_registry.native_admission import bounds,REVIEW
+from capability_registry.scene_catalog import contracts
+
+def generate(bindings,manifest,archive_sha256):
+    if (type(manifest) is not dict or set(manifest)!={"schema_version","archive_sha256","reviews"}
+        or manifest["schema_version"]!=1 or manifest["archive_sha256"]!=archive_sha256):
+        raise ValueError("invalid owner review manifest")
+    items=manifest["reviews"]
+    if type(items) is not list or len(items)>1024:raise ValueError("owner review limit")
+    available={r["id"]:r for r in bindings}
+    existing={r["id"] for r in contracts()}
+    seen=set();reviews=[]
+    for item in items:
+        if type(item) is not dict or set(item)!={"id","signature","review_id","argument_bounds","result_bounds","guard"}:
+            raise ValueError("invalid owner review")
+        ident=item["id"]
+        if type(ident) is not str or ident in seen or ident in existing or ident not in available:
+            raise ValueError("unknown, duplicate or existing managed signature")
+        binding=available[ident]
+        if (binding["signature"]!=item["signature"] or type(item["review_id"]) is not str
+            or not REVIEW.fullmatch(item["review_id"])):
+            raise ValueError("owner review identity mismatch")
+        receiver=binding["receiver"];args=binding["arguments"];guard=item["guard"]
+        if receiver not in ("BaseObject","PointObject","PolygonObject"):
+            raise ValueError("unsupported owner receiver")
+        if not ((args==[] and guard=="none") or
+                (args==["std::int32_t"] and ((guard=="point_index" and receiver in ("PointObject","PolygonObject")) or
+                (guard=="polygon_index" and receiver=="PolygonObject")))):
+            raise ValueError("unsupported contextual guard")
+        limits=item["argument_bounds"]
+        if type(limits) is not list or len(limits)!=len(args):raise ValueError("owner argument bounds")
+        limits=[list(bounds(pair,kind)) for pair,kind in zip(limits,args)]
+        if limits and limits[0][0]<0:raise ValueError("negative index bounds")
+        result=list(bounds(item["result_bounds"],binding["result_type"]))
+        reviews.append({**item,"argument_bounds":limits,"result_bounds":result,
+                        "receiver":receiver,"components":binding["components"],"result_type":binding["result_type"]})
+        seen.add(ident)
+    reviews.sort(key=lambda r:r["id"])
+    lines=['#pragma once','#include "omni_discovery_link_probe.h"','#include "omni_discovery_owner_policy.h"',
+           'namespace ob_discovered {','using namespace omni::discovery_owner;',
+           f'inline constexpr std::array<Policy,{len(reviews)}> policies = {{{{']
+    for row in reviews:
+        receiver={"BaseObject":"object","PointObject":"point","PolygonObject":"polygon"}[row["receiver"]]
+        lo,hi=row["argument_bounds"][0] if row["argument_bounds"] else (0,0)
+        outlo,outhi=row["result_bounds"]
+        kind="integer" if row["result_type"]=="std::int32_t" else "real"
+        lines.append(f'    {{"{row["id"]}", Receiver::{receiver}, Guard::{row["guard"]}, Value::{kind}, {row["components"]}, {lo}, {hi}, {float(outlo)!r}, {float(outhi)!r}}},')
+    lines.extend(['}};','}'])
+    return "\n".join(lines)+"\n",reviews
