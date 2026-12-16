@@ -671,6 +671,9 @@ class ExternalEditor:
         if name=="get_resource_links":
             from host.cinema4d.sdk_links import read
             return read(self,args,doc)
+        if name=="get_attached_resources":
+            from host.cinema4d.attached_resources import read
+            return read(self,args,doc)
         if name=="discover_native_resources":
             if doc is not self.doc:raise Rejected("nested leases are live only")
             return self.resource_leases.list(args["owner_id"],args["offset"],args["limit"])
@@ -1437,6 +1440,9 @@ class ExternalEditor:
             except Exception:
                 self.uncertain=True; raise
         if self.transaction is None: raise Rejected("external writes require an active transaction")
+        if name=="create_attached_resource":
+            from host.cinema4d.attached_resources import create
+            return create(self,args)
         if name=="create_skin_weights":
             from host.cinema4d.skin_weights import create
             return create(self,args)

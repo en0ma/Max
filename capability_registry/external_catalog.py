@@ -17,6 +17,8 @@ GRAPH_STEPS={"type":"array","minItems":1,"maxItems":32,"items":{"anyOf":[
     graph_step("replace_input",source=GRAPH_PATH,target=GRAPH_PATH)]}}
 SCHEMAS={
     "discover_sdk_methods":("read",{"receiver_id":IDENT},"Discover installed reviewed native SDK signatures supported by a scoped receiver."),
+    "get_attached_resources":("read",{"owner_id":IDENT,"factory":IDENT},"Read the reviewed state of attached resources under a durable object or material owner."),
+    "create_attached_resource":("write",{"owner_id":IDENT,"factory":IDENT,"name":NAME,"values":{"type":"array","minItems":0,"maxItems":16,"items":VALUE}},"Allocate and attach a native tag or shader through a locally reviewed factory, with independent state and save/reopen checks."),
     "discover_native_resources":("read",{"owner_id":IDENT,"offset":{"type":"integer","minimum":0,"maximum":4096},"limit":{"type":"integer","minimum":1,"maximum":128}},"Enumerate owner-scoped tag, shader, track, curve and key leases. Leases expire on writes and do not persist across checkpoints."),
     "inventory":("read",{}, "Inspect complete loaded object and material inventory with scoped IDs."),
     "search_scene":("read",{"query":{"type":"string","maxLength":128},"offset":{"type":"integer","minimum":0,"maximum":4096},"limit":{"type":"integer","minimum":1,"maximum":128}},"Search objects by name or type with stable handles, hierarchy and a bounded page."),

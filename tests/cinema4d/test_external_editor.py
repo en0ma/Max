@@ -1161,4 +1161,47 @@ class ExternalEditorTests(unittest.TestCase):
                     self.assertEqual(second["mismatched_frames"],[0,1])
                     self.assertFalse(second["observed_replay_matches"])
 
+    def test_generic_attached_factory_verifies_checkpoint_and_rollback(self):
+        from host.cinema4d.external_owner import ExternalOwner
+        from host.cinema4d.agent_jobs import ExternalCheckpoints
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"source.c4d";save(Doc(),source)
+            c4d=api()
+            # Synthetic locally reviewed tag and shader allocators. The
+            # fixture does not assert that these plugins exist in Cinema 4D.
+            c4d.BaseTag=lambda kind:Node(kind,"")
+            def shader_initialize(node,values):node.path=values[0]
+            def shader_observe(doc,owner,node):return node.path
+            def tag_initialize(node,values):node.custom=values[0]
+            def tag_observe(doc,owner,node):return node.custom
+            def expected(values):return values[0]
+            rules={"attached_factories":{
+                "fixture-tag":{"family":"tag","type":80,"owner":"object","owner_type":3,"review_id":"tag-v1",
+                    "inputs":[{"type":"number","minimum":0,"maximum":10}],"initialize":tag_initialize,"expected":expected,"observe":tag_observe},
+                "fixture-shader":{"family":"shader","type":60,"owner":"material","owner_type":4,"review_id":"shader-v1",
+                    "inputs":[{"type":"string","minLength":1,"maxLength":40}],"initialize":shader_initialize,"expected":expected,"observe":shader_observe}}}
+            options={"rules":{},"resource_rules":rules}
+            identity=("a"*64,"fixture","b"*64)
+            editor=ExternalEditor.open(c4d,source,root/"output",**options);owner=ExternalOwner(editor,identity)
+            def call(name,**args):return owner.invoke(editor.by_name[name],args)
+            info=call("inventory");mesh=info["objects"][1]["object_id"];material=info["materials"][0]["material_id"]
+            tag={"owner_id":mesh,"factory":"fixture-tag","name":"Custom tag","values":[5]}
+            shader={"owner_id":material,"factory":"fixture-shader","name":"Custom shader","values":["fixture"]}
+            with self.assertRaises(Rejected):call("create_attached_resource",**tag)
+            call("begin_edit_transaction")
+            with self.assertRaises(Rejected):call("create_attached_resource",**{**tag,"values":[11]})
+            call("create_attached_resource",**tag)
+            call("create_attached_resource",**shader)
+            with self.assertRaises(Rejected):call("create_attached_resource",**tag)
+            call("commit_edit_transaction")
+            cp=ExternalCheckpoints(c4d,root/"cp",identity,policy_revision="attached-v1",editor_options=options)
+            restored=cp.restore(cp.save(editor))
+            self.assertEqual(restored.invoke(restored.by_name["get_attached_resources"],{"owner_id":mesh,"factory":"fixture-tag"})["members"][0]["state"],5)
+            self.assertEqual(restored.invoke(restored.by_name["get_attached_resources"],{"owner_id":material,"factory":"fixture-shader"})["members"][0]["state"],"fixture")
+            call("begin_edit_transaction")
+            call("create_attached_resource",**{**tag,"name":"Temporary"})
+            call("rollback_edit_transaction")
+            self.assertEqual(len(call("get_attached_resources",owner_id=mesh,factory="fixture-tag")["members"]),1)
+            owner.close()
+
 if __name__=="__main__":unittest.main()
