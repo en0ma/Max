@@ -1,7 +1,26 @@
 #pragma once
 // Included by native_artifacts after the Cinema SDK declarations.
 // Read-only observation, no curve creation and no animation execution.
+#include <cmath>
+#include <cstdint>
+#include <vector>
+#include <utility>
 namespace omni::curve_observation {
+// Split integral rational components into exactly representable small limbs.
+// The managed snapshot's numeric tolerance is less than one at limb scale.
+template<class Sink>
+bool append_time(const BaseTime& time,Sink& sink){
+    const double n=time.GetNumerator();
+    const double d=time.GetDenominator();
+    constexpr double limit=9007199254740991.0;
+    if(!std::isfinite(n)||!std::isfinite(d)||std::abs(n)>limit||d<1||d>limit||
+       std::floor(n)!=n||std::floor(d)!=d)return false;
+    constexpr std::int64_t radix=4294967296LL;
+    const auto num=static_cast<std::int64_t>(n);
+    const auto den=static_cast<std::int64_t>(d);
+    return sink.add(static_cast<double>(num/radix))&&sink.add(static_cast<double>(num%radix))&&
+           sink.add(static_cast<double>(den/radix))&&sink.add(static_cast<double>(den%radix));
+}
 struct Key {
     BaseTime time;
     BaseTime left;

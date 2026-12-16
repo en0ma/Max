@@ -98,9 +98,8 @@ inline bool observe(BaseDocument* doc,std::uint32_t sequence,State& state) {
                !state.add(observed.category)||!state.add(observed.before)||!state.add(observed.after)||
                !state.add(observed.evaluation)||!state.add(static_cast<double>(observed.keys.size())))return false;
             for(const auto& key:observed.keys) {
-                if(!state.add(key.time.GetNumerator())||!state.add(key.time.GetDenominator())||
-                   !state.add(key.left.GetNumerator())||!state.add(key.left.GetDenominator())||
-                   !state.add(key.right.GetNumerator())||!state.add(key.right.GetDenominator())||
+                if(!curve_observation::append_time(key.time,state)||!curve_observation::append_time(key.left,state)||
+                   !curve_observation::append_time(key.right,state)||
                    !state.add(key.value)||!state.add(key.left_value)||!state.add(key.right_value)||
                    !state.add(key.interpolation))return false;
             }

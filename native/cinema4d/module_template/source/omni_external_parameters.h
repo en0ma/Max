@@ -10,6 +10,7 @@ class ParameterOwner {
         Int32 dtype=0;
         std::uint32_t link_target=0;
         native_call::FlaggedLinks links{};
+        bool empty_link_data=false;
     };
     std::vector<Edit> edits;
     static std::string path_for(const DescID& id){
@@ -50,30 +51,41 @@ class ParameterOwner {
         }
         return native_call::valid_links(out);
     }
-    static bool prepare_links(const GeData& before,const native_call::Scalar& scalar,const Scope& scope,const BaseDocument* doc,GeData& desired){
+    static bool empty_link_data(const GeData& data){
+        if(data.GetType()!=CUSTOMDATATYPE_INEXCLUDE_LIST)return false;
+        const auto* list=data.GetCustomDataType<InExcludeData>();
+        if(!list)return false;
+        for(Int32 i=0;i<list->GetObjectCount();++i){
+            const auto* entry=list->GetData(i);
+            if(entry&&entry->GetIndexId(0)!=NOTOK)return false;
+        }
+        return true;
+    }
+    static bool prepare_links(const GeData& before,const native_call::Scalar& scalar,const Scope& scope,const BaseDocument* doc,GeData& desired,bool& empty_data){
         if(!valid_arg<native_call::FlaggedLinks>(scalar))return false;
         native_call::FlaggedLinks old;
         if(!copy_links(before,scope,doc,old))return false;
         const auto& wanted=std::get<native_call::FlaggedLinks>(scalar);
-        // Preserve list-wide metadata and entry containers. A nonempty list
-        // can edit flags in place; populate an empty list using scoped IDs.
-        // Reordering/removing existing entries with opaque data is not admitted.
+        // Preserve list-wide metadata. Membership replacement/reordering is
+        // safe only for lists with no opaque per-entry container data.
         if(old.flag_count!=wanted.flag_count||old.default_flags!=wanted.default_flags)return false;
-        if(old.count){
-            if(old.count!=wanted.count)return false;
-            for(std::size_t i=0;i<old.count;++i)if(old.ids[i]!=wanted.ids[i])return false;
-        }
+        bool same_members=old.count==wanted.count;
+        for(std::size_t i=0;i<old.count&&same_members;++i)if(old.ids[i]!=wanted.ids[i])same_members=false;
+        empty_data=empty_link_data(before);
+        if(!same_members&&!empty_data)return false;
         desired=before;
         auto* list=desired.GetCustomDataTypeWritable<InExcludeData>();
         if(!list)return false;
+        if(!same_members)for(Int32 i=list->GetObjectCount();i>0;--i)if(!list->DeleteObject(i-1))return false;
         for(std::size_t i=0;i<wanted.count;++i){
             const auto* target=scope.get(wanted.ids[i]);
             if(!target||!target->object)return false;
-            if(old.count)list->SetFlags(static_cast<Int32>(i),wanted.flags[i]);
+            if(same_members)list->SetFlags(static_cast<Int32>(i),wanted.flags[i]);
             else if(!list->InsertObject(target->node,wanted.flags[i]))return false;
         }
         native_call::FlaggedLinks copied;
-        return copy_links(desired,scope,doc,copied)&&native_call::same_links(wanted,copied);
+        return copy_links(desired,scope,doc,copied)&&native_call::same_links(wanted,copied)&&
+               (!empty_data||empty_link_data(desired));
     }
     static bool scalar_result(Int32 dtype,const GeData& value,Result& out,const Scope& scope,const BaseDocument* doc){
         if(dtype==CUSTOMDATATYPE_INEXCLUDE_LIST){
@@ -274,7 +286,8 @@ public:
                 else if(target)return false;
             }else if(dtype==CUSTOMDATATYPE_INEXCLUDE_LIST){
                 native_call::FlaggedLinks actual_links;
-                if(!copy_links(actual,scope,e->node->GetDocument(),actual_links)||!native_call::same_links(edit.links,actual_links))return false;
+                if(!copy_links(actual,scope,e->node->GetDocument(),actual_links)||!native_call::same_links(edit.links,actual_links)||
+                   (edit.empty_link_data&&!empty_link_data(actual)))return false;
             }else if(!same(dtype,edit.value,actual))return false;
         }
         return true;
@@ -300,12 +313,13 @@ public:
         if(!scalar_result(dtype,before,copied_value,scope,e->node->GetDocument()))return Status::invalid_arguments;
         if(!write){out=std::move(copied_value);return Status::ok;}
         GeData desired;
+        bool empty_data=false;
         auto* document=e->node->GetDocument();
         if(!document)return Status::invalid_receiver;
         const auto* editable=metadata.GetDataPointer(DESC_EDITABLE);
         if((editable&&(editable->GetType()!=DA_LONG||!editable->GetInt32()))||
            !e->node->GetEnabling(id,before,DESCFLAGS_ENABLE::NONE,&metadata)||
-           !(dtype==CUSTOMDATATYPE_INEXCLUDE_LIST?prepare_links(before,r.arguments[1],scope,document,desired):to_data(dtype,r.arguments[1],desired,scope))||
+           !(dtype==CUSTOMDATATYPE_INEXCLUDE_LIST?prepare_links(before,r.arguments[1],scope,document,desired,empty_data):to_data(dtype,r.arguments[1],desired,scope))||
            desired.GetType()!=before.GetType()||edits.size()>=256)return Status::invalid_arguments;
         graphs.invalidate();
         if(!e->node->SetParameter(id,desired,DESCFLAGS_SET::NONE))return Status::failed;
@@ -330,13 +344,14 @@ public:
             link_target=live.identity(actual_node);
             if(actual_node&&!link_target)return Status::failed;
         }else if(dtype==CUSTOMDATATYPE_INEXCLUDE_LIST){
-            if(!copy_links(actual,live,document,links)||!native_call::same_links(std::get<native_call::FlaggedLinks>(r.arguments[1]),links))return Status::failed;
+            if(!copy_links(actual,live,document,links)||!native_call::same_links(std::get<native_call::FlaggedLinks>(r.arguments[1]),links)||
+               (empty_data&&!empty_link_data(actual)))return Status::failed;
         }else if(!same(dtype,desired,actual))return Status::failed;
         const bool linked=dtype==DTYPE_BASELISTLINK||dtype==CUSTOMDATATYPE_INEXCLUDE_LIST;
         for(auto& edit:edits)if(edit.receiver==r.receiver&&edit.path==path){
-            edit.value=linked?GeData():actual;edit.dtype=dtype;edit.link_target=link_target;edit.links=links;out=true;return Status::ok;
+            edit.value=linked?GeData():actual;edit.dtype=dtype;edit.link_target=link_target;edit.links=links;edit.empty_link_data=empty_data;out=true;return Status::ok;
         }
-        edits.push_back({r.receiver,path,linked?GeData():actual,dtype,link_target,links});
+        edits.push_back({r.receiver,path,linked?GeData():actual,dtype,link_target,links,empty_data});
         out=true;return Status::ok;
     }
 };

@@ -1,0 +1,76 @@
+#include <cassert>
+#include <cstdint>
+#include <vector>
+#include <limits>
+using Int32=std::int32_t;
+struct BaseTime {
+    double n=0;
+    double d=1;
+    double GetNumerator()const{return n;}
+    double GetDenominator()const{return d;}
+    double Get()const{return n/d;}
+    bool operator==(const BaseTime& x)const{return n==x.n&&d==x.d;}
+};
+enum class CCURVE {CURVE};
+constexpr Int32 CTRACK_CATEGORY_VALUE=1;
+struct CKey {
+    BaseTime time{1,24};
+    BaseTime left{-1,48};
+    BaseTime right{1,48};
+    double value=3;
+    double GetValue()const{return value;}
+    double GetValueLeft()const{return -1;}
+    double GetValueRight()const{return 1;}
+    BaseTime GetTime()const{return time;}
+    BaseTime GetTimeLeft()const{return left;}
+    BaseTime GetTimeRight()const{return right;}
+    Int32 GetInterpolation()const{return 2;}
+};
+struct CCurve {
+    std::vector<CKey> keys;
+    Int32 GetKeyCount()const{return static_cast<Int32>(keys.size());}
+    const CKey* GetKey(Int32 i)const{return &keys.at(i);}
+};
+struct CTrack {
+    Int32 category=CTRACK_CATEGORY_VALUE;
+    const CCurve* curve=nullptr;
+    Int32 GetTrackCategory()const{return category;}
+    Int32 GetBefore()const{return 0;}
+    Int32 GetAfter()const{return 1;}
+    Int32 GetEvaluationMode()const{return 0;}
+    const CCurve* GetCurve(CCURVE)const{return curve;}
+};
+#include "omni_curve_observation.h"
+struct Sink {
+    std::vector<double> values;
+    bool add(double v){values.push_back(v);return true;}
+};
+int main(){
+    using namespace omni::curve_observation;
+    CCurve curve;
+    curve.keys.push_back(CKey{});
+    CTrack track;
+    track.curve=&curve;
+    Track a,b;
+    std::size_t budget=2;
+    assert(collect(&track,a,budget)&&budget==1);
+    assert(collect(&track,b,budget)&&budget==0&&a.equal(b));
+    assert(!collect(&track,b,budget));
+    budget=2;
+    curve.keys[0].right={1,49};
+    assert(collect(&track,b,budget)&&!a.equal(b));
+    track.category=7;
+    assert(!collect(&track,b,budget));
+    track.curve=nullptr;
+    assert(collect(&track,b,budget)&&!b.curve_present);
+    Sink first,second;
+    assert(append_time(BaseTime{9007199254740991.0,1},first));
+    assert(append_time(BaseTime{9007199254740990.0,1},second));
+    assert(first.values.size()==4&&second.values.size()==4);
+    bool different=false;
+    for(std::size_t i=0;i<4;++i)
+        if(std::abs(first.values[i]-second.values[i])>1e-7+1e-12*std::abs(first.values[i]))different=true;
+    assert(different);
+    assert(!append_time(BaseTime{1,0},first));
+    assert(!append_time(BaseTime{1.5,1},first));
+}
