@@ -259,3 +259,22 @@ class ModelingTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):verify_selected_triangulation([row],points)
         row["polygons"]=[0,1,4,4,0,4,3,3,1,2,5,3]
         with self.assertRaises(RuntimeError):verify_selected_triangulation([row],points)
+
+    def test_native_ngon_creation_and_group_selection_use_same_route(self):
+        from capability_registry.modeling_commands import request
+        options={"MDATA_UNTRIANGULATE_ANGLE":True,"MDATA_UNTRIANGULATE_NGONS":True,
+                 "MDATA_UNTRIANGULATE_ANGLE_RAD":0.001}
+        self.assertEqual(request("MCOMMAND_UNTRIANGULATE","all",[],options),[1.,1.,0.001])
+        for mode,indices,settings in (("polygon",[0],options),("all",[],{**options,"MDATA_UNTRIANGULATE_NGONS":False}),
+                                      ("all",[],{**options,"MDATA_UNTRIANGULATE_ANGLE_RAD":0.5})):
+            with self.assertRaises(ValueError):request("MCOMMAND_UNTRIANGULATE",mode,indices,settings)
+        class GroupWorker(Worker):
+            def exchange_contextual(self,ident,receiver,args):
+                super().exchange_contextual(ident,receiver,args)
+                return "verified",[IndexBufferArgument((1,))]
+        w=GroupWorker();s=ExternalSession(w)
+        ident=next(r["id"] for r in s.rows.values() if r["method"]=="modeling_command")
+        args={"receiver_id":w.namespace+":e1","arguments":["MCOMMAND_SELECTINVERSE","ngon",[0],{}]}
+        self.assertEqual(s.invoke(ident,args)["result"]["value"],[1])
+        self.assertEqual(w.last[1],[ "MCOMMAND_SELECTINVERSE",4,IndexBufferArgument((0,)),RealBufferArgument(())])
+        with self.assertRaises(ValueError):request("MCOMMAND_DELETE","ngon",[0],{})

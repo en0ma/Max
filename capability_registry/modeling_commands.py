@@ -44,7 +44,12 @@ COMMANDS={
         ("MDATA_EXTRUDEINNER_PRESERVEGROUPS","bool",0,1),
         ("MDATA_EXTRUDEINNER_ANGLE","real",0,3.141592653589793),
     ),"post":"growth"},
-    "MCOMMAND_SELECTINVERSE":{"modes":("polygon","point","edge"),"settings":(),"post":"selection_inverse"},
+    "MCOMMAND_UNTRIANGULATE":{"modes":("all",),"settings":(
+        ("MDATA_UNTRIANGULATE_ANGLE","bool",1,1),
+        ("MDATA_UNTRIANGULATE_NGONS","bool",1,1),
+        ("MDATA_UNTRIANGULATE_ANGLE_RAD","real",0.0001,0.01),
+    ),"post":"ngon_merge"},
+    "MCOMMAND_SELECTINVERSE":{"modes":("polygon","point","edge","ngon"),"settings":(),"post":"selection_inverse"},
     "MCOMMAND_DELETE":{"modes":("point","polygon"),"settings":(),"post":"shrink"},
     "MCOMMAND_SPLIT":{"modes":("polygon",),"settings":(("MDATA_SPLIT_KEEPPOLYGONS","bool",1,1),),"post":"detached_polygon"},
     "MCOMMAND_JOIN":{"modes":("all",),"settings":(("MDATA_JOIN_MERGE_SELTAGS","bool",0,0),),"post":"detached_polygon"},
@@ -123,7 +128,7 @@ def generated_header():
     lines=["#pragma once","// Generated from capability_registry/modeling_commands.py.",
            "namespace omni::external::modeling {",
            "enum class SettingKind { boolean, integer, real, choice };",
-           "enum class Post { triangles, growth, non_growth, selection_inverse, shrink, detached_polygon, weld, point_growth };",
+           "enum class Post { triangles, growth, non_growth, selection_inverse, shrink, detached_polygon, weld, point_growth, ngon_merge };",
            "struct Setting { Int32 id; SettingKind kind; double lo; double hi; std::array<Int32,4> choices{}; };",
            "struct Command { std::string_view name; Int32 id; bool all; bool polygon; bool point; bool edge; Post post; std::size_t count; std::array<Setting,24> settings; };",
            "inline constexpr Command commands[]={"]

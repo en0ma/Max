@@ -44,7 +44,7 @@ ARG.update({"mesh_points":{"type":"integer","minimum":3,"maximum":1365},
     "mesh_coordinates":{"type":"array","minItems":9,"maxItems":4095,"items":{"type":"number","minimum":-1e7,"maximum":1e7}},
     "mesh_indices":{"type":"array","minItems":4,"maxItems":4096,"items":{"type":"integer","minimum":0,"maximum":1364}}})
 ARG.update({"modeling_symbol":{"type":"string","enum":list(COMMANDS)},
-    "modeling_mode":{"type":"string","enum":["all","polygon","point","edge"]},
+    "modeling_mode":{"type":"string","enum":["all","polygon","point","edge","ngon"]},
     "modeling_selection":{"type":"array","items":{"type":"integer","minimum":0,"maximum":65535},"maxItems":4096,"uniqueItems":True},
     "modeling_settings":{"type":"object","additionalProperties":{"type":["boolean","integer","number","string"]}}})
 RESULT={"plugin_type":{"type":["integer","null"]},"description":{"oneOf":[{"type":"null"},{"type":"object","properties":{"path":{"type":"string"},"label":{"type":"string"}},"required":["path","label"],"additionalProperties":False}]},
@@ -289,7 +289,7 @@ class ExternalSession:
             values=self.point_write_values(*args["arguments"])
         if row["method"]=="modeling_command":
             command,mode,selection,settings=args["arguments"]
-            values=[command,["all","polygon","point","edge"].index(mode),IndexBufferArgument(tuple(selection)),RealBufferArgument(tuple(modeling_request(command,mode,selection,settings)))]
+            values=[command,["all","polygon","point","edge","ngon"].index(mode),IndexBufferArgument(tuple(selection)),RealBufferArgument(tuple(modeling_request(command,mode,selection,settings)))]
         status,result=self.worker.exchange_contextual(ident,self.receiver(row,args["receiver_id"]),values)
         if status!="verified":return {"status":status}
         codec=row["result_type"]

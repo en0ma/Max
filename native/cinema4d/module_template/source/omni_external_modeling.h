@@ -107,9 +107,83 @@ inline bool geometry(PolygonObject* mesh,std::vector<double>& out){
     std::size_t budget=262144;
     return Observation::observe_mesh(mesh,out,budget);
 }
-inline bool editable(PolygonObject* mesh){
-    return mesh&&mesh->GetNgonCount()==0&&!mesh->GetFirstTag()&&!mesh->GetFirstCTrack()&&!mesh->GetFirstShader()&&!mesh->GetDown();
+inline bool static_leaf(PolygonObject* mesh){
+    return mesh&&!mesh->GetFirstCTrack()&&!mesh->GetFirstShader()&&!mesh->GetDown();
 }
+inline bool editable(PolygonObject* mesh){
+    return static_leaf(mesh)&&mesh->GetNgonCount()==0&&!mesh->GetFirstTag();
+}
+// Canonical group IDs are a projection of the current SDK polygon translation
+// map. They are never native pointers or durable topology identifiers.
+inline bool group_selection(PolygonObject* mesh,const std::vector<std::int32_t>& ids,
+                            std::vector<std::int32_t>& faces,std::vector<Int32>& groups){
+    if(!mesh_topology::groups(mesh,groups)||groups.empty())return false;
+    const auto count=*std::max_element(groups.begin(),groups.end())+1;
+    std::vector<bool> selected(static_cast<std::size_t>(count),false);
+    for(auto id:ids){
+        if(id<0||id>=count||selected[static_cast<std::size_t>(id)])return false;
+        selected[static_cast<std::size_t>(id)]=true;
+    }
+    for(std::size_t i=0;i<groups.size();++i)
+        if(selected[static_cast<std::size_t>(groups[i])])faces.push_back(static_cast<std::int32_t>(i));
+    return true;
+}
+// First N-gon creation policy: native untriangulate may join the triangle
+// groups but must preserve the exact point/face buffers. This intentionally
+// excludes native retriangulation and point renumbering until reviewed.
+inline bool ngon_creation(PolygonObject* mesh,const std::vector<double>& before,const std::vector<double>& after){
+    if(before!=after||mesh->GetNgonCount()<1)return false;
+    std::vector<Int32> groups;
+    if(!mesh_topology::groups(mesh,groups)||groups.empty())return false;
+    const auto count=*std::max_element(groups.begin(),groups.end())+1;
+    if(count>=static_cast<Int32>(groups.size()))return false;
+    // Independently check that every multi-face group is edge connected
+    // using the actual native polygon buffer. Reject disconnected groups.
+    const auto* polys=mesh->GetPolygonR();
+    if(!polys)return false;
+    std::vector<std::vector<Int32>> members(static_cast<std::size_t>(count));
+    for(Int32 i=0;i<static_cast<Int32>(groups.size());++i)members[groups[i]].push_back(i);
+    auto adjacent=[&](Int32 a,Int32 b){
+        const auto& p=polys[a];const auto& q=polys[b];
+        const Int32 x[]={p.a,p.b,p.c,p.d};const Int32 y[]={q.a,q.b,q.c,q.d};
+        const Int32 nx=p.c==p.d?3:4;const Int32 ny=q.c==q.d?3:4;
+        for(Int32 i=0;i<nx;++i)for(Int32 j=0;j<ny;++j)
+            if(x[i]==y[(j+1)%ny]&&x[(i+1)%nx]==y[j])return true;
+        return false;
+    };
+    for(const auto& group:members){
+        if(group.empty())return false;
+        std::vector<bool> reached(group.size(),false);
+        std::vector<std::size_t> queue{0};reached[0]=true;
+        for(std::size_t at=0;at<queue.size();++at)
+            for(std::size_t j=0;j<group.size();++j)
+                if(!reached[j]&&adjacent(group[queue[at]],group[j])){reached[j]=true;queue.push_back(j);}
+        if(queue.size()!=group.size())return false;
+    }
+    return true;
+}
+// Topology changes with classic Phong tags need no corner/vertex mapping,
+// but must retain tag membership, names and all observed settings.
+struct PhongPolicy {
+    std::vector<const BaseTag*> tags;
+    std::vector<maxon::String> names;
+    std::vector<double> values;
+    bool capture(PolygonObject* mesh){
+        if(!static_leaf(mesh)||mesh->GetNgonCount()||!mesh->GetPhongBreak()||mesh->GetPhongBreak()->GetCount()||
+           !mesh->GetPointH()||mesh->GetPointH()->GetCount()||!mesh->GetPolygonH()||mesh->GetPolygonH()->GetCount()||
+           !mesh->GetEdgeH()||mesh->GetEdgeH()->GetCount())return false;
+        for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext()){
+            if(tags.size()>=16||tag->GetType()!=Tphong||tag->GetFirstCTrack()||tag->GetFirstShader())return false;
+            tags.push_back(tag);names.push_back(tag->GetName());
+        }
+        std::size_t budget=262144;
+        return !tags.empty()&&Observation::observe_mesh_tags(mesh,values,budget);
+    }
+    bool verify(PolygonObject* mesh)const{
+        PhongPolicy live;
+        return live.capture(mesh)&&tags==live.tags&&names==live.names&&values==live.values;
+    }
+};
 // Position-only writes can preserve documented per-corner UV and Phong data
 // without remapping topology. Do not admit unobserved/custom tag payloads.
 inline bool position_editable(PolygonObject* mesh){
@@ -278,7 +352,10 @@ public:
            !valid_arg<native_call::IndexBuffer>(r.arguments[2])||!valid_arg<native_call::RealBuffer>(r.arguments[3]))return Status::invalid_arguments;
         const auto* command=find_command(std::get<TextValue>(r.arguments[0]).value);
         if(!command||command->post==Post::detached_polygon)return Status::invalid_arguments;
-        const auto mode=std::get<std::int32_t>(r.arguments[1]);
+        const auto requested_mode=std::get<std::int32_t>(r.arguments[1]);
+        const bool group_mode=requested_mode==4;
+        if(group_mode&&command->post!=Post::selection_inverse)return Status::invalid_arguments;
+        const auto mode=group_mode?1:requested_mode;
         const auto& indices=std::get<native_call::IndexBuffer>(r.arguments[2]).values;
         if(mode<0||mode>3||(mode==0&&(!command->all||!indices.empty()))||
            (mode==1&&!command->polygon)||(mode==2&&!command->point)||(mode==3&&!command->edge)||
@@ -289,13 +366,29 @@ public:
         std::vector<double> before;
         const bool tagged=mesh->GetFirstTag()!=nullptr;
         TaggedTriangulation tag_verifier;
-        if(tagged){
-            if(command->post!=Post::triangles||mode!=0||!tag_verifier.prepare(mesh))return Status::invalid_arguments;
+        PhongPolicy phong;
+        const bool exact_tag_triangles=tagged&&command->post==Post::triangles;
+        const bool phong_growth=tagged&&command->post==Post::growth;
+        if(group_mode){
+            if(!static_leaf(mesh)||tagged)return Status::invalid_arguments;
+        }else if(tagged){
+            if(exact_tag_triangles){if(mode!=0||!tag_verifier.prepare(mesh))return Status::invalid_arguments;}
+            else if(!phong_growth||!phong.capture(mesh))return Status::invalid_arguments;
         }else if(!editable(mesh))return Status::invalid_arguments;
         if(!geometry(mesh,before)||!verify(scope))return Status::invalid_arguments;
         const auto face_count=mesh->GetPolygonCount();
+        if(command->post==Post::ngon_merge){
+            const auto* polys=mesh->GetPolygonR();
+            if(!polys||face_count<2)return Status::invalid_arguments;
+            for(Int32 i=0;i<face_count;++i)if(polys[i].c!=polys[i].d)return Status::invalid_arguments;
+            if(!mesh->GetPointH()||mesh->GetPointH()->GetCount()||!mesh->GetPolygonH()||mesh->GetPolygonH()->GetCount()||
+               !mesh->GetEdgeH()||mesh->GetEdgeH()->GetCount()||!mesh->GetPhongBreak()||mesh->GetPhongBreak()->GetCount())return Status::invalid_arguments;
+        }
+        std::vector<std::int32_t> group_faces;
+        std::vector<Int32> groups;
+        if(group_mode&&!group_selection(mesh,indices,group_faces,groups))return Status::invalid_arguments;
         ComponentSelection selection(mesh,mode);
-        if(!selection.prepare(indices)||(command->post==Post::selection_inverse&&!selection.can_return_inverse()))return Status::invalid_arguments;
+        if(!selection.prepare(group_mode?group_faces:indices)||(command->post==Post::selection_inverse&&!selection.can_return_inverse()))return Status::invalid_arguments;
         Int32 split_quads=0;
         Int32 previous_triangles=0;
         triangulation::SelectionVerifier face_verifier;
@@ -341,7 +434,18 @@ public:
                 if(!current||current->object!=mesh)return false;
                 if(data.result&&data.result->GetCount()!=0)return false;
                 std::vector<double> after;
-                if(!(tagged?tag_verifier.verify(mesh):editable(mesh))||!geometry(mesh,after)||!postcondition(*command,mesh,before,after,split_quads,previous_triangles))return false;
+                if(!geometry(mesh,after))return false;
+                if(command->post==Post::ngon_merge){
+                    if(!static_leaf(mesh)||mesh->GetFirstTag()||!ngon_creation(mesh,before,after))return false;
+                }else{
+                    if(group_mode){
+                        std::vector<Int32> live_groups;
+                        if(!static_leaf(mesh)||mesh->GetFirstTag()||!mesh_topology::groups(mesh,live_groups)||live_groups!=groups)return false;
+                    }else if(exact_tag_triangles){if(!tag_verifier.verify(mesh))return false;}
+                    else if(phong_growth){if(!phong.verify(mesh))return false;}
+                    else if(!editable(mesh))return false;
+                    if(!postcondition(*command,mesh,before,after,split_quads,previous_triangles))return false;
+                }
                 if(command->post==Post::triangles&&!tagged){
                     const auto* polygons=mesh->GetPolygonR();
                     const auto count=mesh->GetPolygonCount();
@@ -350,7 +454,16 @@ public:
                     for(Int32 i=0;i<count;++i)actual.push_back({polygons[i].a,polygons[i].b,polygons[i].c,polygons[i].d});
                     if(!face_verifier.match(actual))return false;
                 }
-                if(command->post==Post::selection_inverse&&!selection.observe(true,&selected_result))return false;
+                if(command->post==Post::selection_inverse){
+                    if(!selection.observe(true,&selected_result))return false;
+                    if(group_mode){
+                        std::vector<std::int32_t> selected_groups;
+                        for(auto face:selected_result.values)selected_groups.push_back(groups[static_cast<std::size_t>(face)]);
+                        std::sort(selected_groups.begin(),selected_groups.end());
+                        selected_groups.erase(std::unique(selected_groups.begin(),selected_groups.end()),selected_groups.end());
+                        selected_result.values=std::move(selected_groups);
+                    }
+                }
                 std::vector<double> topology;
                 std::size_t budget=262144;
                 if(!mesh_topology::observe(mesh,topology,budget))return false;
