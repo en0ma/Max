@@ -12,4 +12,16 @@ int main() {
     assert(freed==2);
     { Owned a; a.reset(); }
     assert(freed==2);
+    Node* host=nullptr;
+    { Owned a(new Node);
+      assert(omni::transfer_to_host(a,[&](Node* p){host=p;},[&](Node* p){return host==p;})==omni::TransferStatus::verified);
+      assert(!a && host); }
+    assert(freed==2);delete host;host=nullptr;
+    { Owned a(new Node);
+      assert(omni::transfer_to_host(a,[&](Node* p){host=p;},[](Node*){return false;})==omni::TransferStatus::uncertain);
+      assert(!a && host); }
+    assert(freed==2);delete host;host=nullptr;
+    { Owned a;
+      assert(omni::transfer_to_host(a,[&](Node* p){host=p;},[](Node*){return true;})==omni::TransferStatus::missing);
+      assert(!host); }
 }

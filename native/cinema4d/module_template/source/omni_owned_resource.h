@@ -21,4 +21,18 @@ public:
     T* release() { return std::exchange(ptr,nullptr); }
     void reset() { if(ptr) { Free(ptr); ptr=nullptr; } }
 };
+// The insertion callback is a reviewed, non-throwing SDK ownership transfer.
+// After calling it, the detached allocator must never free the pointer,
+// including when membership verification fails. An uncertain host owns the
+// recovery decision; returning a detached owner would risk double-free.
+enum class TransferStatus { verified, missing, uncertain };
+template<class T,void (*Free)(T*&),class Insert,class Verify>
+TransferStatus transfer_to_host(OwnedResource<T,Free>& resource,Insert insert,Verify verify) {
+    auto* pointer=resource.get();
+    if(!pointer)return TransferStatus::missing;
+    insert(pointer);
+    resource.release();
+    return verify(pointer)?TransferStatus::verified:TransferStatus::uncertain;
+}
+
 }

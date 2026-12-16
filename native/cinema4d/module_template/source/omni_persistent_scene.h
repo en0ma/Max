@@ -311,11 +311,13 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         if(!material) return reply(Code::invalid);
         if(!write_material_color(material,{x,y,z})) return reply(Code::invalid);
         material->SetName(maxon::String("Material ")+maxon::String::IntToString(static_cast<Int32>(seq)));
-        doc->InsertMaterial(material);
-        owned.release();
-        if(!transaction.added(doc,material,seq)) return reply(Code::uncertain);
-        SceneMaterials after;
-        if(!after.collect(doc,seq+1,tree) || after.find(seq)!=material) return reply(Code::uncertain);
+        const auto transferred=transfer_to_host(owned,[&](BaseMaterial* p){doc->InsertMaterial(p);},
+            [&](BaseMaterial* p){
+                SceneMaterials after;
+                return after.collect(doc,seq+1,tree) && after.find(seq)==p;
+            });
+        if(transferred!=TransferStatus::verified || !transaction.added(doc,material,seq))
+            return reply(Code::uncertain);
         return reply(Code::ok,{seq,0,0});
     }
     if(op==49) {
@@ -397,10 +399,14 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
         object->SetName(maxon::String("Object ")+maxon::String::IntToString(static_cast<Int32>(next)));
         auto* last=parent->GetDown();
         while(last && last->GetNext()) last=last->GetNext();
-        doc->InsertObject(object,parent,last);
-        owned.release();
-        if(!transaction.added(doc,object,seq)) return reply(Code::uncertain);
-        if(object->GetUp()!=parent || scene_kind(object)!=kind) return reply(Code::uncertain);
+        const auto transferred=transfer_to_host(owned,[&](BaseObject* p){doc->InsertObject(p,parent,last);},
+            [&](BaseObject* p){
+                SceneNodes after;SceneMaterials checked;
+                return p->GetUp()==parent && scene_kind(p)==kind && after.visit(root->GetDown(),0,0) &&
+                    after.precedes(seq+1) && after.identity(p)==seq && checked.collect(doc,seq+1,after);
+            });
+        if(transferred!=TransferStatus::verified || !transaction.added(doc,object,seq))
+            return reply(Code::uncertain);
         return reply(Code::ok,{next,kind,parent_id});
     }
     if(op==48) {
@@ -535,8 +541,9 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
                 tag=static_cast<TextureTag*>(owned.get());
                 if(!tag) return reply(Code::invalid);
                 tag->SetMaterial(material);
-                object->InsertTag(tag);
-                owned.release();
+                const auto transferred=transfer_to_host(owned,[&](BaseTag* p){object->InsertTag(p);},
+                    [&](BaseTag* p){return object->GetTag(Ttexture)==p && tag->GetMaterial()==material;});
+                if(transferred!=TransferStatus::verified)return reply(Code::uncertain);
             } else tag->SetMaterial(material);
             if(tag->GetMaterial()!=material || object->GetTag(Ttexture)!=tag) return reply(Code::uncertain);
         } else if(x||y||z) return reply(Code::invalid);
