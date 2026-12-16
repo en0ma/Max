@@ -2,6 +2,7 @@
 #include "omni_cinema_mailbox.h"
 #include "omni_generated_scene_bindings.h"
 #include "omni_generated_signature_routes.h"
+#include "omni_typed_wire.h"
 #include "omni_generated_scalar_parameters.h"
 #include "omni_generated_transaction_policy.h"
 #include "omni_undo_journal.h"
@@ -714,6 +715,50 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
     if(op==7 && actual!=std::array<std::uint32_t,3>{x,y,z}) return reply(Code::uncertain);
     return reply(Code::ok,actual);
 }
+// OB03 uses the same reviewed managed owner context as OB02. Initial
+// support is restricted to object value readers, not borrowed resources,
+// contextual receivers, writes or unreviewed discovery exports.
+inline native_call::Status typed_scene_read(BaseDocument* doc,BaseObject* root,
+    const typed_wire::Request& request,native_call::Result& result) {
+    using native_call::Status;
+    using namespace signature_wire;
+    if(!GeIsMainThread() || !doc || !root) return Status::failed;
+    const auto* policy=read_policy(direct_reads,request.identity().substr(3));
+    if(!policy) return Status::unknown_signature;
+    if(request.count || (policy->receiver!=ReceiverKind::object &&
+       policy->receiver!=ReceiverKind::point && policy->receiver!=ReceiverKind::polygon) ||
+       policy->result==ResultKind::borrowed) return Status::invalid_arguments;
+    SceneNodes tree;
+    SceneMaterials materials;
+    if(!tree.visit(root->GetDown(),0,0) || !tree.precedes(request.sequence) ||
+       !materials.collect(doc,request.sequence,tree)) return Status::failed;
+    if(!tree.contains(request.receiver)) return Status::invalid_receiver;
+    auto* object=tree.nodes[request.receiver-1];
+    const auto kind=scene_kind(object);
+    if(!kind || (policy->kind_mask && (kind>=32 || !(policy->kind_mask&(std::uint32_t{1}<<kind)))))
+        return Status::invalid_arguments;
+    ob_native::Receivers receiver{static_cast<const BaseObject*>(object)};
+    if(policy->receiver==ReceiverKind::point) receiver=static_cast<const PointObject*>(object);
+    if(policy->receiver==ReceiverKind::polygon) receiver=static_cast<const PolygonObject*>(object);
+    const auto status=native_call::dispatch(std::span<const ob_native::Route>(ob_native::routes),
+        policy->signature,receiver,{},result);
+    if(status!=Status::ok) return Status::failed;
+    if(policy->result==ResultKind::integer) {
+        const auto* v=std::get_if<std::array<std::int32_t,1>>(&result);
+        if(!v || (*v)[0]<policy->minimum || (*v)[0]>policy->maximum) return Status::failed;
+    } else if(policy->result==ResultKind::vector) {
+        const auto* v=std::get_if<std::array<double,3>>(&result);
+        std::array<std::uint32_t,3> encoded{};
+        const SceneVectorCodec codec{static_cast<std::uint32_t>(policy->minimum),
+            static_cast<std::uint32_t>(policy->maximum),policy->bias,policy->factor};
+        if(!v || !encode_scene_vector(codec,*v,encoded)) return Status::failed;
+    } else if(policy->result==ResultKind::numeric) {
+        const auto* v=std::get_if<std::array<double,12>>(&result);
+        if(!v || policy->count!=v->size()) return Status::failed;
+        for(auto x:*v) if(!std::isfinite(x) || x<policy->minimum || x>policy->maximum) return Status::failed;
+    } else return Status::failed;
+    return Status::ok;
+}
 inline bool persistent_scene_command(BaseDocument* doc) {
     if(!doc || !GeIsMainThread()) return false;
     auto* root=doc->GetFirstObject();
@@ -728,7 +773,7 @@ inline bool persistent_scene_command(BaseDocument* doc) {
     const auto& prefix=resume?resume_prefix:normal_prefix;
     const auto offset=prefix.size()+33;
     if(input.compare(0,prefix.size(),prefix)!=0 ||
-       (input.size()!=offset+72 && input.size()!=offset+80) || input[offset-1]!=' ') return false;
+       (input.size()!=offset+64 && input.size()!=offset+72 && input.size()!=offset+80) || input[offset-1]!=' ') return false;
     const auto nonce=input.substr(prefix.size(),32);
     for(char ch:nonce) if(rpc_hex(ch)<0) return false;
     wire::Batch batch;
@@ -741,6 +786,36 @@ inline bool persistent_scene_command(BaseDocument* doc) {
         }
         return true;
     };
+    // All three frame versions share one sequence/nonce ledger.
+    static SceneSessions<BaseDocument,SceneTransaction> sessions;
+    if(input.size()==offset+64) {
+        std::array<std::uint8_t,typed_wire::header_size> raw{};
+        typed_wire::Request request;
+        if(!parse(raw) || !typed_wire::decode(raw,request) || request.sequence>ob_scene::scene_limit) return false;
+        SceneNodes initial;
+        SceneMaterials materials;
+        if(resume && (!initial.visit(root->GetDown(),0,0) || !initial.precedes(request.sequence) ||
+                      !materials.collect(doc,request.sequence,initial))) return false;
+        auto* slot=sessions.acquire(doc,nonce,request.sequence,resume);
+        if(!slot) return false;
+        typed_wire::Response response;
+        auto owner=[&](const typed_wire::Request& decoded,native_call::Result& value) {
+            return typed_scene_read(doc,root,decoded,value);
+        };
+        if(!typed_wire::exchange(raw,owner,response)) { sessions.retire(*slot); return false; }
+        slot->sequence=request.sequence;
+        if(response.bytes[28]==1 || response.bytes[28]==4) sessions.retire(*slot);
+        std::string reply="OmniBridge Session Response "+nonce+" ";
+        constexpr char hex[]="0123456789abcdef";
+        for(std::size_t i=0;i<response.size;++i) {
+            const auto b=response.bytes[i];reply+=hex[b>>4];reply+=hex[b&15];
+        }
+        maxon::String receipt;
+        if(receipt.SetCString(reply.c_str())==maxon::FAILED) { sessions.retire(*slot); return false; }
+        root->SetName(receipt);
+        if(root->GetName()!=receipt) { sessions.retire(*slot); return false; }
+        return true;
+    }
     const signature_wire::ReadPolicy* direct=nullptr;
     const signature_wire::WritePolicy* write=nullptr;
     if(input.size()==offset+80) {
@@ -754,7 +829,6 @@ inline bool persistent_scene_command(BaseDocument* doc) {
     } else if(!parse(batch.frames[0])) return false;
     // The trusted host verifies the managed checkpoint before a resume.
     // The native side independently checks sequence, ownership and topology.
-    static SceneSessions<BaseDocument,SceneTransaction> sessions;
     const auto seq=wire::read_u32(batch.frames[0],4);
     if(!seq || seq>ob_scene::scene_limit) return false;
     SceneNodes initial;

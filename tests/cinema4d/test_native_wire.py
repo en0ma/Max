@@ -34,3 +34,34 @@ class NativeWireTests(unittest.TestCase):
         backend.exchange=lambda raw:b"bad"
         with self.assertRaises(ValueError):backend.read(ident,namespace+":7",(2,3))
         self.assertFalse(backend.validate("BaseObject",namespace+":7",ident,(2,3)))
+
+    def test_managed_object_reads_upgrade_without_changing_broker_contract(self):
+        from host.cinema4d.persistent_scene import RPC
+        from host.cinema4d.native_wire import managed_request,managed_response
+        import math
+        count=0
+        for op,row in RPC["_SCENE_ROWS"].items():
+            if op not in (6,11,13,15,25,37,39,40,41):continue
+            raw=RPC["scene_request"](10,op,1)
+            native=managed_request(raw,RPC)
+            self.assertEqual(native[:4],b"OB03")
+            self.assertEqual(native[8:24].hex(),row["id"][3:])
+            if "native_scalar_read" in row:
+                values=[3];tag=1;fmt="<i"
+            elif "native_numeric_read" in row:
+                values=[1.]*12;tag=4;fmt="<12d"
+            else:
+                values=[1.]*3;tag=3;fmt="<3d"
+            response=RESULT_HEADER.pack(b"OR03",10,bytes.fromhex(row["id"][3:]),1,0,tag)+struct.pack(fmt,*values)
+            legacy=managed_response(raw,native,response,RPC)
+            status,result=RPC["scene_response"](raw,legacy)
+            self.assertEqual(status,0)
+            self.assertTrue(result)
+            rejected=RESULT_HEADER.pack(b"OR03",10,bytes.fromhex(row["id"][3:]),1,2,0)
+            self.assertEqual(RPC["scene_response"](raw,managed_response(raw,native,rejected,RPC)),(4,(0,0,0)))
+            with self.assertRaises(ValueError):managed_response(raw,native,response[:4]+b"\0"*4+response[8:],RPC)
+            count+=1
+        self.assertEqual(count,9)
+        for op,ident in ((38,0),(45,1)):
+            raw=RPC["scene_request"](10,op,ident)
+            self.assertEqual(managed_request(raw,RPC)[:4],b"OB02")

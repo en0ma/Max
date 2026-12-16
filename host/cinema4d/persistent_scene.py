@@ -226,7 +226,8 @@ class LiveScene:
         self.c4d.documents.SetActiveDocument(self.doc)
         if self.c4d.documents.GetActiveDocument()!=self.doc: raise RuntimeError("active document mismatch")
         prefix="OmniBridge Resume Challenge " if self.resume_pending else "OmniBridge Session Challenge "
-        native=RPC["native_signature_request"](raw)
+        from host.cinema4d.native_wire import managed_request,managed_response
+        native=managed_request(raw,RPC)
         self.root.SetName(prefix+self.nonce+" "+native.hex())
         self.resume_pending=False
         from host.cinema4d.command_adapter import CommandContract, command_handler
@@ -241,8 +242,8 @@ class LiveScene:
         if not handler.validate({}): raise RuntimeError("native command unavailable")
         name=handler.execute({})["receipt"]
         prefix="OmniBridge Session Response "+self.nonce+" "
-        if not name.startswith(prefix) or not 48<=len(name)-len(prefix)<=240: raise RuntimeError("native session receipt missing")
-        response=bytes.fromhex(name[len(prefix):])
+        if not name.startswith(prefix) or not 48<=len(name)-len(prefix)<=256: raise RuntimeError("native session receipt missing")
+        response=managed_response(raw,native,bytes.fromhex(name[len(prefix):]),RPC)
         status,result=RPC["scene_response"](raw,response)
         if not status:
             if op in RPC["_SCENE_CATALOG"]["NUMERIC_READS"]:

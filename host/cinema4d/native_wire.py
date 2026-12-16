@@ -87,3 +87,53 @@ class WireReadBackend:
         except Exception:
             self.failed=True
             raise
+
+
+def managed_request(raw,rpc):
+    """Upgrade only already-reviewed object value reads to OB03.
+
+    Preserve the public managed contract and sequence. Contextual receivers,
+    borrowed references, writes and other operations retain OB01/OB02.
+    """
+    _,seq,op,receiver,x,y,z,index,reserved=rpc["REQ"].unpack(raw)
+    rpc["scene_validate"](raw,seq)
+    row=rpc["_SCENE_ROWS"][op]
+    if row.get("execution_strategy")!="generated_cpp" or row["effect"]!="read" or not receiver:
+        return rpc["native_signature_request"](raw)
+    if x or y or z or index or reserved or "native_resource_read" in row:
+        return rpc["native_signature_request"](raw)
+    numeric=row.get("native_numeric_read")
+    if numeric is not None and numeric["receiver"]!="object":
+        return rpc["native_signature_request"](raw)
+    return encode_request(seq,row["id"],receiver,[])
+
+def managed_response(raw,native,response,rpc):
+    """Translate verified OB03 receipts to the existing broker result contract."""
+    if native[:4]!=b"OB03":return response
+    _,seq,op,receiver,*_=rpc["REQ"].unpack(raw)
+    if native!=managed_request(raw,rpc):raise ValueError("managed typed request mismatch")
+    if len(response)>=32 and response[28] in (2,3):
+        try:decode_result(native,response)
+        except RuntimeError:
+            return rpc["RES"].pack(rpc["MAGIC"],seq,4 if response[28]==2 else 3,0,0,0)
+        raise ValueError("invalid typed rejection")
+    values=decode_result(native,response)
+    row=rpc["_SCENE_ROWS"][op]
+    numeric=row.get("native_numeric_read")
+    if numeric is not None:
+        if len(values)!=numeric["count"] or any(type(v) is not float for v in values):
+            raise ValueError("managed numeric type mismatch")
+        result=rpc["RES"].pack(rpc["MAGIC"],seq,0,len(values),0,0)+struct.pack("<"+"d"*len(values),*values)
+    elif "native_scalar_read" in row:
+        if len(values)!=1 or type(values[0]) is not int or values[0]<0:raise ValueError("managed integer type mismatch")
+        result=rpc["RES"].pack(rpc["MAGIC"],seq,0,values[0],0,0)
+    else:
+        _,codec=rpc["_vector_codec"](row)
+        if len(values)!=3 or any(type(v) is not float for v in values):raise ValueError("managed vector type mismatch")
+        scaled=[v*codec["factor"]+codec["bias"] for v in values]
+        rounded=[round(v) for v in scaled]
+        if any(abs(v-r)>1e-4 or not 0<=r<=0xffffffff for v,r in zip(scaled,rounded)):
+            raise ValueError("managed vector quantization mismatch")
+        result=rpc["RES"].pack(rpc["MAGIC"],seq,0,*rounded)
+    rpc["scene_response"](raw,result)
+    return result
