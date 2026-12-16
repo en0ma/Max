@@ -659,7 +659,7 @@ class ExternalEditor:
         doc=self.doc if doc is None else doc
         if name=="_native_reader_value":
             from host.cinema4d.sdk_methods import invoke
-            return invoke(self,args["object_id"],args["reader_id"],args["arguments"],doc=doc)
+            return invoke(self,args.get("material_id",args.get("object_id")),args["reader_id"],args["arguments"],doc=doc)
         if name=="get_skin_weights":
             from host.cinema4d.skin_weights import read
             return read(self,args,doc)

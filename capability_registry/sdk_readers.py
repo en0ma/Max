@@ -20,8 +20,10 @@ SPECS=(
     ("object","GetNext",(),"object_ref",None),
     ("point","GetPointCount",(),"count",None),
     ("point","GetPoint",("integer",),"vector","point_index"),
+    ("point","GetAllPoints",(),"vector_array",None),
     ("polygon","GetPolygonCount",(),"count",None),
     ("polygon","GetPolygon",("integer",),"polygon","polygon_index"),
+    ("polygon","GetAllPolygons",(),"polygon_array",None),
     ("spline","IsClosed",(),"boolean",None),
 )
 
@@ -38,10 +40,10 @@ def reader_contracts(policy=()):
         if type(item) is not dict or set(item)!={"receiver","method","arguments","result","guard","review_id"}:
             raise ValueError("invalid native reader policy entry")
         receiver,method,args,result,guard,review=(item[k] for k in ("receiver","method","arguments","result","guard","review_id"))
-        if (receiver not in ("node","object","point","polygon","spline") or
+        if (receiver not in ("node","object","point","polygon","spline","material") or
             type(method) is not str or not re.fullmatch(r"(Get|Is|Has)[A-Za-z0-9_]{1,100}",method) or
             type(args) is not list or args not in ([],["integer"]) or
-            result not in ("text","integer","count","boolean","float","vector","matrix","object_ref") or
+            result not in ("text","integer","count","boolean","float","vector","matrix","object_ref","material_ref","vector_array","polygon_array") or
             type(review) is not str or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}",review) or
             (receiver,method) in existing):
             raise ValueError("unsupported native reader policy")
@@ -74,6 +76,8 @@ WRITER_SPECS=(
     ("object","SetRelRot",("vector",),"get_transform","rotation",(-1e9,1e9),None),
     ("object","SetRelScale",("vector",),"get_transform","scale",(1e-6,1e6),None),
     ("object","SetName",("text",),"get_name","name",None,None),
+    ("material","SetName",("text",),"get_name","name",None,None),
+    ("polygon","SetAllPoints",("vector_array",),"get_mesh","points",(-1e9,1e9),None),
     ("point","SetPoint",("integer","vector"),"get_point","value",(-1e9,1e9),"point_index"),
     ("polygon","SetPolygon",("integer","polygon"),"get_polygon","indices",None,"polygon_index"),
 )
@@ -114,9 +118,9 @@ def local_writer_contracts(policy,readers):
             type(review) is not str or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}",review) or reader_id in used_readers):
             raise ValueError("unsupported native writer policy")
         kind=read["result"]
-        if kind not in ("integer","float","vector","boolean","text"):
+        if kind not in ("integer","float","vector","matrix","boolean","text"):
             raise ValueError("unsupported native writer value codec")
-        if kind in ("integer","float","vector"):
+        if kind in ("integer","float","vector","matrix"):
             if (type(bounds) is not list or len(bounds)!=2 or any(type(v) not in (int,float) or
                 not math.isfinite(v) or abs(v)>1e9 for v in bounds) or bounds[0]>bounds[1] or
                 (kind=="integer" and any(type(v) is not int for v in bounds))):
@@ -144,15 +148,18 @@ def native_contracts(reader_policy=(),writer_policy=()):
     import copy
     from capability_registry.external_catalog import IDENT,NAME,VECTOR,INDEX
     codecs={"integer":{"type":"integer","minimum":-2147483648,"maximum":2147483647},
-            "vector":VECTOR,"polygon":{"type":"array","minItems":3,"maxItems":4,"items":INDEX},"text":NAME,"boolean":{"type":"boolean"},"float":{"type":"number","minimum":-1e9,"maximum":1e9}}
+            "vector":VECTOR,"matrix":{"type":"array","minItems":12,"maxItems":12,"items":{"type":"number","minimum":-1e9,"maximum":1e9}},
+            "vector_array":{"type":"array","minItems":1,"maxItems":4096,"items":VECTOR},"polygon":{"type":"array","minItems":3,"maxItems":4,"items":INDEX},"text":NAME,"boolean":{"type":"boolean"},"float":{"type":"number","minimum":-1e9,"maximum":1e9}}
     rows=[]
     readers=reader_contracts(reader_policy)
     for row in readers+writer_contracts()+local_writer_contracts(writer_policy,readers):
         fields={"receiver_id":copy.deepcopy(IDENT)}
         for i,kind in enumerate(row["arguments"]):
             field=copy.deepcopy(codecs[kind])
-            if row["effect"]=="write" and kind=="vector":
+            if row["effect"]=="write" and kind in ("vector","matrix"):
                 field["items"]["minimum"],field["items"]["maximum"]=row["bounds"]
+            if row["effect"]=="write" and kind=="vector_array":
+                field["items"]["items"]["minimum"],field["items"]["items"]["maximum"]=row["bounds"]
             if kind=="integer" and i==0 and row["guard"] in ("point_index","polygon_index"):
                 field.update(minimum=0,maximum=999999)
             elif row["effect"]=="write" and kind in ("integer","float") and i==len(row["arguments"])-1:

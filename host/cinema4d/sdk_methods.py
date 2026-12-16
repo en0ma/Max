@@ -15,6 +15,7 @@ def receiver(editor,ident,doc=None):
 def supports(editor,obj,material,row):
     kind=row["receiver"]
     if kind=="node":return True
+    if kind=="material":return material
     if material:return False
     if kind=="object":return True
     cls=getattr(editor.c4d,{"point":"PointObject","polygon":"PolygonObject","spline":"SplineObject"}[kind],None)
@@ -45,8 +46,15 @@ def invoke(editor,ident,method_id,args,*,doc=None):
             raise Rejected("SDK reader index")
     function=getattr(obj,row["method"],None)
     if not callable(function):raise Rejected("SDK reader unavailable")
-    value=function(*args)
     kind=row["result"]
+    # Count before requesting a native array, so a huge scene does not
+    # allocate an unbounded Python copy just to discover its length.
+    if kind in ("vector_array","polygon_array"):
+        counter=getattr(obj,"GetPointCount" if kind=="vector_array" else "GetPolygonCount",None)
+        if not callable(counter):raise Rejected("SDK array count unavailable")
+        count=counter()
+        if type(count) is not int or not 0<=count<=4096:raise Rejected("SDK array budget")
+    value=function(*args)
     if kind=="object_ref":
         if value is None:value=""
         else:
@@ -54,6 +62,24 @@ def invoke(editor,ident,method_id,args,*,doc=None):
             matches=[ident for ident,(native,_) in zip(editor.object_order,rows) if native==value]
             if len(matches)!=1:raise Rejected("SDK result outside scoped document")
             value=editor.oid(matches[0])
+    elif kind=="material_ref":
+        if value is None:value=""
+        else:
+            _,_,materials=inventory(doc)
+            matches=[ident for ident,(native,_) in zip(editor.material_order,materials) if native==value]
+            if len(matches)!=1:raise Rejected("SDK material result outside scoped document")
+            value=editor.mid(matches[0])
+    elif kind=="vector_array":
+        if type(value) not in (list,tuple) or len(value)!=count:raise RuntimeError("SDK point array length")
+        value=[vec(v) for v in value]
+        if any(len(v)!=3 or any(not math.isfinite(n) or abs(n)>1e9 for n in v) for v in value):
+            raise RuntimeError("SDK point array result")
+    elif kind=="polygon_array":
+        if type(value) not in (list,tuple) or len(value)!=count:raise RuntimeError("SDK polygon array length")
+        value=[[p.a,p.b,p.c] if p.c==p.d else [p.a,p.b,p.c,p.d] for p in value]
+        points=obj.GetPointCount()
+        if any(type(i) is not int or not 0<=i<points for face in value for i in face):
+            raise RuntimeError("invalid native polygon array")
     elif kind=="polygon":
         value=[value.a,value.b,value.c] if value.c==value.d else [value.a,value.b,value.c,value.d]
         if any(type(i) is not int or not 0<=i<obj.GetPointCount() for i in value):
@@ -104,6 +130,19 @@ def prepare_writer(editor,args):
                 not math.isfinite(v) or not row["bounds"][0]<=v<=row["bounds"][1] for v in value)):
                 raise Rejected("SDK writer vector bounds")
             native.append(editor.c4d.Vector(*value));canonical.append(value)
+        elif kind=="matrix":
+            if (type(value) is not list or len(value)!=12 or any(type(v) not in (int,float) or
+                not math.isfinite(v) or not row["bounds"][0]<=v<=row["bounds"][1] for v in value)):
+                raise Rejected("SDK writer matrix bounds")
+            native.append(editor.c4d.Matrix(*[editor.c4d.Vector(*value[j:j+3]) for j in range(0,12,3)]))
+            canonical.append(value)
+        elif kind=="vector_array":
+            if (type(value) is not list or len(value)!=obj.GetPointCount() or not 1<=len(value)<=4096 or
+                obj.GetTags() or obj.GetNgonCount() or any(type(v) is not list or len(v)!=3 or
+                any(type(n) not in (int,float) or not math.isfinite(n) or not row["bounds"][0]<=n<=row["bounds"][1] for n in v)
+                for v in value)):
+                raise Rejected("SDK writer requires same-size tagless non-n-gon point array")
+            native.append([editor.c4d.Vector(*v) for v in value]);canonical.append(value)
         elif kind=="polygon":
             if (type(value) is not list or len(value) not in (3,4) or
                 any(type(i) is not int or not 0<=i<obj.GetPointCount() for i in value) or
@@ -117,22 +156,29 @@ def prepare_writer(editor,args):
             if type(value) is not str or not 1<=len(value)<=256 or "\0" in value:raise Rejected("SDK writer text")
             native.append(value);canonical.append(value)
         else:raise Rejected("unsupported SDK writer argument")
-    base={"object_id":args["receiver_id"]}
+    base={"material_id" if material else "object_id":args["receiver_id"]}
     if row["guard"] in ("point_index","polygon_index"):
         count=obj.GetPointCount() if row["guard"]=="point_index" else obj.GetPolygonCount()
         if type(count) is not int or not 0<=count<=1_000_000 or not 0<=values[0]<count:
             raise Rejected("SDK writer index")
         base["index"]=values[0]
     if row["readback"]=="_native_reader_value":
-        if material or obj.GetTags() or obj.GetDown() is not None:
+        if material:
+            if obj.GetFirstShader() is not None:raise Rejected("local material writer requires empty shader tree")
+        elif obj.GetTags() or obj.GetDown() is not None:
             raise Rejected("local native writer requires a static tagless leaf")
-        base={"object_id":args["receiver_id"],"reader_id":row["reader_id"],"arguments":canonical[:-1]}
+        base={"material_id" if material else "object_id":args["receiver_id"],"reader_id":row["reader_id"],"arguments":canonical[:-1]}
     function=getattr(obj,row["method"],None)
     if not callable(function):raise Rejected("SDK writer unavailable")
     reader=row["readback"];before=editor._read(reader,base)
     desired={**before,row["field"]:canonical[-1]}
     def mutate():
         function(*native)
-        if row["guard"] in ("point_index","polygon_index") or row["readback"]=="_native_reader_value":
+        if row["guard"] in ("point_index","polygon_index") or row["readback"] in ("_native_reader_value","get_mesh"):
             obj.Message(editor.c4d.MSG_UPDATE)
+        if row["readback"]=="get_mesh":
+            # Whole mesh observation supersedes earlier individual point edits.
+            for key,record in list(editor.edited.items()):
+                if record[0]=="get_point" and record[1].get("object_id")==args["receiver_id"]:
+                    del editor.edited[key]
     return reader,base,before,desired,mutate

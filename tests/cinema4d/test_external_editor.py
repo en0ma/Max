@@ -363,6 +363,11 @@ class ExternalEditorTests(unittest.TestCase):
             call("set_transform",object_id=mesh,position=[4,5,6],rotation=[0,0,0],scale=[1,1,1])
             call("replace_mesh",object_id=mesh,points=[[0,0,0],[1,0,0],[1,1,0],[0,1,0]],polygons=[[0,1,2,3]])
             write("SetPoint",2,[5,6,7])
+            with self.assertRaises(Rejected):write("SetAllPoints",[[1,2,3]])
+            self.assertEqual(write("SetAllPoints",[[0,0,0],[1,0,0],[5,6,7],[0,2,0]])["points"][3],[0,2,0])
+            material=call("inventory")["materials"][0]["material_id"]
+            material_methods=call("discover_sdk_methods",receiver_id=material)["by_name"]
+            self.assertEqual(owner.invoke(material_methods["SetName"],{"receiver_id":material,"a0":"Renamed material"}),{"name":"Renamed material"})
             write("SetName","Renamed")
             call("commit_edit_transaction")
             cp=ExternalCheckpoints(c4d,root/"cp",identity,policy_revision="fixture",editor_options={"rules":{}})
@@ -448,6 +453,8 @@ class ExternalEditorTests(unittest.TestCase):
             self.assertEqual(invoke("GetUp"),parent)
             self.assertEqual(invoke("GetPoint",2),[1.,1.,0.])
             self.assertEqual(invoke("GetPolygonCount"),1)
+            self.assertEqual(invoke("GetAllPoints"),[[0.,0.,0.],[1.,0.,0.],[1.,1.,0.],[0.,1.,0.]])
+            self.assertEqual(invoke("GetAllPolygons"),[[0,1,2,3]])
             self.assertEqual(invoke("GetName",receiver=material),"material")
             self.assertEqual(invoke("GetDown"),"")
             for arguments in ((True,),(-1,),(4,),()):
