@@ -2,7 +2,7 @@
 // Generated from capability_registry/external.py.
 #include <string_view>
 namespace omni::external {
-enum class Method { first_object, first_material, down, next_object, up, next_material, get_type, get_name, set_name, get_pos, set_pos, get_rot, set_rot, get_scale, set_scale, save_copy, get_time, set_time, get_graph, graph_root, graph_id, graph_kind, graph_find, graph_ports, graph_get_real, graph_set_real, graph_child_at, graph_connectable, graph_connect, graph_wires, get_fps, evaluate, polygonize, abs_pos, graph_create_empty, graph_asset_at, graph_add_child, description_at, parameter_get, parameter_set, graph_remove, graph_group, plugin_at, alloc_object, alloc_material, insert_object, insert_material, remove_element, free_object, free_material };
+enum class Method { first_object, first_material, down, next_object, up, next_material, get_type, get_name, set_name, get_pos, set_pos, get_rot, set_rot, get_scale, set_scale, save_copy, get_time, set_time, get_graph, graph_root, graph_id, graph_kind, graph_find, graph_ports, graph_get_real, graph_set_real, graph_child_at, graph_connectable, graph_connect, graph_wires, get_fps, evaluate, polygonize, abs_pos, graph_create_empty, graph_asset_at, graph_add_child, description_at, parameter_get, parameter_set, graph_remove, graph_group, plugin_at, alloc_object, alloc_material, insert_object, insert_material, remove_element, free_object, free_material, first_tag, next_tag, cache_message };
 struct Policy { std::string_view id; Method method; };
 inline constexpr Policy policies[]={
     {"ob:5b9a6f2df8545144839665e645f79965",Method::first_object},
@@ -55,6 +55,9 @@ inline constexpr Policy policies[]={
     {"ob:85aae6be3bd8d34a13d0616e212bcc2f",Method::remove_element},
     {"ob:164cf22380506726621f01551819d978",Method::free_object},
     {"ob:314deec9cc61c6f082e8821ea2ab5ba5",Method::free_material},
+    {"ob:64fedcb882824d2277c940abc562279b",Method::first_tag},
+    {"ob:a25b63f795dc79a55828ee7d82be6f09",Method::next_tag},
+    {"ob:d0688242bda395f100c5d9c552fd4c05",Method::cache_message},
 };
 inline const Policy* find(std::string_view id) {for(const auto& p:policies)if(p.id==id)return &p;return nullptr;}
 }

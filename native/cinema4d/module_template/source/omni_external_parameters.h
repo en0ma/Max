@@ -146,7 +146,7 @@ class ParameterOwner {
         }
         return matched?Lookup::found:Lookup::absent;
     }
-    static Status describe(BaseList2D* node,const typed_wire::Request& r,Result& out){
+    static Status describe(BaseList2D* node,const typed_wire::Request& r,Result& out,bool buttons=false){
         if(r.count!=2||!valid_arg<std::int32_t>(r.arguments[0])||!valid_arg<std::int32_t>(r.arguments[1])||
            std::get<std::int32_t>(r.arguments[1])!=0)return Status::invalid_arguments;
         const auto index=std::get<std::int32_t>(r.arguments[0]);
@@ -162,7 +162,7 @@ class ParameterOwner {
         Int32 visible=0;
         while(guard.desc->GetNext(guard.cursor,&info,id,group)){
             if(visited++>=512)return Status::failed;
-            if(!info||info->GetBool(DESC_HIDE)||id.GetDepth()<1||!supported(id[id.GetDepth()-1].dtype))continue;
+            if(!info||info->GetBool(DESC_HIDE)||id.GetDepth()<1||(!supported(id[id.GetDepth()-1].dtype)&&!(buttons&&id.GetDepth()==1&&id[0].dtype==DTYPE_BUTTON&&(id[0].id==SIMULATION_DO_CALCULATE||id[0].id==SIMULATION_DELCACHE))))continue;
             auto path=path_for(id);
             if(path.empty()||path.size()>=TextValue::max_size)continue;
             if(visible++!=index)continue;
@@ -177,6 +177,7 @@ class ParameterOwner {
         out=VoidValue{};return Status::ok;
     }
 public:
+    static Status describe_tag(BaseTag* tag,const typed_wire::Request& r,Result& out){return describe(tag,r,out,tag->GetType()==Trigidbody);}
     bool references(std::uint32_t id)const{for(const auto& e:edits)if(e.receiver==id)return true;return false;}
     bool verify(const Scope& scope)const{
         for(const auto& edit:edits){

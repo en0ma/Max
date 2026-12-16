@@ -13,7 +13,7 @@ PARAMETER_TYPES.update({"int64":{"type":"string","pattern":"^-?(0|[1-9][0-9]{0,1
     "time":{"type":"object","properties":{"numerator":{"type":"integer","minimum":-(2**53-1),"maximum":2**53-1},"denominator":{"type":"integer","minimum":1,"maximum":2**53-1}},"required":["numerator","denominator"],"additionalProperties":False}})
 PARAMETER_VALUE={"oneOf":[{"type":"object","properties":{"kind":{"const":kind},"value":schema},"required":["kind","value"],"additionalProperties":False} for kind,schema in PARAMETER_TYPES.items()]}
 PATH=r"-?[0-9]+:-?[0-9]+:-?[0-9]+(?:/-?[0-9]+:-?[0-9]+:-?[0-9]+){0,15}"
-ARG={"plugin_family":{"type":"integer","enum":[0,1],"description":"0=object, 1=material"},"plugin_index":{"type":"integer","minimum":0,"maximum":65535},
+ARG={"description_message":{"type":"string","const":"MSG_DESCRIPTION_COMMAND"},"plugin_family":{"type":"integer","enum":[0,1],"description":"0=object, 1=material"},"plugin_index":{"type":"integer","minimum":0,"maximum":65535},
      "positive_int32":{"type":"integer","minimum":1,"maximum":2147483647},
      "detached_ref":{"type":"string"},"element_or_null":{"type":["string","null"]},"text":{"type":"string","maxLength":94,"pattern":"^[ -~]*$"},"true":{"type":"boolean","const":True},
      "vector":{"type":"array","items":{"type":"number","minimum":-1e7,"maximum":1e7},"minItems":3,"maxItems":3},
@@ -36,12 +36,14 @@ RESULT={"plugin_type":{"type":["integer","null"]},"description":{"oneOf":[{"type
 class ExternalSession:
     def __init__(self,worker):
         self.worker=worker;self.scene=self;self.namespace=worker.namespace
-        self.closed=False;self.evaluated=False;self.rows={}
+        self.closed=False;self.evaluated=False;self.cache_changed=False;self.rows={}
         for row in rows():
             if (row["method"]=="get_graph" or row["method"].startswith("graph_")) and not getattr(worker,"graph_available",False):continue
             receiver={"type":"string","const":self.namespace+":document"} if row["receiver"]=="document" else {
                 "type":"string","pattern":"^"+self.namespace+r":e[1-9][0-9]{0,3}$"}
             if row["receiver"] in ("graph","graph_node"):receiver={"type":"string","pattern":"^"+self.namespace+r":g[0-9]{10}$"}
+            if row["receiver"]=="tag":receiver={"type":"string","pattern":"^"+self.namespace+r":t[0-9]{9}$"}
+            if row["method"] in ("get_type","description_at","parameter_get"):receiver={"type":"string","pattern":"^"+self.namespace+r":(e[1-9][0-9]{0,3}|t[0-9]{9})$"}
             args=[ARG[a] for a in row["arguments"]]
             row["input_schema"]={"type":"object","properties":{"receiver_id":receiver,
                 "arguments":{"type":"array","prefixItems":args,"items":False,"minItems":len(args),"maxItems":len(args)}},
@@ -57,6 +59,7 @@ class ExternalSession:
             if row["method"]=="polygonize":
                 row["verification_scope"]="static polygonized copy: polygon points/indices, hierarchy, transforms and names; not live solver state"
                 row["result_projection"]="artifact receipt for a native-owned polygonized document, not a pointer"
+            if row["method"]=="cache_message":row["verification_scope"]="rigid-body internal cache object bake/clear; native cache-mode readback only; no persisted solver-state claim"
             if row["method"]=="evaluate":row["execution_constraint"]="start at frame 0, advance sequentially; at most frame 240; authored save disabled after evaluation"
             if row["method"]=="plugin_at":row["result_projection"]="native registered plugin ID by index; 0=objects, 1=materials; null at end"
             if row["method"] in ("alloc_object","alloc_material","remove_element"):row["ownership"]="detached resource; transfer or free before further edits"
@@ -82,7 +85,10 @@ class ExternalSession:
             if re.fullmatch(self.namespace+r":g[0-9]{10}",value):
                 n=int(value.split(":g")[1])
                 if 0x80000000<n<=0xffffffff:return n
-        elif re.fullmatch(self.namespace+r":e[1-9][0-9]{0,3}",value):
+        elif re.fullmatch(self.namespace+r":t[0-9]{9}",value):
+            n=int(value.split(":t")[1])
+            if (row["receiver"]=="tag" or row.get("method") in ("get_type","description_at","parameter_get")) and 0x20000000<n<0x30000000:return n
+        elif row["receiver"]!="tag" and re.fullmatch(self.namespace+r":e[1-9][0-9]{0,3}",value):
             n=int(value.split(":e")[1])
             if 1<=n<=9999:return n
         raise ValueError("foreign external receiver")
@@ -95,13 +101,16 @@ class ExternalSession:
         row=self.rows.get(ident)
         if self.closed or row is None or type(args) is not dict or set(args)!={"receiver_id","arguments"}:raise ValueError("external call fields")
         self.receiver(row,args["receiver_id"])
-        if self.evaluated and row["effect"]=="write" and row["method"] not in ("evaluate","polygonize","set_time"):
+        if (self.evaluated or self.cache_changed) and row["effect"]=="write" and row["method"] not in ("evaluate","polygonize","set_time","cache_message"):
+            raise ValueError("simulation cache state cannot be saved as authored state")
+        if self.evaluated and row["method"]=="cache_message":
             raise ValueError("evaluated document cannot be saved as authored state")
         if row["method"]=="polygonize" and not self.evaluated:raise ValueError("evaluation required before polygonized export")
         values=args["arguments"]
         if type(values) is not list or len(values)!=len(row["arguments"]):raise ValueError("external argument arity")
         for k,v in zip(row["arguments"],values):
-            if k=="text":text_bytes(v);valid=True
+            if k=="description_message":valid=type(v) is str and v=="MSG_DESCRIPTION_COMMAND"
+            elif k=="text":text_bytes(v);valid=True
             elif k=="sdk_id":valid=type(v) is str and len(v)<=94 and re.fullmatch(r"[A-Za-z0-9._@-]+",v) is not None
             elif k in ("asset_index","plugin_index"):valid=type(v) is int and 0<=v<65536
             elif k=="plugin_family":valid=type(v) is int and v in (0,1)
@@ -175,12 +184,15 @@ class ExternalSession:
         elif len(result)==1:
             value=result[0]
             if codec=="resource":
-                if type(value) is not ResourceArgument or not (0<=value.id<=9999 or 0x40000000<value.id<0x7ffffffe or 0x80000000<value.id<=0xffffffff):raise RuntimeError("external resource receipt")
-                prefix=":g" if value.id>0x80000000 else ":d" if value.id>0x40000000 else ":e"
+                if type(value) is not ResourceArgument or not (0<=value.id<=9999 or 0x20000000<value.id<0x30000000 or 0x40000000<value.id<0x7ffffffe or 0x80000000<value.id<=0xffffffff):raise RuntimeError("external resource receipt")
+                prefix=":g" if value.id>0x80000000 else ":d" if value.id>0x40000000 else ":t" if value.id>0x20000000 else ":e"
                 value=(self.namespace+prefix+str(value.id)) if value.id else None
             elif type(value) is not {"text":str,"optional_text":str,"plugin_type":int,"int32":int,"seconds":float,"real":float,"bool":bool}[codec]:raise RuntimeError("external result codec")
         else:raise RuntimeError("external result arity")
         out={"value":value}
+        if row["method"]=="cache_message":
+            if value is not True:raise RuntimeError("native cache-mode receipt")
+            self.cache_changed=True
         if row["method"]=="evaluate":
             if value is not True:raise RuntimeError("native evaluation receipt")
             self.evaluated=True

@@ -5,6 +5,7 @@
 #include "omni_native_artifacts.h"
 #include "omni_cinema_parameters.h"
 #include <vector>
+#include "c4d_simulation/description/ocache.h"
 #if __has_include("omni_graph_build_config.h")
 #include "omni_graph_build_config.h"
 #endif
@@ -170,6 +171,7 @@ public:
 #endif
 #include "omni_external_parameters.h"
 #include "omni_external_structure.h"
+#include "omni_external_simulation.h"
 namespace omni::external {
 class Owner {
     BaseDocument* doc;
@@ -178,6 +180,8 @@ class Owner {
     GraphOwner graphs;
     ParameterOwner parameters;
     StructureOwner structure;
+    TagOwner tags;
+    bool cache_changed=false;
     bool ready=false;
     bool saved=false;
     Int32 evaluated_frame=-1;
@@ -245,7 +249,7 @@ class Owner {
         Observation before;
         Observation after;
         Observation current;
-        if(saved||structure.pending()||!before.collect(doc,scope)||!graphs.verify(scope)||!parameters.verify(scope))return false;
+        if(saved||cache_changed||structure.pending()||!before.collect(doc,scope)||!graphs.verify(scope)||!parameters.verify(scope))return false;
         const auto temp=directory/"external-staged.c4d";
         const auto target=directory/"external-result.c4d";
         if(fs::exists(temp)||fs::is_symlink(temp)||fs::exists(target)||fs::is_symlink(target))return false;
@@ -272,10 +276,25 @@ public:
         Scope scope;
         if(!scope.collect(doc,&initial)||!initial.same_members(scope))return Status::failed;
         const auto method=policy->method;
-        if(evaluated()&&(method==Method::save_copy||method==Method::set_name||method==Method::set_pos||
+        if(method==Method::cache_message){
+            if(evaluated()||structure.pending())return Status::invalid_arguments;
+            return tags.message(doc,scope,r,out,graphs,cache_changed);
+        }
+        if(method==Method::first_tag||method==Method::next_tag||TagOwner::is_tag(r.receiver)){
+            if(structure.pending())return Status::invalid_arguments;
+            return tags.read(scope,method,r,out,parameters,graphs);
+        }
+        // Invalidate borrowed tag identities before every possible mutation.
+        if(method==Method::set_name||method==Method::set_pos||method==Method::set_rot||
+           method==Method::set_scale||method==Method::set_time||method==Method::parameter_set||
+           method==Method::graph_set_real||method==Method::graph_connect||method==Method::graph_create_empty||
+           method==Method::graph_add_child||method==Method::graph_remove||method==Method::graph_group||
+           method==Method::evaluate||method==Method::polygonize||method==Method::save_copy||
+           (StructureOwner::handles(method)&&method!=Method::plugin_at))tags.invalidate();
+        if((evaluated()||cache_changed)&&(method==Method::save_copy||method==Method::set_name||method==Method::set_pos||
            method==Method::set_rot||method==Method::set_scale||method==Method::graph_set_real||method==Method::graph_connect||method==Method::graph_create_empty||method==Method::graph_add_child||method==Method::parameter_set||method==Method::graph_remove||method==Method::graph_group))return Status::invalid_arguments;
         if(StructureOwner::handles(method)){
-            if(evaluated()&&method!=Method::plugin_at)return Status::invalid_arguments;
+            if((evaluated()||cache_changed)&&method!=Method::plugin_at)return Status::invalid_arguments;
             return structure.invoke(doc,initial,scope,method,r,out,graphs,parameters);
         }
         if(structure.pending()&&method!=Method::first_object&&method!=Method::first_material&&method!=Method::get_type&&method!=Method::get_name&&

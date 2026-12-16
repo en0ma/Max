@@ -188,7 +188,10 @@ SPECS = [
 {"method":"insert_material","signature":"BaseDocument::InsertMaterial(BaseMaterial*,BaseMaterial*,Bool) -> void","receiver":"document","effect":"write","args":["detached_ref","element_or_null","false"],"result":"resource"},
 {"method":"remove_element","signature":"GeListNode::Remove() -> void","receiver":"element","effect":"write","args":[],"result":"resource"},
 {"method":"free_object","signature":"BaseObject::Free(BaseObject*&) static -> void","receiver":"document","effect":"write","args":["detached_ref"],"result":"void"},
-{"method":"free_material","signature":"BaseMaterial::Free(BaseMaterial*&) static -> void","receiver":"document","effect":"write","args":["detached_ref"],"result":"void"}
+{"method":"free_material","signature":"BaseMaterial::Free(BaseMaterial*&) static -> void","receiver":"document","effect":"write","args":["detached_ref"],"result":"void"},
+{"method":"first_tag","signature":"BaseObject::GetFirstTag() const -> const BaseTag*","receiver":"object","effect":"read","args":[],"result":"resource"},
+{"method":"next_tag","signature":"BaseTag::GetNext() const -> const BaseTag*","receiver":"tag","effect":"read","args":[],"result":"resource"},
+{"method":"cache_message","signature":"C4DAtom::Message(Int32,void*) -> Bool","receiver":"tag","effect":"write","args":["description_message","desc_path"],"result":"bool"}
 ]
 
 def rows():
