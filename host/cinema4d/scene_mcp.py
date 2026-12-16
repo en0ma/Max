@@ -49,7 +49,7 @@ def transaction_after(active,op):
         raise Rejected("invalid transaction operation")
     return True if op==33 else False if op in (34,35) else active
 
-def register(server,session,manifest=None,*,start_sequence=0,namespace=None,discovery=None,enabled_opcodes=None):
+def register(server,session,manifest=None,*,start_sequence=0,namespace=None,discovery=None,enabled_opcodes=None,runtime_inventory=None):
     if type(start_sequence) is not int or not 0<=start_sequence<RPC["SCENE_MAX"]:
         raise ValueError("invalid starting sequence")
     rows=lab_catalog(manifest)
@@ -67,6 +67,8 @@ def register(server,session,manifest=None,*,start_sequence=0,namespace=None,disc
     if len(namespace)!=32 or any(c not in "0123456789abcdef" for c in namespace):
         raise ValueError("invalid session namespace")
     discovered={} if discovery is None else discovery.rows
+    observed={} if runtime_inventory is None else runtime_inventory["rows"]
+    if set(observed)&(set(by_id)|set(discovered)):raise ValueError("runtime observation identity collision")
     if set(discovered)&set(by_id):raise ValueError("duplicate installed native identity")
     if discovery is not None:
         if discovery.namespace!=namespace or discovery.scene.seq!=start_sequence or not callable(getattr(session,"invoke_discovery",None)):
@@ -331,17 +333,21 @@ def register(server,session,manifest=None,*,start_sequence=0,namespace=None,disc
             raise
 
     @server.tool()
-    def search_capabilities(query:str="")->CatalogResult:
-        """Search reviewed capabilities by name, description or SDK symbol."""
+    def search_capabilities(query:str="",include_observed:bool=False)->CatalogResult:
+        """Search reviewed capabilities; opt in to non-invocable registered command observations."""
         if len(query)>128: raise ValueError("query too long")
         if query in by_id or query in discovered:
             return CatalogResult(capabilities=[(by_id if query in by_id else discovered)[query]])
+        if query in observed:return CatalogResult(capabilities=[observed[query]])
         words=query.casefold().split()
+        candidates=[r for r in observed.values() if all(w in (r["name"]+" "+r["description"]+" "+str(r["command_id"])).casefold() for w in words)][:50] if include_observed and words else []
         return CatalogResult(capabilities=[r for r in rows if all(w in " ".join([r["name"],r["description"],*r["native_symbols"],*r.get("host_api_symbols",[])]).casefold() for w in words)]+
-            [r for r in discovered.values() if all(w in r["signature"].casefold() for w in words)])
+            [r for r in discovered.values() if all(w in r["signature"].casefold() for w in words)]+candidates)
     @server.tool()
     def describe_capability(capability_id:str)->DescriptionResult:
         """Return capability ID and schema compiled from the reviewed Genome wire contract."""
+        if capability_id in observed:
+            return DescriptionResult(capability=observed[capability_id],input_schema={"not":{}},output_schema={"not":{}})
         if capability_id in discovered:
             row=discovered[capability_id]
             inputs,outputs=discovered_schemas(row)

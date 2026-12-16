@@ -43,6 +43,7 @@ class NativeProcess:
         self.process=process;self.timeout=timeout;self.checkpoint=checkpoint;self.identity=None
         self.namespace=checkpoint["namespace"] if checkpoint else self.nonce
         self.external=external;self.graph_available=False;self.discovery_marker=None
+        self.runtime_inventory=None
         self.sequence=checkpoint["sequence"] if checkpoint else 0;self.failed=False
         self.lock=RLock();self.preview=None;self.scene=None
     def wait(self,name,limit):
@@ -180,14 +181,20 @@ def launch(args):
         if digest(source,512*1024*1024)!=digest(directory/"external-input.c4d",512*1024*1024):raise ValueError("external input changed during staging")
     env={**rpc.child_environment(os.environ),"g_additionalModulePath":str(module)}
     with tempfile.TemporaryFile() as log:
-        process=subprocess.Popen([str(exe),"-omnibridge-native-lab",str(directory)],env=env,
+        inventory=bool(getattr(args,"runtime_inventory",False))
+        mode="-omnibridge-native-inventory" if inventory else "-omnibridge-native-lab"
+        process=subprocess.Popen([str(exe),mode,str(directory)],env=env,
             stdin=subprocess.DEVNULL,stdout=log,stderr=log)
         worker=NativeProcess(directory,process,checkpoint=checkpoint,external=getattr(args,"input",None) is not None)
         try:
             timeout=getattr(args,"startup_timeout",60)
             if type(timeout) is not int or not 1<=timeout<=1800:raise ValueError("native startup timeout")
             worker.timeout=timeout
-            try:version=worker.ready()
+            try:
+                version=worker.ready()
+                if inventory:
+                    from host.cinema4d.runtime_inventory import parse,MAX_BYTES
+                    worker.runtime_inventory=parse(worker.wait("runtime-inventory.private",MAX_BYTES),worker.nonce,version)
             except BaseException:
                 worker.failed=True
                 raise
@@ -207,6 +214,7 @@ def main():
     parser.add_argument("--confirm-authorized-host",action="store_true")
     parser.add_argument("--input",type=Path,help="Trusted local C4D document; edit a staged copy only")
     parser.add_argument("--resume",type=Path,help="Trusted local native checkpoint directory")
+    parser.add_argument("--runtime-inventory",action="store_true",help="Observe public registered commands and aggregate native reflection at startup")
     parser.add_argument("--contextual",action="store_true",help="Opt in to reviewed timeline/cache SDK signatures")
     parser.add_argument("--discovery-object-evidence",type=Path)
     parser.add_argument("--discovery-link-evidence",type=Path)
@@ -256,6 +264,6 @@ def main():
                 from host.cinema4d.contextual_session import ContextualSession
                 discovery=ContextualSession(worker)
                 session.discovery=discovery
-            register(server,session,manifest,start_sequence=worker.sequence,namespace=worker.namespace,enabled_opcodes=[] if args.input else enabled_opcodes(manifest),discovery=discovery)
+            register(server,session,manifest,start_sequence=worker.sequence,namespace=worker.namespace,enabled_opcodes=[] if args.input else enabled_opcodes(manifest),discovery=discovery,runtime_inventory=worker.runtime_inventory)
             server.run(transport="stdio")
 if __name__=="__main__":main()

@@ -25,6 +25,12 @@ else()
 }
 ]=])
 endif()
+set(omni_command_registry_available 0)
+if(IS_DIRECTORY "${CMAKE_SOURCE_DIR}/frameworks/command.framework")
+    set(omni_command_registry_available 1)
+    string(REPLACE "\"core.framework\"" "\"core.framework\", \"command.framework\"" target_settings "${target_settings}")
+endif()
+message(STATUS "OmniBridge optional command registry: ${omni_command_registry_available}")
 message(STATUS "OmniBridge optional native graph frameworks: ${omni_graph_available}")
 configure_file("${CMAKE_CURRENT_LIST_DIR}/omni_graph_build_config.h.in"
                "${CMAKE_CURRENT_LIST_DIR}/../source/omni_graph_build_config.h" @ONLY)

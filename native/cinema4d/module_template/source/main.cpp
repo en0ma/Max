@@ -123,12 +123,14 @@ Bool cinema::PluginMessage(Int32 id, void* data)
     if(id==C4DPL_COMMANDLINEARGS && data) {
         auto* args=static_cast<C4DPL_CommandLineArgs*>(data);
         for(Int32 i=0;i<args->argc;++i) {
-            if(!args->argv[i] || std::strcmp(args->argv[i],"-omnibridge-native-lab")!=0) continue;
+            if(!args->argv[i])continue;
+            const bool inventory=std::strcmp(args->argv[i],"-omnibridge-native-inventory")==0;
+            if(!inventory&&std::strcmp(args->argv[i],"-omnibridge-native-lab")!=0)continue;
             args->argv[i]=nullptr;
             if(i+1>=args->argc || !args->argv[i+1]) return false;
             const std::string workspace(args->argv[i+1]);
             args->argv[i+1]=nullptr;
-            const bool ok=omni::run_native_worker(workspace);
+            const bool ok=omni::run_native_worker(workspace,inventory);
             SetExitCode(ok?0:1);
             return ok;
         }

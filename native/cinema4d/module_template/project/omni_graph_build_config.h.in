@@ -1,2 +1,4 @@
 #pragma once
 #define OMNI_GRAPH_AVAILABLE @omni_graph_available@
+
+#define OMNI_COMMAND_REGISTRY_AVAILABLE @omni_command_registry_available@

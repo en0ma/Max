@@ -241,3 +241,32 @@ class NativeMcpTests(unittest.TestCase):
             inputs,outputs=schemas(row)
             self.assertIn(":e",inputs["properties"]["receiver_id"]["pattern"])
             self.assertIn(":e",outputs["properties"]["value"]["items"]["oneOf"][1]["pattern"])
+
+
+    def test_runtime_inventory_is_correlated_and_never_an_execution_route(self):
+        from host.cinema4d.runtime_inventory import parse
+        from host.cinema4d.native_jobs import LocalTools
+        from host.cinema4d.scene_mcp import register
+        from types import SimpleNamespace
+        from threading import RLock
+        ns="a"*32
+        raw=(f"OBI1 {ns} 2027000\nC 123 537562646976696465 -\n"
+             "P 3 1 0 0 1\nR 5 1 1 1 1 1 1 0\nI 1\nM -1 0\nEND\n").encode()
+        inventory=parse(raw,ns,"2027000")
+        self.assertEqual(inventory["summary"]["public_reflection_probe"],"unavailable")
+        key="observed:classic-command:123"
+        self.assertFalse(inventory["rows"][key]["invocable"])
+        for malformed in (raw.replace(b"P 3 1",b"P 3 2"),raw.replace(b"R 5",b"R 6"),
+                          raw.replace(b"C 123",b"C -123"),raw.replace(b"END",b"BAD")):
+            with self.assertRaises(ValueError):parse(malformed,ns,"2027000")
+        with self.assertRaises(ValueError):parse(raw,"b"*32,"2027000")
+        tools=LocalTools()
+        session=SimpleNamespace(lock=RLock())
+        register(tools,session,namespace=ns,enabled_opcodes=[],runtime_inventory=inventory)
+        self.assertEqual(len(tools.functions),4)
+        search=tools.functions["search_capabilities"]
+        self.assertEqual(search("Subdivide").capabilities,[])
+        self.assertEqual(search("Subdivide",True).capabilities[0]["id"],key)
+        description=tools.functions["describe_capability"](key)
+        self.assertEqual(description.input_schema,{"not":{}})
+        with self.assertRaises(ValueError):tools.functions["invoke_capability"](key,{})

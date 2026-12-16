@@ -5,6 +5,7 @@
 #include "omni_persistent_scene.h"
 #include "omni_native_artifacts.h"
 #include "omni_external_owner.h"
+#include "omni_runtime_inventory.h"
 #include <filesystem>
 #include <fstream>
 #include <chrono>
@@ -95,7 +96,7 @@ inline bool exchange(BaseDocument* doc,const std::string& nonce,const std::strin
     return !result.empty();
 }
 }
-inline bool run_native_worker(const std::string& workspace) {
+inline bool run_native_worker(const std::string& workspace,bool inventory=false) {
     using namespace native_worker;
     // This intentionally owns the main thread for a dedicated command-line
     // process. It must never block an ordinary Cinema 4D GUI session.
@@ -148,6 +149,10 @@ inline bool run_native_worker(const std::string& workspace) {
             if(!root)return false;
             owned.doc->InsertObject(root,nullptr,nullptr);
             root->SetName(maxon::String("OmniBridge Native Scene"));
+        }
+        if(inventory){
+            std::string receipt;
+            if(!runtime_inventory::collect(nonce,receipt)||!publish(directory/"runtime-inventory.private",receipt))return false;
         }
         if(external_input) {
             external::Owner external_owner(owned.doc,directory);
