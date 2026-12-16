@@ -210,7 +210,12 @@ SPECS = [
 {"method":"insert_under","signature":"GeListNode::InsertUnder(GeListNode*) -> void","receiver":"detached_shader","effect":"write","args":["shader_ref"],"result":"resource"},
 {"method":"modeling_command","signature":"SendModelingCommand(Int32,ModelingCommandData&) -> Bool","receiver":"object","effect":"write","args":["modeling_symbol","modeling_mode","modeling_selection","modeling_settings"],"result":"bool"},
 {"method":"alloc_polygon","signature":"PolygonObject::Alloc(Int32,Int32) static -> PolygonObject*","receiver":"document","effect":"write","args":["mesh_points","mesh_faces","mesh_coordinates","mesh_indices"],"result":"resource"},
-{"method":"resize_polygon","signature":"PolygonObject::ResizeObject(Int32,Int32) -> Bool","receiver":"object","effect":"write","args":["mesh_points","mesh_faces","mesh_coordinates","mesh_indices"],"result":"bool"}
+{"method":"resize_polygon","signature":"PolygonObject::ResizeObject(Int32,Int32) -> Bool","receiver":"object","effect":"write","args":["mesh_points","mesh_faces","mesh_coordinates","mesh_indices"],"result":"bool"},
+{"method":"mesh_point_count","signature":"PointObject::GetPointCount() const -> Int32","receiver":"object","effect":"read","args":[],"result":"int32"},
+{"method":"mesh_face_count","signature":"PolygonObject::GetPolygonCount() const -> Int32","receiver":"object","effect":"read","args":[],"result":"int32"},
+{"method":"mesh_point_slice","signature":"PointObject::GetPointR() const -> const Vector*","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"real_buffer"},
+{"method":"mesh_face_slice","signature":"PolygonObject::GetPolygonR() const -> const CPolygon*","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"index_buffer"},
+{"method":"mesh_group_slice","signature":"PolygonObject::GetPolygonTranslationMap(Int32&,Int32*&) -> Bool","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"index_buffer"}
 ]
 
 def rows():

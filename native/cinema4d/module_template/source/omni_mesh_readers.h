@@ -1,0 +1,55 @@
+#pragma once
+namespace omni::external::mesh_readers {
+inline bool handles(Method m){
+    return m==Method::mesh_point_count||m==Method::mesh_face_count||
+        m==Method::mesh_point_slice||m==Method::mesh_face_slice||m==Method::mesh_group_slice;
+}
+inline Status invoke(const Scope& scope,Method method,const typed_wire::Request& r,Result& out){
+    const auto* entry=scope.get(r.receiver);
+    if(!entry||!entry->object||!entry->object->IsInstanceOf(Opoint))return Status::invalid_receiver;
+    const bool point=method==Method::mesh_point_slice||method==Method::mesh_point_count;
+    if(!point&&!entry->object->IsInstanceOf(Opolygon))return Status::invalid_receiver;
+    auto* points=static_cast<PointObject*>(entry->object);
+    auto* polygons=point?nullptr:static_cast<PolygonObject*>(entry->object);
+    const auto live=point?points->GetPointCount():polygons->GetPolygonCount();
+    if(live<0||live>65536)return Status::invalid_arguments;
+    if(method==Method::mesh_point_count||method==Method::mesh_face_count){
+        if(r.count)return Status::invalid_arguments;
+        out=std::array<std::int32_t,1>{live};return Status::ok;
+    }
+    if(r.count!=2||!valid_arg<std::int32_t>(r.arguments[0])||!valid_arg<std::int32_t>(r.arguments[1]))return Status::invalid_arguments;
+    const auto offset=std::get<std::int32_t>(r.arguments[0]);
+    const auto count=std::get<std::int32_t>(r.arguments[1]);
+    const std::size_t width=point?3:method==Method::mesh_face_slice?4:1;
+    if(offset<0||offset>live||count<1||count>live-offset||static_cast<std::size_t>(count)>native_call::bulk_limit/width)return Status::invalid_arguments;
+    if(point){
+        const auto* array=points->GetPointR();
+        if(!array)return Status::failed;
+        native_call::RealBuffer copied;
+        copied.values.reserve(static_cast<std::size_t>(count)*3);
+        for(Int32 i=offset;i<offset+count;++i)
+            for(auto x:{array[i].x,array[i].y,array[i].z})copied.values.push_back(x);
+        if(!native_call::valid_buffer(copied))return Status::failed;
+        out=std::move(copied);return Status::ok;
+    }
+    native_call::IndexBuffer copied;
+    copied.values.reserve(static_cast<std::size_t>(count)*width);
+    if(method==Method::mesh_face_slice){
+        const auto* array=polygons->GetPolygonR();
+        const auto point_count=polygons->GetPointCount();
+        if(!array||point_count<0||point_count>65536)return Status::failed;
+        for(Int32 i=offset;i<offset+count;++i){
+            for(auto x:{array[i].a,array[i].b,array[i].c,array[i].d}){
+                if(x<0||x>=point_count)return Status::failed;
+                copied.values.push_back(x);
+            }
+        }
+    }else{
+        std::vector<Int32> groups;
+        if(!mesh_topology::groups(polygons,groups)||groups.size()!=static_cast<std::size_t>(live))return Status::failed;
+        copied.values.insert(copied.values.end(),groups.begin()+offset,groups.begin()+offset+count);
+    }
+    if(!native_call::valid_buffer(copied))return Status::failed;
+    out=std::move(copied);return Status::ok;
+}
+}

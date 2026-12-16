@@ -90,3 +90,17 @@ class ModelingTests(unittest.TestCase):
         args={"receiver_id":w.namespace+":e1","arguments":["MCOMMAND_MAKEEDITABLE","all",[],{}]}
         self.assertEqual(s.invoke(ident,args)["result"]["value"],w.namespace+":d1073741825")
         with self.assertRaises(ValueError):s.prepare(ident,{**args,"arguments":["MCOMMAND_MAKEEDITABLE","polygon",[1],{}]})
+
+    def test_counted_native_mesh_readback_slices(self):
+        class Reader(Worker):
+            def exchange_contextual(self,ident,receiver,args):
+                super().exchange_contextual(ident,receiver,args)
+                return "verified",[IndexBufferArgument((0,1,2,2)) if args==[0,1] else RealBufferArgument((1.,2.,3.,4.,5.,6.))]
+        w=Reader();s=ExternalSession(w)
+        ids={r["method"]:r["id"] for r in s.rows.values()}
+        args={"receiver_id":w.namespace+":e1","arguments":[0,2]}
+        self.assertEqual(s.invoke(ids["mesh_point_slice"],args)["result"]["value"],[1.,2.,3.,4.,5.,6.])
+        self.assertEqual(s.invoke(ids["mesh_face_slice"],{**args,"arguments":[0,1]})["result"]["value"],[0,1,2,2])
+        for bad in ([-1,1],[0,0],[0,1366],[65535,2],[False,1]):
+            with self.assertRaises(ValueError):s.prepare(ids["mesh_point_slice"],{**args,"arguments":bad})
+        with self.assertRaises(RuntimeError):s.invoke(ids["mesh_group_slice"],{**args,"arguments":[0,1]})

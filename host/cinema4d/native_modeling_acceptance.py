@@ -42,6 +42,7 @@ def run_modeling(args,expected_identity):
         bulk=value(call,"insert_object",doc,owned,None,None,False,True)
         call("set_name",bulk,"Native bulk fixture",True)
         if not value(call,"resize_polygon",bulk,4,2,points,[0,1,2,2,0,2,3,3]):raise RuntimeError("native bulk resize failed")
+        if value(call,"mesh_point_count",bulk)!=4 or value(call,"mesh_face_count",bulk)!=2 or value(call,"mesh_point_slice",bulk,0,4)!=points or value(call,"mesh_face_slice",bulk,0,2)!=[0,1,2,2,0,2,3,3] or value(call,"mesh_group_slice",bulk,0,2)!=[0,1]:raise RuntimeError("native bulk readback failed")
         if value(call,"modeling_command",bulk,"MCOMMAND_SELECTINVERSE","point",[0],{})!=[1,2,3]:raise RuntimeError("native point selection failed")
         cube=value(call,"insert_object",doc,value(call,"alloc_object",doc,5159),None,None,False,True)
         call("set_name",cube,"Native conversion source",True)
@@ -61,6 +62,12 @@ def run_modeling(args,expected_identity):
         if value(call,"modeling_command",mesh,"MCOMMAND_SUBDIVIDE","all",[],{
                 "MDATA_SUBDIVIDE_SUB":1,"MDATA_SUBDIVIDE_SIMPLESUB":1,"MDATA_SUBDIVIDE_HYPER":False}) is not True:
             raise RuntimeError("native subdivision not verified")
+        face_count=value(call,"mesh_face_count",mesh)
+        point_count=value(call,"mesh_point_count",mesh)
+        if face_count<=2 or point_count<=4:raise RuntimeError("modeling did not grow mesh")
+        faces=value(call,"mesh_face_slice",mesh,0,face_count)
+        points=value(call,"mesh_point_slice",mesh,0,point_count)
+        groups=value(call,"mesh_group_slice",mesh,0,face_count)
         receipt=call("save_copy",doc)
         if receipt["value"] is not True:raise RuntimeError("native modeled geometry save failed")
         artifact=receipt["artifact"]
@@ -85,6 +92,8 @@ def run_modeling(args,expected_identity):
         # geometry and can be used by another native modeling operation.
         if not mesh or value(call,"get_type",mesh)!=5100:
             raise RuntimeError("modeled native polygon object missing after reopen")
+        if value(call,"mesh_face_count",mesh)!=face_count or value(call,"mesh_point_count",mesh)!=point_count or value(call,"mesh_face_slice",mesh,0,face_count)!=faces or value(call,"mesh_point_slice",mesh,0,point_count)!=points or value(call,"mesh_group_slice",mesh,0,face_count)!=groups:
+            raise RuntimeError("fresh process modeled geometry differs")
         if value(call,"modeling_command",mesh,"MCOMMAND_TRIANGULATE","all",[],{}) is not True:
             raise RuntimeError("reopened geometry not usable by native command")
     return {"native_bulk_geometry_verified":True,"native_conversion_ownership_verified":True,"native_extrusion_verified":True,"native_triangulation_verified":True,

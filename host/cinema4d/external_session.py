@@ -37,6 +37,7 @@ ARG={"description_message":{"type":"string","const":"MSG_DESCRIPTION_COMMAND"},"
      "graph_array":{"type":"array","minItems":1,"maxItems":16,"uniqueItems":True,"items":{"type":"string"}},
      "description_index":{"type":"integer","minimum":0,"maximum":511},"none_flags":{"type":"integer","const":0},
      "desc_path":{"type":"string","maxLength":94,"pattern":"^"+PATH+"$"},"parameter_value":PARAMETER_VALUE}
+ARG.update({"mesh_offset":{"type":"integer","minimum":0,"maximum":65535},"mesh_slice_count":{"type":"integer","minimum":1,"maximum":4096}})
 ARG.update({"mesh_points":{"type":"integer","minimum":3,"maximum":1365},
     "mesh_faces":{"type":"integer","minimum":1,"maximum":1024},
     "mesh_coordinates":{"type":"array","minItems":9,"maxItems":4095,"items":{"type":"number","minimum":-1e7,"maximum":1e7}},
@@ -48,7 +49,9 @@ ARG.update({"modeling_symbol":{"type":"string","enum":list(COMMANDS)},
 RESULT={"plugin_type":{"type":["integer","null"]},"description":{"oneOf":[{"type":"null"},{"type":"object","properties":{"path":{"type":"string"},"label":{"type":"string"}},"required":["path","label"],"additionalProperties":False}]},
         "parameter_value":PARAMETER_VALUE,"optional_text":{"type":["string","null"]},"text":{"type":"string"},"int32":{"type":"integer"},"resource":{"type":["string","null"]},
         "void":{"type":"null"},"vector":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
-        "seconds":{"type":"number"},"real":{"type":"number"},"bool":{"type":"boolean"}}
+        "seconds":{"type":"number"},"real":{"type":"number"},"bool":{"type":"boolean"},
+        "real_buffer":{"type":"array","items":{"type":"number"},"maxItems":4096},
+        "index_buffer":{"type":"array","items":{"type":"integer","minimum":0,"maximum":65535},"maxItems":4096}}
 
 class ExternalSession:
     def __init__(self,worker):
@@ -94,6 +97,9 @@ class ExternalSession:
             if row["method"]=="graph_group":row["execution_constraint"]="selected live sibling nodes at any editable depth; journaled crossing wires require separate route verification"
             if row["method"]=="graph_remove":row["execution_constraint"]="editable nested node; subtree and affected journal entries removed; root is protected"
             if row["method"]=="graph_wires":row["result_projection"]="SDK value wire mode, not the full Wires struct"
+            if row["method"] in ("mesh_point_slice","mesh_face_slice","mesh_group_slice"):
+                row["result_projection"]="Counted slice of current native data; point=3 components, face=4 indices (triangle repeats c), group=canonical N-gon group per face"
+                row["execution_constraint"]="Use current point/face count before slicing; component indices expire when topology changes; no native pointers returned"
             if row["method"] in ("alloc_polygon","resize_polygon"):
                 row["native_symbols"]=["PolygonObject::Alloc" if row["method"]=="alloc_polygon" else "PolygonObject::ResizeObject","GetPointW","GetPolygonW","Message","GetPointR","GetPolygonR"]
                 row["result_projection"]="Complete counted point/triangle-quad buffers with native readback; allocation returns a detached lease"
@@ -154,6 +160,12 @@ class ExternalSession:
             return ident,args
         if row["method"]=="modeling_command":
             modeling_request(*values)
+            return ident,args
+        if row["method"] in ("mesh_point_slice","mesh_face_slice","mesh_group_slice"):
+            offset,count=values
+            width={"mesh_point_slice":3,"mesh_face_slice":4,"mesh_group_slice":1}[row["method"]]
+            if type(offset) is not int or not 0<=offset<65536 or type(count) is not int or not 1<=count<=4096//width or offset+count>65536:
+                raise ValueError("native mesh slice bounds")
             return ident,args
         for k,v in zip(row["arguments"],values):
             if k=="description_message":valid=type(v) is str and v=="MSG_DESCRIPTION_COMMAND"
@@ -265,6 +277,14 @@ class ExternalSession:
             if len(result)!=1 or type(result[0]) is not IndexBufferArgument:raise RuntimeError("native selection receipt")
             value=list(result[0].values)
             if len(value)>4096 or len(set(value))!=len(value) or any(type(i) is not int or not 0<=i<65536 for i in value):raise RuntimeError("native selection result bounds")
+        elif codec in ("real_buffer","index_buffer"):
+            width={"mesh_point_slice":3,"mesh_face_slice":4,"mesh_group_slice":1}[row["method"]]
+            kind=RealBufferArgument if codec=="real_buffer" else IndexBufferArgument
+            if len(result)!=1 or type(result[0]) is not kind or len(result[0].values)!=args["arguments"][1]*width:
+                raise RuntimeError("native mesh slice receipt")
+            value=list(result[0].values)
+            if codec=="index_buffer" and any(type(i) is not int or not 0<=i<65536 for i in value):raise RuntimeError("native mesh index bounds")
+            if codec=="real_buffer" and any(type(x) is not float or not math.isfinite(x) for x in value):raise RuntimeError("native mesh coordinate bounds")
         elif codec=="description":
             if not result:value=None
             elif len(result)==1 and type(result[0]) is str and "|" in result[0]:
