@@ -44,3 +44,5 @@ External simulation control now admits sequential frame evaluation, authored/eva
 Build gate: the previous CMake failure was for the incorrect plural `assets.framework`. The official 2027 SDK documents `asset.framework`; the build now checks that exact directory alongside `graph.framework` and `nodes.framework` and reports its installed framework inventory. Do not infer missing graph support from the earlier typo. Graph compilation and licensed acceptance remain distinct unverified evidence levels.
 
 Graph construction candidates now include empty graph creation, native supported-asset discovery and direct AddChild with default arguments, scoped post-commit node leases and asset identity/version verification after reopen. Additional template arguments, nested group construction, deletions and general typed attributes remain outstanding.
+
+External parameters now have common native description traversal and GeData read/write codecs, exact description path resolution and edited-value save/reopen verification. Custom data, resource links, arbitrary structural mutation and broader plugin side-effect verification still need native policy and evidence.

@@ -175,7 +175,10 @@ SPECS = [
 {"method":"abs_pos","signature":"BaseObject::GetAbsPos() const -> Vector","receiver":"object","effect":"read","args":[],"result":"vector"},
 {"method":"graph_create_empty","signature":"NodeMaterial::CreateEmptyGraph(const Id&) -> Result<void>","receiver":"material","effect":"write","args":["sdk_id"],"result":"void"},
 {"method":"graph_asset_at","signature":"NodesGraphModelInterface::GetSupportedAssets(const ValueReceiver<const AssetDescription&>&) -> Result<Bool>","receiver":"graph","effect":"read","args":["asset_index"],"result":"optional_text"},
-{"method":"graph_add_child","signature":"GraphModelInterface::AddChild(const Id&,const Id&,const DataDictionary&) -> Result<GraphNode>","receiver":"graph","effect":"write","args":["sdk_id","sdk_id","null"],"result":"resource"}
+{"method":"graph_add_child","signature":"GraphModelInterface::AddChild(const Id&,const Id&,const DataDictionary&) -> Result<GraphNode>","receiver":"graph","effect":"write","args":["sdk_id","sdk_id","null"],"result":"resource"},
+{"method":"description_at","signature":"C4DAtom::GetDescription(Description*,DESCFLAGS_DESC) const -> Bool","receiver":"element","effect":"read","args":["description_index","none_flags"],"result":"description"},
+{"method":"parameter_get","signature":"C4DAtom::GetParameter(const DescID&,GeData&,DESCFLAGS_GET) const -> Bool","receiver":"element","effect":"read","args":["desc_path","none_flags"],"result":"parameter_value"},
+{"method":"parameter_set","signature":"C4DAtom::SetParameter(const DescID&,const GeData&,DESCFLAGS_SET) -> Bool","receiver":"element","effect":"write","args":["desc_path","parameter_value","none_flags"],"result":"bool"}
 ]
 
 def rows():

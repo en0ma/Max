@@ -1,0 +1,199 @@
+#pragma once
+// Generic native description/GeData adapters. Included after external Scope.
+namespace omni::external {
+class ParameterOwner {
+    struct Edit {
+        std::uint32_t receiver=0;
+        std::string path;
+        GeData value;
+        Int32 dtype=0;
+    };
+    std::vector<Edit> edits;
+    static std::string path_for(const DescID& id){
+        const auto count=id.GetDepth();
+        if(count<1||count>16)return {};
+        std::string path;
+        for(Int32 i=0;i<count;++i){
+            const auto level=id[i];
+            if(i)path+="/";
+            path+=std::to_string(level.id)+":"+std::to_string(level.dtype)+":"+std::to_string(level.creator);
+        }
+        if(path.size()>native_call::TextValue::max_size)return {};
+        return path;
+    }
+    static bool supported(Int32 dtype){
+        return dtype==DTYPE_BOOL||dtype==DTYPE_LONG||dtype==DTYPE_REAL||
+               dtype==DTYPE_VECTOR||dtype==DTYPE_COLOR||dtype==DTYPE_STRING;
+    }
+    static bool scalar_result(Int32 dtype,const GeData& value,Result& out){
+        if(dtype==DTYPE_BOOL&&value.GetType()==DA_LONG){
+            const auto actual=value.GetInt32();
+            if(actual!=0&&actual!=1)return false;
+            out=actual!=0;return true;
+        }
+        if(dtype==DTYPE_LONG&&value.GetType()==DA_LONG){
+            out=std::array<std::int32_t,1>{value.GetInt32()};return true;
+        }
+        if(dtype==DTYPE_REAL&&value.GetType()==DA_REAL&&std::isfinite(value.GetFloat())){
+            out=std::array<double,1>{value.GetFloat()};return true;
+        }
+        if((dtype==DTYPE_VECTOR||dtype==DTYPE_COLOR)&&value.GetType()==DA_VECTOR){
+            const auto v=copied(value.GetVector());
+            if(!equal_vector(v,v))return false;
+            out=v;return true;
+        }
+        if(dtype==DTYPE_STRING&&value.GetType()==DA_STRING){
+            const auto converted=omni::convert_text(value.GetString());
+            if(converted.kind!=omni::ValueKind::text||converted.text_size>TextValue::max_size)return false;
+            TextValue text{std::string(converted.text.data(),converted.text_size)};
+            if(!native_call::valid_text(text))return false;
+            out=std::move(text);return true;
+        }
+        return false;
+    }
+    static bool same(Int32 dtype,const GeData& a,const GeData& b){
+        if(a.GetType()!=b.GetType())return false;
+        if(dtype==DTYPE_BOOL||dtype==DTYPE_LONG)return a.GetType()==DA_LONG&&a.GetInt32()==b.GetInt32();
+        if(dtype==DTYPE_REAL)return a.GetType()==DA_REAL&&near(a.GetFloat(),b.GetFloat());
+        if(dtype==DTYPE_VECTOR||dtype==DTYPE_COLOR)return a.GetType()==DA_VECTOR&&equal_vector(copied(a.GetVector()),copied(b.GetVector()));
+        if(dtype==DTYPE_STRING)return a.GetType()==DA_STRING&&a.GetString()==b.GetString();
+        return false;
+    }
+    static bool to_data(Int32 dtype,const native_call::Scalar& scalar,GeData& result){
+        if(dtype==DTYPE_BOOL&&valid_arg<bool>(scalar)){
+            result=GeData(static_cast<Int32>(std::get<bool>(scalar)));return true;
+        }
+        if(dtype==DTYPE_LONG&&valid_arg<std::int32_t>(scalar)){
+            result=GeData(std::get<std::int32_t>(scalar));return true;
+        }
+        if(dtype==DTYPE_REAL&&valid_arg<double>(scalar)){
+            const auto value=std::get<double>(scalar);
+            if(std::abs(value)>1e12)return false;
+            result=GeData(value);return true;
+        }
+        if((dtype==DTYPE_VECTOR||dtype==DTYPE_COLOR)&&valid_arg<VectorValue>(scalar)){
+            const auto v=std::get<VectorValue>(scalar);
+            for(auto x:v)if(std::abs(x)>1e12||(dtype==DTYPE_COLOR&&(x<0||x>1)))return false;
+            result=GeData(Vector(v[0],v[1],v[2]));return true;
+        }
+        if(dtype==DTYPE_STRING&&valid_arg<TextValue>(scalar)){
+            result=GeData(maxon::String(std::get<TextValue>(scalar).value.c_str()));return true;
+        }
+        return false;
+    }
+    enum class Lookup { found, absent, failed };
+    static Lookup resolve(BaseList2D* node,const std::string& path,DescID& resolved,BaseContainer& metadata,Int32& dtype){
+        if(!node||path.empty())return Lookup::absent;
+        omni::DescriptionGuard guard;
+        if(!guard.desc||!node->GetDescription(guard.desc,DESCFLAGS_DESC::NONE))return Lookup::failed;
+        guard.cursor=guard.desc->BrowseInit();
+        if(!guard.cursor)return Lookup::failed;
+        const BaseContainer* info=nullptr;
+        DescID id;
+        DescID group;
+        bool matched=false;
+        std::size_t visited=0;
+        while(guard.desc->GetNext(guard.cursor,&info,id,group)){
+            if(visited++>=512)return Lookup::failed;
+            if(path_for(id)!=path)continue;
+            if(matched||!info)return Lookup::failed;
+            matched=true;
+            if(info->GetBool(DESC_HIDE))return Lookup::absent;
+            dtype=id[id.GetDepth()-1].dtype;
+            if(!supported(dtype))return Lookup::absent;
+            resolved=id;
+            metadata=*info;
+        }
+        return matched?Lookup::found:Lookup::absent;
+    }
+    static Status describe(BaseList2D* node,const typed_wire::Request& r,Result& out){
+        if(r.count!=2||!valid_arg<std::int32_t>(r.arguments[0])||!valid_arg<std::int32_t>(r.arguments[1])||
+           std::get<std::int32_t>(r.arguments[1])!=0)return Status::invalid_arguments;
+        const auto index=std::get<std::int32_t>(r.arguments[0]);
+        if(index<0||index>=512)return Status::invalid_arguments;
+        omni::DescriptionGuard guard;
+        if(!guard.desc||!node->GetDescription(guard.desc,DESCFLAGS_DESC::NONE))return Status::failed;
+        guard.cursor=guard.desc->BrowseInit();
+        if(!guard.cursor)return Status::failed;
+        const BaseContainer* info=nullptr;
+        DescID id;
+        DescID group;
+        Int32 visited=0;
+        Int32 visible=0;
+        while(guard.desc->GetNext(guard.cursor,&info,id,group)){
+            if(visited++>=512)return Status::failed;
+            if(!info||info->GetBool(DESC_HIDE)||id.GetDepth()<1||!supported(id[id.GetDepth()-1].dtype))continue;
+            auto path=path_for(id);
+            if(path.empty()||path.size()>=TextValue::max_size)continue;
+            if(visible++!=index)continue;
+            const auto label=omni::convert_text(info->GetString(DESC_NAME));
+            path+="|";
+            if(label.kind==omni::ValueKind::text&&path.size()+label.text_size<=TextValue::max_size){
+                const TextValue text{std::string(label.text.data(),label.text_size)};
+                if(native_call::valid_text(text))path+=text.value;
+            }
+            out=TextValue{std::move(path)};return Status::ok;
+        }
+        out=VoidValue{};return Status::ok;
+    }
+public:
+    bool verify(const Scope& scope)const{
+        for(const auto& edit:edits){
+            const auto* e=scope.get(edit.receiver);
+            DescID id;
+            BaseContainer metadata;
+            Int32 dtype=0;
+            GeData actual;
+            if(!e||resolve(e->node,edit.path,id,metadata,dtype)!=Lookup::found||dtype!=edit.dtype||
+               !e->node->GetParameter(id,actual,DESCFLAGS_GET::NONE)||!same(dtype,edit.value,actual))return false;
+        }
+        return true;
+    }
+    Status invoke(const Scope& scope,Method method,const typed_wire::Request& r,Result& out,GraphOwner& graphs){
+        const auto* e=scope.get(r.receiver);
+        if(!e)return Status::invalid_receiver;
+        if(method==Method::description_at)return describe(e->node,r,out);
+        const bool write=method==Method::parameter_set;
+        const std::size_t flags=write?2:1;
+        if(r.count!=flags+1||!valid_arg<TextValue>(r.arguments[0])||
+           !valid_arg<std::int32_t>(r.arguments[flags])||std::get<std::int32_t>(r.arguments[flags])!=0)return Status::invalid_arguments;
+        const auto path=std::get<TextValue>(r.arguments[0]).value;
+        DescID id;
+        BaseContainer metadata;
+        Int32 dtype=0;
+        const auto status=resolve(e->node,path,id,metadata,dtype);
+        if(status==Lookup::absent)return Status::invalid_arguments;
+        if(status!=Lookup::found)return Status::failed;
+        GeData before;
+        if(!e->node->GetParameter(id,before,DESCFLAGS_GET::NONE))return Status::failed;
+        Result copied_value;
+        if(!scalar_result(dtype,before,copied_value))return Status::invalid_arguments;
+        if(!write){out=std::move(copied_value);return Status::ok;}
+        GeData desired;
+        const auto* editable=metadata.GetDataPointer(DESC_EDITABLE);
+        if((editable&&(editable->GetType()!=DA_LONG||!editable->GetInt32()))||
+           !e->node->GetEnabling(id,before,DESCFLAGS_ENABLE::NONE,&metadata)||
+           !to_data(dtype,r.arguments[1],desired)||edits.size()>=256)return Status::invalid_arguments;
+        auto* document=e->node->GetDocument();
+        if(!document)return Status::invalid_receiver;
+        graphs.invalidate();
+        if(!e->node->SetParameter(id,desired,DESCFLAGS_SET::NONE))return Status::failed;
+        // Re-resolve membership and the complete description path before
+        // dereferencing the receiver after a plugin parameter callback.
+        Scope live;
+        if(!live.collect(document)||!scope.same_members(live))return Status::failed;
+        const auto* target=live.get(r.receiver);
+        DescID current_id;
+        BaseContainer current_metadata;
+        Int32 current_dtype=0;
+        GeData actual;
+        if(!target||resolve(target->node,path,current_id,current_metadata,current_dtype)!=Lookup::found||current_dtype!=dtype||
+           !target->node->GetParameter(current_id,actual,DESCFLAGS_GET::NONE)||!same(dtype,desired,actual))return Status::failed;
+        for(auto& edit:edits)if(edit.receiver==r.receiver&&edit.path==path){
+            edit.value=actual;edit.dtype=dtype;out=true;return Status::ok;
+        }
+        edits.push_back({r.receiver,path,actual,dtype});
+        out=true;return Status::ok;
+    }
+};
+}

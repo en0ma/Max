@@ -3,6 +3,7 @@
 // IDs are session-local traversal identities, never pointers or persisted claims.
 #include "omni_generated_external.h"
 #include "omni_native_artifacts.h"
+#include "omni_cinema_parameters.h"
 #include <vector>
 #if __has_include("omni_graph_build_config.h")
 #include "omni_graph_build_config.h"
@@ -119,12 +120,14 @@ public:
 };
 }
 #endif
+#include "omni_external_parameters.h"
 namespace omni::external {
 class Owner {
     BaseDocument* doc;
     fs::path directory;
     Scope initial;
     GraphOwner graphs;
+    ParameterOwner parameters;
     bool ready=false;
     bool saved=false;
     Int32 evaluated_frame=-1;
@@ -192,7 +195,7 @@ class Owner {
         Observation before;
         Observation after;
         Observation current;
-        if(saved||!before.collect(doc,scope)||!graphs.verify(scope))return false;
+        if(saved||!before.collect(doc,scope)||!graphs.verify(scope)||!parameters.verify(scope))return false;
         const auto temp=directory/"external-staged.c4d";
         const auto target=directory/"external-result.c4d";
         if(fs::exists(temp)||fs::is_symlink(temp)||fs::exists(target)||fs::is_symlink(target))return false;
@@ -202,10 +205,10 @@ class Owner {
         auto* loaded=LoadDocument(path,SCENEFILTER::OBJECTS|SCENEFILTER::MATERIALS,nullptr);
         if(!loaded)return false;
         Scope reloaded;
-        const bool same=reloaded.collect(loaded)&&after.collect(loaded,reloaded)&&before.equal(after)&&graphs.verify(reloaded);
+        const bool same=reloaded.collect(loaded)&&after.collect(loaded,reloaded)&&before.equal(after)&&graphs.verify(reloaded)&&parameters.verify(reloaded);
         BaseDocument::Free(loaded);
         Scope live;
-        if(!same||!live.collect(doc)||!initial.same_members(live)||!current.collect(doc,live)||!before.equal(current)||!graphs.verify(live))return false;
+        if(!same||!live.collect(doc)||!initial.same_members(live)||!current.collect(doc,live)||!before.equal(current)||!graphs.verify(live)||!parameters.verify(live))return false;
         fs::rename(temp,target);saved=true;return true;
     }
 public:
@@ -220,7 +223,8 @@ public:
         if(!scope.collect(doc)||!initial.same_members(scope))return Status::failed;
         const auto method=policy->method;
         if(evaluated()&&(method==Method::save_copy||method==Method::set_name||method==Method::set_pos||
-           method==Method::set_rot||method==Method::set_scale||method==Method::graph_set_real||method==Method::graph_connect||method==Method::graph_create_empty||method==Method::graph_add_child))return Status::invalid_arguments;
+           method==Method::set_rot||method==Method::set_scale||method==Method::graph_set_real||method==Method::graph_connect||method==Method::graph_create_empty||method==Method::graph_add_child||method==Method::parameter_set))return Status::invalid_arguments;
+        if(method==Method::description_at||method==Method::parameter_get||method==Method::parameter_set)return parameters.invoke(scope,method,r,out,graphs);
         if(method==Method::get_graph||method==Method::graph_root||method==Method::graph_id||method==Method::graph_kind||
            method==Method::graph_find||method==Method::graph_ports||method==Method::graph_get_real||method==Method::graph_set_real||
            method==Method::graph_child_at||method==Method::graph_connectable||method==Method::graph_connect||
