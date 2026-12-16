@@ -14,10 +14,10 @@ struct MeshInput {
         polygons=std::get<std::int32_t>(r.arguments[1]);
         coordinates=&std::get<native_call::RealBuffer>(r.arguments[2]);
         indices=&std::get<native_call::IndexBuffer>(r.arguments[3]);
-        if(points<3||points>1365||polygons<1||polygons>1024||
+        if(points<3||polygons<1||
            coordinates->values.size()!=3*static_cast<std::size_t>(points)||
            indices->values.size()!=4*static_cast<std::size_t>(polygons))return false;
-        for(auto v:coordinates->values)if(std::abs(v)>1e7)return false;
+        for(auto v:coordinates->values)if(!std::isfinite(v)||std::abs(v)>1e7)return false;
         for(Int32 i=0;i<polygons;++i){
             const auto offset=4*static_cast<std::size_t>(i);
             const auto a=indices->values[offset];
