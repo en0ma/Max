@@ -10,6 +10,15 @@
 #else
 #include "c4d_objects/description/toolextrudeinner.h"
 #endif
+#if __has_include("description/xbeveltool.h")
+#include "description/xbeveltool.h"
+#include "description/toolpointweld.h"
+#include "description/tooledgecut.h"
+#else
+#include "c4d_objects/description/xbeveltool.h"
+#include "c4d_objects/description/toolpointweld.h"
+#include "c4d_objects/description/tooledgecut.h"
+#endif
 #include "omni_generated_modeling.h"
 #include "omni_modeling_selection.h"
 namespace omni::external::modeling {
@@ -26,6 +35,9 @@ inline bool settings(const Command& command,const native_call::RealBuffer& value
         if(setting.kind==SettingKind::boolean){
             if(v!=0&&v!=1)return false;
             out.SetBool(setting.id,v==1);
+        }else if(setting.kind==SettingKind::choice){
+            if(std::floor(v)!=v||v<0||v>=setting.choices.size())return false;
+            out.SetInt32(setting.id,setting.choices[static_cast<std::size_t>(v)]);
         }else if(setting.kind==SettingKind::integer){
             if(std::floor(v)!=v)return false;
             out.SetInt32(setting.id,static_cast<Int32>(v));
@@ -58,6 +70,8 @@ inline bool postcondition(const Command& command,PolygonObject* mesh,
         for(std::size_t i=0;i<before.size();++i)if(!near(before[i],after[i]))return false;
         return true;
     }
+    if(command.post==Post::weld)return after[0]<before[0]&&after[1]<=before[1];
+    if(command.post==Post::point_growth)return after[0]>before[0]&&after[1]>=before[1];
     if(command.post==Post::shrink)return after[0]<=before[0]&&after[1]<=before[1]&&(after[0]<before[0]||after[1]<before[1]);
     if(command.post==Post::growth)return after[0]>before[0]&&after[1]>before[1];
     if(command.post==Post::non_growth)return after[0]<=before[0]&&after[1]<=before[1];
@@ -206,7 +220,8 @@ public:
         const auto& indices=std::get<native_call::IndexBuffer>(r.arguments[2]).values;
         if(mode<0||mode>3||(mode==0&&(!command->all||!indices.empty()))||
            (mode==1&&!command->polygon)||(mode==2&&!command->point)||(mode==3&&!command->edge)||
-           (mode!=0&&indices.empty()&&command->post!=Post::selection_inverse))return Status::invalid_arguments;
+           (mode!=0&&indices.empty()&&command->post!=Post::selection_inverse)||
+           (command->post==Post::weld&&indices.size()<2))return Status::invalid_arguments;
         auto* mesh=static_cast<PolygonObject*>(entry->object);
         if(mesh->GetDocument()!=doc||mesh->GetPointCount()>4096||mesh->GetPolygonCount()>4096)return Status::invalid_arguments;
         std::vector<double> before;

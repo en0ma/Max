@@ -8,6 +8,16 @@ import math
 
 # SDK symbols are resolved by the C++ compiler, not copied numeric IDs.
 # Every setting is explicit to avoid inheriting GUI preferences.
+ENUM_VALUES={
+    "MDATA_BEVEL_MASTER_MODE":("MDATA_BEVEL_MASTER_MODE_CHAMFER","MDATA_BEVEL_MASTER_MODE_SOLID",),
+    "MDATA_BEVEL_OFFSET_MODE":("MDATA_BEVEL_OFFSET_MODE_FIXED",),
+    "MDATA_BEVEL_SHAPING_MODE":("MDATA_BEVEL_SHAPING_MODE_ROUND",),
+    "MDATA_BEVEL_MITERING":("MDATA_BEVEL_MITERING_DEFAULT",),
+    "MDATA_BEVEL_CORNER_ENDING":("MDATA_BEVEL_CORNER_ENDING_DEFAULT",),
+    "MDATA_BEVEL_PROUNDING_TYPE":("MDATA_BEVEL_PROUNDING_TYPE_FLAT",),
+    "MDATA_EDGECUT_NGONMODE":("MDATA_EDGECUT_NGONMODE_NONE",),
+}
+
 COMMANDS={
     "MCOMMAND_TRIANGULATE":{"modes":("all","polygon"),"settings":(),"post":"triangles"},
     "MCOMMAND_SUBDIVIDE":{"modes":("all","polygon"),"settings":(
@@ -37,6 +47,37 @@ COMMANDS={
     "MCOMMAND_SELECTINVERSE":{"modes":("polygon","point","edge"),"settings":(),"post":"selection_inverse"},
     "MCOMMAND_DELETE":{"modes":("point","polygon"),"settings":(),"post":"shrink"},
     "MCOMMAND_MAKEEDITABLE":{"modes":("all",),"settings":(),"post":"detached_polygon"},
+    "ID_XBEVELTOOL":{"modes":("edge",),"settings":(
+        ("MDATA_BEVEL_MASTER_MODE","enum",0,1),
+        ("MDATA_BEVEL_OFFSET_MODE","enum",0,0),
+        ("MDATA_BEVEL_RADIUS","real",0.001,100),
+        ("MDATA_BEVEL_SUB","real",0,4),
+        ("MDATA_BEVEL_DEPTH","real",1,1),
+        ("MDATA_BEVEL_LIMIT","bool",1,1),
+        ("MDATA_BEVEL_EXTRUSION","real",0,0),
+        ("MDATA_BEVEL_POLY_ANGLE","real",0,3.141592653589793),
+        ("MDATA_BEVEL_GROUP","bool",0,1),
+        ("MDATA_BEVEL_SHAPING_MODE","enum",0,0),
+        ("MDATA_BEVEL_SHAPING_TENSION","real",0,0),
+        ("MDATA_BEVEL_MITERING","enum",0,0),
+        ("MDATA_BEVEL_CORNER_ENDING","enum",0,0),
+        ("MDATA_BEVEL_PROUNDING_TYPE","enum",0,0),
+        ("MDATA_BEVEL_CORNER_NGON","bool",0,0),
+        ("MDATA_BEVEL_ROUNDING_NGON","bool",0,0),
+        ("MDATA_BEVEL_SELECTION_PHONG_BREAK","bool",0,0),
+        ("MDATA_BEVEL_SELECTION_PHONG_BREAK_M","bool",0,0),
+    ),"post":"growth"},
+    "ID_MODELING_WELD_TOOL":{"modes":("point",),"settings":(
+        ("MDATA_WELD_TOPOINT","bool",0,0),
+        ("MDATA_WELD_VISIBLE","bool",0,0),
+    ),"post":"weld"},
+    "ID_MODELING_EDGECUT_TOOL":{"modes":("edge",),"settings":(
+        ("MDATA_EDGECUT_OFFSET","real",0.5,0.5),
+        ("MDATA_EDGECUT_SCALE","real",1,1),
+        ("MDATA_EDGECUT_SUBDIV","real",1,4),
+        ("MDATA_EDGECUT_CREATENGONS","bool",0,0),
+        ("MDATA_EDGECUT_NGONMODE","enum",0,0),
+    ),"post":"point_growth"},
     "MCOMMAND_OPTIMIZE":{"modes":("all",),"settings":(
         ("MDATA_OPTIMIZE_TOLERANCE","real",0,100),
         ("MDATA_OPTIMIZE_POINTS","bool",0,1),
@@ -53,11 +94,17 @@ def request(command,mode,selection,settings):
         raise ValueError("invalid modeling selection")
     if (mode=="all" and selection) or (mode!="all" and not selection and row["post"]!="selection_inverse"):
         raise ValueError("explicit component selection required")
+    if row["post"]=="weld" and len(selection)<2:raise ValueError("weld needs at least two distinct points")
     if type(settings) is not dict or set(settings)!={s[0] for s in row["settings"]}:
         raise ValueError("explicit public modeling settings required")
     values=[]
     for name,kind,lo,hi in row["settings"]:
         v=settings[name]
+        if kind=="enum":
+            choices=ENUM_VALUES[name]
+            if type(v) is not str or v not in choices:raise ValueError("unsupported public modeling enum "+name)
+            values.append(float(choices.index(v)))
+            continue
         if (kind=="bool" and type(v) is not bool or kind=="int" and type(v) is not int or
             kind=="real" and (type(v) not in (int,float) or not lo<=v<=hi or not math.isfinite(v)) or not lo<=v<=hi):
             raise ValueError("invalid modeling setting "+name)
@@ -67,14 +114,14 @@ def request(command,mode,selection,settings):
 def generated_header():
     lines=["#pragma once","// Generated from capability_registry/modeling_commands.py.",
            "namespace omni::external::modeling {",
-           "enum class SettingKind { boolean, integer, real };",
-           "enum class Post { triangles, growth, non_growth, selection_inverse, shrink, detached_polygon };",
-           "struct Setting { Int32 id; SettingKind kind; double lo; double hi; };",
-           "struct Command { std::string_view name; Int32 id; bool all; bool polygon; bool point; bool edge; Post post; std::size_t count; std::array<Setting,12> settings; };",
+           "enum class SettingKind { boolean, integer, real, choice };",
+           "enum class Post { triangles, growth, non_growth, selection_inverse, shrink, detached_polygon, weld, point_growth };",
+           "struct Setting { Int32 id; SettingKind kind; double lo; double hi; std::array<Int32,4> choices{}; };",
+           "struct Command { std::string_view name; Int32 id; bool all; bool polygon; bool point; bool edge; Post post; std::size_t count; std::array<Setting,24> settings; };",
            "inline constexpr Command commands[]={"]
     for name,row in COMMANDS.items():
-        kinds={"bool":"boolean","int":"integer","real":"real"}
-        fields=", ".join("{"+f"{s}, SettingKind::{kinds[k]}, {lo}, {hi}"+"}" for s,k,lo,hi in row["settings"])
+        kinds={"bool":"boolean","int":"integer","real":"real","enum":"choice"}
+        fields=", ".join("{"+f"{s}, SettingKind::{kinds[k]}, {lo}, {hi}"+(", {"+", ".join(ENUM_VALUES[s])+"}" if k=="enum" else "")+"}" for s,k,lo,hi in row["settings"])
         modes=", ".join("true" if m in row["modes"] else "false" for m in ("all","polygon","point","edge"))
         lines.append(f'    {{"{name}", {name}, {modes}, Post::{row["post"]}, {len(row["settings"])}, {{{{{fields}}}}}}},')
     return "\n".join(lines+["};","}",""])

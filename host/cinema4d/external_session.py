@@ -2,7 +2,7 @@
 import math
 import re
 from capability_registry.external import rows
-from capability_registry.modeling_commands import COMMANDS,request as modeling_request
+from capability_registry.modeling_commands import COMMANDS,ENUM_VALUES,request as modeling_request
 from host.cinema4d.native_wire import IndexBufferArgument,RealBufferArgument
 from host.cinema4d.native_wire import ResourceArgument,ResourceArrayArgument,Int64Argument,TimeArgument,Utf8Argument,FlaggedLinksArgument,valid_time,text_bytes,utf8_bytes
 from host.cinema4d.native_checkpoints import digest
@@ -46,7 +46,7 @@ ARG.update({"mesh_points":{"type":"integer","minimum":3,"maximum":1365},
 ARG.update({"modeling_symbol":{"type":"string","enum":list(COMMANDS)},
     "modeling_mode":{"type":"string","enum":["all","polygon","point","edge"]},
     "modeling_selection":{"type":"array","items":{"type":"integer","minimum":0,"maximum":65535},"maxItems":4096,"uniqueItems":True},
-    "modeling_settings":{"type":"object","additionalProperties":{"type":["boolean","integer","number"]}}})
+    "modeling_settings":{"type":"object","additionalProperties":{"type":["boolean","integer","number","string"]}}})
 RESULT={"plugin_type":{"type":["integer","null"]},"description":{"oneOf":[{"type":"null"},{"type":"object","properties":{"path":{"type":"string"},"label":{"type":"string"}},"required":["path","label"],"additionalProperties":False}]},
         "parameter_value":PARAMETER_VALUE,"optional_text":{"type":["string","null"]},"text":{"type":"string"},"int32":{"type":"integer"},"resource":{"type":["string","null"]},
         "void":{"type":"null"},"vector":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
@@ -111,6 +111,7 @@ class ExternalSession:
                 row["verification_scope"]="Exact geometry dimensions, finite coordinates and valid triangle/quad indices; independent scene reopen after insertion"
             if row["method"]=="modeling_command":
                 row["native_command_policies"]=COMMANDS
+                row["native_enum_choices"]=ENUM_VALUES
                 row["output_schema"]["properties"]["value"]={"oneOf":[{"type":"boolean"},{"type":"string","pattern":"^"+self.namespace+r":d[0-9]{10}$"},{"type":"array","items":{"type":"integer","minimum":0,"maximum":65535},"maxItems":4096,"uniqueItems":True}]}
                 row["selection_projection"]="point/polygon index or edge 4*face+side; unique shared edges; inverse returns current selected indices"
                 row["execution_constraint"]="In-place modeling: static tagless triangle/quad leaf. Make Editable: clone a self-contained cube, return detached polygon lease; source preserved. Explicit selection/settings; fail closed."

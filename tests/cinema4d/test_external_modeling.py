@@ -113,3 +113,19 @@ class ModelingTests(unittest.TestCase):
         self.assertEqual(w.last[1],[2000,RealBufferArgument((1.,2.,3.,4.,5.,6.))])
         for bad in ([0,[]],[0,[1,2]],[0,[True,2,3]],[65535,[1,2,3,4,5,6]],[0,[float("nan"),2,3]],[0,[1]*4098]):
             with self.assertRaises(ValueError):s.prepare(ident,{**args,"arguments":bad})
+
+    def test_native_bevel_weld_and_edge_cut_policies(self):
+        from capability_registry.modeling_commands import COMMANDS,ENUM_VALUES
+        w=Worker();s=ExternalSession(w)
+        ident=next(r["id"] for r in s.rows.values() if r["method"]=="modeling_command")
+        for name,mode,selection in (("ID_XBEVELTOOL","edge",[0]),("ID_MODELING_WELD_TOOL","point",[0,1]),("ID_MODELING_EDGECUT_TOOL","edge",[0])):
+            options={key:ENUM_VALUES[key][0] if kind=="enum" else bool(lo) if kind=="bool" else lo
+                     for key,kind,lo,hi in COMMANDS[name]["settings"]}
+            args={"receiver_id":w.namespace+":e1","arguments":[name,mode,selection,options]}
+            self.assertTrue(s.invoke(ident,args)["result"]["value"])
+            self.assertEqual(w.last[1][0],name)
+        bevel={key:ENUM_VALUES[key][0] if kind=="enum" else bool(lo) if kind=="bool" else lo
+               for key,kind,lo,hi in COMMANDS["ID_XBEVELTOOL"]["settings"]}
+        for invalid in (1,"private.mode",True):
+            with self.assertRaises(ValueError):request("ID_XBEVELTOOL","edge",[0],{**bevel,"MDATA_BEVEL_MASTER_MODE":invalid})
+        with self.assertRaises(ValueError):request("ID_MODELING_WELD_TOOL","point",[0],{"MDATA_WELD_TOPOINT":False,"MDATA_WELD_VISIBLE":False})
