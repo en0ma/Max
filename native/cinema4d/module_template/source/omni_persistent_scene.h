@@ -1,6 +1,7 @@
 #pragma once
 #include "omni_cinema_mailbox.h"
 #include "omni_generated_scene_bindings.h"
+#include "omni_generated_signature_routes.h"
 #include "omni_generated_scalar_parameters.h"
 #include "omni_generated_transaction_policy.h"
 #include "omni_undo_journal.h"
@@ -596,16 +597,25 @@ inline bool persistent_scene_command(BaseDocument* doc) {
     const bool resume=input.compare(0,resume_prefix.size(),resume_prefix)==0;
     const auto& prefix=resume?resume_prefix:normal_prefix;
     const auto offset=prefix.size()+33;
-    if(input.compare(0,prefix.size(),prefix)!=0 || input.size()!=offset+72 || input[offset-1]!=' ') return false;
+    if(input.compare(0,prefix.size(),prefix)!=0 ||
+       (input.size()!=offset+72 && input.size()!=offset+80) || input[offset-1]!=' ') return false;
     const auto nonce=input.substr(prefix.size(),32);
     for(char ch:nonce) if(rpc_hex(ch)<0) return false;
     wire::Batch batch;
     batch.count=1;
-    for(std::size_t j=0;j<batch.frames[0].size();++j) {
-        const int hi=rpc_hex(input[offset+2*j]),lo=rpc_hex(input[offset+2*j+1]);
-        if(hi<0||lo<0) return false;
-        batch.frames[0][j]=static_cast<std::uint8_t>(16*hi+lo);
-    }
+    auto parse=[&](auto& frame) {
+        for(std::size_t j=0;j<frame.size();++j) {
+            const int hi=rpc_hex(input[offset+2*j]),lo=rpc_hex(input[offset+2*j+1]);
+            if(hi<0||lo<0) return false;
+            frame[j]=static_cast<std::uint8_t>(16*hi+lo);
+        }
+        return true;
+    };
+    if(input.size()==offset+80) {
+        signature_wire::Request native{};
+        if(!parse(native) || !signature_wire::decode(native,signature_wire::managed_routes,batch.frames[0]))
+            return false;
+    } else if(!parse(batch.frames[0])) return false;
     // The trusted host verifies the managed checkpoint before a resume.
     // The native side independently checks sequence, ownership and topology.
     static SceneSessions<BaseDocument,SceneTransaction> sessions;

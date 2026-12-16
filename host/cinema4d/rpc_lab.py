@@ -202,6 +202,25 @@ def scene_request(seq,op,ident=0,x=0,y=0,z=0,index=0,reserved=0):
         elif x or y or z: raise ValueError("invalid read")
     return REQ.pack(MAGIC,seq,op,ident,x,y,z,index,reserved)
 
+# Host-to-native signature envelope. The public compatibility frame and its
+# response validator remain unchanged until the transport migration is complete.
+SIGNATURE_REQ=struct.Struct("<4sI16s4I")
+def native_signature_request(raw):
+    if len(raw)!=REQ.size:raise ValueError("invalid compatibility frame")
+    _,seq,op,ident,x,y,z,index,reserved=REQ.unpack(raw)
+    scene_validate(raw,seq)
+    row=_SCENE_ROWS[op]
+    if row.get("execution_strategy")!="generated_cpp":return raw
+    if index or reserved:raise ValueError("unsupported signature envelope fields")
+    return SIGNATURE_REQ.pack(b"OB02",seq,bytes.fromhex(row["id"][3:]),ident,x,y,z)
+
+def decode_signature_request(raw):
+    if len(raw)!=SIGNATURE_REQ.size:raise ValueError("signature frame size")
+    magic,seq,ident,receiver,x,y,z=SIGNATURE_REQ.unpack(raw)
+    matches=[r for r in _SCENE_ROWS.values() if r.get("execution_strategy")=="generated_cpp" and r["id"]=="ob:"+ident.hex()]
+    if magic!=b"OB02" or len(matches)!=1:raise ValueError("unknown native signature")
+    return scene_request(seq,matches[0]["opcode"],receiver,x,y,z)
+
 def scene_validate(raw,seq):
     if len(raw)!=REQ.size: raise ValueError("session frame size")
     magic,n,op,ident,x,y,z,a,b=REQ.unpack(raw)

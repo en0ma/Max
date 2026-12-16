@@ -226,7 +226,8 @@ class LiveScene:
         self.c4d.documents.SetActiveDocument(self.doc)
         if self.c4d.documents.GetActiveDocument()!=self.doc: raise RuntimeError("active document mismatch")
         prefix="OmniBridge Resume Challenge " if self.resume_pending else "OmniBridge Session Challenge "
-        self.root.SetName(prefix+self.nonce+" "+raw.hex())
+        native=RPC["native_signature_request"](raw)
+        self.root.SetName(prefix+self.nonce+" "+native.hex())
         self.resume_pending=False
         from host.cinema4d.command_adapter import CommandContract, command_handler
         challenge=self.root.GetName()

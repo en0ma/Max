@@ -5,11 +5,22 @@ import json
 from pathlib import Path
 from binding_codegen.typed import scene_header, scalar_parameter_header, transaction_policy_header
 
+def signature_routes_header():
+    from capability_registry.scene_catalog import contracts
+    from capability_registry.genome import generated_routes
+    rows=sorted(generated_routes(contracts()).values(),key=lambda row:row["opcode"])
+    lines=["#pragma once","// Generated from canonical managed SDK identities; do not edit.",
+           '#include "omni_signature_wire.h"',"namespace omni::signature_wire {",
+           "inline constexpr Route managed_routes[] = {"]
+    lines.extend(f'    {{"{row["id"][3:]}", {row["opcode"]}}},' for row in rows)
+    return "\n".join(lines+["};","}",""])
+
 def sources():
     return {
         "omni_generated_scene_bindings.h":scene_header(),
         "omni_generated_scalar_parameters.h":scalar_parameter_header(),
         "omni_generated_transaction_policy.h":transaction_policy_header(),
+        "omni_generated_signature_routes.h":signature_routes_header(),
     }
 
 def generate_headers(destination,*,check=False):
