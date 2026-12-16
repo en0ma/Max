@@ -157,3 +157,22 @@ class ModelingTests(unittest.TestCase):
         self.assertEqual(s.invoke(ident,args)["result"]["value"],w.namespace+":d1073741825")
         self.assertEqual(w.last[1][-1],RealBufferArgument((0.,)))
         with self.assertRaises(ValueError):request("MCOMMAND_JOIN","all",[],{"MDATA_JOIN_MERGE_SELTAGS":True})
+
+    def test_live_modeling_description_is_bounded_public_metadata(self):
+        class DescriptionWorker(Worker):
+            data=(1,1,0,1,-1,2,0,-1,-1)
+            def exchange_contextual(self,ident,receiver,args):
+                super().exchange_contextual(ident,receiver,args)
+                return "verified",[IndexBufferArgument(self.data)]
+        w=DescriptionWorker();s=ExternalSession(w)
+        ident=next(r["id"] for r in s.rows.values() if r["method"]=="modeling_description")
+        args={"receiver_id":w.namespace+":document","arguments":["ID_MODELING_WELD_TOOL"]}
+        value=s.invoke(ident,args)["result"]["value"]
+        self.assertTrue(value["registered_description_loaded"])
+        self.assertEqual(value["settings"][0],{"symbol":"MDATA_WELD_TOPOINT","type_status":"matches","hidden":False,"editable":True,"choices_match":None})
+        self.assertEqual(value["settings"][1]["type_status"],"mismatch")
+        w.data=(0,)
+        self.assertEqual(s.invoke(ident,args)["result"]["value"],{"registered_description_loaded":False,"settings":[]})
+        w.data=(1,0,0,-1,-1,1,0,0,-1)
+        with self.assertRaises(RuntimeError):s.invoke(ident,args)
+        with self.assertRaises(ValueError):s.prepare(ident,{**args,"arguments":["private.unreviewed"]})

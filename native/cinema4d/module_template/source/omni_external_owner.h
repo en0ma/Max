@@ -458,6 +458,10 @@ public:
 #endif
         }
         const auto method=policy->method;
+        if(method==Method::modeling_description){
+            if(structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
+            return modeling::describe(r,out);
+        }
         if(mesh_readers::handles(method)){
             if(structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
             return mesh_readers::invoke(scope,method,r,out);

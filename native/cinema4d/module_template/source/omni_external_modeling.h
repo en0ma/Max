@@ -45,6 +45,62 @@ inline bool settings(const Command& command,const native_call::RealBuffer& value
     }
     return true;
 }
+// Registered resource descriptions are metadata evidence, not authority to
+// execute a tool. Only project settings already named in public policies.
+// LoadDescription by command ID can legitimately be unavailable for commands
+// without a registered description, even if SendModelingCommand supports them.
+inline Status describe(const typed_wire::Request& r,Result& out){
+    if(r.receiver!=document_receiver)return Status::invalid_receiver;
+    if(r.count!=1||!valid_arg<TextValue>(r.arguments[0])||!GeIsMainThread())return Status::invalid_arguments;
+    const auto* command=find_command(std::get<TextValue>(r.arguments[0]).value);
+    if(!command)return Status::invalid_arguments;
+    omni::DescriptionGuard guard;
+    if(!guard.desc)return Status::failed;
+    native_call::IndexBuffer result;
+    if(!guard.desc->LoadDescription(command->id)){
+        result.values.push_back(0);
+        out=std::move(result);return Status::ok;
+    }
+    guard.cursor=guard.desc->BrowseInit();
+    if(!guard.cursor)return Status::failed;
+    // Four fields per reviewed setting: presence/type status, hidden flag,
+    // explicit editability (-1 unknown), cycle verification (-1 not applicable
+    // or missing, 0 mismatch, 1 all reviewed choices declared).
+    result.values.assign(1+4*command->count,-1);
+    result.values[0]=1;
+    for(std::size_t i=0;i<command->count;++i)result.values[1+4*i]=0;
+    const BaseContainer* info=nullptr;
+    DescID id;
+    DescID group;
+    std::size_t visited=0;
+    while(guard.desc->GetNext(guard.cursor,&info,id,group)){
+        if(visited++>=512)return Status::failed;
+        if(!info||id.GetDepth()!=1)continue;
+        for(std::size_t i=0;i<command->count;++i){
+            const auto& setting=command->settings[i];
+            if(id[0].id!=setting.id)continue;
+            const auto offset=1+4*i;
+            if(result.values[offset]!=0)return Status::failed;
+            const auto dtype=id[0].dtype;
+            const auto expected=setting.kind==SettingKind::boolean?DTYPE_BOOL:setting.kind==SettingKind::real?DTYPE_REAL:DTYPE_LONG;
+            result.values[offset]=dtype==expected?1:2;
+            result.values[offset+1]=info->GetBool(DESC_HIDE)?1:0;
+            const auto* editable=info->GetDataPointer(DESC_EDITABLE);
+            if(editable&&editable->GetType()==DA_LONG)result.values[offset+2]=editable->GetInt32()?1:0;
+            if(setting.kind==SettingKind::choice){
+                const auto* value=info->GetDataPointer(DESC_CYCLE);
+                const auto* cycle=value&&value->GetType()==DA_CONTAINER?value->GetContainer():nullptr;
+                if(cycle){
+                    bool all=true;
+                    for(std::size_t j=0;j<=static_cast<std::size_t>(setting.hi);++j)
+                        if(!cycle->GetDataPointer(setting.choices[j]))all=false;
+                    result.values[offset+3]=all?1:0;
+                }
+            }
+        }
+    }
+    out=std::move(result);return Status::ok;
+}
 inline bool geometry(PolygonObject* mesh,std::vector<double>& out){
     if(!mesh||mesh->GetPointCount()<3||mesh->GetPolygonCount()<1)return false;
     std::size_t budget=262144;
