@@ -40,3 +40,5 @@ The graph family now includes guarded connection creation and reopen verificatio
 The contextual factory surface now covers primitive, polygon, linear spline and standard material allocations and verified document transfers. It shares typed resource ownership rather than adding per-feature MCP tools; unrestricted allocation and plugin-specific initialization remain outside the reviewed contract.
 
 External simulation control now admits sequential frame evaluation, authored/evaluated state separation and separately verified static polygonized exports. The external file is not overwritten. Solver-specific internal cache serialization, nondeterministic replay and full multi-frame baking still require licensed acceptance and independent observers.
+
+Build gate: CI's installed 2027 SDK archive does not provide the required assets framework. The graph owner is conditionally compiled and its startup capability bit controls MCP admission. The graph code is not verified as compiled or executable on the current public SDK until the full required framework set is supplied. Base native functionality is not allowed to fail merely because optional SDK frameworks are absent.

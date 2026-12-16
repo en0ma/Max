@@ -4,7 +4,7 @@ from host.cinema4d.external_session import ExternalSession
 from host.cinema4d.native_wire import ResourceArgument
 
 class Worker:
-    namespace="a"*32;sequence=0
+    namespace="a"*32;sequence=0;graph_available=True
     def exchange_contextual(self,ident,receiver,args):
         self.sequence+=1
         self.last=(receiver,args)

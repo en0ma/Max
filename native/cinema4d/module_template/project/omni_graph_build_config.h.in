@@ -1,0 +1,2 @@
+#pragma once
+#define OMNI_GRAPH_AVAILABLE @omni_graph_available@

@@ -35,13 +35,14 @@ def publish(path,data):
     temporary.rename(path)
 
 class NativeProcess:
-    def __init__(self,directory,process,*,timeout=60,checkpoint=None):
+    def __init__(self,directory,process,*,timeout=60,checkpoint=None,external=False):
         self.directory=Path(directory)
         if not re.fullmatch(r"omni-[a-f0-9]{32}",self.directory.name):
             raise ValueError("invalid native workspace")
         self.nonce=self.directory.name[5:]
         self.process=process;self.timeout=timeout;self.checkpoint=checkpoint;self.identity=None
         self.namespace=checkpoint["namespace"] if checkpoint else self.nonce
+        self.external=external;self.graph_available=False
         self.sequence=checkpoint["sequence"] if checkpoint else 0;self.failed=False
         self.lock=RLock();self.preview=None;self.scene=None
     def wait(self,name,limit):
@@ -58,9 +59,11 @@ class NativeProcess:
             time.sleep(.02)
     def ready(self):
         data=self.wait("ready",128).decode("ascii")
-        match=re.fullmatch("OBN1 "+self.nonce+r" ([1-9][0-9]{0,15}) (0|[1-9][0-9]{0,3})",data)
+        match=re.fullmatch("OBN1 "+self.nonce+r" ([1-9][0-9]{0,15}) (0|[1-9][0-9]{0,3})(?: G([01]))?",data)
         if match is None or int(match.group(2))!=self.sequence or (self.checkpoint and match.group(1)!=self.checkpoint["identity"][1]):
             raise RuntimeError("native startup identity mismatch")
+        if self.external!=(match.group(3) is not None):raise RuntimeError("native document mode mismatch")
+        self.graph_available=match.group(3)=="1"
         return match.group(1)
     def execute(self,raw):
         with self.lock:
@@ -178,7 +181,7 @@ def launch(args):
     with tempfile.TemporaryFile() as log:
         process=subprocess.Popen([str(exe),"-omnibridge-native-lab",str(directory)],env=env,
             stdin=subprocess.DEVNULL,stdout=log,stderr=log)
-        worker=NativeProcess(directory,process,checkpoint=checkpoint)
+        worker=NativeProcess(directory,process,checkpoint=checkpoint,external=getattr(args,"input",None) is not None)
         try:
             version=worker.ready()
             worker.identity=(manifest["sdk_archive_sha256"],version,binary_hash)

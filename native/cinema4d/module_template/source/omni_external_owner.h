@@ -4,7 +4,15 @@
 #include "omni_generated_external.h"
 #include "omni_native_artifacts.h"
 #include <vector>
+#if __has_include("omni_graph_build_config.h")
+#include "omni_graph_build_config.h"
+#endif
+#ifndef OMNI_GRAPH_AVAILABLE
+#define OMNI_GRAPH_AVAILABLE 0
+#endif
+#if OMNI_GRAPH_AVAILABLE
 #include "maxon/nodesgraph.h"
+#endif
 namespace omni::external {
 using native_call::Status;
 using native_call::Result;
@@ -95,7 +103,20 @@ struct Observation {
     }
 };
 } // namespace omni::external
+#if OMNI_GRAPH_AVAILABLE
 #include "omni_external_graph.h"
+#else
+namespace omni::external {
+// The SDK does not contain the graph interfaces. Fail closed; do not
+// pretend a no-op is native graph execution.
+class GraphOwner {
+public:
+    void invalidate(){}
+    bool verify(const Scope&)const{return true;}
+    Status invoke(const Scope&,Method,const typed_wire::Request&,Result&){return Status::unknown_signature;}
+};
+}
+#endif
 namespace omni::external {
 class Owner {
     BaseDocument* doc;

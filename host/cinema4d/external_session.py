@@ -24,6 +24,7 @@ class ExternalSession:
         self.worker=worker;self.scene=self;self.namespace=worker.namespace
         self.closed=False;self.evaluated=False;self.rows={}
         for row in rows():
+            if (row["method"]=="get_graph" or row["method"].startswith("graph_")) and not getattr(worker,"graph_available",False):continue
             receiver={"type":"string","const":self.namespace+":document"} if row["receiver"]=="document" else {
                 "type":"string","pattern":"^"+self.namespace+r":e[1-9][0-9]{0,3}$"}
             if row["receiver"] in ("graph","graph_node"):receiver={"type":"string","pattern":"^"+self.namespace+r":g[0-9]{10}$"}
