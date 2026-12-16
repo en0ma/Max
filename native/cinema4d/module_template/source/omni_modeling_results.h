@@ -66,11 +66,23 @@ inline bool split_faces(const PolygonObject* mesh,const std::vector<std::int32_t
     std::sort(out.begin(),out.end());
     return true;
 }
+// Only self-contained static leaf operands. Native Boolean settings are
+// authored via the existing public description API, not a second wrapper.
+inline bool boolean_source(BaseObject* source){
+    if(source->GetFirstTag())return false;
+    std::size_t count=0;
+    for(auto* child=source->GetDown();child;child=child->GetNext()){
+        if(++count>2||child->GetDown()||!convertible_tags(child)||
+           !(primitive_source(child->GetType())||child->GetType()==Opolygon))return false;
+    }
+    return count==2;
+}
 inline bool convertible_source(BaseObject* source,bool evaluated){
     if(!source||!convertible_tags(source))return false;
     if(primitive_source(source->GetType()))return !source->GetDown();
     if(!evaluated)return false;
     if(source->GetType()==Opolygon)return !source->GetDown();
+    if(source->GetType()==Oboole||source->GetType()==Obooleangenerator)return boolean_source(source);
     // A single static polygon child is a closed dependency graph for
     // this bounded SDS case. Do not clone arbitrary linked generators.
     if(source->GetType()!=Osds)return false;
@@ -146,12 +158,29 @@ Status convert(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r
         seen_results.push_back(item);
         detached.emplace_back(item);
     }
-    if(invalid||count!=1||detached.size()!=1)return Status::failed;
+    if(invalid||detached.size()!=static_cast<std::size_t>(count))return Status::failed;
+    if(!evaluated&&count!=1)return Status::failed;
+    // A single SDK hierarchy is retained as-is. Multiple independent SDK
+    // roots are grouped under one native null to use the existing transfer
+    // and free contract; the ordered root transforms are not rewritten.
+    if(count>1){
+        OwnedResource<BaseObject,release_object> group(BaseObject::Alloc(Onull));
+        if(!group)return Status::failed;
+        BaseObject* previous=nullptr;
+        for(auto& item:detached){
+            auto* child=item.release();
+            if(previous)child->InsertAfter(previous);
+            else child->InsertUnder(group.get());
+            if(child->GetUp()!=group.get()||child->GetPred()!=previous)return Status::failed;
+            previous=child;
+        }
+        detached.clear();detached.push_back(std::move(group));
+    }
     auto owned=std::move(detached.front());
     auto* result=owned.get();
-    if(result->GetType()!=Opolygon||result->GetDown()||result->GetFirstCTrack()||result->GetFirstShader())return Status::failed;
-    auto* mesh=static_cast<PolygonObject*>(result);
-    if(mesh->GetPointCount()<3||mesh->GetPolygonCount()<1)return Status::failed;
+    if(!evaluated&&(result->GetType()!=Opolygon||result->GetDown()))return Status::failed;
+    auto* mesh=result->GetType()==Opolygon?static_cast<PolygonObject*>(result):nullptr;
+    if(mesh&&(mesh->GetPointCount()<3||mesh->GetPolygonCount()<1))return Status::failed;
     if(join&&(mesh->GetPointCount()!=joined_points||mesh->GetPolygonCount()!=joined_faces||mesh->GetNgonCount()))return Status::failed;
     if(split){
         if(static_cast<std::size_t>(mesh->GetPolygonCount())!=indices.size())return Status::failed;
@@ -160,13 +189,11 @@ Status convert(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r
         std::vector<FaceCoordinates> actual;
         if(!split_faces(mesh,all,actual)||actual!=selected_faces)return Status::failed;
     }
-    std::size_t seen=0;
-    for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext()){
-        if(++seen>2||(tag->GetType()!=Tuvw&&tag->GetType()!=Tphong)||tag->GetFirstCTrack()||tag->GetFirstShader())return Status::failed;
-    }
+    DetachedGeometry output;
+    if(!output.capture(result))return Status::failed;
     Scope live;
     Observation current;
     if(!live.collect(doc,&scope)||!scope.same_members(live)||!current.collect(doc,live)||!before.equal(current))return Status::failed;
-    return structure.adopt_polygon(std::move(owned),out);
+    return structure.adopt_geometry(std::move(owned),out);
 }
 }
