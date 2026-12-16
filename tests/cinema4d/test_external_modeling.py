@@ -190,3 +190,21 @@ class ModelingTests(unittest.TestCase):
         self.assertEqual(w.last[1][2:], [IndexBufferArgument((1,3)),RealBufferArgument((1.,))])
         for mode,indices,keep in (("all",[],True),("polygon",[],True),("polygon",[1],False)):
             with self.assertRaises(ValueError):request("MCOMMAND_SPLIT",mode,indices,{"MDATA_SPLIT_KEEPPOLYGONS":keep})
+
+    def test_result_observation_walks_all_native_polygon_leaves(self):
+        from host.cinema4d.native_modeling_acceptance import observe_result
+        kinds={"root":5140,"a":5100,"b":5100}
+        children={"root":"a","a":None,"b":None}
+        siblings={"a":"b","b":None}
+        def call(method,receiver,*args):
+            data={"get_type":kinds.get(receiver),"get_name":receiver,"get_pos":[0.,0.,0.],
+                  "get_rot":[0.,0.,0.],"get_scale":[1.,1.,1.],"down":children.get(receiver),
+                  "next_object":siblings.get(receiver),"mesh_point_count":3,"mesh_face_count":1,
+                  "mesh_point_slice":[0.,0.,0.,1.,0.,0.,0.,1.,0.],"mesh_face_slice":[0,1,2,2],
+                  "mesh_group_slice":[0]}
+            return {"value":data[method]}
+        rows=observe_result(call,"root")
+        self.assertEqual([r["parent"] for r in rows],[None,0,0])
+        self.assertEqual(rows[2]["polygons"],[0,1,2,2])
+        siblings["b"]="a"
+        with self.assertRaises(RuntimeError):observe_result(call,"root")

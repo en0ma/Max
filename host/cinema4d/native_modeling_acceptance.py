@@ -4,8 +4,79 @@ from pathlib import Path
 from capability_registry.scene_catalog import lab_catalog
 from host.cinema4d.native_mcp import Session,launch,enabled_opcodes
 from host.cinema4d.native_jobs import LocalTools
-from host.cinema4d.native_external_acceptance import bind,value
+from host.cinema4d.native_external_acceptance import bind,value,find_named
 from host.cinema4d.scene_mcp import register
+
+def observe_result(call,root):
+    """Independently read every admitted native result node and geometry slice."""
+    rows=[]
+    seen=set()
+    def visit(item,parent,depth):
+        if depth>=32 or len(rows)>=256 or item in seen:raise RuntimeError("native result hierarchy bounds")
+        seen.add(item)
+        kind=value(call,"get_type",item)
+        row={"parent":parent,"type":kind,"name":value(call,"get_name",item),
+             "position":value(call,"get_pos",item),"rotation":value(call,"get_rot",item),
+             "scale":value(call,"get_scale",item)}
+        index=len(rows)
+        rows.append(row)
+        child=value(call,"down",item)
+        if kind==5100:
+            if child:raise RuntimeError("polygon result has unexpected children")
+            points=value(call,"mesh_point_count",item)
+            faces=value(call,"mesh_face_count",item)
+            if not 3<=points<=65536 or not 1<=faces<=65536:raise RuntimeError("invalid native result geometry")
+            def slices(method,count,step):
+                result=[]
+                for offset in range(0,count,step):
+                    result.extend(value(call,method,item,offset,min(step,count-offset)))
+                return result
+            row.update(points=slices("mesh_point_slice",points,1365),
+                       polygons=slices("mesh_face_slice",faces,1024),
+                       groups=slices("mesh_group_slice",faces,4096))
+        else:
+            if kind!=5140 or not child:raise RuntimeError("unexpected result object type")
+            while child:
+                visit(child,index,depth+1)
+                child=value(call,"next_object",child)
+    visit(root,None,0)
+    if not any(r["type"]==5100 for r in rows):raise RuntimeError("no native result polygons")
+    return rows
+
+def run_boolean(call,doc):
+    # Public classic Boole object ID and two overlapping native cube operands.
+    # Discover the live public property path, not a guessed dtype/creator.
+    source=value(call,"insert_object",doc,value(call,"alloc_object",doc,1010865),None,None,False,True)
+    call("set_name",source,"Native Boolean source",True)
+    paths={}
+    for index in range(512):
+        row=value(call,"description_at",source,index,0)
+        if row is None:break
+        path=row["path"]
+        key=path.split(":")[0]
+        if key in ("1000","1001") and "/" not in path:
+            if key in paths:raise RuntimeError("ambiguous Boolean description")
+            paths[key]=path
+    if set(paths)!={"1000","1001"}:raise RuntimeError("public Boolean settings missing")
+    # BOOLEOBJECT_TYPE uses the public subtraction enum; read the result back.
+    call("parameter_set",source,paths["1000"],{"kind":"int32","value":1},0)
+    call("parameter_set",source,paths["1001"],{"kind":"bool","value":True},0)
+    if value(call,"parameter_get",source,paths["1000"],0)!={"kind":"int32","value":1}:raise RuntimeError("Boolean operation readback failed")
+    a=value(call,"insert_object",doc,value(call,"alloc_object",doc,5159),source,None,False,True)
+    b=value(call,"insert_object",doc,value(call,"alloc_object",doc,5159),None,a,False,True)
+    call("set_name",a,"Native Boolean A",True)
+    call("set_name",b,"Native Boolean B",True)
+    call("set_pos",b,[100.0,40.0,20.0])
+    settings={"MDATA_CURRENTSTATETOOBJECT_INHERITANCE":False,
+              "MDATA_CURRENTSTATETOOBJECT_KEEPANIMATION":False,
+              "MDATA_CURRENTSTATETOOBJECT_NOGENERATE":False,
+              "MDATA_CURRENTSTATETOOBJECT_LOD":1}
+    owned=value(call,"modeling_command",source,"MCOMMAND_CURRENTSTATETOOBJECT","all",[],settings)
+    result=value(call,"insert_object",doc,owned,None,None,False,True)
+    call("set_name",result,"Native Boolean result",True)
+    if value(call,"get_type",source)!=1010865 or value(call,"down",source)!=a or value(call,"next_object",a)!=b:
+        raise RuntimeError("Boolean source ownership changed")
+    return observe_result(call,result)
 
 def run_modeling(args,expected_identity):
     local=copy(args);local.input=None;local.resume=None
@@ -72,6 +143,7 @@ def run_modeling(args,expected_identity):
         faces=value(call,"mesh_face_slice",mesh,0,face_count)
         points=value(call,"mesh_point_slice",mesh,0,point_count)
         groups=value(call,"mesh_group_slice",mesh,0,face_count)
+        boolean_result=run_boolean(call,doc)
         receipt=call("save_copy",doc)
         if receipt["value"] is not True:raise RuntimeError("native modeled geometry save failed")
         artifact=receipt["artifact"]
@@ -79,7 +151,8 @@ def run_modeling(args,expected_identity):
     with launch(local) as (worker,manifest,identity):
         if identity!=expected_identity:raise RuntimeError("modeled reopen binary mismatch")
         call,doc=bind(worker,manifest,identity)
-        from host.cinema4d.native_external_acceptance import find_named
+        if observe_result(call,find_named(call,doc,"Native Boolean result"))!=boolean_result:
+            raise RuntimeError("native Boolean result hierarchy differs after reopen")
         source=find_named(call,doc,"Native conversion source")
         editable=find_named(call,doc,"Native conversion result")
         if value(call,"get_type",source)!=5159 or value(call,"get_type",editable)!=5100 or value(call,"mesh_point_slice",editable,0,1)!=new_point:raise RuntimeError("converted result missing after reopen")
@@ -100,6 +173,6 @@ def run_modeling(args,expected_identity):
             raise RuntimeError("fresh process modeled geometry differs")
         if value(call,"modeling_command",mesh,"MCOMMAND_TRIANGULATE","all",[],{}) is not True:
             raise RuntimeError("reopened geometry not usable by native command")
-    return {"native_bulk_geometry_verified":True,"native_conversion_ownership_verified":True,"native_extrusion_verified":True,"native_triangulation_verified":True,
+    return {"native_boolean_result_reopen_verified":True,"native_bulk_geometry_verified":True,"native_conversion_ownership_verified":True,"native_extrusion_verified":True,"native_triangulation_verified":True,
         "native_subdivision_verified":True,"native_save_reopen_geometry_verified":True,
         "fresh_process_modeling_verified":True,"scene_sha256":artifact["sha256"]}
