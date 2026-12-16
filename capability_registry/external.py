@@ -205,15 +205,7 @@ SPECS = [
 {"method":"insert_track","signature":"BaseList2D::InsertTrackSorted(CTrack*) -> void","receiver":"element","effect":"write","args":["detached_ref"],"result":"resource"},
 {"method":"first_track","signature":"BaseList2D::GetFirstCTrack() const -> const CTrack*","receiver":"element","effect":"read","args":[],"result":"resource"},
 {"method":"next_track","signature":"CTrack::GetNext() const -> CTrack*","receiver":"track","effect":"read","args":[],"result":"resource"},
-{"method":"track_description","signature":"CTrack::GetDescriptionID() const -> const DescID&","receiver":"track","effect":"read","args":[],"result":"text"},
-{"method":"track_curve","signature":"CTrack::GetCurve(CCURVE,Bool) -> CCurve*","receiver":"track","effect":"read","args":["curve_type","false"],"result":"resource"},
-{"method":"curve_count","signature":"CCurve::GetKeyCount() const -> Int32","receiver":"curve","effect":"read","args":[],"result":"int32"},
-{"method":"curve_key","signature":"CCurve::GetKey(Int32) -> CKey*","receiver":"curve","effect":"read","args":["index"],"result":"resource"},
-{"method":"key_time","signature":"CKey::GetTime() const -> const BaseTime&","receiver":"key","effect":"read","args":[],"result":"time"},
-{"method":"key_value","signature":"CKey::GetValue() const -> Float","receiver":"key","effect":"read","args":[],"result":"real"},
-{"method":"key_interpolation","signature":"CKey::GetInterpolation() const -> CINTERPOLATION","receiver":"key","effect":"read","args":[],"result":"int32"},
-{"method":"curve_add_key","signature":"CCurve::AddKey(const BaseTime&,Int32*,Bool,Bool) -> CKey*","receiver":"curve","effect":"write","args":["time","null","false","false"],"result":"resource"},
-{"method":"key_set_value","signature":"CKey::SetValue(CCurve*,Float) -> void","receiver":"key","effect":"write","args":["curve_ref","real"],"result":"void"}
+{"method":"track_description","signature":"CTrack::GetDescriptionID() const -> const DescID&","receiver":"track","effect":"read","args":[],"result":"text"}
 ]
 
 def rows():

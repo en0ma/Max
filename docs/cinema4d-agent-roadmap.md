@@ -58,5 +58,3 @@ External structural editing now uses monotonic element IDs, plugin-registry-driv
 The SDK build at 2928252 failed because the ocache header was unavailable; the native rigid-body tag path now uses the documented public trigidbody header and tag-specific PBD identifiers. Prior graph and factory builds through af1c149 passed; the corrected simulation build needs independent CI.
 
 Cache-bearing save/reopen now has an explicit bounded rigid-body playback observer and separate artifact, checking cached tag identity and cache mode plus all-frame global transforms in a nonsequential order. It is terminal, separate from authored checkpoints, and requires licensed verification. Other solver families and full solver-state equivalence remain open.
-
-Native scalar animation candidates extend the borrowed-list ownership work with curve/key leases, exact rational key time, native scalar AddKey/SetValue and bounded scalar key observations across save/reopen. Data/plugin tracks, synchronized component writes, tangent and solver equivalence remain outside the verified scope; licensed conformance is still required.
