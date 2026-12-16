@@ -41,6 +41,9 @@ def validate_value(value,schema):
     elif t=="array":
         if type(value) is not list or not schema["minItems"]<=len(value)<=schema["maxItems"]: raise Rejected("invalid array")
         return [validate_value(v,schema["items"]) for v in value]
+    elif t=="object":
+        if type(value) is not dict or set(value)!=set(schema["properties"]):raise Rejected("invalid object fields")
+        return {k:validate_value(value[k],sub) for k,sub in schema["properties"].items()}
     else:
         raise Rejected("unsupported schema")
     if "enum" in schema and value not in schema["enum"]: raise Rejected("unsupported enum value")
@@ -912,14 +915,17 @@ class ExternalEditor:
                 edges.append([str(port.GetPath()),str(target.GetPath())])
         return {"nodes":sorted(nodes),"edges":sorted(edges)}
 
-    def _edit_graph(self,args):
+    def _edit_graph(self,args,*,dynamic=False):
         import maxon
         material=self.locate(args["material_id"],True)
         graph,rule=self._reviewed_graph(material,args["graph"])
-        recipe=rule["recipes"].get(args["recipe"])
+        before=self._graph_state(graph)
+        if dynamic:
+            from host.cinema4d.graph_plan import compile_plan
+            recipe=compile_plan(rule,before,args["steps"])
+        else:recipe=rule["recipes"].get(args["recipe"])
         if not isinstance(recipe,dict) or not 1<=len(recipe.get("steps",[]))<=32:
             raise Rejected("unreviewed graph recipe")
-        before=self._graph_state(graph)
         if before!=recipe["before"]: raise Rejected("graph precondition mismatch")
         base={k:args[k] for k in ("material_id","graph")}
         record_key=("get_reviewed_graph",json.dumps(base,sort_keys=True))
@@ -1445,7 +1451,7 @@ class ExternalEditor:
             return self._reviewed_structure(name,args)
         if name=="triangulate_uv_mesh": return self._triangulate_uv(args)
         if name=="create_ngons": return self._create_ngons(args)
-        if name=="edit_reviewed_graph": return self._edit_graph(args)
+        if name in ("edit_reviewed_graph","edit_native_graph"): return self._edit_graph(args,dynamic=name=="edit_native_graph")
         if name=="upsert_vector_keyframe": return self._vector_key(args)
         if name=="upsert_keyframe":
             return self._upsert_key(args)

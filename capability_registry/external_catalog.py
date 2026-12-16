@@ -7,6 +7,14 @@ IDENT={"type":"string","minLength":1,"maxLength":80}
 NAME={"type":"string","minLength":1,"maxLength":256}
 INDEX={"type":"integer","minimum":0,"maximum":MAX_GEOMETRY-1}
 VALUE={"anyOf":[{"type":"number"},{"type":"boolean"},{"type":"string"},VECTOR]}
+GRAPH_PATH={"type":"string","minLength":1,"maxLength":512}
+def graph_step(op,**fields):
+    props={"op":{"type":"string","enum":[op]},**fields}
+    return {"type":"object","properties":props,"required":list(props),"additionalProperties":False}
+GRAPH_STEPS={"type":"array","minItems":1,"maxItems":32,"items":{"anyOf":[
+    graph_step("add",node=IDENT),graph_step("remove",node=IDENT),
+    graph_step("connect",source=GRAPH_PATH,target=GRAPH_PATH),
+    graph_step("replace_input",source=GRAPH_PATH,target=GRAPH_PATH)]}}
 SCHEMAS={
     "discover_sdk_methods":("read",{"receiver_id":IDENT},"Discover installed reviewed native SDK signatures supported by a scoped receiver."),
     "discover_native_resources":("read",{"owner_id":IDENT,"offset":{"type":"integer","minimum":0,"maximum":4096},"limit":{"type":"integer","minimum":1,"maximum":128}},"Enumerate owner-scoped tag, shader, track, curve and key leases. Leases expire on writes and do not persist across checkpoints."),
@@ -47,6 +55,7 @@ SCHEMAS={
     "inspect_node_material":("read",{"material_id":IDENT},"Inspect nodes in known Standard and Redshift material spaces."),
     "get_reviewed_graph":("read",{"material_id":IDENT,"graph":IDENT},"Read nodes and explicit connections of a locally reviewed graph space."),
     "edit_reviewed_graph":("write",{"material_id":IDENT,"graph":IDENT,"recipe":IDENT},"Apply a locally installed graph topology recipe with exact before/after graph checks."),
+    "edit_native_graph":("write",{"material_id":IDENT,"graph":IDENT,"steps":GRAPH_STEPS},"Compose native node additions, removals and port connections from the locally installed graph vocabulary; verify the exact resulting topology."),
     "get_node_port":("read",{"material_id":IDENT,"port":IDENT},"Read a locally reviewed numeric node port."),
     "set_node_port":("write",{"material_id":IDENT,"port":IDENT,"value":{"type":"number"}},"Change a locally reviewed numeric node port default."),
     "inspect_description":("read",{"object_id":IDENT},"Discover visible SDK description paths and stable property IDs for a scoped object or material; no property value is read."),
