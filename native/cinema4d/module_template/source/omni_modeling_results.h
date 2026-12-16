@@ -19,6 +19,20 @@ inline bool convertible_tags(BaseObject* source){
     }
     return !source->GetFirstCTrack()&&!source->GetFirstShader();
 }
+inline bool join_source(BaseObject* source,Int32& points,Int32& faces){
+    points=0;faces=0;
+    if(!source||source->GetType()!=Onull||source->GetFirstTag()||source->GetFirstCTrack()||source->GetFirstShader())return false;
+    std::size_t count=0;
+    for(auto* child=source->GetDown();child;child=child->GetNext()){
+        if(++count>16||child->GetType()!=Opolygon||child->GetFirstTag()||child->GetFirstCTrack()||child->GetFirstShader()||child->GetDown())return false;
+        auto* mesh=static_cast<PolygonObject*>(child);
+        const auto p=mesh->GetPointCount();
+        const auto f=mesh->GetPolygonCount();
+        if(mesh->GetNgonCount()||p<3||f<1||p>4096-points||f>4096-faces)return false;
+        points+=p;faces+=f;
+    }
+    return count>=2;
+}
 inline bool convertible_source(BaseObject* source,bool evaluated){
     if(!source||!convertible_tags(source))return false;
     if(primitive_source(source->GetType()))return !source->GetDown();
@@ -46,7 +60,10 @@ Status convert(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r
     const auto* entry=scope.get(r.receiver);
     if(!entry||!entry->object)return Status::invalid_receiver;
     auto* source=entry->object;
-    if(source->GetDocument()!=doc||!convertible_source(source,evaluated))return Status::invalid_arguments;
+    const bool join=command->id==MCOMMAND_JOIN;
+    Int32 joined_points=0;
+    Int32 joined_faces=0;
+    if(source->GetDocument()!=doc||!(join?join_source(source,joined_points,joined_faces):convertible_source(source,evaluated)))return Status::invalid_arguments;
     Observation before;
     if(!before.collect(doc,scope))return Status::invalid_arguments;
     AutoAlloc<BaseDocument> scratch;
@@ -69,15 +86,16 @@ Status convert(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r
     // Attached or ambiguous nodes remain in the isolated native process;
     // never free a scene-owned pointer or double-free sibling hierarchies.
     std::vector<OwnedResource<BaseObject,release_object>> detached;
-    std::unordered_set<BaseObject*> seen_results;
+    std::vector<BaseObject*> seen_results;
     bool invalid=false;
     const auto count=data.result->GetCount();
     if(count<1||count>256)return Status::failed;
     for(Int32 i=0;i<count;++i){
         auto* item=static_cast<BaseObject*>(data.result->GetIndex(i));
-        if(!item||item==source||!seen_results.insert(item).second||item->GetDocument()||item->GetUp()||item->GetNext()||item->GetPred()){
+        if(!item||item==source||std::find(seen_results.begin(),seen_results.end(),item)!=seen_results.end()||item->GetDocument()||item->GetUp()||item->GetNext()||item->GetPred()){
             invalid=true;continue;
         }
+        seen_results.push_back(item);
         detached.emplace_back(item);
     }
     if(invalid||count!=1||detached.size()!=1)return Status::failed;
@@ -86,6 +104,7 @@ Status convert(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r
     if(result->GetType()!=Opolygon||result->GetDown()||result->GetFirstCTrack()||result->GetFirstShader())return Status::failed;
     auto* mesh=static_cast<PolygonObject*>(result);
     if(mesh->GetPointCount()<3||mesh->GetPolygonCount()<1)return Status::failed;
+    if(join&&(mesh->GetPointCount()!=joined_points||mesh->GetPolygonCount()!=joined_faces||mesh->GetNgonCount()))return Status::failed;
     std::size_t seen=0;
     for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext()){
         if(++seen>2||(tag->GetType()!=Tuvw&&tag->GetType()!=Tphong)||tag->GetFirstCTrack()||tag->GetFirstShader())return Status::failed;

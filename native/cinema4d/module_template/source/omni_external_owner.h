@@ -473,7 +473,7 @@ public:
         if(method==Method::modeling_command){
             if(evaluated()||cache_changed||structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
             auto invalidate=[&]{graphs.invalidate();tags.invalidate();nested.invalidate();};
-            if(r.count&&valid_arg<TextValue>(r.arguments[0])&&(std::get<TextValue>(r.arguments[0]).value=="MCOMMAND_MAKEEDITABLE"||std::get<TextValue>(r.arguments[0]).value=="MCOMMAND_CURRENTSTATETOOBJECT"))
+            if(r.count&&valid_arg<TextValue>(r.arguments[0])&&(std::get<TextValue>(r.arguments[0]).value=="MCOMMAND_MAKEEDITABLE"||std::get<TextValue>(r.arguments[0]).value=="MCOMMAND_CURRENTSTATETOOBJECT"||std::get<TextValue>(r.arguments[0]).value=="MCOMMAND_JOIN"))
                 return modeling::convert(doc,scope,r,out,structure,invalidate);
             return modeling_owner.invoke(doc,scope,r,out,invalidate);
         }

@@ -144,3 +144,16 @@ class ModelingTests(unittest.TestCase):
         self.assertEqual(s.invoke(ident,args)["result"]["value"],w.namespace+":d1073741825")
         self.assertEqual(w.last[1][-1],RealBufferArgument((0.,0.,0.,1.)))
         with self.assertRaises(ValueError):request("MCOMMAND_CURRENTSTATETOOBJECT","all",[],{**settings,"MDATA_CURRENTSTATETOOBJECT_KEEPANIMATION":True})
+
+    def test_join_uses_native_parent_operand_and_detached_result(self):
+        from host.cinema4d.native_wire import ResourceArgument
+        class JoinWorker(Worker):
+            def exchange_contextual(self,ident,receiver,args):
+                super().exchange_contextual(ident,receiver,args)
+                return "verified",[ResourceArgument(0x40000001)]
+        w=JoinWorker();s=ExternalSession(w)
+        ident=next(r["id"] for r in s.rows.values() if r["method"]=="modeling_command")
+        args={"receiver_id":w.namespace+":e1","arguments":["MCOMMAND_JOIN","all",[],{"MDATA_JOIN_MERGE_SELTAGS":False}]}
+        self.assertEqual(s.invoke(ident,args)["result"]["value"],w.namespace+":d1073741825")
+        self.assertEqual(w.last[1][-1],RealBufferArgument((0.,)))
+        with self.assertRaises(ValueError):request("MCOMMAND_JOIN","all",[],{"MDATA_JOIN_MERGE_SELTAGS":True})
