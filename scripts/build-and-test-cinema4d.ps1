@@ -41,6 +41,14 @@ $root = Get-ChildItem $sdk -Recurse -Filter CMakePresets.json | Where-Object {
 } | Select-Object -First 1
 if (-not $root) { throw 'Matching Cinema 4D SDK root not found' }
 $source = $root.DirectoryName
+# Record the actual installed SDK framework inventory rather than infer
+# missing public APIs from a misspelled build dependency.
+$frameworks = @(Get-ChildItem -LiteralPath (Join-Path $source 'frameworks') -Directory | Where-Object Name -like '*.framework' | Select-Object -ExpandProperty Name | Sort-Object)
+$frameworks | ConvertTo-Json | Set-Content (Join-Path $work 'sdk-frameworks.json')
+Write-Host ("SDK frameworks: " + ($frameworks -join ', '))
+$requiredGraphFrameworks = @('graph.framework','nodes.framework','asset.framework')
+$missingGraphFrameworks = @($requiredGraphFrameworks | Where-Object { $_ -notin $frameworks })
+Write-Host ("Missing graph frameworks: " + ($missingGraphFrameworks -join ', '))
 $modules = Join-Path $work 'modules'
 New-Item -ItemType Directory -Path $modules | Out-Null
 $module = Join-Path $modules 'omnibridge_probe'
@@ -86,7 +94,7 @@ Copy-Item $binary.Directory.FullName (Join-Path $plugins 'omnibridge_probe') -Re
     evidence = 'local_native_build'; native_build_ok = $true
     sdk_sha256 = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
     native_sha256 = (Get-FileHash -LiteralPath $binary.FullName -Algorithm SHA256).Hash
-    windows_sdk = $chosen; live_requested = (-not $BuildOnly)
+    windows_sdk = $chosen; sdk_frameworks = $frameworks; missing_graph_frameworks = $missingGraphFrameworks; live_requested = (-not $BuildOnly)
 } | ConvertTo-Json | Set-Content (Join-Path $work 'build-summary.json')
 Write-Host "Build output: $work"
 if ($BuildOnly) { return }

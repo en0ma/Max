@@ -5,11 +5,11 @@ set(target_platforms windows macos)
 set(omni_graph_available 0)
 if(IS_DIRECTORY "${CMAKE_SOURCE_DIR}/frameworks/graph.framework" AND
    IS_DIRECTORY "${CMAKE_SOURCE_DIR}/frameworks/nodes.framework" AND
-   IS_DIRECTORY "${CMAKE_SOURCE_DIR}/frameworks/assets.framework")
+   IS_DIRECTORY "${CMAKE_SOURCE_DIR}/frameworks/asset.framework")
     set(omni_graph_available 1)
     set(target_settings [=[
 {
-  "apis": ["cinema.framework", "core.framework", "graph.framework", "nodes.framework", "assets.framework"],
+  "apis": ["cinema.framework", "core.framework", "graph.framework", "nodes.framework", "asset.framework"],
   "c4d": true,
   "moduleid": "@MODULE_ID@",
   "type": "DLL"
