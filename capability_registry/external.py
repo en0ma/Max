@@ -168,7 +168,11 @@ SPECS = [
 {"method":"graph_child_at","signature":"GraphNodeFunctions::GetChildren(ValueReceiver<GraphNode>,NODE_KIND) const -> Result<Bool>","receiver":"graph_node","effect":"read","args":["index"],"result":"resource"},
 {"method":"graph_connectable","signature":"GraphNodeFunctions::IsConnectable(const GraphNode&) const -> Result<Bool>","receiver":"graph_node","effect":"read","args":["graph_ref"],"result":"bool"},
 {"method":"graph_connect","signature":"GraphNodeFunctions::Connect(const GraphNode&,Wires,Bool) const -> Result<void>","receiver":"graph_node","effect":"write","args":["graph_ref","wire_mode","false"],"result":"void"},
-{"method":"graph_wires","signature":"GraphNodeFunctions::GetWires(const GraphNode&) const -> Result<Wires>","receiver":"graph_node","effect":"read","args":["graph_ref"],"result":"int32"}
+{"method":"graph_wires","signature":"GraphNodeFunctions::GetWires(const GraphNode&) const -> Result<Wires>","receiver":"graph_node","effect":"read","args":["graph_ref"],"result":"int32"},
+{"method":"get_fps","signature":"BaseDocument::GetFps() const -> Int32","receiver":"document","effect":"read","args":[],"result":"int32"},
+{"method":"evaluate","signature":"BaseDocument::ExecutePasses(BaseThread*,Bool,Bool,Bool,BUILDFLAGS) -> Bool","receiver":"document","effect":"write","args":["null","true","true","true","evaluation_flags"],"result":"bool"},
+{"method":"polygonize","signature":"BaseDocument::Polygonize(Bool) -> BaseDocument*","receiver":"document","effect":"write","args":["false"],"result":"bool"},
+{"method":"abs_pos","signature":"BaseObject::GetAbsPos() const -> Vector","receiver":"object","effect":"read","args":[],"result":"vector"}
 ]
 
 def rows():

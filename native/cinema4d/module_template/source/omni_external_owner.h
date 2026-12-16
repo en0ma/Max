@@ -103,6 +103,55 @@ class Owner {
     Scope initial;
     GraphOwner graphs;
     bool ready=false,saved=false;
+    Int32 evaluated_frame=-1,evaluation_fps=0;
+    bool evaluated()const{return evaluated_frame>=0;}
+    // The polygonized artifact is a separately owned static copy. This
+    // observer covers polygon points and indices, not live solver internals.
+    static bool geometry(const Scope& scope,std::vector<double>& values){
+        for(const auto& e:scope.entries){
+            if(!e.object)continue;
+            if(e.object->GetType()!=Opolygon)continue;
+            const auto* mesh=static_cast<const PolygonObject*>(e.object);
+            const auto count=mesh->GetPointCount(),faces=mesh->GetPolygonCount();
+            if(count<0||faces<0||count>65536||faces>65536||values.size()+2+3ull*count+4ull*faces>262144)return false;
+            const auto* points=mesh->GetPointR();const auto* polygons=mesh->GetPolygonR();
+            if((count&&!points)||(faces&&!polygons))return false;
+            values.push_back(count);values.push_back(faces);
+            for(Int32 i=0;i<count;++i){
+                const auto v=copied(points[i]);
+                for(auto x:v){if(!std::isfinite(x))return false;values.push_back(x);}
+            }
+            for(Int32 i=0;i<faces;++i){
+                for(auto index:{polygons[i].a,polygons[i].b,polygons[i].c,polygons[i].d}){
+                    if(index<0||index>=count)return false;values.push_back(index);
+                }
+            }
+        }
+        return !values.empty();
+    }
+    static bool same_geometry(const std::vector<double>& a,const std::vector<double>& b){
+        if(a.size()!=b.size())return false;
+        for(std::size_t i=0;i<a.size();++i)if(!near(a[i],b[i]))return false;
+        return true;
+    }
+    bool export_evaluated(){
+        if(!evaluated()||saved||!near(doc->GetTime().Get(),BaseTime(evaluated_frame,evaluation_fps).Get()))return false;
+        auto* clone=doc->Polygonize(false);
+        if(!clone||clone==doc)return false;
+        struct Guard {BaseDocument* doc;~Guard(){BaseDocument::Free(doc);}} owned{clone};
+        Scope scope;Observation before,after;std::vector<double> points,loaded_points;
+        if(!scope.collect(clone)||!before.collect(clone,scope)||!geometry(scope,points))return false;
+        const auto staged=directory/"evaluated-staged.c4d",target=directory/"external-evaluated.c4d";
+        if(fs::exists(staged)||fs::is_symlink(staged)||fs::exists(target)||fs::is_symlink(target))return false;
+        const Filename path(staged.string().c_str());
+        if(!SaveDocument(clone,path,SAVEDOCUMENTFLAGS::DONTADDTORECENTLIST,FORMAT_C4DEXPORT)||
+           !fs::is_regular_file(staged)||fs::is_symlink(staged)||!fs::file_size(staged)||fs::file_size(staged)>512ull*1024*1024)return false;
+        auto* loaded=LoadDocument(path,SCENEFILTER::OBJECTS|SCENEFILTER::MATERIALS,nullptr);
+        if(!loaded)return false;
+        Guard reopened{loaded};Scope check;
+        if(!check.collect(loaded)||!after.collect(loaded,check)||!before.equal(after)||!geometry(check,loaded_points)||!same_geometry(points,loaded_points))return false;
+        fs::rename(staged,target);saved=true;return true;
+    }
     Status resource(const Scope& scope,const BaseList2D* p,Result& out){
         const auto id=scope.identity(p);
         if(p&&!id)return Status::failed;
@@ -136,18 +185,41 @@ public:
         Scope scope;
         if(!scope.collect(doc)||!initial.same_members(scope))return Status::failed;
         const auto method=policy->method;
+        if(evaluated()&&(method==Method::save_copy||method==Method::set_name||method==Method::set_pos||
+           method==Method::set_rot||method==Method::set_scale||method==Method::graph_set_real||method==Method::graph_connect))return Status::invalid_arguments;
         if(method==Method::get_graph||method==Method::graph_root||method==Method::graph_id||method==Method::graph_kind||
            method==Method::graph_find||method==Method::graph_ports||method==Method::graph_get_real||method==Method::graph_set_real||
            method==Method::graph_child_at||method==Method::graph_connectable||method==Method::graph_connect||
            method==Method::graph_wires)return graphs.invoke(scope,method,r,out);
         const bool document=method==Method::first_object||method==Method::first_material||
-            method==Method::save_copy||method==Method::get_time||method==Method::set_time;
+            method==Method::save_copy||method==Method::get_time||method==Method::set_time||method==Method::get_fps||
+            method==Method::evaluate||method==Method::polygonize;
         if(document){
             if(r.receiver!=document_receiver)return Status::invalid_receiver;
+            if(method==Method::evaluate){
+                if(r.count!=5||!valid_arg<native_call::NullValue>(r.arguments[0])||!valid_arg<bool>(r.arguments[1])||
+                   !valid_arg<bool>(r.arguments[2])||!valid_arg<bool>(r.arguments[3])||!valid_arg<std::int32_t>(r.arguments[4])||
+                   !std::get<bool>(r.arguments[1])||!std::get<bool>(r.arguments[2])||!std::get<bool>(r.arguments[3]))return Status::invalid_arguments;
+                const auto flags=std::get<std::int32_t>(r.arguments[4]);
+                const auto fps=doc->GetFps();
+                if(fps<1||fps>240||(evaluated()&&fps!=evaluation_fps)||flags<0||flags>1||evaluated_frame>=240)return Status::invalid_arguments;
+                const Int32 frame=evaluated_frame+1;
+                if(!near(doc->GetTime().Get(),BaseTime(frame,fps).Get()))return Status::invalid_arguments;
+                graphs.invalidate();
+                if(!doc->ExecutePasses(nullptr,true,true,true,flags==0?BUILDFLAGS::NONE:BUILDFLAGS::INTERNALRENDERER))return Status::failed;
+                Scope after;
+                if(!after.collect(doc)||!initial.same_members(after)||!near(doc->GetTime().Get(),BaseTime(frame,fps).Get()))return Status::failed;
+                evaluated_frame=frame;evaluation_fps=fps;out=true;return Status::ok;
+            }
+            if(method==Method::polygonize){
+                if(r.count!=1||!valid_arg<bool>(r.arguments[0])||std::get<bool>(r.arguments[0])||!evaluated())return Status::invalid_arguments;
+                if(!export_evaluated())return Status::failed;
+                out=true;return Status::ok;
+            }
             if(method==Method::set_time){
                 if(r.count!=1||!valid_arg<double>(r.arguments[0]))return Status::invalid_arguments;
                 const auto v=std::get<double>(r.arguments[0]);
-                if(v<0||v>3600)return Status::invalid_arguments;
+                if(v<0||v>3600||(evaluated()&&!near(v,BaseTime(evaluated_frame+1,evaluation_fps).Get())))return Status::invalid_arguments;
                 graphs.invalidate();
                 doc->SetTime(BaseTime(v));
                 if(!near(doc->GetTime().Get(),v))return Status::failed;
@@ -156,6 +228,7 @@ public:
             if(r.count)return Status::invalid_arguments;
             if(method==Method::first_object)return resource(scope,doc->GetFirstObject(),out);
             if(method==Method::first_material)return resource(scope,doc->GetFirstMaterial(),out);
+            if(method==Method::get_fps){out=std::array<std::int32_t,1>{doc->GetFps()};return Status::ok;}
             if(method==Method::get_time){out=std::array<double,1>{doc->GetTime().Get()};return Status::ok;}
             if(!save(scope))return Status::failed;
             out=true;return Status::ok;
@@ -210,6 +283,7 @@ public:
         case Method::up:return resource(scope,object->GetUp(),out);
         case Method::next_object:return resource(scope,object->GetNext(),out);
         case Method::get_pos:out=copied(object->GetRelPos());return Status::ok;
+        case Method::abs_pos:out=copied(object->GetAbsPos());return Status::ok;
         case Method::get_rot:out=copied(object->GetRelRot());return Status::ok;
         case Method::get_scale:out=copied(object->GetRelScale());return Status::ok;
         default:return Status::unknown_signature;

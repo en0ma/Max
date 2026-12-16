@@ -38,3 +38,5 @@ Native graph inspection and Float64 input-port default edits now use actual Maxo
 The graph family now includes guarded connection creation and reopen verification of edited wires. Graph topology creation/deletion and broader value codecs remain unadmitted.
 
 The contextual factory surface now covers primitive, polygon, linear spline and standard material allocations and verified document transfers. It shares typed resource ownership rather than adding per-feature MCP tools; unrestricted allocation and plugin-specific initialization remain outside the reviewed contract.
+
+External simulation control now admits sequential frame evaluation, authored/evaluated state separation and separately verified static polygonized exports. The external file is not overwritten. Solver-specific internal cache serialization, nondeterministic replay and full multi-frame baking still require licensed acceptance and independent observers.
