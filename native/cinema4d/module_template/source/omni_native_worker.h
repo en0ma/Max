@@ -151,7 +151,11 @@ inline bool run_native_worker(const std::string& workspace) {
         }
         if(external_input) {
             external::Owner external_owner(owned.doc,directory);
-            if(!external_owner.valid()||!publish(directory/"ready","OBN1 "+nonce+" "+std::to_string(GetC4DVersion())+" 0 G"+std::to_string(OMNI_GRAPH_AVAILABLE)))return false;
+            std::string ready="OBN1 "+nonce+" "+std::to_string(GetC4DVersion())+" 0 G"+std::to_string(OMNI_GRAPH_AVAILABLE);
+#ifdef OMNI_REVIEWED_DISCOVERY_OWNER
+            ready+=" D"+std::string(ob_discovered::policy_marker);
+#endif
+            if(!external_owner.valid()||!publish(directory/"ready",ready))return false;
             using Clock=std::chrono::steady_clock;
             auto deadline=Clock::now()+std::chrono::minutes(5);
             for(std::uint32_t seq=1;seq<=ob_scene::scene_limit;) {

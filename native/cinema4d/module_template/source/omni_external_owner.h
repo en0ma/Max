@@ -369,9 +369,33 @@ public:
     Status invoke(const typed_wire::Request& r,Result& out){
         if(!GeIsMainThread()||!ready||saved)return Status::failed;
         const auto* policy=find(r.identity());
-        if(!policy)return Status::unknown_signature;
         Scope scope;
         if(!scope.collect(doc,&initial)||!initial.same_members(scope))return Status::failed;
+        if(!policy){
+#ifdef OMNI_REVIEWED_DISCOVERY_OWNER
+            const auto* review=discovery_owner::find(ob_discovered::policies,r.identity());
+            if(!review)return Status::unknown_signature; // generated writes not admitted here
+            if(structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
+            const auto* entry=scope.get(r.receiver);
+            if(!entry)return Status::invalid_receiver;
+            const auto* object=entry->object;
+            const bool point=object&&object->IsInstanceOf(Opoint);
+            const bool polygon=object&&object->IsInstanceOf(Opolygon);
+            auto resolve=[&](const BaseList2D* pointer,native_call::ResourceValue& out){
+                Scope live;
+                if(!live.collect(doc,&scope)||!scope.same_members(live))return false;
+                const auto id=live.identity(pointer);
+                if(!id)return false;
+                out.id=id;return true;
+            };
+            auto status=invoke_discovered_read(*review,r,entry->object,entry->material,point,polygon,resolve,out);
+            Scope live;
+            if(!live.collect(doc,&scope)||!scope.same_members(live))return Status::failed;
+            return status;
+#else
+            return Status::unknown_signature;
+#endif
+        }
         const auto method=policy->method;
         if(NestedLists::factory_method(method)){
             if(evaluated()||cache_changed||structure.pending()||tags.pending())return Status::invalid_arguments;

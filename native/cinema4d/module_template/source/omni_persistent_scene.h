@@ -7,6 +7,7 @@
 #if __has_include("omni_discovery_owner.h")
 #include "omni_discovery_owner.h"
 #define OMNI_REVIEWED_DISCOVERY_OWNER 1
+#include "omni_generated_read_owner.h"
 #endif
 #include "omni_generated_scalar_parameters.h"
 #include "omni_generated_transaction_policy.h"
@@ -746,12 +747,6 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
 // A generated receiver variant contains only SDK classes that were actually
 // compiled. This helper makes an absent alternative a rejected receiver,
 // not a requirement to add dummy alternatives to every generated build.
-template<class Pointer,class... Types>
-bool assign_discovered_receiver(std::variant<Types...>& receiver,Pointer pointer){
-    if(!pointer)return false;
-    if constexpr((std::is_same_v<Pointer,Types>||...)){receiver=pointer;return true;}
-    else return false;
-}
 inline native_call::Status typed_scene_read(BaseDocument* doc,BaseObject* root,
     const typed_wire::Request& request,native_call::Result& result) {
     using native_call::Status;
@@ -770,63 +765,24 @@ inline native_call::Status typed_scene_read(BaseDocument* doc,BaseObject* root,
         if(!object&&!material)return Status::invalid_receiver;
         const auto kind=object?scene_kind(object):0;
         if(object&&!kind)return Status::invalid_receiver;
-        using discovery_owner::Receiver;
-        std::int32_t points=0;
-        std::int32_t polygons=0;
-        auto select=[&](auto& receiver){
-            switch(review->receiver){
-                case Receiver::object:return assign_discovered_receiver(receiver,static_cast<const BaseObject*>(object));
-                case Receiver::point:{
-                    if(kind!=7&&kind!=8)return false;
-                    const auto* node=static_cast<const PointObject*>(object);
-                    points=node->GetPointCount();
-                    return assign_discovered_receiver(receiver,node);
+        auto resolve=[&](const BaseList2D* pointer,native_call::ResourceValue& out){
+            SceneNodes live;
+            SceneMaterials live_materials;
+            if(!live.visit(root->GetDown(),0,0)||!live.precedes(request.sequence)||
+               !live_materials.collect(doc,request.sequence,live))return false;
+            for(std::uint32_t id=1;id<=live.nodes.size();++id){
+                if(live.contains(id)&&static_cast<const BaseList2D*>(live.nodes[id-1])==pointer&&
+                   tree.contains(id)&&tree.nodes[id-1]==live.nodes[id-1]){
+                    out.id=id;return true;
                 }
-                case Receiver::polygon:{
-                    if(kind!=7)return false;
-                    const auto* node=static_cast<const PolygonObject*>(object);
-                    points=node->GetPointCount();polygons=node->GetPolygonCount();
-                    return assign_discovered_receiver(receiver,node);
+                auto* item=live_materials.find(id);
+                if(item&&static_cast<const BaseList2D*>(item)==pointer&&materials.find(id)==item){
+                    out.id=id;return true;
                 }
-                case Receiver::material:return assign_discovered_receiver(receiver,static_cast<const BaseMaterial*>(material));
-                case Receiver::list_node:return assign_discovered_receiver(receiver,object?static_cast<const BaseList2D*>(object):static_cast<const BaseList2D*>(material));
             }
             return false;
         };
-        const auto args=std::span<const native_call::Scalar>(request.arguments.data(),request.count);
-        Status status=Status::failed;
-        if(review->value==discovery_owner::Value::resource) {
-            ob_discovered_borrowed::Receivers borrowed{};
-            if(!select(borrowed))return Status::invalid_receiver;
-            if(!discovery_owner::arguments(*review,request,points,polygons))return Status::invalid_arguments;
-            auto resolve=[&](const BaseList2D* pointer,native_call::ResourceValue& out){
-                SceneNodes live;
-                SceneMaterials live_materials;
-                if(!live.visit(root->GetDown(),0,0)||!live.precedes(request.sequence)||
-                   !live_materials.collect(doc,request.sequence,live))return false;
-                // The pointer is only a comparison token. Resolve to a stable
-                // ID shared by the managed object and material namespaces.
-                for(std::uint32_t id=1;id<=live.nodes.size();++id){
-                    if(live.contains(id)&&static_cast<const BaseList2D*>(live.nodes[id-1])==pointer&&
-                       tree.contains(id)&&tree.nodes[id-1]==live.nodes[id-1]){
-                        out.id=id;return true;
-                    }
-                    auto* item=live_materials.find(id);
-                    if(item&&static_cast<const BaseList2D*>(item)==pointer&&materials.find(id)==item){
-                        out.id=id;return true;
-                    }
-                }
-                return false;
-            };
-            status=ob_discovered_borrowed::invoke(request.identity(),borrowed,args,resolve,result);
-        } else {
-            ob_discovered::Receivers receiver{};
-            if(!select(receiver))return Status::invalid_receiver;
-            if(!discovery_owner::arguments(*review,request,points,polygons))return Status::invalid_arguments;
-            status=ob_discovered::invoke(request.identity(),receiver,args,result);
-        }
-        if(status!=Status::ok || !discovery_owner::result(*review,result))return Status::failed;
-        return Status::ok;
+        return invoke_discovered_read(*review,request,object,material,kind==7||kind==8,kind==7,resolve,result);
 #else
         return Status::unknown_signature;
 #endif

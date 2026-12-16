@@ -26,8 +26,11 @@ def schemas(row):
             field={"type":"array","items":field,"minItems":count,"maxItems":count}
         fields.append(field)
     output=value_schema(row["result_type"],row["result_bounds"])
-    prefix="m?" if row.get("receiver") in ("BaseMaterial","BaseList2D") else ""
-    if row.get("result_type")=="managed_resource" and row.get("target")=="BaseMaterial":
+    external=row.get("document_scope")=="external"
+    prefix="e" if external else "m?" if row.get("receiver") in ("BaseMaterial","BaseList2D") else ""
+    if row.get("result_type")=="managed_resource" and external:
+        output={"oneOf":[{"type":"null"},{"type":"string","pattern":"^[a-f0-9]{32}:e[1-9][0-9]{0,3}$"}]}
+    elif row.get("result_type")=="managed_resource" and row.get("target")=="BaseMaterial":
         output={"oneOf":[{"type":"null"},{"type":"string","pattern":"^[a-f0-9]{32}:m[1-9][0-9]{0,9}$"}]}
     return ({"type":"object","properties":{"receiver_id":{"type":"string","pattern":"^[a-f0-9]{32}:"+prefix+"[1-9][0-9]{0,9}$"},
         "arguments":{"type":"array","prefixItems":fields,"items":False,"minItems":len(fields),"maxItems":len(fields)}},

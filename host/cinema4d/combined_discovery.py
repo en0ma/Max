@@ -19,7 +19,7 @@ class CombinedDiscovery:
     def seq(self):return self.worker.sequence
     @property
     def discovery_writes_uncheckpointed(self):
-        return any(s.discovery_writes_uncheckpointed for s in self.sessions)
+        return any(getattr(s,"discovery_writes_uncheckpointed",False) for s in self.sessions)
     def reserve(self,count):
         for session in self.sessions:session.reserve(count)
     def prepare(self,ident,args):

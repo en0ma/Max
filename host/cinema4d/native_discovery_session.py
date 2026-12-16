@@ -28,6 +28,7 @@ class NativeDiscoverySession:
         sdk,host,binary=worker.identity
         self.worker=worker;self.namespace=worker.namespace;self.scene=self
         self.discovery_writes_uncheckpointed=False
+        self.external=bool(getattr(worker,"external",False))
         with Path(archive).open("rb") as f:
             if hashlib.file_digest(f,"sha256").hexdigest()!=sdk:raise ValueError("discovery archive mismatch")
         if (type(manifest) is not dict or set(manifest)!={"schema_version","archive_sha256","host_build","binary_sha256","reviews"} or
@@ -60,16 +61,22 @@ class NativeDiscoverySession:
             expected={k:v for k,v in policy.items() if k not in ("guard","receiver","components","result_type")}
             if review!=expected or ident in self.rows:raise ValueError("host review differs from compiled policy")
             write=policy["guard"]=="value_write"
+            if write and self.external:raise ValueError("external generated mutations require native persistence policy")
             binding=(writable if write else readable)[ident]
             self.rows[ident]={**binding,**policy,"runtime_enabled":False,"execution_strategy":"generated_cpp",
-                "effect":"write" if write else "read","checkpoint_observed":write}
+                "effect":"write" if write else "read","checkpoint_observed":write,
+                "document_scope":"external" if self.external else "managed"}
     @property
     def seq(self):return self.worker.sequence
     def reserve(self,count):
         if type(count) is not int or not 1<=count<=8 or self.seq+count>=SCENE_LIMIT or self.worker.failed:
             raise ValueError("native discovery sequence budget")
     def receiver(self,row,value):
-        if type(value) is not str:raise ValueError("invalid managed receiver")
+        if type(value) is not str:raise ValueError("invalid native receiver")
+        if getattr(self,"external",False):
+            match=re.fullmatch(self.namespace+r":e([1-9][0-9]{0,3})",value)
+            if not match:raise ValueError("foreign external receiver")
+            return int(match.group(1))
         match=re.fullmatch(self.namespace+r":(m?)([1-9][0-9]{0,3})",value)
         if not match or not 1<=int(match.group(2))<=SCENE_LIMIT:
             raise ValueError("foreign managed receiver")
@@ -99,11 +106,11 @@ class NativeDiscoverySession:
         status,result=self.worker.exchange_contextual(ident,self.receiver(row,args["receiver_id"]),values)
         if status!="verified":return {"status":status}
         if row["result_type"]=="managed_resource":
-            if type(result) is not list or len(result)!=1 or type(result[0]) is not ResourceArgument or not 0<=result[0].id<=min(self.seq-1,SCENE_LIMIT):
+            if type(result) is not list or len(result)!=1 or type(result[0]) is not ResourceArgument or not 0<=result[0].id<=(min(row["result_bounds"][1],9999) if self.external else min(self.seq-1,SCENE_LIMIT)):
                 self.worker.failed=True
                 raise RuntimeError("native borrowed result outside managed identities")
             ident=result[0].id
-            prefix=":m" if row.get("target")=="BaseMaterial" else ":"
+            prefix=":e" if self.external else ":m" if row.get("target")=="BaseMaterial" else ":"
             return {"status":"verified","result":{"value":[self.namespace+prefix+str(ident) if ident else None]}}
         if row["result_type"]=="std::int64_t" and type(result) is list:
             result=[str(v.value) if type(v) is Int64Argument else None for v in result]

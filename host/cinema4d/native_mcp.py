@@ -65,7 +65,6 @@ class NativeProcess:
         if self.external!=(match.group(3) is not None):raise RuntimeError("native document mode mismatch")
         self.graph_available=match.group(3)=="1"
         self.discovery_marker=match.group(4)
-        if self.external and self.discovery_marker:raise RuntimeError("external discovery mode mismatch")
         return match.group(1)
     def execute(self,raw):
         with self.lock:
@@ -217,8 +216,8 @@ def main():
     if args.acceptance and (args.resume or args.input):parser.error("fresh scene required for acceptance")
     if args.input and (args.resume or args.contextual):parser.error("external input is its own native document scope")
     discovery_files=(args.discovery_object_evidence,args.discovery_link_evidence,args.discovery_reviews)
-    if any(discovery_files) and (not all(discovery_files) or args.input or args.acceptance):
-        parser.error("three discovery evidence files required in managed native discovery mode")
+    if any(discovery_files) and (not all(discovery_files) or args.acceptance):
+        parser.error("three discovery evidence files required for native discovery installation")
     with launch(args) as (worker,manifest,identity):
         if args.acceptance:
             report=rpc.run_exchange(worker.execute,sys.executable,
@@ -239,6 +238,11 @@ def main():
             if args.input:
                 from host.cinema4d.external_session import ExternalSession
                 discovery=ExternalSession(worker)
+                if all(discovery_files):
+                    from host.cinema4d.native_discovery_session import NativeDiscoverySession,read_evidence
+                    from host.cinema4d.combined_discovery import CombinedDiscovery
+                    generated=NativeDiscoverySession(worker,args.archive,*(read_evidence(p) for p in discovery_files))
+                    discovery=CombinedDiscovery(discovery,generated)
                 session.discovery=discovery
             elif all(discovery_files):
                 from host.cinema4d.native_discovery_session import NativeDiscoverySession,read_evidence

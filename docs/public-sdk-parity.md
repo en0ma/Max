@@ -29,3 +29,5 @@ Run `python -m binding_codegen.coverage --archive sdk.zip --out private-coverage
 All agent actions remain search_capabilities, describe_capability, invoke_capability and invoke_batch. No per-creative-workflow wrapper or automatic elevation from discovery. A complete coverage ledger ultimately also needs runtime plugin/command availability and licensed invocation receipts; neither can be inferred from syntax.
 
 Bulk transport increment: typed flat binary64 and signed Int32 buffers now traverse the existing correlated OB03 mailbox with an explicit element and aggregate frame bound. This does not by itself expose any new geometry function; attach reviewed shape/count and SDK buffer ownership adapters next.
+
+Unified owner increment: generated read bindings now operate in both managed and external copy modes through a shared typed receiver adapter. Existing external canonical routes take precedence and conflicting reviews are rejected at compile-policy generation. External generated writes, nested resource families and arbitrary SDK buffers still require their own shared lifetime and persistence policies.

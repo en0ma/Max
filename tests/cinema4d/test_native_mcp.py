@@ -220,3 +220,24 @@ class NativeMcpTests(unittest.TestCase):
         native=NativeDiscoverySession.__new__(NativeDiscoverySession);native.namespace=worker.namespace
         self.assertEqual(native.receiver({"receiver":"BaseMaterial"},worker.namespace+":m2"),2)
         with self.assertRaises(ValueError):native.receiver({"receiver":"BaseObject"},worker.namespace+":m2")
+
+    def test_external_generated_read_scope_and_marker(self):
+        from host.cinema4d.native_discovery_session import NativeDiscoverySession
+        from host.cinema4d.discovery_mcp import schemas
+        with tempfile.TemporaryDirectory() as tmp:
+            directory=Path(tmp)/("omni-"+"a"*32);directory.mkdir()
+            worker=native_mcp.NativeProcess(directory,Process(),timeout=.01,external=True)
+            marker="c"*64
+            (directory/"ready").write_bytes(("OBN1 "+worker.nonce+" 2027000 0 G1 D"+marker).encode())
+            self.assertEqual(worker.ready(),"2027000")
+            self.assertEqual(worker.discovery_marker,marker)
+            self.assertTrue(worker.graph_available)
+            session=NativeDiscoverySession.__new__(NativeDiscoverySession)
+            session.external=True;session.namespace=worker.namespace
+            self.assertEqual(session.receiver({"receiver":"BaseMaterial"},worker.namespace+":e9000"),9000)
+            with self.assertRaises(ValueError):session.receiver({"receiver":"BaseObject"},worker.namespace+":1")
+            row={"receiver":"BaseMaterial","target":"BaseMaterial","document_scope":"external","arguments":[],
+                "argument_bounds":[],"result_type":"managed_resource","result_bounds":[0,1024],"components":1}
+            inputs,outputs=schemas(row)
+            self.assertIn(":e",inputs["properties"]["receiver_id"]["pattern"])
+            self.assertIn(":e",outputs["properties"]["value"]["items"]["oneOf"][1]["pattern"])

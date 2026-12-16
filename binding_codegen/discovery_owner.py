@@ -37,7 +37,8 @@ def generate(bindings,manifest,archive_sha256,mutations=()):
     available={r["id"]:r for r in bindings}
     writable={r["id"]:r for r in mutations}
     from capability_registry.contextual import rows as contextual_rows
-    existing={r["id"] for r in contracts()}|{r["id"] for r in contextual_rows()}
+    from capability_registry.external import rows as external_rows
+    existing={r["id"] for r in contracts()}|{r["id"] for r in contextual_rows()}|{r["id"] for r in external_rows()}
     seen=set();reviews=[]
     for item in items:
         if type(item) is dict and item.get("guard")=="value_write":

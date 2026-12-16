@@ -1,0 +1,58 @@
+#pragma once
+// Shared owner adapter. Each document scope supplies its own live membership
+// resolver. Generated variants accept only exact compiled receiver alternatives.
+#ifdef OMNI_REVIEWED_DISCOVERY_OWNER
+namespace omni {
+template<class Pointer,class... Types>
+bool assign_discovered_receiver(std::variant<Types...>& receiver,Pointer pointer){
+    if(!pointer)return false;
+    if constexpr((std::is_same_v<Pointer,Types>||...)){receiver=pointer;return true;}
+    else return false;
+}
+template<class Resolve>
+native_call::Status invoke_discovered_read(const discovery_owner::Policy& review,
+    const typed_wire::Request& request,BaseObject* object,BaseMaterial* material,
+    bool point_family,bool polygon_family,Resolve resolve,native_call::Result& result){
+    using native_call::Status;
+    using discovery_owner::Receiver;
+    if(!object&&!material)return Status::invalid_receiver;
+    std::int32_t points=0;
+    std::int32_t polygons=0;
+    auto select=[&](auto& receiver){
+        switch(review.receiver){
+            case Receiver::object:return assign_discovered_receiver(receiver,static_cast<const BaseObject*>(object));
+            case Receiver::point:{
+                if(!object||!point_family)return false;
+                const auto* node=static_cast<const PointObject*>(object);
+                points=node->GetPointCount();
+                return assign_discovered_receiver(receiver,node);
+            }
+            case Receiver::polygon:{
+                if(!object||!polygon_family)return false;
+                const auto* node=static_cast<const PolygonObject*>(object);
+                points=node->GetPointCount();polygons=node->GetPolygonCount();
+                return assign_discovered_receiver(receiver,node);
+            }
+            case Receiver::material:return assign_discovered_receiver(receiver,static_cast<const BaseMaterial*>(material));
+            case Receiver::list_node:return assign_discovered_receiver(receiver,object?static_cast<const BaseList2D*>(object):static_cast<const BaseList2D*>(material));
+        }
+        return false;
+    };
+    const auto args=std::span<const native_call::Scalar>(request.arguments.data(),request.count);
+    Status status=Status::failed;
+    if(review.value==discovery_owner::Value::resource){
+        ob_discovered_borrowed::Receivers receiver{};
+        if(!select(receiver))return Status::invalid_receiver;
+        if(!discovery_owner::arguments(review,request,points,polygons))return Status::invalid_arguments;
+        status=ob_discovered_borrowed::invoke(request.identity(),receiver,args,resolve,result);
+    }else{
+        ob_discovered::Receivers receiver{};
+        if(!select(receiver))return Status::invalid_receiver;
+        if(!discovery_owner::arguments(review,request,points,polygons))return Status::invalid_arguments;
+        status=ob_discovered::invoke(request.identity(),receiver,args,result);
+    }
+    if(status!=Status::ok||!discovery_owner::result(review,result))return Status::failed;
+    return Status::ok;
+}
+}
+#endif
