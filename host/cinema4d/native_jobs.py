@@ -1,0 +1,204 @@
+"""Durable local job orchestration over the existing native MCP signatures.
+
+Each stage starts an isolated C++ host from the last verified checkpoint.
+The job is not a new SDK execution backend or an additional MCP tool.
+No automatic replay after an uncertain or interrupted stage.
+"""
+import argparse
+from contextlib import contextmanager
+import hashlib
+import json
+from pathlib import Path
+import re
+import secrets
+from types import SimpleNamespace
+from capability_registry.scene_catalog import contracts
+from capability_registry.composition import composition_catalog
+from capability_registry.scene_evidence import contract_digest
+from host.cinema4d.native_mcp import launch,Session,publish
+from host.cinema4d.native_checkpoints import load as load_checkpoint,ID
+
+KEY=re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
+MAX_JSON=2*1024*1024
+
+def encoded(data):
+    raw=json.dumps(data,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
+    if len(raw)>MAX_JSON:raise ValueError("native job data budget")
+    return raw
+
+def read(path):
+    if path.is_symlink() or not path.is_file() or path.stat().st_size>MAX_JSON:
+        raise ValueError("invalid native job record")
+    return json.loads(path.read_bytes())
+
+def refs(value,known,depth=0):
+    if depth>12:raise ValueError("native job argument depth")
+    if type(value) is dict:
+        if "$result" in value:
+            if set(value)!={"$result","path"} or type(value["$result"]) is not str or value["$result"] not in known or (
+                type(value["path"]) is not list or len(value["path"])>8 or any(type(k) is not str or not KEY.fullmatch(k) for k in value["path"])):
+                raise ValueError("invalid native job result reference")
+        else:
+            for child in value.values():refs(child,known,depth+1)
+    elif type(value) is list:
+        if len(value)>4096:raise ValueError("native job array budget")
+        for child in value:refs(child,known,depth+1)
+
+def resolve(value,results):
+    if type(value) is dict:
+        if "$result" in value:
+            out=results[value["$result"]]
+            for name in value["path"]:out=out[name]
+            return out
+        return {k:resolve(v,results) for k,v in value.items()}
+    if type(value) is list:return [resolve(v,results) for v in value]
+    return value
+
+def validate(plan):
+    rows=contracts();by_id={r["id"]:r for r in rows+composition_catalog(rows)}
+    if type(plan) is not list or not 1<=len(plan)<=32:raise ValueError("native job stage budget")
+    known=set()
+    for stage in plan:
+        if type(stage) is not list or not 1<=len(stage)<=32:raise ValueError("native job call budget")
+        for call in stage:
+            if type(call) is not dict or set(call)!={"key","capability_id","arguments"}:
+                raise ValueError("native job call fields")
+            key,ident,args=call["key"],call["capability_id"],call["arguments"]
+            if (type(key) is not str or not KEY.fullmatch(key) or key in known or type(ident) is not str or
+                ident not in by_id or by_id[ident].get("opcode")==10 or type(args) is not dict):
+                raise ValueError("invalid native job call")
+            refs(args,known);known.add(key)
+    encoded(plan)
+    return plan
+
+class NativeJob:
+    def __init__(self,root,workspace):
+        self.root=Path(root);self.workspace=Path(workspace).resolve(strict=True)
+        if self.root.is_symlink() or not self.root.is_dir():raise ValueError("invalid job directory")
+        self.manifest=read(self.root/"job.json")
+        if set(self.manifest)!={"schema","contract","plan","plan_sha256"} or self.manifest["schema"]!=1 or self.manifest["contract"]!=contract_digest():
+            raise ValueError("native job contract mismatch")
+        self.plan=validate(self.manifest["plan"])
+        if self.manifest["plan_sha256"]!=hashlib.sha256(encoded(self.plan)).hexdigest():raise ValueError("native job plan changed")
+
+    @classmethod
+    def create(cls,root,workspace,plan):
+        plan=validate(plan)
+        root=Path(root);root.mkdir(mode=0o700)
+        data={"schema":1,"contract":contract_digest(),"plan":plan,"plan_sha256":hashlib.sha256(encoded(plan)).hexdigest()}
+        publish(root/"job.json",encoded(data))
+        return cls(root,workspace)
+
+    def record_path(self,index):return self.root/("stage-"+str(index)+".json")
+    def pending_path(self,index):return self.root/("stage-"+str(index)+".pending")
+
+    def checkpoint_path(self,name):
+        if type(name) is not str or not name.startswith("omni-") or not ID.fullmatch(name[5:]):
+            raise ValueError("invalid job checkpoint location")
+        path=self.workspace/name
+        if path.is_symlink() or not path.is_dir():raise ValueError("invalid job checkpoint")
+        return path
+
+    def status(self):
+        prior=None;results={};cursor=0
+        for i,stage in enumerate(self.plan):
+            path=self.record_path(i)
+            if not path.exists():
+                if any(self.record_path(j).exists() for j in range(i+1,len(self.plan))):raise ValueError("native job record gap")
+                break
+            data=read(path)
+            if (set(data)!={"index","prior","checkpoint","checkpoint_sha256","results","identity","plan_sha256"} or
+                data["index"]!=i or data["prior"]!=prior or data["plan_sha256"]!=self.manifest["plan_sha256"] or
+                type(data["results"]) is not dict or set(data["results"])!={c["key"] for c in stage}):
+                raise ValueError("native job record mismatch")
+            cp=self.checkpoint_path(data["checkpoint"])
+            if hashlib.sha256((cp/"checkpoint.json").read_bytes()).hexdigest()!=data["checkpoint_sha256"]:
+                raise ValueError("native job checkpoint record changed")
+            identity=data["identity"]
+            checkpoint=load_checkpoint(cp,identity[0],identity[2])
+            if checkpoint["identity"]!=identity:raise ValueError("native job checkpoint identity changed")
+            prior=data["checkpoint"];results.update(data["results"]);cursor=i+1
+        return {"cursor":cursor,"complete":cursor==len(self.plan),"checkpoint":prior,
+                "results":results,"uncertain":cursor<len(self.plan) and self.pending_path(cursor).exists()}
+
+    def advance(self,expected_cursor,execute):
+        # Exclusive marker remains after failure or process crash. Never
+        # infer that a missing result means a mutation did not execute.
+        status=self.status()
+        if type(expected_cursor) is not int or expected_cursor!=status["cursor"] or status["complete"] or status["uncertain"]:
+            raise ValueError("native job cursor unavailable")
+        index=expected_cursor;pending=self.pending_path(index)
+        publish(pending,encoded({"index":index,"prior":status["checkpoint"]}))
+        prior=self.checkpoint_path(status["checkpoint"]) if status["checkpoint"] else None
+        directory,identity,results=execute(self.plan[index],status["results"],prior)
+        directory=Path(directory)
+        if directory.resolve()!=self.checkpoint_path(directory.name).resolve():raise ValueError("native job output scope")
+        checkpoint=load_checkpoint(directory,identity[0],identity[2])
+        if checkpoint["identity"]!=list(identity):raise ValueError("native job output identity")
+        if set(results)!={c["key"] for c in self.plan[index]}:raise ValueError("native job output keys")
+        if prior:
+            old=load_checkpoint(prior,identity[0],identity[2])
+            if checkpoint["namespace"]!=old["namespace"] or checkpoint["sequence"]<=old["sequence"]:
+                raise ValueError("native job identity continuity")
+        data={"index":index,"prior":status["checkpoint"],"checkpoint":directory.name,
+            "checkpoint_sha256":hashlib.sha256((directory/"checkpoint.json").read_bytes()).hexdigest(),
+            "results":results,"identity":list(identity),"plan_sha256":self.manifest["plan_sha256"]}
+        publish(self.record_path(index),encoded(data))
+        pending.unlink()
+        return self.status()
+
+    def recover(self,expected_cursor):
+        """Explicit operator abandonment of an uncommitted isolated attempt.
+
+        The next launch starts from the prior verified checkpoint, never
+        from the possibly mutated live process. Preserve the failure record.
+        """
+        status=self.status()
+        if expected_cursor!=status["cursor"] or not status["uncertain"]:raise ValueError("no uncertain native job stage")
+        self.pending_path(expected_cursor).rename(self.root/("abandoned-"+str(expected_cursor)+"-"+secrets.token_hex(8)+".json"))
+
+class LocalTools:
+    def __init__(self):self.functions={}
+    def tool(self):
+        def bind(fn):
+            self.functions[fn.__name__]=fn;return fn
+        return bind
+
+def execute_stage(args,stage,prior_results,prior):
+    from host.cinema4d.scene_mcp import register
+    from host.cinema4d.native_mcp import enabled_opcodes
+    local=SimpleNamespace(**vars(args));local.resume=prior
+    with launch(local) as (worker,manifest,identity):
+        tools=LocalTools()
+        register(tools,Session(worker,manifest,identity),manifest,start_sequence=worker.sequence,
+                 namespace=worker.namespace,enabled_opcodes=enabled_opcodes(manifest))
+        results=dict(prior_results);stage_results={}
+        invoke=tools.functions["invoke_capability"]
+        for call in stage:
+            result=invoke(call["capability_id"],resolve(call["arguments"],results))
+            if result.isError or result.structuredContent["capability_id"]!=call["capability_id"]:raise RuntimeError("native job invocation failed")
+            value=result.structuredContent["result"]
+            results[call["key"]]=value;stage_results[call["key"]]=value
+        save_id=next(r["id"] for r in contracts() if r["opcode"]==10)
+        result=invoke(save_id,{})
+        if result.isError or worker.scene is None:raise RuntimeError("native job checkpoint not published")
+        return worker.directory,identity,stage_results
+
+def main():
+    parser=argparse.ArgumentParser(description="Local durable native job controller")
+    parser.add_argument("action",choices=("create","status","advance","recover"))
+    parser.add_argument("--job",type=Path,required=True)
+    parser.add_argument("--workspace",type=Path,required=True)
+    parser.add_argument("--plan",type=Path)
+    parser.add_argument("--cursor",type=int)
+    for name in ("commandline","module","catalog","archive"):parser.add_argument("--"+name,type=Path)
+    parser.add_argument("--confirm-authorized-host",action="store_true")
+    args=parser.parse_args()
+    job=NativeJob.create(args.job,args.workspace,read(args.plan)) if args.action=="create" else NativeJob(args.job,args.workspace)
+    if args.action=="advance":
+        if not args.confirm_authorized_host or any(getattr(args,k) is None for k in ("commandline","module","catalog","archive")):
+            parser.error("advance requires the authorized native build and host")
+        job.advance(args.cursor,lambda stage,results,prior:execute_stage(args,stage,results,prior))
+    elif args.action=="recover":job.recover(args.cursor)
+    print(json.dumps(job.status(),indent=2))
+if __name__=="__main__":main()
