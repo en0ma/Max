@@ -11,9 +11,7 @@ struct CacheLease {
     const BaseObject* pointer=nullptr;
     bool deformed=false;
 };
-struct DetachedLease { BaseObject* pointer=nullptr; };
-struct DetachedMaterial { BaseMaterial* pointer=nullptr; };
-inline BaseObject* allocate_native_object(Int32 type){return BaseObject::Alloc(type);}
+ inline BaseObject* allocate_native_object(Int32 type){return BaseObject::Alloc(type);}
 inline void free_native_object(BaseObject*& object){BaseObject::Free(object);}
 using ObjectFactory=FactoryBinding<BaseObject,allocate_native_object,free_native_object>;
 inline BaseObject* allocate_native_mesh(Int32 points,Int32 faces){return PolygonObject::Alloc(points,faces);}
@@ -25,14 +23,16 @@ using SplineFactory=FactoryBinding<BaseObject,allocate_native_spline,free_native
 using MaterialFactory=FactoryBinding<BaseMaterial,allocate_native_material,free_native_material>;
 class Owner {
     BaseDocument* doc;
-    ResourceLeases<BaseDocument,CacheLease,DetachedLease,DetachedMaterial> leases;
-    OwnedResource<BaseObject,free_native_object> detached;
-    OwnedResource<BaseMaterial,free_native_material> detached_material;
+    using DetachedObject=OwnedResource<BaseObject,free_native_object>;
+    using DetachedMaterial=OwnedResource<BaseMaterial,free_native_material>;
+    ResourceLeases<BaseDocument,CacheLease,DetachedObject,DetachedMaterial> leases;
+    static bool detached_object(const BaseDocument*,const DetachedObject& v){return v&&v.get()->GetDocument()==nullptr;}
+    static bool detached_material(const BaseDocument*,const DetachedMaterial& v){return v&&v.get()->GetDocument()==nullptr;}
     bool durable=true;
 public:
     explicit Owner(BaseDocument* document):doc(document),leases(document){}
-    void invalidate(){leases.invalidate(doc);detached.reset();detached_material.reset();}
-    bool checkpointable()const{return durable;}
+    void invalidate(){leases.invalidate(doc);}
+    bool checkpointable()const{return durable&&!leases.holds<DetachedObject>(doc)&&!leases.holds<DetachedMaterial>(doc);}
     Status invoke(BaseObject* root,const Policy& policy,const typed_wire::Request& r,Result& out) {
         if(!doc||!root||!GeIsMainThread())return Status::failed;
         SceneNodes tree;SceneMaterials materials;
@@ -100,10 +100,10 @@ public:
             if(type!=Onull&&type!=Ocube&&type!=Osphere&&type!=Ocamera&&type!=Olight&&type!=Oextrude&&type!=Obend)
                 return Status::invalid_arguments;
             invalidate();
-            detached=ObjectFactory::allocate(type);
+            auto detached=ObjectFactory::allocate(type);
             if(!detached||detached.get()->GetType()!=type||detached.get()->GetDocument())return Status::failed;
             ResourceValue id;
-            if(leases.issue(doc,DetachedLease{detached.get()},[&](const BaseDocument*,const DetachedLease& v){return v.pointer==detached.get();},id)!=Status::ok)return Status::failed;
+            if(leases.issue(doc,std::move(detached),detached_object,id)!=Status::ok)return Status::failed;
             out=id;return Status::ok;
         }
         case Method::alloc_mesh:
@@ -114,7 +114,7 @@ public:
             const bool mesh=policy.method==Method::alloc_mesh;
             if(points<(mesh?3:2)||points>16||(mesh?(second<1||second>points-2):second!=0))return Status::invalid_arguments;
             invalidate();
-            detached=mesh?MeshFactory::allocate(points,second):SplineFactory::allocate(points,SPLINETYPE::LINEAR);
+            auto detached=mesh?MeshFactory::allocate(points,second):SplineFactory::allocate(points,SPLINETYPE::LINEAR);
             if(!detached||detached.get()->GetDocument()||scene_kind(detached.get())!=(mesh?7u:8u))return Status::failed;
             auto* shape=static_cast<PointObject*>(detached.get());
             if(shape->GetPointCount()!=points)return Status::failed;
@@ -128,30 +128,29 @@ public:
             }
             shape->Message(MSG_UPDATE);
             ResourceValue id;
-            if(leases.issue(doc,DetachedLease{detached.get()},[&](const BaseDocument*,const DetachedLease& v){return v.pointer==detached.get();},id)!=Status::ok)return Status::failed;
+            if(leases.issue(doc,std::move(detached),detached_object,id)!=Status::ok)return Status::failed;
             out=id;return Status::ok;
         }
         case Method::alloc_material:{
             if(r.receiver!=document_receiver)return Status::invalid_receiver;
             if(r.count!=1||!valid_arg<std::int32_t>(r.arguments[0])||std::get<std::int32_t>(r.arguments[0])!=Mmaterial)return Status::invalid_arguments;
             invalidate();
-            detached_material=MaterialFactory::allocate(Mmaterial);
-            if(!detached_material||detached_material.get()->GetDocument()||detached_material.get()->GetType()!=Mmaterial)return Status::failed;
+            auto detached=MaterialFactory::allocate(Mmaterial);
+            if(!detached||detached.get()->GetDocument()||detached.get()->GetType()!=Mmaterial)return Status::failed;
             std::array<std::uint32_t,3> color{};
-            if(!read_material_color(detached_material.get(),color))return Status::failed;
+            if(!read_material_color(detached.get(),color))return Status::failed;
             ResourceValue id;
-            if(leases.issue(doc,DetachedMaterial{detached_material.get()},[&](const BaseDocument*,const DetachedMaterial& v){return v.pointer==detached_material.get();},id)!=Status::ok)return Status::failed;
+            if(leases.issue(doc,std::move(detached),detached_material,id)!=Status::ok)return Status::failed;
             out=id;return Status::ok;
         }
         case Method::insert_material:{
             if(r.receiver!=document_receiver)return Status::invalid_receiver;
             if(r.count!=3||!valid_arg<ResourceValue>(r.arguments[0])||!valid_arg<NullValue>(r.arguments[1])||
                !valid_arg<bool>(r.arguments[2])||std::get<bool>(r.arguments[2]))return Status::invalid_arguments;
-            DetachedMaterial owned;
-            if(!detached_material||leases.resolve(doc,std::get<ResourceValue>(r.arguments[0]),
-                [&](const BaseDocument*,const DetachedMaterial& v){return v.pointer==detached_material.get();},owned)!=Status::ok)return Status::invalid_receiver;
             if(r.sequence>=tree.nodes.size()||tree.contains(r.sequence)||materials.find(r.sequence))return Status::invalid_arguments;
-            auto resource=std::move(detached_material);invalidate();
+            std::optional<DetachedMaterial> owned;
+            if(leases.take(doc,std::get<ResourceValue>(r.arguments[0]),detached_material,owned)!=Status::ok)return Status::invalid_receiver;
+            auto resource=std::move(*owned);invalidate();
             resource.get()->SetName(maxon::String("Material ")+maxon::String::IntToString(static_cast<Int32>(r.sequence)));
             const auto transferred=transfer_to_host(resource,[&](BaseMaterial* node){doc->InsertMaterial(node,nullptr,false);},
                 [&](BaseMaterial* node){
@@ -169,15 +168,14 @@ public:
             if(r.count!=5||!valid_arg<ResourceValue>(r.arguments[0])||!valid_arg<ResourceValue>(r.arguments[1])||
                !valid_arg<NullValue>(r.arguments[2])||!valid_arg<bool>(r.arguments[3])||!valid_arg<bool>(r.arguments[4])||
                std::get<bool>(r.arguments[3])||!std::get<bool>(r.arguments[4]))return Status::invalid_arguments;
-            DetachedLease owned;
-            if(!detached||leases.resolve(doc,std::get<ResourceValue>(r.arguments[0]),
-                [&](const BaseDocument*,const DetachedLease& v){return v.pointer==detached.get();},owned)!=Status::ok)return Status::invalid_receiver;
             const auto parent_id=std::get<ResourceValue>(r.arguments[1]).id;
             auto* parent=parent_id==root_receiver?root:tree.contains(parent_id)?tree.nodes[parent_id-1]:nullptr;
             if(!parent||r.sequence>=tree.nodes.size()||tree.contains(r.sequence))return Status::invalid_arguments;
             // Resolve all dependencies before invalidating old leases. Move
             // detached ownership out so invalidation cannot free the allocation.
-            auto resource=std::move(detached);
+            std::optional<DetachedObject> owned;
+            if(leases.take(doc,std::get<ResourceValue>(r.arguments[0]),detached_object,owned)!=Status::ok)return Status::invalid_receiver;
+            auto resource=std::move(*owned);
             invalidate();
             resource.get()->SetName(maxon::String("Object ")+maxon::String::IntToString(static_cast<Int32>(r.sequence)));
             auto* pointer=resource.get();
@@ -207,13 +205,10 @@ public:
                 CacheLease value{};
                 if(leases.resolve(doc,ResourceValue{r.receiver},current,value)==Status::ok)target=value.pointer;
                 else {
-                    DetachedLease owned;
-                    if(detached&&leases.resolve(doc,ResourceValue{r.receiver},[&](const BaseDocument*,const DetachedLease& v){return v.pointer==detached.get();},owned)==Status::ok)target=owned.pointer;
-                    else {
-                        DetachedMaterial material;
-                        if(!detached_material||leases.resolve(doc,ResourceValue{r.receiver},[&](const BaseDocument*,const DetachedMaterial& v){return v.pointer==detached_material.get();},material)!=Status::ok)return Status::invalid_receiver;
-                        out=std::array<std::int32_t,1>{material.pointer->GetType()};return Status::ok;
-                    }
+                    if(leases.inspect(doc,ResourceValue{r.receiver},detached_object,[&](const DetachedObject& v){
+                        out=std::array<std::int32_t,1>{v.get()->GetType()};return true;})==Status::ok)return Status::ok;
+                    return leases.inspect(doc,ResourceValue{r.receiver},detached_material,[&](const DetachedMaterial& v){
+                        out=std::array<std::int32_t,1>{v.get()->GetType()};return true;});
                 }
             }
             out=std::array<std::int32_t,1>{target->GetType()};return Status::ok;

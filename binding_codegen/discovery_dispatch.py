@@ -33,7 +33,7 @@ def abi_arguments(kind,name):
     return [name] if count==1 else [f"{name}[{j}]" for j in range(count)]
 
 def describe(row):
-    if row["family"]=="factory":return None # ownership is not a copied-value reader
+    if row["family"] in ("factory","borrowed"):return None # resource ownership is not a copied-value reader
     src=row["source"]
     cls,method,ret=src["class"],src["method"],src["return"]
     if row["family"]=="zero":

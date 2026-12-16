@@ -43,6 +43,35 @@ public:
         }
         return Status::invalid_receiver;
     }
+    // Inspect move-only resources without transferring ownership. Callbacks
+    // run synchronously on the owner thread and may not mutate the lease table.
+    template<class T,class Guard,class Visit>
+    Status inspect(const Document* current,ResourceValue id,Guard guard,Visit visit)const {
+        if(!context(current)||id.id<=0x80000000u)return Status::invalid_receiver;
+        for(const auto& e:entries)if(e.id==id.id&&e.value) {
+            const auto* value=std::get_if<T>(&*e.value);
+            if(!value||!guard(current,*value))return Status::invalid_receiver;
+            return visit(*value)?Status::ok:Status::failed;
+        }
+        return Status::invalid_receiver;
+    }
+    template<class T,class Guard>
+    Status take(const Document* current,ResourceValue id,Guard guard,std::optional<T>& out) {
+        static_assert(std::is_nothrow_move_constructible_v<T>);
+        if(out||!context(current)||id.id<=0x80000000u)return Status::invalid_receiver;
+        for(auto& e:entries)if(e.id==id.id&&e.value) {
+            auto* value=std::get_if<T>(&*e.value);
+            if(!value||!guard(current,*value))return Status::invalid_receiver;
+            out.emplace(std::move(*value));e.value.reset();e.id=0;return Status::ok;
+        }
+        return Status::invalid_receiver;
+    }
+    template<class T>
+    bool holds(const Document* current)const {
+        if(!context(current))return false;
+        for(const auto& e:entries)if(e.value&&std::holds_alternative<T>(*e.value))return true;
+        return false;
+    }
     Status invalidate(const Document* current) {
         if(!context(current))return Status::invalid_receiver;
         for(auto& e:entries){e.value.reset();e.id=0;}

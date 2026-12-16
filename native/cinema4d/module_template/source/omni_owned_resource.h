@@ -30,9 +30,13 @@ template<class T,void (*Free)(T*&),class Insert,class Verify>
 TransferStatus transfer_to_host(OwnedResource<T,Free>& resource,Insert insert,Verify verify) {
     auto* pointer=resource.get();
     if(!pointer)return TransferStatus::missing;
-    insert(pointer);
+    // Ownership is uncertain as soon as the host callback begins. Even a
+    // throwing SDK adapter may have transferred the pointer before throwing.
     resource.release();
-    return verify(pointer)?TransferStatus::verified:TransferStatus::uncertain;
+    try {
+        insert(pointer);
+        return verify(pointer)?TransferStatus::verified:TransferStatus::uncertain;
+    } catch(...) {return TransferStatus::uncertain;}
 }
 
 }

@@ -21,6 +21,10 @@ int main() {
       assert(omni::transfer_to_host(a,[&](Node* p){host=p;},[](Node*){return false;})==omni::TransferStatus::uncertain);
       assert(!a && host); }
     assert(freed==2);delete host;host=nullptr;
+    { Owned a(new Node);
+      assert(omni::transfer_to_host(a,[&](Node* p){host=p;throw 1;},[](Node*){return true;})==omni::TransferStatus::uncertain);
+      assert(!a&&host); }
+    assert(freed==2);delete host;host=nullptr;
     { Owned a;
       assert(omni::transfer_to_host(a,[&](Node* p){host=p;},[](Node*){return true;})==omni::TransferStatus::missing);
       assert(!host); }

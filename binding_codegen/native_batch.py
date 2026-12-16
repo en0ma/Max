@@ -14,25 +14,29 @@ from capability_registry.registry import key_for,signature
 from auto_discovery.synthesize import HEADER,discover as discover_zero,generate as generate_zero
 from parameter_synthesis.synthesize import discover as discover_args,schema,generate as generate_args
 from binding_codegen.factory_candidates import discover as discover_factories,schema as factory_schema,generate as generate_factory
+from binding_codegen.borrowed_candidates import discover as discover_borrowed,schema as borrowed_schema,generate as generate_borrowed
 
 def plan(archive):
     rows={}
     zero,zamb=discover_zero(archive)
     args,aamb=discover_args(archive)
     factories,famb=discover_factories(archive)
-    for family,items in (("zero",zero),("args",args),("factory",factories)):
+    borrowed,bamb=discover_borrowed(archive)
+    schemas={"args":schema,"factory":factory_schema,"borrowed":borrowed_schema}
+    for family,items in (("zero",zero),("args",args),("factory",factories),("borrowed",borrowed)):
         for source in items:
             sig=(signature(source["class"],source["method"],source["return"],()) if family=="zero"
-                 else (factory_schema if family=="factory" else schema)(source)["native_signature"])
+                 else schemas[family](source)["native_signature"])
             ident=key_for(sig)
             if ident in rows:raise ValueError("duplicate signature")
             rows[ident]={"id":ident,"signature":sig,"family":family,"source":source}
-    return [rows[k] for k in sorted(rows)],{"zero":zamb,"parameterized":aamb,"factory":famb}
+    return [rows[k] for k in sorted(rows)],{"zero":zamb,"parameterized":aamb,"factory":famb,"borrowed":bamb}
 
 def render_batch(rows):
     if not rows or len({r["id"] for r in rows})!=len(rows):raise ValueError("invalid batch")
     output=[HEADER]
     if any(r["family"]=="factory" for r in rows):output.append('#include "omni_owned_resource.h"\n')
+    if any(r["family"]=="borrowed" for r in rows):output.append('#include "omni_native_call.h"\n')
     for row in rows:
         src=row["source"]
         if row["family"]=="zero":
@@ -42,6 +46,8 @@ def render_batch(rows):
             desc=schema(src);sig=desc["native_signature"];code=generate_args(src);symbol=desc["id"]
         elif row["family"]=="factory":
             sig=factory_schema(src)["native_signature"];code=generate_factory(src);symbol="ob_batch_"+row["id"][3:]
+        elif row["family"]=="borrowed":
+            sig=borrowed_schema(src)["native_signature"];code=generate_borrowed(src);symbol="ob_batch_"+row["id"][3:]
         else:raise ValueError("invalid family")
         if row["signature"]!=sig or row["id"]!=key_for(sig) or not code.startswith(HEADER):
             raise ValueError("signature mismatch")

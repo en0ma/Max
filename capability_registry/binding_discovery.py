@@ -9,6 +9,7 @@ def candidates(archive):
     from auto_discovery.synthesize import discover as zero_discover,TYPES
     from parameter_synthesis.synthesize import discover as parameter_discover,schema
     from binding_codegen.factory_candidates import discover as factory_discover,schema as factory_schema
+    from binding_codegen.borrowed_candidates import discover as borrowed_discover,schema as borrowed_schema
     zero,zero_ambiguous=zero_discover(archive)
     parameterized,parameter_ambiguous=parameter_discover(archive)
     rows={}
@@ -33,8 +34,12 @@ def candidates(archive):
     for row in factories:
         desc=factory_schema(row)
         add(desc["native_signature"],{k:v for k,v in desc.items() if k!="native_signature"},row)
+    borrowed,borrowed_ambiguous=borrowed_discover(archive)
+    for row in borrowed:
+        desc=borrowed_schema(row)
+        add(desc["native_signature"],{k:v for k,v in desc.items() if k!="native_signature"},row)
     return [rows[key] for key in sorted(rows)],{"zero_argument_ambiguous":zero_ambiguous,
-        "parameterized_ambiguous":parameter_ambiguous,"factory_ambiguous":factory_ambiguous}
+        "parameterized_ambiguous":parameter_ambiguous,"factory_ambiguous":factory_ambiguous,"borrowed_ambiguous":borrowed_ambiguous}
 
 def merge(registry,proposals):
     """Attach generated schemas to existing canonical signature records."""

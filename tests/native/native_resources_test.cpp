@@ -31,6 +31,20 @@ int main(){
     // Uncertain adoption must not double-free host-owned resource.
     assert(Factory::invoke([](int){return true;},adopt,[](Node*,ResourceValue&){return false;},id,1)==Status::failed);
     assert(!id.id&&Node::live==1);Node::Free(node);
+    using Owned=omni::OwnedResource<Node,&Node::Free>;
+    ResourceLeases<Doc,Owned,GraphValue> mixed(&a);
+    const auto detached=[](const Doc*,const Owned& v){return bool(v);};
+    ResourceValue own;
+    assert(mixed.issue(&a,Factory::allocate(9),detached,own)==Status::ok&&mixed.holds<Owned>(&a));
+    assert(mixed.inspect(&a,own,detached,[](const Owned& v){return v.get()->value==9;})==Status::ok);
+    std::optional<Owned> extracted;
+    assert(mixed.take(&b,own,detached,extracted)==Status::invalid_receiver&&!extracted);
+    assert(mixed.take(&a,own,detached,extracted)==Status::ok&&extracted&&*extracted);
+    assert(mixed.take(&a,own,detached,extracted)==Status::invalid_receiver&&!mixed.holds<Owned>(&a));
+    assert(mixed.invalidate(&a)==Status::ok&&Node::live==1);
+    extracted.reset();assert(Node::live==0);
+    assert(mixed.issue(&a,Factory::allocate(3),detached,own)==Status::ok);
+    assert(mixed.invalidate(&a)==Status::ok&&Node::live==0);
     using namespace omni::typed_wire;
     std::array<std::uint8_t,44> raw{};put(raw,0,0x3330424f,4);put(raw,4,1,4);put(raw,24,42,4);
     raw[28]=3;raw[32]=5;raw[33]=1;raw[34]=6;put(raw,35,0x80000001,4);raw[39]=7;put(raw,40,2,2);raw[42]='i';raw[43]='d';

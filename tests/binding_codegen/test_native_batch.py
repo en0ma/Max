@@ -366,3 +366,69 @@ int main(){
             proc=subprocess.run(["g++","-std=c++20","-Wall","-Wextra","-Werror","-I",str(root),"-I",str(include),str(source),"-o",str(binary)],capture_output=True,text=True,timeout=60)
             self.assertEqual(proc.returncode,0,proc.stderr)
             subprocess.run([str(binary)],check=True,timeout=10)
+
+
+    def test_generated_borrowed_result_requires_live_scoped_resolution(self):
+        import shutil
+        import subprocess
+        from capability_registry.binding_discovery import candidates
+        from binding_codegen.discovery_dispatch import generate
+        if not shutil.which("g++"):self.skipTest("C++ compiler required")
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);archive=root/"sdk.zip"
+            with zipfile.ZipFile(archive,"w") as z:
+                z.writestr("cinema.framework/source/fixture.h",
+                    "struct Target {}; struct Source { const Target* GetChild(Int32 i) const; Target** GetInvalid() const; const char* GetText() const; };")
+            rows,_=plan(archive)
+            self.assertEqual(len(rows),1)
+            row=rows[0]
+            self.assertEqual(row["signature"],"Source::GetChild(Int32) const -> const Target*")
+            self.assertEqual(row["family"],"borrowed")
+            self.assertEqual(generate(rows)[1],[])
+            self.assertEqual(candidates(archive)[0][0]["binding_schema"]["result"]["ownership"],"borrowed_result_hypothesis")
+            (root/"c4d.h").write_text("""
+#pragma once
+#include <cstdint>
+namespace cinema {
+using Int32=std::int32_t;
+struct Target {};
+struct Source { const Target* target=nullptr; const Target* GetChild(Int32 i) const {return i==1?target:nullptr;} };
+}
+""")
+            source=root/"main.cpp"
+            source.write_text(render_batch(rows)+"""
+#include "omni_native_resources.h"
+#include <cassert>
+struct Doc {};
+int main(){
+    using namespace omni::native_call;
+    Doc doc,other;
+    cinema::Target live,foreign;
+    cinema::Source source{&live};
+    using Receivers=std::variant<const cinema::Source*,const cinema::Target*>;
+    Receivers receiver{static_cast<const cinema::Source*>(&source)};
+    ResourceLeases<Doc,const cinema::Target*> leases(&doc);
+    auto guard=[&](const Doc*,const cinema::Target* p){return p==&live;};
+    auto resolve=[&](const cinema::Target* p,ResourceValue& id){return leases.issue(&doc,p,guard,id)==Status::ok;};
+    using Binding=ob_batch_TOKEN::ScopedBinding;
+    std::array<Scalar,1> args{std::int32_t(1)};
+    Result result;
+    assert(Binding::invoke(receiver,args,resolve,result)==Status::ok);
+    auto id=std::get<ResourceValue>(result);
+    const cinema::Target* pointer=nullptr;
+    assert(id.id&&leases.resolve(&doc,id,guard,pointer)==Status::ok&&pointer==&live);
+    assert(leases.resolve(&other,id,guard,pointer)==Status::invalid_receiver);
+    assert(leases.invalidate(&doc)==Status::ok&&leases.resolve(&doc,id,guard,pointer)==Status::invalid_receiver);
+    source.target=&foreign;
+    assert(Binding::invoke(receiver,args,resolve,result)==Status::failed);
+    args[0]=std::int32_t(0);
+    assert(Binding::invoke(receiver,args,resolve,result)==Status::ok&&!std::get<ResourceValue>(result).id);
+    args[0]=true;
+    assert(Binding::invoke(receiver,args,resolve,result)==Status::invalid_arguments);
+}
+""".replace("TOKEN",row["id"][3:]))
+            include=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source"
+            binary=root/"fixture"
+            proc=subprocess.run(["g++","-std=c++20","-Wall","-Wextra","-Werror","-I",str(root),"-I",str(include),str(source),"-o",str(binary)],capture_output=True,text=True,timeout=60)
+            self.assertEqual(proc.returncode,0,proc.stderr)
+            subprocess.run([str(binary)],check=True,timeout=10)

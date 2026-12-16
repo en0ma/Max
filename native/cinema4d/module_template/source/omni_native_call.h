@@ -190,6 +190,26 @@ inline Status dispatch_borrowed(std::span<const BorrowedRoute<Receivers,Target>>
     result=scoped;
     return Status::ok;
 }
+// Parameterized generated borrowed bindings share the same strict typed
+// argument ABI. The resolver alone can issue a scoped identity.
+template<auto Function,class Receiver,class Target,class... Args>
+struct ScopedBorrowedBinding {
+    template<class Receivers,class Resolver,std::size_t... I>
+    static Status run(const Receivers& receiver,std::span<const Scalar> args,Resolver resolve,Result& result,std::index_sequence<I...>) {
+        result=std::monostate{};
+        const auto* object=std::get_if<const Receiver*>(&receiver);
+        if(!object||!*object)return Status::invalid_receiver;
+        if(args.size()!=sizeof...(Args)||!(valid_arg<Args>(args[I])&&...))return Status::invalid_arguments;
+        const Target* target=Function(*object,std::get<Args>(args[I])...);
+        ResourceValue scoped{};
+        if(target&&(!resolve(target,scoped)||!scoped.id))return Status::failed;
+        result=scoped;return Status::ok;
+    }
+    template<class Receivers,class Resolver>
+    static Status invoke(const Receivers& receiver,std::span<const Scalar> args,Resolver resolve,Result& result) {
+        return run(receiver,args,resolve,result,std::index_sequence_for<Args...>{});
+    }
+};
 template<class Out,std::size_t Count,class Receivers>
 inline bool copy_read(std::span<const Route<Receivers>> routes,std::string_view signature,
                       const Receivers& receiver,std::initializer_list<Scalar> args,
