@@ -217,7 +217,7 @@ def main():
     if args.acceptance and (args.resume or args.input):parser.error("fresh scene required for acceptance")
     if args.input and (args.resume or args.contextual):parser.error("external input is its own native document scope")
     discovery_files=(args.discovery_object_evidence,args.discovery_link_evidence,args.discovery_reviews)
-    if any(discovery_files) and (not all(discovery_files) or args.input or args.contextual or args.acceptance):
+    if any(discovery_files) and (not all(discovery_files) or args.input or args.acceptance):
         parser.error("three discovery evidence files required in managed native discovery mode")
     with launch(args) as (worker,manifest,identity):
         if args.acceptance:
@@ -243,6 +243,10 @@ def main():
             elif all(discovery_files):
                 from host.cinema4d.native_discovery_session import NativeDiscoverySession,read_evidence
                 discovery=NativeDiscoverySession(worker,args.archive,*(read_evidence(p) for p in discovery_files))
+                if args.contextual:
+                    from host.cinema4d.contextual_session import ContextualSession
+                    from host.cinema4d.combined_discovery import CombinedDiscovery
+                    discovery=CombinedDiscovery(ContextualSession(worker),discovery)
                 session.discovery=discovery
             elif args.contextual:
                 from host.cinema4d.contextual_session import ContextualSession

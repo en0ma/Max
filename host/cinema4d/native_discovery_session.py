@@ -68,18 +68,26 @@ class NativeDiscoverySession:
     def reserve(self,count):
         if type(count) is not int or not 1<=count<=8 or self.seq+count>=SCENE_LIMIT or self.worker.failed:
             raise ValueError("native discovery sequence budget")
+    def receiver(self,row,value):
+        if type(value) is not str:raise ValueError("invalid managed receiver")
+        match=re.fullmatch(self.namespace+r":(m?)([1-9][0-9]{0,3})",value)
+        if not match or not 1<=int(match.group(2))<=SCENE_LIMIT:
+            raise ValueError("foreign managed receiver")
+        if match.group(1) and row["receiver"] not in ("BaseMaterial","BaseList2D"):
+            raise ValueError("material receiver type mismatch")
+        return int(match.group(2))
     def prepare(self,ident,args):
         row=self.rows.get(ident)
         if row is None or type(args) is not dict or set(args)!={"receiver_id","arguments"}:
             raise ValueError("unknown native discovery call")
         receiver=args["receiver_id"];values=args["arguments"]
-        if (type(receiver) is not str or not re.fullmatch(self.namespace+r":[1-9][0-9]{0,3}",receiver) or
-            not 1<=int(receiver.split(":")[1])<=SCENE_LIMIT or type(values) is not list or
+        receiver_id=self.receiver(row,receiver)
+        if (type(values) is not list or
             len(values)!=len(row["arguments"]) or
             not all(argument_inside(v,k,b) for v,k,b in zip(values,row["arguments"],row["argument_bounds"]))):
             raise ValueError("invalid native discovery receiver or argument")
         # Validate exact wire budget before invoking any member of a batch.
-        encode_request(self.seq+1,ident,int(receiver.split(":")[1]),self.convert(row,values))
+        encode_request(self.seq+1,ident,receiver_id,self.convert(row,values))
         return ident,args
     @staticmethod
     def convert(row,values):
@@ -88,14 +96,15 @@ class NativeDiscoverySession:
     def invoke(self,ident,args):
         self.reserve(1);ident,args=self.prepare(ident,args)
         row=self.rows[ident];values=self.convert(row,args["arguments"])
-        status,result=self.worker.exchange_contextual(ident,int(args["receiver_id"].split(":")[1]),values)
+        status,result=self.worker.exchange_contextual(ident,self.receiver(row,args["receiver_id"]),values)
         if status!="verified":return {"status":status}
         if row["result_type"]=="managed_resource":
             if type(result) is not list or len(result)!=1 or type(result[0]) is not ResourceArgument or not 0<=result[0].id<=min(self.seq-1,SCENE_LIMIT):
                 self.worker.failed=True
                 raise RuntimeError("native borrowed result outside managed identities")
             ident=result[0].id
-            return {"status":"verified","result":{"value":[self.namespace+":"+str(ident) if ident else None]}}
+            prefix=":m" if row.get("target")=="BaseMaterial" else ":"
+            return {"status":"verified","result":{"value":[self.namespace+prefix+str(ident) if ident else None]}}
         if row["result_type"]=="std::int64_t" and type(result) is list:
             result=[str(v.value) if type(v) is Int64Argument else None for v in result]
         if (type(result) is not list or len(result)!=row["components"] or

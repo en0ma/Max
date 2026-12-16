@@ -36,7 +36,8 @@ def generate(bindings,manifest,archive_sha256,mutations=()):
     if type(items) is not list or len(items)>1024:raise ValueError("owner review limit")
     available={r["id"]:r for r in bindings}
     writable={r["id"]:r for r in mutations}
-    existing={r["id"] for r in contracts()}
+    from capability_registry.contextual import rows as contextual_rows
+    existing={r["id"] for r in contracts()}|{r["id"] for r in contextual_rows()}
     seen=set();reviews=[]
     for item in items:
         if type(item) is dict and item.get("guard")=="value_write":

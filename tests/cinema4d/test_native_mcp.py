@@ -193,3 +193,30 @@ class NativeMcpTests(unittest.TestCase):
             (directory/"5.response").write_bytes(RESULT_HEADER.pack(b"OR03",5,bytes.fromhex(ident[3:]),1,0,6)+struct.pack("<I",100))
             with self.assertRaises(RuntimeError):session.invoke(ident,args)
             self.assertTrue(worker.failed)
+
+    def test_combined_discovery_preserves_owner_and_checkpoint_guard(self):
+        from types import SimpleNamespace
+        from host.cinema4d.combined_discovery import CombinedDiscovery
+        from host.cinema4d.native_discovery_session import NativeDiscoverySession
+        worker=SimpleNamespace(namespace="a"*32,sequence=1)
+        class Provider:
+            def __init__(self,name):
+                self.worker=worker;self.namespace=worker.namespace
+                self.rows={name:{"id":name}};self.discovery_writes_uncheckpointed=False
+            def reserve(self,count):
+                if not 1<=count<=8:raise ValueError("budget")
+            def prepare(self,ident,args):return ident,args
+            def invoke(self,ident,args):
+                self.worker.sequence+=1;return {"status":"verified","result":args}
+        a=Provider("a");b=Provider("b");combined=CombinedDiscovery(a,b)
+        self.assertEqual(set(combined.rows),{"a","b"})
+        self.assertEqual(combined.invoke("b",{"value":3})["result"],{"value":3})
+        self.assertEqual(combined.seq,2)
+        a.discovery_writes_uncheckpointed=True
+        self.assertTrue(combined.discovery_writes_uncheckpointed)
+        with self.assertRaises(ValueError):CombinedDiscovery(a,Provider("a"))
+        foreign=Provider("c");foreign.worker=SimpleNamespace(namespace=worker.namespace)
+        with self.assertRaises(ValueError):CombinedDiscovery(a,foreign)
+        native=NativeDiscoverySession.__new__(NativeDiscoverySession);native.namespace=worker.namespace
+        self.assertEqual(native.receiver({"receiver":"BaseMaterial"},worker.namespace+":m2"),2)
+        with self.assertRaises(ValueError):native.receiver({"receiver":"BaseObject"},worker.namespace+":m2")

@@ -26,7 +26,10 @@ def schemas(row):
             field={"type":"array","items":field,"minItems":count,"maxItems":count}
         fields.append(field)
     output=value_schema(row["result_type"],row["result_bounds"])
-    return ({"type":"object","properties":{"receiver_id":{"type":"string","pattern":"^[a-f0-9]{32}:[1-9][0-9]{0,9}$"},
+    prefix="m?" if row.get("receiver") in ("BaseMaterial","BaseList2D") else ""
+    if row.get("result_type")=="managed_resource" and row.get("target")=="BaseMaterial":
+        output={"oneOf":[{"type":"null"},{"type":"string","pattern":"^[a-f0-9]{32}:m[1-9][0-9]{0,9}$"}]}
+    return ({"type":"object","properties":{"receiver_id":{"type":"string","pattern":"^[a-f0-9]{32}:"+prefix+"[1-9][0-9]{0,9}$"},
         "arguments":{"type":"array","prefixItems":fields,"items":False,"minItems":len(fields),"maxItems":len(fields)}},
         "required":["receiver_id","arguments"],"additionalProperties":False},
         {"type":"object","properties":{"value":{"type":"array","items":output,"minItems":row["components"],"maxItems":row["components"]}},
