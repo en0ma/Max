@@ -1,4 +1,5 @@
 #include "omni_native_resources.h"
+#include "omni_resource_path.h"
 #include "omni_typed_mailbox.h"
 #include <cassert>
 using namespace omni::native_call;
@@ -45,6 +46,18 @@ int main(){
     extracted.reset();assert(Node::live==0);
     assert(mixed.issue(&a,Factory::allocate(3),detached,own)==Status::ok);
     assert(mixed.invalidate(&a)==Status::ok&&Node::live==0);
+    struct Tree {Tree* next=nullptr;Tree* child=nullptr;};
+    Tree first,second,child,foreign;first.next=&second;second.child=&child;
+    auto next=[](Tree* n){return n->next;};auto down=[](Tree* n){return n->child;};
+    MembershipPath<Tree> path;
+    assert(MembershipPath<Tree>::locate(&first,&child,next,down,path));
+    assert(path.resolve(&first,next,down)==&child);
+    second.child=&foreign;foreign.child=&child;
+    assert(!path.resolve(&first,next,down));
+    second.child=&child;first.next=&foreign;foreign.next=&second;
+    assert(!path.resolve(&first,next,down));
+    assert(MembershipPath<Tree>::locate(&first,&child,next,down,path));
+    assert(path.resolve(&first,next,down)==&child);
     using namespace omni::typed_wire;
     std::array<std::uint8_t,44> raw{};put(raw,0,0x3330424f,4);put(raw,4,1,4);put(raw,24,42,4);
     raw[28]=3;raw[32]=5;raw[33]=1;raw[34]=6;put(raw,35,0x80000001,4);raw[39]=7;put(raw,40,2,2);raw[42]='i';raw[43]='d';

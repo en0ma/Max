@@ -129,18 +129,52 @@ struct Observation {
         std::vector<Int32> tag_types;
         std::vector<maxon::String> tag_names;
         std::vector<Int32> shader_types;
+        std::vector<std::size_t> shader_parents;
+        std::vector<double> mesh;
+        VectorValue frozen_pos{},frozen_rot{},frozen_scale{};
         std::vector<maxon::String> shader_names;
         std::vector<DescID> track_ids;
     };
     std::vector<Row> rows;
     Int32 fps=0;double seconds=0;
+    static bool observe_shaders(BaseShader* first,std::size_t parent,Row& row,std::vector<BaseShader*>& seen,unsigned depth=0){
+        if(depth>=32)return false;
+        for(auto* shader=first;shader;shader=shader->GetNext()){
+            if(seen.size()>=1024||std::find(seen.begin(),seen.end(),shader)!=seen.end())return false;
+            seen.push_back(shader);
+            row.shader_types.push_back(shader->GetType());row.shader_names.push_back(shader->GetName());row.shader_parents.push_back(parent);
+            if(auto* child=shader->GetDown();child&&!observe_shaders(child,seen.size(),row,seen,depth+1))return false;
+        }
+        return true;
+    }
+    static bool observe_mesh(BaseObject* object,std::vector<double>& out,std::size_t& budget){
+        if(object->GetType()!=Opolygon)return true;
+        const auto* mesh=static_cast<const PolygonObject*>(object);
+        const auto count=mesh->GetPointCount(),faces=mesh->GetPolygonCount();
+        if(count<0||faces<0||count>65536||faces>65536)return false;
+        const std::size_t size=2+3ull*count+4ull*faces;
+        if(size>budget)return false;
+        budget-=size;
+        const auto* points=mesh->GetPointR();const auto* polygons=mesh->GetPolygonR();
+        if((count&&!points)||(faces&&!polygons))return false;
+        out.push_back(count);out.push_back(faces);
+        for(Int32 i=0;i<count;++i)for(auto x:copied(points[i])){if(!std::isfinite(x))return false;out.push_back(x);}
+        for(Int32 i=0;i<faces;++i)for(auto index:{polygons[i].a,polygons[i].b,polygons[i].c,polygons[i].d}){
+            if(index<0||index>=count)return false;
+            out.push_back(index);
+        }
+        return true;
+    }
     bool collect(BaseDocument* doc,const Scope& scope){
+        rows.clear();std::size_t budget=262144;
         fps=doc->GetFps();seconds=doc->GetTime().Get();
         if(!std::isfinite(seconds)||fps<=0)return false;
         for(const auto& item:scope.entries){
             Row row;
             row.name=item.node->GetName();row.type=item.node->GetType();row.parent=item.parent;row.object=item.object!=nullptr;
             if(item.object){
+                row.frozen_pos=copied(item.object->GetFrozenPos());row.frozen_rot=copied(item.object->GetFrozenRot());row.frozen_scale=copied(item.object->GetFrozenScale());
+                if(!observe_mesh(item.object,row.mesh,budget)||!equal_vector(row.frozen_pos,row.frozen_pos)||!equal_vector(row.frozen_rot,row.frozen_rot)||!equal_vector(row.frozen_scale,row.frozen_scale))return false;
                 row.pos=copied(item.object->GetRelPos());row.rot=copied(item.object->GetRelRot());row.scale=copied(item.object->GetRelScale());
                 for(auto* tag=item.object->GetFirstTag();tag;tag=tag->GetNext()){
                     if(row.tag_types.size()>=1024)return false;
@@ -148,10 +182,8 @@ struct Observation {
                 }
                 if(!equal_vector(row.pos,row.pos)||!equal_vector(row.rot,row.rot)||!equal_vector(row.scale,row.scale))return false;
             }
-            for(auto* shader=item.node->GetFirstShader();shader;shader=shader->GetNext()){
-                if(row.shader_types.size()>=1024)return false;
-                row.shader_types.push_back(shader->GetType());row.shader_names.push_back(shader->GetName());
-            }
+            std::vector<BaseShader*> seen;
+            if(!observe_shaders(item.node->GetFirstShader(),0,row,seen))return false;
             for(auto* track=item.node->GetFirstCTrack();track;track=track->GetNext()){
                 if(row.track_ids.size()>=1024)return false;
                 row.track_ids.push_back(track->GetDescriptionID());
@@ -164,8 +196,10 @@ struct Observation {
         if(fps!=other.fps||!near(seconds,other.seconds)||rows.size()!=other.rows.size())return false;
         for(std::size_t i=0;i<rows.size();++i){
             const auto& a=rows[i];const auto& b=other.rows[i];
-            if(a.name!=b.name||a.type!=b.type||a.parent!=b.parent||a.object!=b.object||a.tag_types!=b.tag_types||a.tag_names!=b.tag_names||a.shader_types!=b.shader_types||a.shader_names!=b.shader_names||a.track_ids!=b.track_ids||
+            if(a.name!=b.name||a.type!=b.type||a.parent!=b.parent||a.object!=b.object||a.tag_types!=b.tag_types||a.tag_names!=b.tag_names||a.shader_types!=b.shader_types||a.shader_names!=b.shader_names||a.shader_parents!=b.shader_parents||a.track_ids!=b.track_ids||a.mesh.size()!=b.mesh.size()||
+               !equal_vector(a.frozen_pos,b.frozen_pos)||!equal_vector(a.frozen_rot,b.frozen_rot)||!equal_vector(a.frozen_scale,b.frozen_scale)||
                !equal_vector(a.pos,b.pos)||!equal_vector(a.rot,b.rot)||!equal_vector(a.scale,b.scale))return false;
+            for(std::size_t j=0;j<a.mesh.size();++j)if(!near(a.mesh[j],b.mesh[j]))return false;
         }
         return true;
     }

@@ -1,10 +1,14 @@
 #pragma once
 // One typed owner-list adapter for borrowed SDK families. The public wire
 // always carries opaque leases; the owner walks current membership again.
+#include "omni_resource_path.h"
 namespace omni::external {
-template<class T,T* (*First)(BaseList2D*),std::uint32_t Begin,std::uint32_t End>
+template<class T,T* (*First)(BaseList2D*),std::uint32_t Begin,std::uint32_t End,T* (*Child)(T*)=nullptr>
 class BorrowedList {
-    struct Lease {std::uint32_t id,owner;T* value;};
+    using Path=native_call::MembershipPath<T>;
+    struct Lease {std::uint32_t id,owner;Path path;};
+    static T* next_node(T* node){return node->GetNext();}
+    static T* child_node(T* node){if constexpr(Child!=nullptr)return Child(node);else return nullptr;}
     std::vector<Lease> leases;
     std::uint32_t next=Begin;
 public:
@@ -14,17 +18,25 @@ public:
         for(const auto& lease:leases)if(lease.id==id){
             const auto* root=scope.get(lease.owner);
             if(!root)return nullptr;
-            std::size_t n=0;
-            for(auto* p=First(root->node);p&&n++<1024;p=p->GetNext())
-                if(p==lease.value){owner=lease.owner;return p;}
-            return nullptr;
+            auto* p=lease.path.resolve(First(root->node),next_node,child_node);
+            if(p)owner=lease.owner;
+            return p;
         }
         return nullptr;
     }
-    Status issue(std::uint32_t owner,T* value,Result& out){
+    Status issue(const Scope& scope,std::uint32_t owner,T* value,Result& out){
         if(!value){out=ResourceValue{0};return Status::ok;}
-        if(!owner||leases.size()>=512||next>=End-1)return Status::invalid_arguments;
-        const auto id=++next;leases.push_back({id,owner,value});out=ResourceValue{id};return Status::ok;
+        const auto* root=scope.get(owner);
+        Path path;
+        if(!root||!Path::locate(First(root->node),value,next_node,child_node,path))return Status::failed;
+        for(const auto& lease:leases)if(lease.owner==owner&&lease.path.ancestors==path.ancestors&&lease.path.indexes==path.indexes){
+            out=ResourceValue{lease.id};return Status::ok;
+        }
+        if(leases.size()>=512||next>=End-1)return Status::invalid_arguments;
+        const auto id=++next;leases.push_back({id,owner,std::move(path)});out=ResourceValue{id};return Status::ok;
+    }
+    static bool top_level(BaseList2D* root,T* value){
+        std::vector<T*> items;return snapshot(root,items)&&std::find(items.begin(),items.end(),value)!=items.end();
     }
     static bool snapshot(BaseList2D* root,std::vector<T*>& result){
         result.clear();
@@ -44,11 +56,12 @@ public:
     }
 };
 inline BaseShader* first_shader(BaseList2D* node){return node->GetFirstShader();}
+inline BaseShader* child_shader(BaseShader* node){return node->GetDown();}
 inline CTrack* first_track(BaseList2D* node){return node->GetFirstCTrack();}
 inline void release_shader(BaseShader*& value){BaseShader::Free(value);}
 inline void release_track(CTrack*& value){CTrack::Free(value);}
 class NestedLists {
-    using Shaders=BorrowedList<BaseShader,first_shader,0x30000000u,0x34000000u>;
+    using Shaders=BorrowedList<BaseShader,first_shader,0x30000000u,0x34000000u,child_shader>;
     using Tracks=BorrowedList<CTrack,first_track,0x34000000u,0x38000000u>;
     Shaders shaders;
     Tracks tracks;
@@ -70,11 +83,11 @@ public:
     static bool is_nested(std::uint32_t id){return Shaders::contains(id)||Tracks::contains(id);}
     static bool factory_method(Method m){
         return m==Method::alloc_shader||m==Method::insert_shader||m==Method::free_shader||
-               m==Method::alloc_track||m==Method::insert_track||m==Method::free_track;
+               m==Method::alloc_track||m==Method::insert_track||m==Method::free_track||m==Method::insert_under;
     }
     static bool read_method(Method m){
         return m==Method::first_shader||m==Method::next_shader||m==Method::first_track||
-               m==Method::next_track||m==Method::track_description;
+               m==Method::next_track||m==Method::track_description||m==Method::shader_down;
     }
     Status factory(const Scope& scope,Method m,const typed_wire::Request& r,Result& out,GraphOwner& graphs){
         if(m==Method::alloc_shader){
@@ -95,6 +108,35 @@ public:
             if(m==Method::free_shader){shader.reset();shader_id=0;}
             else {track.reset();track_id=0;track_owner=0;track_path=DescID();}
             out=VoidValue{};return Status::ok;
+        }
+        if(m==Method::insert_under){
+            if(!shader||r.receiver!=shader_id)return Status::invalid_receiver;
+            if(r.count!=1||!valid_arg<ResourceValue>(r.arguments[0]))return Status::invalid_arguments;
+            std::uint32_t owner_id=0;
+            auto* parent=shaders.resolve(scope,std::get<ResourceValue>(r.arguments[0]).id,owner_id);
+            const auto* root=scope.get(owner_id);
+            if(!parent||!root)return Status::invalid_receiver;
+            std::vector<BaseShader*> before;
+            for(auto* p=parent->GetDown();p;p=p->GetNext()){
+                if(before.size()>=1023||std::find(before.begin(),before.end(),p)!=before.end())return Status::invalid_arguments;
+                before.push_back(p);
+            }
+            auto* item=shader.get();
+            graphs.invalidate();invalidate();
+            auto result=transfer_to_host(shader,[&](BaseShader* p){p->InsertUnder(parent);},[&](BaseShader* p){
+                if(!live_scope(scope,root->node))return false;
+                std::vector<BaseShader*> after;
+                for(auto* child=parent->GetDown();child;child=child->GetNext()){
+                    if(after.size()>=1024||std::find(after.begin(),after.end(),child)!=after.end())return false;
+                    after.push_back(child);
+                }
+                if(after.size()!=before.size()+1||after.front()!=p)return false;
+                after.erase(after.begin());
+                return before==after&&p->GetDocument()==root->node->GetDocument();
+            });
+            shader_id=0;
+            if(result!=TransferStatus::verified)return Status::failed;
+            return shaders.issue(scope,owner_id,item,out);
         }
         const auto* owner=scope.get(r.receiver);
         if(!owner)return Status::invalid_receiver;
@@ -121,7 +163,7 @@ public:
             });
             track_id=0;track_owner=0;track_path=DescID();
             if(result!=TransferStatus::verified)return Status::failed;
-            return tracks.issue(owner->id,item,out);
+            return tracks.issue(scope,owner->id,item,out);
         }
         if(m==Method::insert_shader){
             if(!shader||r.count!=2||!owned_arg(r.arguments[0],shader_id))return Status::invalid_arguments;
@@ -130,7 +172,7 @@ public:
                 if(!valid_arg<ResourceValue>(r.arguments[1]))return Status::invalid_arguments;
                 std::uint32_t parent=0;
                 predecessor=shaders.resolve(scope,std::get<ResourceValue>(r.arguments[1]).id,parent);
-                if(!predecessor||parent!=owner->id)return Status::invalid_receiver;
+                if(!predecessor||parent!=owner->id||!Shaders::top_level(root,predecessor))return Status::invalid_receiver;
             }
             std::vector<BaseShader*> before;
             if(!Shaders::snapshot(root,before)||before.size()>=1024)return Status::invalid_arguments;
@@ -141,7 +183,7 @@ public:
             });
             shader_id=0;
             if(result!=TransferStatus::verified)return Status::failed;
-            return shaders.issue(owner->id,item,out);
+            return shaders.issue(scope,owner->id,item,out);
         }
         return Status::unknown_signature;
     }
@@ -150,17 +192,22 @@ public:
             const auto* root=scope.get(r.receiver);
             if(!root)return Status::invalid_receiver;
             if(r.count)return Status::invalid_arguments;
-            return m==Method::first_shader?shaders.issue(root->id,first_shader(root->node),out):tracks.issue(root->id,first_track(root->node),out);
+            return m==Method::first_shader?shaders.issue(scope,root->id,first_shader(root->node),out):tracks.issue(scope,root->id,first_track(root->node),out);
         }
         std::uint32_t owner=0;
         BaseShader* s=Shaders::contains(r.receiver)?shaders.resolve(scope,r.receiver,owner):nullptr;
         CTrack* t=Tracks::contains(r.receiver)?tracks.resolve(scope,r.receiver,owner):nullptr;
         BaseList2D* node=s?static_cast<BaseList2D*>(s):static_cast<BaseList2D*>(t);
         if(!node)return Status::invalid_receiver;
+        if(m==Method::shader_down){
+            if(!s)return Status::invalid_receiver;
+            if(r.count)return Status::invalid_arguments;
+            return shaders.issue(scope,owner,s->GetDown(),out);
+        }
         if(m==Method::next_shader||m==Method::next_track){
             if(r.count)return Status::invalid_arguments;
-            if(m==Method::next_shader&&s)return shaders.issue(owner,s->GetNext(),out);
-            if(m==Method::next_track&&t)return tracks.issue(owner,t->GetNext(),out);
+            if(m==Method::next_shader&&s)return shaders.issue(scope,owner,s->GetNext(),out);
+            if(m==Method::next_track&&t)return tracks.issue(scope,owner,t->GetNext(),out);
             return Status::invalid_receiver;
         }
         if(m==Method::track_description){

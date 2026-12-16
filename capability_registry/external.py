@@ -205,7 +205,9 @@ SPECS = [
 {"method":"insert_track","signature":"BaseList2D::InsertTrackSorted(CTrack*) -> void","receiver":"element","effect":"write","args":["detached_ref"],"result":"resource"},
 {"method":"first_track","signature":"BaseList2D::GetFirstCTrack() const -> const CTrack*","receiver":"element","effect":"read","args":[],"result":"resource"},
 {"method":"next_track","signature":"CTrack::GetNext() const -> CTrack*","receiver":"track","effect":"read","args":[],"result":"resource"},
-{"method":"track_description","signature":"CTrack::GetDescriptionID() const -> const DescID&","receiver":"track","effect":"read","args":[],"result":"text"}
+{"method":"track_description","signature":"CTrack::GetDescriptionID() const -> const DescID&","receiver":"track","effect":"read","args":[],"result":"text"},
+{"method":"shader_down","signature":"BaseShader::GetDown() -> BaseShader*","receiver":"shader","effect":"read","args":[],"result":"resource"},
+{"method":"insert_under","signature":"GeListNode::InsertUnder(GeListNode*) -> void","receiver":"detached_shader","effect":"write","args":["shader_ref"],"result":"resource"}
 ]
 
 def rows():

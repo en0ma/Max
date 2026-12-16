@@ -15,7 +15,7 @@ PARAMETER_VALUE={"oneOf":[{"type":"object","properties":{"kind":{"const":kind},"
 PATH=r"-?[0-9]+:-?[0-9]+:-?[0-9]+(?:/-?[0-9]+:-?[0-9]+:-?[0-9]+){0,15}"
 ARG={"description_message":{"type":"string","const":"MSG_DESCRIPTION_COMMAND"},"plugin_family":{"type":"integer","enum":[0,1,2,3],"description":"0=object, 1=material, 2=tag, 3=shader"},"plugin_index":{"type":"integer","minimum":0,"maximum":65535},
      "positive_int32":{"type":"integer","minimum":1,"maximum":2147483647},
-     "shader_or_null":{"type":["string","null"]},"tag_or_null":{"type":["string","null"]},"detached_ref":{"type":"string"},"element_or_null":{"type":["string","null"]},"text":{"type":"string","maxLength":94,"pattern":"^[ -~]*$"},"true":{"type":"boolean","const":True},
+     "shader_ref":{"type":"string"},"shader_or_null":{"type":["string","null"]},"tag_or_null":{"type":["string","null"]},"detached_ref":{"type":"string"},"element_or_null":{"type":["string","null"]},"text":{"type":"string","maxLength":94,"pattern":"^[ -~]*$"},"true":{"type":"boolean","const":True},
      "vector":{"type":"array","items":{"type":"number","minimum":-1e7,"maximum":1e7},"minItems":3,"maxItems":3},
      "seconds":{"type":"number","minimum":0,"maximum":3600},
      "real":{"type":"number","minimum":-1e9,"maximum":1e9},"index":{"type":"integer","minimum":0,"maximum":511},
@@ -42,6 +42,7 @@ class ExternalSession:
             receiver={"type":"string","const":self.namespace+":document"} if row["receiver"]=="document" else {
                 "type":"string","pattern":"^"+self.namespace+r":e[1-9][0-9]{0,3}$"}
             if row["receiver"] in ("graph","graph_node"):receiver={"type":"string","pattern":"^"+self.namespace+r":g[0-9]{10}$"}
+            if row["receiver"]=="detached_shader":receiver={"type":"string","pattern":"^"+self.namespace+r":d[0-9]{10}$"}
             if row["receiver"]=="tag":receiver={"type":"string","pattern":"^"+self.namespace+r":t[0-9]{9}$"}
             if row["receiver"] in ("shader","track"):receiver={"type":"string","pattern":"^"+self.namespace+(":s" if row["receiver"]=="shader" else ":a")+r"[0-9]{9}$"}
             if row["method"] in ("get_type","description_at","parameter_get"):receiver={"type":"string","pattern":"^"+self.namespace+r":(e[1-9][0-9]{0,3}|[tsa][0-9]{9})$"}
@@ -55,7 +56,7 @@ class ExternalSession:
                 row["output_schema"]["properties"]["artifact"]={"type":"object","properties":{
                     "path":{"type":"string"},"sha256":{"type":"string"}},"required":["path","sha256"],"additionalProperties":False}
                 row["output_schema"]["required"].append("artifact")
-                row["verification_scope"]="element names, types, hierarchy, local transforms, document time, FPS and edited graph port defaults/connections; not full scene equivalence"
+                row["verification_scope"]="element names, types, hierarchy, local/frozen transforms, bounded polygon geometry, nested shader topology, track identities, document time, FPS and edited graph port defaults/connections; not full scene equivalence"
                 row["terminal"]=True
             if row["method"]=="save_copy":row["verification_scope"]+="; after verified bake, separate cache-bearing artifact with all-frame cached-object transform playback comparison, no authored checkpoint"
             if row["method"]=="polygonize":
@@ -65,7 +66,7 @@ class ExternalSession:
             if row["method"]=="evaluate":row["execution_constraint"]="start at frame 0, advance sequentially; at most frame 240; authored save disabled after evaluation"
             if row["method"]=="plugin_at":row["result_projection"]="native registered plugin ID by index; 0=objects, 1=materials, 2=tags, 3=shaders; null at end"
             if row["method"] in ("alloc_object","alloc_material","alloc_tag","alloc_shader","alloc_track","remove_element"):row["ownership"]="detached resource; transfer or free before further edits"
-            if row["method"] in ("insert_object","insert_material","insert_tag","insert_shader","insert_track"):row["ownership_transfer_receipt"]=True
+            if row["method"] in ("insert_object","insert_material","insert_tag","insert_shader","insert_track","insert_under"):row["ownership_transfer_receipt"]=True
             if row["method"]=="description_at":row["result_projection"]="visible supported native description row at index; complete id:dtype:creator path and label; null at end"
             if row["method"]=="parameter_get":row["result_projection"]="copied typed GeData value from exact currently visible description path"
             if row["method"]=="parameter_set":row["verification_scope"]="native enabling check, exact declared/runtime type, post-write readback and reopened value"
@@ -85,6 +86,9 @@ class ExternalSession:
         if type(value) is not str:raise ValueError("invalid external receiver")
         if row["receiver"]=="document":
             if value==self.namespace+":document":return DOCUMENT
+        elif row["receiver"]=="detached_shader":
+            n=self.detached(value)
+            if 0x60000000<n<0x6fffffff:return n
         elif row["receiver"] in ("graph","graph_node"):
             if re.fullmatch(self.namespace+r":g[0-9]{10}",value):
                 n=int(value.split(":g")[1])
@@ -124,6 +128,7 @@ class ExternalSession:
             elif k=="sdk_id":valid=type(v) is str and len(v)<=94 and re.fullmatch(r"[A-Za-z0-9._@-]+",v) is not None
             elif k in ("asset_index","plugin_index"):valid=type(v) is int and 0<=v<65536
             elif k=="plugin_family":valid=type(v) is int and v in (0,1,2,3)
+            elif k=="shader_ref":self.receiver({"receiver":"shader"},v);valid=True
             elif k=="shader_or_null":
                 if v is not None:self.receiver({"receiver":"shader"},v)
                 valid=True
@@ -181,7 +186,7 @@ class ExternalSession:
         return v
     def invoke(self,ident,args):
         ident,args=self.prepare(ident,args);row=self.rows[ident]
-        values=[(ResourceArgument(self.receiver({"receiver":"element"},v["value"])) if v["value"] is not None else None) if k=="parameter_value" and v["kind"]=="link" else self.encode_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"tag"},v)) if k=="tag_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"shader"},v)) if k=="shader_or_null" and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
+        values=[(ResourceArgument(self.receiver({"receiver":"element"},v["value"])) if v["value"] is not None else None) if k=="parameter_value" and v["kind"]=="link" else self.encode_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"tag"},v)) if k=="tag_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"shader"},v)) if k in ("shader_or_null","shader_ref") and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
         status,result=self.worker.exchange_contextual(ident,self.receiver(row,args["receiver_id"]),values)
         if status!="verified":return {"status":status}
         codec=row["result_type"]
