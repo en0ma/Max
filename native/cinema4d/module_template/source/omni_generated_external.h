@@ -2,7 +2,7 @@
 // Generated from capability_registry/external.py.
 #include <string_view>
 namespace omni::external {
-enum class Method { first_object, first_material, down, next_object, up, next_material, get_type, get_name, set_name, get_pos, set_pos, get_rot, set_rot, get_scale, set_scale, save_copy, get_time, set_time, get_graph, graph_root, graph_id, graph_kind, graph_find, graph_ports, graph_get_real, graph_set_real, graph_child_at, graph_connectable, graph_connect, graph_wires, get_fps, evaluate, polygonize, abs_pos, graph_create_empty, graph_asset_at, graph_add_child, description_at, parameter_get, parameter_set };
+enum class Method { first_object, first_material, down, next_object, up, next_material, get_type, get_name, set_name, get_pos, set_pos, get_rot, set_rot, get_scale, set_scale, save_copy, get_time, set_time, get_graph, graph_root, graph_id, graph_kind, graph_find, graph_ports, graph_get_real, graph_set_real, graph_child_at, graph_connectable, graph_connect, graph_wires, get_fps, evaluate, polygonize, abs_pos, graph_create_empty, graph_asset_at, graph_add_child, description_at, parameter_get, parameter_set, graph_remove, graph_group };
 struct Policy { std::string_view id; Method method; };
 inline constexpr Policy policies[]={
     {"ob:5b9a6f2df8545144839665e645f79965",Method::first_object},
@@ -45,6 +45,8 @@ inline constexpr Policy policies[]={
     {"ob:828a36afeb651019511e85eb06eab880",Method::description_at},
     {"ob:b129830c1e734813fcdea2a73e6c6817",Method::parameter_get},
     {"ob:01699482cddb5449abfe59f015227e92",Method::parameter_set},
+    {"ob:34613b24d68a7df05fe94efa4f197996",Method::graph_remove},
+    {"ob:8f9a648ec1781a99a274068602958dc2",Method::graph_group},
 };
 inline const Policy* find(std::string_view id) {for(const auto& p:policies)if(p.id==id)return &p;return nullptr;}
 }

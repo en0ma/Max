@@ -178,7 +178,9 @@ SPECS = [
 {"method":"graph_add_child","signature":"GraphModelInterface::AddChild(const Id&,const Id&,const DataDictionary&) -> Result<GraphNode>","receiver":"graph","effect":"write","args":["sdk_id","sdk_id","null"],"result":"resource"},
 {"method":"description_at","signature":"C4DAtom::GetDescription(Description*,DESCFLAGS_DESC) const -> Bool","receiver":"element","effect":"read","args":["description_index","none_flags"],"result":"description"},
 {"method":"parameter_get","signature":"C4DAtom::GetParameter(const DescID&,GeData&,DESCFLAGS_GET) const -> Bool","receiver":"element","effect":"read","args":["desc_path","none_flags"],"result":"parameter_value"},
-{"method":"parameter_set","signature":"C4DAtom::SetParameter(const DescID&,const GeData&,DESCFLAGS_SET) -> Bool","receiver":"element","effect":"write","args":["desc_path","parameter_value","none_flags"],"result":"bool"}
+{"method":"parameter_set","signature":"C4DAtom::SetParameter(const DescID&,const GeData&,DESCFLAGS_SET) -> Bool","receiver":"element","effect":"write","args":["desc_path","parameter_value","none_flags"],"result":"bool"},
+{"method":"graph_remove","signature":"GraphNodeFunctions::Remove() const -> Result<void>","receiver":"graph_node","effect":"write","args":[],"result":"void"},
+{"method":"graph_group","signature":"NodesGraphModelInterface::MoveToGroup(const NodeSystem&,const Id&,const Block<const GraphNode>&) -> Result<GraphNode>","receiver":"graph","effect":"write","args":["null","sdk_id","graph_array"],"result":"resource"}
 ]
 
 def rows():

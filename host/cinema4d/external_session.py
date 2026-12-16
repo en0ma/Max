@@ -2,7 +2,7 @@
 import math
 import re
 from capability_registry.external import rows
-from host.cinema4d.native_wire import ResourceArgument,text_bytes
+from host.cinema4d.native_wire import ResourceArgument,ResourceArrayArgument,text_bytes
 from host.cinema4d.native_checkpoints import digest
 from capability_registry.scene_catalog import SCENE_LIMIT
 from host.cinema4d.contextual_session import DOCUMENT
@@ -20,6 +20,7 @@ ARG={"text":{"type":"string","maxLength":94,"pattern":"^[ -~]*$"},"true":{"type"
      "evaluation_flags":{"type":"integer","enum":[0,1],"description":"0=NONE, 1=INTERNALRENDERER"},
      "sdk_id":{"type":"string","minLength":1,"maxLength":94,"pattern":"^[A-Za-z0-9._@-]+$"},
      "asset_index":{"type":"integer","minimum":0,"maximum":65535},
+     graph_array":{"type":"array","minItems":1,"maxItems":16,"uniqueItems":True,"items":{"type":"string"}},
      "description_index":{"type":"integer","minimum":0,"maximum":511},"none_flags":{"type":"integer","const":0},
      "desc_path":{"type":"string","maxLength":94,"pattern":"^"+PATH+"$"},"parameter_value":PARAMETER_VALUE}
 RESULT={"description":{"oneOf":[{"type":"null"},{"type":"object","properties":{"path":{"type":"string"},"label":{"type":"string"}},"required":["path","label"],"additionalProperties":False}]},
@@ -58,7 +59,7 @@ class ExternalSession:
             if row["method"]=="graph_asset_at":row["result_projection"]="asset ID at zero-based native callback index; null at end"
             if row["method"]=="graph_add_child":row["execution_constraint"]="supported asset ID, explicit child ID, null for empty native DataDictionary; all prior graph leases expire"
             if row["method"]=="graph_child_at":row["result_projection"]="zero-based child selected by native callback; null at end"
-            if row["method"] in ("graph_set_real","graph_connect","graph_add_child"):row["transaction"]="native begin/commit; readback; leases expire"
+            if row["method"] in ("graph_set_real","graph_connect","graph_add_child","graph_remove","graph_group"):row["transaction"]="native begin/commit; readback; leases expire"
             if row["method"]=="graph_wires":row["result_projection"]="SDK value wire mode, not the full Wires struct"
             self.rows[row["id"]]=row
     @property
@@ -81,7 +82,7 @@ class ExternalSession:
         row=self.rows.get(ident)
         if self.closed or row is None or type(args) is not dict or set(args)!={"receiver_id","arguments"}:raise ValueError("external call fields")
         self.receiver(row,args["receiver_id"])
-        if self.evaluated and row["method"] in ("save_copy","set_name","set_pos","set_rot","set_scale","graph_set_real","graph_connect","graph_create_empty","graph_add_child","parameter_set"):
+        if self.evaluated and row["method"] in ("save_copy","set_name","set_pos","set_rot","set_scale","graph_set_real","graph_connect","graph_create_empty","graph_add_child","parameter_set","graph_remove","graph_group"):
             raise ValueError("evaluated document cannot be saved as authored state")
         if row["method"]=="polygonize" and not self.evaluated:raise ValueError("evaluation required before polygonized export")
         values=args["arguments"]
@@ -100,6 +101,10 @@ class ExternalSession:
             elif k=="evaluation_flags":valid=type(v) is int and v in (0,1)
             elif k=="wire_mode":valid=type(v) is int and v==0
             elif k=="graph_ref":self.receiver({"receiver":"graph_node"},v);valid=True
+            elif k=="graph_array":
+                valid=type(v) is list and 1<=len(v)<=16 and all(type(x) is str for x in v) and len(set(v))==len(v)
+                if valid:
+                    for x in v:self.receiver({"receiver":"graph_node"},x)
             elif k=="seconds":valid=type(v) in (int,float) and 0<=v<=3600 and math.isfinite(v)
             elif k=="real":valid=type(v) in (int,float) and abs(v)<=1e9 and math.isfinite(v)
             elif k=="index":valid=type(v) is int and 0<=v<512
@@ -119,7 +124,7 @@ class ExternalSession:
         return False
     def invoke(self,ident,args):
         ident,args=self.prepare(ident,args);row=self.rows[ident]
-        values=[(float(v["value"]) if v["kind"]=="real" else v["value"]) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else v for k,v in zip(row["arguments"],args["arguments"])]
+        values=[(float(v["value"]) if v["kind"]=="real" else v["value"]) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else v for k,v in zip(row["arguments"],args["arguments"])]
         status,result=self.worker.exchange_contextual(ident,self.receiver(row,args["receiver_id"]),values)
         if status!="verified":return {"status":status}
         codec=row["result_type"]

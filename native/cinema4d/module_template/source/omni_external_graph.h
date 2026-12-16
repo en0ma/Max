@@ -35,6 +35,19 @@ class GraphOwner {
         maxon::NodePath path;
         maxon::IdAndVersion asset;
     };
+    struct RemovedNode {
+        std::uint32_t material=0;
+        std::string space;
+        maxon::NodePath path;
+    };
+    struct GroupedNode {
+        std::uint32_t material=0;
+        std::string space;
+        maxon::NodePath path;
+        std::vector<maxon::InternedId> children;
+    };
+    std::vector<RemovedNode> removed_nodes;
+    std::vector<GroupedNode> grouped_nodes;
     std::vector<CreatedGraph> created_graphs;
     std::vector<CreatedNode> created_nodes;
     std::vector<Lease> leases;
@@ -60,6 +73,14 @@ class GraphOwner {
         if(!node.IsValid()){out=ResourceValue{};return Status::ok;}
         Lease lease=parent;lease.model=false;lease.node=node;
         return issue(std::move(lease),out);
+    }
+    // Until complete connection/path remapping is implemented, structural
+    // operations must precede port edits and wire writes on this graph.
+    bool structural_allowed(const Lease& lease)const{
+        for(const auto& e:edits)if(e.material==lease.material&&e.space==lease.space)return false;
+        for(const auto& c:connections)if(c.material==lease.material&&c.space==lease.space)return false;
+        for(const auto& g:grouped_nodes)if(g.material==lease.material&&g.space==lease.space)return false;
+        return true;
     }
     static bool valid_id(const std::string& value){
         if(value.empty())return false;
@@ -97,6 +118,20 @@ class GraphOwner {
 public:
     void invalidate(){leases.clear();}
     bool verify(const Scope& scope)const{
+        for(const auto& entry:removed_nodes){
+            maxon::nodes::NodesGraphModelRef graph;
+            if(!lookup(scope,entry.material,entry.space,graph)||graph.GetNode(entry.path).IsValid())return false;
+        }
+        for(const auto& entry:grouped_nodes){
+            maxon::nodes::NodesGraphModelRef graph;
+            if(!lookup(scope,entry.material,entry.space,graph))return false;
+            const auto group=graph.GetNode(entry.path);
+            if(!group.IsValid()||group.GetKind()!=maxon::NODE_KIND::NODE)return false;
+            for(const auto& child:entry.children){
+                auto found=group.FindChild(child);
+                if(found==maxon::FAILED||!found.GetValue().IsValid()||found.GetValue().GetKind()!=maxon::NODE_KIND::NODE)return false;
+            }
+        }
         for(const auto& entry:created_graphs){
             maxon::nodes::NodesGraphModelRef graph;
             if(!lookup(scope,entry.material,entry.space,graph)||!graph.GetViewRoot().IsValid())return false;
@@ -208,9 +243,64 @@ public:
             maxon::IdAndVersion observed;
             if(!verified.IsValid()||found_child==maxon::FAILED||found_child.GetValue()!=verified||
                 !first_asset(current,verified,observed)||observed!=identity)return Status::failed;
+            removed_nodes.erase(std::remove_if(removed_nodes.begin(),removed_nodes.end(),[&](const RemovedNode& e){return e.material==lease.material&&e.space==lease.space&&e.path==path;}),removed_nodes.end());
             created_nodes.push_back({lease.material,lease.space,path,identity});
             invalidate();
             return issue_node(lease,verified,out);
+        }
+        if(method==Method::graph_group){
+            if(!lease.model)return Status::invalid_receiver;
+            if(r.count!=3||!valid_arg<native_call::NullValue>(r.arguments[0])||!valid_arg<TextValue>(r.arguments[1])||
+               !valid_arg<native_call::ResourceArray>(r.arguments[2])||!structural_allowed(lease)||current.IsReadOnly())return Status::invalid_arguments;
+            const auto group_id=std::get<TextValue>(r.arguments[1]).value;
+            const auto selected=std::get<native_call::ResourceArray>(r.arguments[2]);
+            if(!valid_id(group_id)||selected.count==0)return Status::invalid_arguments;
+            const maxon::Id id(group_id.c_str());
+            const auto root=current.GetViewRoot();
+            auto prior=root.FindChild(id);
+            if(prior==maxon::FAILED||prior.GetValue().IsValid())return Status::invalid_arguments;
+            std::array<maxon::GraphNode,native_call::ResourceArray::limit> nodes{};
+            std::vector<maxon::InternedId> children;
+            std::vector<maxon::NodePath> old_paths;
+            for(std::size_t i=0;i<selected.count;++i){
+                const Lease* item=nullptr;
+                for(const auto& candidate:leases)if(candidate.id==selected.ids[i]){item=&candidate;break;}
+                if(!item||item->model||item->material!=lease.material||item->space!=lease.space||item->graph!=current||
+                   !item->node.IsValid()||item->node.GetKind()!=maxon::NODE_KIND::NODE||!item->node.IsInner())return Status::invalid_receiver;
+                auto child=root.FindChild(item->node.GetId());
+                if(child==maxon::FAILED||child.GetValue()!=item->node)return Status::invalid_receiver;
+                for(std::size_t j=0;j<i;++j)if(nodes[j]==item->node)return Status::invalid_arguments;
+                nodes[i]=item->node;
+                children.push_back(item->node.GetId());
+                old_paths.push_back(item->node.GetPath());
+            }
+            auto tx=current.BeginTransaction();
+            if(tx==maxon::FAILED)return Status::failed;
+            auto grouped=current.MoveToGroup(maxon::nodes::NodeSystem(),id,
+                maxon::Block<const maxon::GraphNode>(nodes.data(),static_cast<maxon::Int>(selected.count)));
+            if(grouped==maxon::FAILED||!grouped.GetValue().IsValid())return Status::failed;
+            const auto group_path=grouped.GetValue().GetPath();
+            std::vector<maxon::NodePath> new_paths;
+            for(std::size_t i=0;i<children.size();++i){
+                auto child=grouped.GetValue().FindChild(children[i]);
+                if(child==maxon::FAILED||!child.GetValue().IsValid()||current.GetNode(old_paths[i]).IsValid())return Status::failed;
+                new_paths.push_back(child.GetValue().GetPath());
+            }
+            if(tx.GetValue().Commit()==maxon::FAILED)return Status::failed;
+            const auto actual=current.GetNode(group_path);
+            if(!actual.IsValid())return Status::failed;
+            for(std::size_t i=0;i<children.size();++i){
+                auto child=actual.FindChild(children[i]);
+                if(child==maxon::FAILED||!child.GetValue().IsValid()||child.GetValue().GetPath()!=new_paths[i]||
+                   current.GetNode(old_paths[i]).IsValid())return Status::failed;
+                for(auto& created:created_nodes)if(created.material==lease.material&&created.space==lease.space&&created.path==old_paths[i])
+                    created.path=new_paths[i];
+                removed_nodes.push_back({lease.material,lease.space,old_paths[i]});
+            }
+            grouped_nodes.push_back({lease.material,lease.space,group_path,std::move(children)});
+            if(!verify(scope))return Status::failed;
+            invalidate();
+            return issue_node(lease,actual,out);
         }
         if(method==Method::graph_root){
             if(!lease.model)return Status::invalid_receiver;
@@ -220,6 +310,23 @@ public:
         if(lease.model||!lease.node.IsValid())return Status::invalid_receiver;
         auto node=current.GetNode(lease.node.GetPath());
         if(!node.IsValid()||node!=lease.node)return Status::invalid_receiver;
+        if(method==Method::graph_remove){
+            if(r.count||current.IsReadOnly()||!node.IsInner()||node.GetKind()!=maxon::NODE_KIND::NODE||
+               !structural_allowed(lease)||removed_nodes.size()>=256)return Status::invalid_arguments;
+            auto child=current.GetViewRoot().FindChild(node.GetId());
+            if(child==maxon::FAILED||child.GetValue()!=node)return Status::invalid_receiver;
+            const auto path=node.GetPath();
+            auto tx=current.BeginTransaction();
+            if(tx==maxon::FAILED)return Status::failed;
+            if(node.Remove()==maxon::FAILED||current.GetNode(path).IsValid())return Status::failed;
+            if(tx.GetValue().Commit()==maxon::FAILED||current.GetNode(path).IsValid())return Status::failed;
+            created_nodes.erase(std::remove_if(created_nodes.begin(),created_nodes.end(),[&](const CreatedNode& e){
+                return e.material==lease.material&&e.space==lease.space&&e.path==path;
+            }),created_nodes.end());
+            removed_nodes.push_back({lease.material,lease.space,path});
+            if(!verify(scope))return Status::failed;
+            invalidate();out=VoidValue{};return Status::ok;
+        }
         if(method==Method::graph_find){
             if(r.count!=1||!valid_arg<TextValue>(r.arguments[0]))return Status::invalid_arguments;
             auto child=node.FindChild(maxon::Id(std::get<TextValue>(r.arguments[0]).value.c_str()));

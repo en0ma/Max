@@ -50,3 +50,5 @@ External parameters now have common native description traversal and GeData read
 External authored-copy jobs now share the native stage controller and recovery lock, bind every checkpoint to its exact input and output bytes and native build identity, and require fresh process-scoped resource discovery. Solver state is not resumable; the checkpoint verifies the bounded external observer, not complete plugin-state equivalence.
 
 Shared value codecs now include signed Int64 and resource arrays with exact framing, size validation and no integer-to-handle conversion. Native methods accepting collection arguments still need receiver-specific ownership and verification policies.
+
+Graph deletion/grouping candidates now use the public Remove/MoveToGroup APIs and the shared resource array codec, with absence and membership readback and fresh leases. General nested topology edits and prior wire/default journal remapping remain incomplete. The SDK build identified a missing AssetDescription definition, addressed by the explicit assets header.
