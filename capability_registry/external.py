@@ -165,7 +165,10 @@ SPECS = [
 {"method":"graph_ports","signature":"GraphNodeFunctions::GetPortList(PORT_DIR) const -> Result<GraphNode>","receiver":"graph_node","effect":"read","args":["port_dir"],"result":"resource"},
 {"method":"graph_get_real","signature":"GraphNodeFunctions::GetDefaultValue<Float64>() const -> Result<const Float64&>","receiver":"graph_node","effect":"read","args":[],"result":"real"},
 {"method":"graph_set_real","signature":"GraphNodeFunctions::SetDefaultValue<Float64>(Float64) const -> Result<Bool>","receiver":"graph_node","effect":"write","args":["real"],"result":"bool"},
-{"method":"graph_child_at","signature":"GraphNodeFunctions::GetChildren(ValueReceiver<GraphNode>,NODE_KIND) const -> Result<Bool>","receiver":"graph_node","effect":"read","args":["index"],"result":"resource"}
+{"method":"graph_child_at","signature":"GraphNodeFunctions::GetChildren(ValueReceiver<GraphNode>,NODE_KIND) const -> Result<Bool>","receiver":"graph_node","effect":"read","args":["index"],"result":"resource"},
+{"method":"graph_connectable","signature":"GraphNodeFunctions::IsConnectable(const GraphNode&) const -> Result<Bool>","receiver":"graph_node","effect":"read","args":["graph_ref"],"result":"bool"},
+{"method":"graph_connect","signature":"GraphNodeFunctions::Connect(const GraphNode&,Wires,Bool) const -> Result<void>","receiver":"graph_node","effect":"write","args":["graph_ref","wire_mode","false"],"result":"void"},
+{"method":"graph_wires","signature":"GraphNodeFunctions::GetWires(const GraphNode&) const -> Result<Wires>","receiver":"graph_node","effect":"read","args":["graph_ref"],"result":"int32"}
 ]
 
 def rows():

@@ -11,7 +11,9 @@ ARG={"text":{"type":"string","maxLength":94,"pattern":"^[ -~]*$"},"true":{"type"
      "vector":{"type":"array","items":{"type":"number","minimum":-1e7,"maximum":1e7},"minItems":3,"maxItems":3},
      "seconds":{"type":"number","minimum":0,"maximum":3600},
      "real":{"type":"number","minimum":-1e9,"maximum":1e9},"index":{"type":"integer","minimum":0,"maximum":511},
-     "port_dir":{"type":"integer","enum":[0,1],"description":"0=input, 1=output"}}
+     "port_dir":{"type":"integer","enum":[0,1],"description":"0=input, 1=output"},
+     "graph_ref":{"type":"string"},"wire_mode":{"type":"integer","const":0,"description":"SDK default value wire"},
+     "false":{"type":"boolean","const":False}}
 RESULT={"text":{"type":"string"},"int32":{"type":"integer"},"resource":{"type":["string","null"]},
         "void":{"type":"null"},"vector":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
         "seconds":{"type":"number"},"real":{"type":"number"},"bool":{"type":"boolean"}}
@@ -34,10 +36,11 @@ class ExternalSession:
                 row["output_schema"]["properties"]["artifact"]={"type":"object","properties":{
                     "path":{"type":"string"},"sha256":{"type":"string"}},"required":["path","sha256"],"additionalProperties":False}
                 row["output_schema"]["required"].append("artifact")
-                row["verification_scope"]="element names, types, hierarchy, local transforms, document time, FPS and edited graph port defaults; not full scene equivalence"
+                row["verification_scope"]="element names, types, hierarchy, local transforms, document time, FPS and edited graph port defaults/connections; not full scene equivalence"
                 row["terminal"]=True
             if row["method"]=="graph_child_at":row["result_projection"]="zero-based child selected by native callback; null at end"
-            if row["method"]=="graph_set_real":row["transaction"]="native begin/commit; readback; leases expire"
+            if row["method"] in ("graph_set_real","graph_connect"):row["transaction"]="native begin/commit; readback; leases expire"
+            if row["method"]=="graph_wires":row["result_projection"]="SDK value wire mode, not the full Wires struct"
             self.rows[row["id"]]=row
     @property
     def seq(self):return self.worker.sequence
@@ -64,6 +67,9 @@ class ExternalSession:
         for k,v in zip(row["arguments"],values):
             if k=="text":text_bytes(v);valid=True
             elif k=="true":valid=v is True
+            elif k=="false":valid=v is False
+            elif k=="wire_mode":valid=type(v) is int and v==0
+            elif k=="graph_ref":self.receiver({"receiver":"graph_node"},v);valid=True
             elif k=="seconds":valid=type(v) in (int,float) and 0<=v<=3600 and math.isfinite(v)
             elif k=="real":valid=type(v) in (int,float) and abs(v)<=1e9 and math.isfinite(v)
             elif k=="index":valid=type(v) is int and 0<=v<512
@@ -73,7 +79,7 @@ class ExternalSession:
         return ident,args
     def invoke(self,ident,args):
         ident,args=self.prepare(ident,args);row=self.rows[ident]
-        values=[float(v) if k in ("seconds","real") else v for k,v in zip(row["arguments"],args["arguments"])]
+        values=[float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else v for k,v in zip(row["arguments"],args["arguments"])]
         status,result=self.worker.exchange_contextual(ident,self.receiver(row,args["receiver_id"]),values)
         if status!="verified":return {"status":status}
         codec=row["result_type"]

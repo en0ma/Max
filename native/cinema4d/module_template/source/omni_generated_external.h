@@ -2,7 +2,7 @@
 // Generated from capability_registry/external.py.
 #include <string_view>
 namespace omni::external {
-enum class Method { first_object, first_material, down, next_object, up, next_material, get_type, get_name, set_name, get_pos, set_pos, get_rot, set_rot, get_scale, set_scale, save_copy, get_time, set_time, get_graph, graph_root, graph_id, graph_kind, graph_find, graph_ports, graph_get_real, graph_set_real, graph_child_at };
+enum class Method { first_object, first_material, down, next_object, up, next_material, get_type, get_name, set_name, get_pos, set_pos, get_rot, set_rot, get_scale, set_scale, save_copy, get_time, set_time, get_graph, graph_root, graph_id, graph_kind, graph_find, graph_ports, graph_get_real, graph_set_real, graph_child_at, graph_connectable, graph_connect, graph_wires };
 struct Policy { std::string_view id; Method method; };
 inline constexpr Policy policies[]={
     {"ob:5b9a6f2df8545144839665e645f79965",Method::first_object},
@@ -32,6 +32,9 @@ inline constexpr Policy policies[]={
     {"ob:ea40469a94e43235e4251155035fe7a4",Method::graph_get_real},
     {"ob:922a4e95c84d84a36a954878e107a026",Method::graph_set_real},
     {"ob:0cfe7ae2f59c2c25000ec5a9bcec6ee3",Method::graph_child_at},
+    {"ob:733b6ce34087ea4858ccf3e524350ff9",Method::graph_connectable},
+    {"ob:daca9d6529ed32609c0460d5764057f8",Method::graph_connect},
+    {"ob:1e8cef84a47f6d8da5cf7d4468e4284a",Method::graph_wires},
 };
 inline const Policy* find(std::string_view id) {for(const auto& p:policies)if(p.id==id)return &p;return nullptr;}
 }

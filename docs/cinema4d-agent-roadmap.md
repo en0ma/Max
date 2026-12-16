@@ -34,3 +34,5 @@ A native detached object factory/insert pair now exercises the shared typed leas
 External document copy editing now has a separate native scope with name-independent traversal identities and independently reopened export verification for the supported authored properties. No source overwrite or synthetic renaming. This does not establish full external plugin, asset, topology, graph or simulation persistence equivalence.
 
 Native graph inspection and Float64 input-port default edits now use actual Maxon node references, native transactions, post-commit verification and an external copy reopen journal. This is a bounded graph binding family rather than unrestricted graph editing or evaluation.
+
+The graph family now includes guarded connection creation and reopen verification of edited wires. Graph topology creation/deletion and broader value codecs remain unadmitted.

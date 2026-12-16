@@ -2,7 +2,7 @@ set(target_base_name omnibridge_probe)
 set(target_platforms windows macos)
 set(target_settings [=[
 {
-  "apis": ["cinema.framework", "core.framework"],
+  "apis": ["cinema.framework", "core.framework", "graph.framework", "nodes.framework", "assets.framework"],
   "c4d": true,
   "moduleid": "@MODULE_ID@",
   "type": "DLL"
