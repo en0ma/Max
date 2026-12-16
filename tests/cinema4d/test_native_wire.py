@@ -69,7 +69,7 @@ class NativeWireTests(unittest.TestCase):
     def test_managed_container_selectors_use_typed_arguments(self):
         from host.cinema4d.persistent_scene import RPC
         from host.cinema4d.native_wire import managed_request,managed_response
-        for op,selector,tag,fmt,value in ((43,2,1,"<i",3),(44,1,2,"<d",100.0)):
+        for op,selector,tag,fmt,value in ((43,2,1,"<i",8),(44,1,2,"<d",100.0)):
             raw=RPC["scene_request"](10,op,1,selector)
             native=managed_request(raw,RPC)
             self.assertEqual(native[:4],b"OB03")
