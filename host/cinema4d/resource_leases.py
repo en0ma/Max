@@ -6,6 +6,7 @@ write, document swap or session close. Reacquire from the owning resource.
 """
 from dataclasses import dataclass
 import secrets
+import copy
 MAX_LEASES=4096
 
 @dataclass(frozen=True)
@@ -15,6 +16,8 @@ class Lease:
     ordinal:int
     native:object
     document:object
+    method_id:str|None=None
+    arguments:tuple=()
 
 class ResourceLeases:
     def __init__(self,editor):
@@ -64,17 +67,49 @@ class ResourceLeases:
         self.editor.check()
         if depth>8:raise Rejected("nested resource depth")
         if type(ident) is not str:raise Rejected("invalid resource lease")
+        if ident==self.editor.namespace+":d":return self.editor.doc,"document"
         if not ident.startswith(self.editor.namespace+":r"):
             material=ident.startswith(self.editor.namespace+":m")
             return self.editor.locate(ident,material),"material" if material else "object"
         row=self.rows.get(ident)
         if row is None or row.document is not self.editor.doc:raise Rejected("stale nested resource lease")
+        if row.method_id is not None:
+            from host.cinema4d.native_call_family import raw_read
+            method=self.editor.rows.get(row.method_id)
+            if method is None:raise Rejected("nested getter no longer installed")
+            native=raw_read(self.editor,row.owner_id,method,list(copy.deepcopy(row.arguments)),depth+1)
+            if native is None or native!=row.native:raise Rejected("native borrowed identity changed")
+            return native,row.kind
         parent,kind=self.resolve(row.owner_id,depth+1)
         children=self._children(parent,kind)
         if row.ordinal>=len(children):raise Rejected("nested resource disappeared")
         family,native=children[row.ordinal]
         if family!=row.kind or native!=row.native:raise Rejected("nested resource identity changed")
         return native,family
+    def root_id(self,ident):
+        from host.cinema4d.external_editor import Rejected
+        self.resolve(ident)
+        for _ in range(9):
+            if not ident.startswith(self.editor.namespace+":r"):return ident
+            row=self.rows.get(ident)
+            if row is None:raise Rejected("stale native lease")
+            ident=row.owner_id
+        raise Rejected("native resource depth")
+    def borrow(self,owner_id,method,args,native):
+        from host.cinema4d.external_editor import Rejected
+        self.resolve(owner_id)
+        if len(self.rows)>=MAX_LEASES or self.next_id>0xffffffff:raise Rejected("nested lease budget")
+        family=method["result"].split(":")[1]
+        found=[ident for ident,row in self.rows.items() if row.owner_id==owner_id and row.method_id==method["id"]
+               and row.arguments==tuple(args) and row.native==native]
+        if len(found)>1:raise RuntimeError("ambiguous borrowed identity")
+        if found:return found[0]
+        ident=self.editor.namespace+":r"+self.epoch+"-"+str(self.next_id);self.next_id+=1
+        self.rows[ident]=Lease(owner_id,family,-1,native,self.editor.doc,method["id"],tuple(copy.deepcopy(args)))
+        try:self.resolve(ident)
+        except Exception:
+            self.rows.pop(ident,None);raise
+        return ident
     def list(self,owner_id,offset,limit):
         from host.cinema4d.external_editor import Rejected
         owner,kind=self.resolve(owner_id)

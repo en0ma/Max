@@ -96,7 +96,7 @@ SCHEMAS={
     "save_scene":("write",{},"Save a separate native C4D copy and reopen to verify observed content."),
 }
 
-def contracts(reader_policy=(),writer_policy=()):
+def contracts(reader_policy=(),writer_policy=(),call_policy=()):
     from capability_registry.sdk_readers import native_contracts
     legacy=[{"id":key_for("external.document.v1:"+name),"name":name,"effect":effect,"description":description,
              "review_scope":"isolated_external_document","runtime_enabled":False,"adapter":"cinema_python_sdk",
@@ -106,5 +106,5 @@ def contracts(reader_policy=(),writer_policy=()):
                     "create_standard_material","assign_standard_material","attach_color_bitmap","create_skin_weights",
                     "replace_skin_weights","replace_mesh","triangulate_mesh","triangulate_uv_mesh","upsert_vector_keyframe") else "runtime_operation")}
             for name,(effect,fields,description) in SCHEMAS.items()]
-    return legacy+native_contracts(reader_policy,writer_policy)
+    return legacy+native_contracts(reader_policy,writer_policy,call_policy)
 

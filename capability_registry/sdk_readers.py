@@ -141,7 +141,7 @@ def local_writer_contracts(policy,readers):
         existing.add(method);used_readers.add(reader_id)
     return rows
 
-def native_contracts(reader_policy=(),writer_policy=()):
+def native_contracts(reader_policy=(),writer_policy=(),call_policy=()):
     """Each reviewed signature is itself an operational Genome identity.
 
     Inputs are generated from the signature's argument codecs. There is no
@@ -174,4 +174,7 @@ def native_contracts(reader_policy=(),writer_policy=()):
             "kind":"native_signature","execution_strategy":"sdk_python",
             "input_schema":{"type":"object","properties":fields,"required":list(fields),"additionalProperties":False},
             "output_schema":{"type":"object"}})
-    return rows
+    from capability_registry.native_call_contracts import compile_calls
+    extra=compile_calls(call_policy)
+    if len({r["id"] for r in rows+extra})!=len(rows+extra):raise ValueError("duplicate native call identity")
+    return rows+extra

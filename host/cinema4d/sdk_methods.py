@@ -29,9 +29,12 @@ def supports(editor,obj,material,row):
 
 def discover(editor,ident):
     editor.check()
-    obj,material=receiver(editor,ident)
+    obj,family=editor.resource_leases.resolve(ident)
+    material=family if family not in ("object","material") else family=="material"
+    from host.cinema4d.native_call_family import available
     rows=[row for row in editor.rows.values() if row.get("kind")=="native_signature"
-          and supports(editor,obj,material,row) and callable(getattr(obj,row["method"],None))]
+          and (available(editor,ident,row) if row.get("native_call_family") else
+               supports(editor,obj,material,row) and callable(getattr(obj,row["method"],None)))]
     from collections import Counter
     names=Counter(row["method"] for row in rows)
     return {"methods":rows,"by_name":{row["method"]:row["id"] for row in rows if names[row["method"]]==1}}

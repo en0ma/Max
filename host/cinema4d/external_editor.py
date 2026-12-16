@@ -29,6 +29,9 @@ def validate_value(value,schema):
             except Rejected: pass
         raise Rejected("invalid parameter value")
     t=schema["type"]
+    if t=="null":
+        if value is not None:raise Rejected("invalid null")
+        return value
     if t=="number":
         if type(value) not in (int,float) or not math.isfinite(value) or not schema.get("minimum",-1e9)<=value<=schema.get("maximum",1e9): raise Rejected("invalid numeric value")
         return value
@@ -198,7 +201,7 @@ def creative_parameter_rules(c4d):
     return rules
 
 class ExternalEditor:
-    def __init__(self,c4d,doc,workspace,source_hash,*,rules=None,node_rules=None,assets=None,resource_rules=None,source_path=None,description_read_types=(),native_reader_policy=(),native_writer_policy=()):
+    def __init__(self,c4d,doc,workspace,source_hash,*,rules=None,node_rules=None,assets=None,resource_rules=None,source_path=None,description_read_types=(),native_reader_policy=(),native_writer_policy=(),native_call_policy=()):
         self.c4d=c4d; self.doc=doc; self.workspace=Path(workspace).resolve()
         self.workspace.mkdir(parents=True,exist_ok=True)
         self.source_hash=source_hash; self.source_path=source_path
@@ -221,7 +224,8 @@ class ExternalEditor:
         import copy
         self.native_reader_policy=copy.deepcopy(native_reader_policy)
         self.native_writer_policy=copy.deepcopy(native_writer_policy)
-        self.rows={r["id"]:r for r in contracts(self.native_reader_policy,self.native_writer_policy)}
+        self.native_call_policy=copy.deepcopy(native_call_policy)
+        self.rows={r["id"]:r for r in contracts(self.native_reader_policy,self.native_writer_policy,self.native_call_policy)}
         self.by_name={r["name"]:r["id"] for r in self.rows.values()}
         self.initial_topology=topology(doc)
         self.object_order=list(range(1,len(inventory(doc)[0])+1))
@@ -232,6 +236,9 @@ class ExternalEditor:
         self.before_edits={}
         from host.cinema4d.resource_leases import ResourceLeases
         self.resource_leases=ResourceLeases(self)
+        from host.cinema4d.native_call_family import review
+        for row in self.rows.values():
+            if row.get("native_call_family"):review(self,row)
 
     @classmethod
     def new(cls,c4d,workspace,*,fps=24,**kwargs):
@@ -266,7 +273,8 @@ class ExternalEditor:
     def describe(self):
         self.check()
         rows,_,materials=inventory(self.doc)
-        return {"session_id":self.namespace,"source_sha256":self.source_hash,"fps":self.doc.GetFps(),
+        return {"session_id":self.namespace,**({"document_id":self.namespace+":d"} if self.native_call_policy else {}),
+                "source_sha256":self.source_hash,"fps":self.doc.GetFps(),
                 "objects":[{**r,"id":self.object_order[r["id"]-1],"parent":self.object_order[r["parent"]-1] if r["parent"] else 0,
                             "object_id":self.oid(self.object_order[r["id"]-1]),"parent_id":self.oid(self.object_order[r["parent"]-1]) if r["parent"] else ""} for _,r in rows],
                 "materials":[{**r,"material_id":self.oid(i,True)} for i,r in zip(self.material_order,materials)]}
@@ -662,6 +670,9 @@ class ExternalEditor:
 
     def _read(self,name,args,doc=None):
         doc=self.doc if doc is None else doc
+        if name=="_native_call_state":
+            from host.cinema4d.native_call_family import observe
+            return observe(self,args,doc)
         if name=="_native_reader_value":
             from host.cinema4d.sdk_methods import invoke
             return invoke(self,args.get("material_id",args.get("object_id")),args["reader_id"],args["arguments"],doc=doc)
@@ -1427,6 +1438,10 @@ class ExternalEditor:
             material="material_id" in args
             canonical_name,_,_=self._property_token(self.locate(args["material_id"] if material else args["object_id"],material),args["parameter"],name=="set_parameter")
             if canonical_name is not None:args={**args,"parameter":canonical_name}
+        if row.get("native_call_family"):
+            from host.cinema4d.native_call_family import read,write
+            values=[args["a"+str(i)] for i in range(len(row["arguments"]))]
+            return (read if row["effect"]=="read" else write)(self,args["receiver_id"],row,values)
         if row.get("kind")=="native_signature" and row["effect"]=="read":
             from host.cinema4d.sdk_methods import invoke
             return invoke(self,args["receiver_id"],row["id"],[args["a"+str(i)] for i in range(len(row["arguments"]))])

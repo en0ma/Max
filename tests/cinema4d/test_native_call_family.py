@@ -1,0 +1,113 @@
+"""Credential-free direct SDK signature tests; no licensed graph/solver claim."""
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from types import SimpleNamespace
+from contextlib import contextmanager
+from host.cinema4d.external_editor import ExternalEditor,Rejected
+from host.cinema4d.external_owner import ExternalOwner
+from host.cinema4d.agent_jobs import ExternalCheckpoints
+from tests.cinema4d.test_external_editor import api,Doc,Node,Material,save
+
+class Time:
+    def __init__(self,value):self.value=value
+    def Get(self):return self.value
+
+class GraphNode:
+    def __init__(self,path):self.path=path
+    def GetPath(self):return self.path
+    def IsValid(self):return True
+
+class Graph:
+    def __init__(self):self.nodes={}
+    def GetNode(self,path):return self.nodes.get(path)
+    def AddChild(self,ident,asset):
+        node=GraphNode(ident)
+        self.nodes[ident]=node
+        return node
+    def Connect(self,a,b):
+        self.edges=[a.path,b.path]
+    @contextmanager
+    def BeginTransaction(self):
+        yield SimpleNamespace(Commit=lambda:None)
+
+class NativeCallTests(unittest.TestCase):
+    def test_direct_graph_factory_time_and_leases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"source.c4d";doc=Doc()
+            doc.materials[0].graph=Graph()
+            doc.materials[0].graph.nodes["existing"]=GraphNode("existing")
+            doc.time=Time(0);save(doc,source)
+            c4d=api();c4d.BaseTime=Time;c4d.BaseTag=lambda kind:Node(kind,"native")
+            maxon=SimpleNamespace(Id=lambda v:v,NodePath=lambda v:v)
+            def row(receiver,decl,method,args,result,review,*,effect="read",journal=None,call_kind="instance"):
+                return dict(receiver=receiver,declaring_type=decl,method=method,arguments=args,result=result,
+                    review_id=review,effect=effect,journal=journal,call_kind=call_kind)
+            rows=[
+                row("material","c4d.BaseMaterial","GetNodeMaterialReference",[],"resource:graph","graph"),
+                row("graph","maxon.GraphModelInterface","GetNode",["node_path"],"resource:graph_node","node"),
+                row("graph_node","maxon.GraphNode","GetPath",[],"node_path","path"),
+                row("graph","maxon.GraphModelInterface","AddChild",["asset_id","asset_id"],"resource:graph_node","add",effect="write",journal="graph"),
+                row("graph","maxon.GraphModelInterface","Connect",["resource:graph_node","resource:graph_node"],"void","connect",effect="write",journal="graph"),
+                row("object","c4d.BaseTag","__init__",["integer"],"owned:tag","tag",effect="write",journal="tag",call_kind="constructor"),
+                row("document","c4d.documents.BaseDocument","GetTime",[],"time_seconds","time"),
+                row("document","c4d.documents.BaseDocument","SetTime",["time_seconds"],"void","settime",effect="write",journal="time"),
+                row("document","c4d.documents.BaseDocument","ExecutePasses",["null","boolean","boolean","boolean","integer"],"boolean","eval",effect="write",journal="time")]
+            guard=lambda doc,obj,args:True
+            def graph_state(doc,obj):return {"nodes":sorted(obj.graph.nodes),"edges":getattr(obj.graph,"edges",[])}
+            def add_expected(before,args):return {**before,"nodes":sorted(before["nodes"]+[args[0]])}
+            def connect_expected(before,args):return {**before,"edges":["existing","second"]}
+            def tag_topology(editor,obj,args,before):
+                objects,materials=before;out=list(objects)
+                index=next(i for i,(node,_) in enumerate(__import__("host.cinema4d.external_document",fromlist=["inventory"]).inventory(editor.doc)[0]) if node==obj)
+                item=list(out[index]);item[3]=item[3]+[args[0]];out[index]=tuple(item)
+                return out,materials
+            reviews={
+                "graph":{"guard":guard,"result_guard":lambda doc,obj,v:v is obj.graph},
+                "node":{"guard":guard,"result_guard":lambda doc,obj,v:any(n is v for n in obj.nodes.values())},
+                "path":{"guard":guard},
+                "add":{"guard":lambda doc,obj,args:args[0] not in obj.nodes,"result_guard":lambda doc,obj,v:v is obj.nodes[v.path],
+                       "expected":add_expected,"transaction":lambda doc,obj:obj.BeginTransaction()},
+                "connect":{"guard":lambda doc,obj,args:all(any(n is a for n in obj.nodes.values()) for a in args),
+                           "expected":connect_expected,"transaction":lambda doc,obj:obj.BeginTransaction()},
+                "tag":{"guard":lambda doc,obj,args:args==[80],"result_guard":lambda doc,obj,v:v.GetType()==80,
+                       "expected":lambda before,args:before+args,"adopt":lambda doc,obj,v:obj.InsertTag(v),"topology":tag_topology},
+                "time":{"guard":guard},"settime":{"guard":guard,"expected":lambda before,args:args[0]},
+                "eval":{"guard":guard,"expected":lambda before,args:before}}
+            journals={"graph":{"observe":graph_state},"tag":{"observe":lambda doc,obj:[t.GetType() for t in obj.GetTags()]},
+                      "time":{"observe":lambda doc,obj:obj.time.Get()}}
+            options={"rules":{},"native_call_policy":rows,"resource_rules":{"native_call_reviews":reviews,"native_call_journals":journals}}
+            with patch.dict("sys.modules",{"maxon":maxon}),patch.object(Material,"GetNodeMaterialReference",lambda self:self.graph,create=True),patch.object(Doc,"GetTime",lambda self:self.time,create=True):
+                editor=ExternalEditor.open(c4d,source,root/"out",**options)
+                identity=("a"*64,"fixture","b"*64);owner=ExternalOwner(editor,identity)
+                def call(name,**args):return owner.invoke(editor.by_name[name],args)
+                info=call("inventory");mid=info["materials"][0]["material_id"];mesh=info["objects"][1]["object_id"];did=info["document_id"]
+                def direct(method,ident,*args):
+                    matches=[r for r in call("discover_sdk_methods",receiver_id=ident)["methods"] if r["method"]==method]
+                    self.assertEqual(len(matches),1)
+                    return owner.invoke(matches[0]["id"],{"receiver_id":ident,**{"a"+str(i):v for i,v in enumerate(args)}})
+                def graph():return direct("GetNodeMaterialReference",mid)["value"]
+                lease=graph();node=direct("GetNode",lease,"existing")["value"]
+                self.assertEqual(direct("GetPath",node)["value"],"existing")
+                call("begin_edit_transaction")
+                with self.assertRaises(Rejected):call("sdk.maxon.GraphNode.GetPath",receiver_id=node)
+                lease=graph()
+                direct("AddChild",lease,"second","asset")
+                with self.assertRaises(Rejected):call("sdk.maxon.GraphModelInterface.GetNode",receiver_id=lease,a0="existing")
+                lease=graph();a=direct("GetNode",lease,"existing")["value"];b=direct("GetNode",lease,"second")["value"]
+                direct("Connect",lease,a,b)
+                with self.assertRaises(Rejected):direct("__init__",mesh,99)
+                direct("__init__",mesh,80)
+                direct("SetTime",did,2.0)
+                self.assertTrue(direct("ExecutePasses",did,None,True,True,True,0)["value"])
+                self.assertEqual(direct("GetTime",did)["value"],2)
+                call("commit_edit_transaction")
+                cp=ExternalCheckpoints(c4d,root/"cp",identity,policy_revision="direct-v1",editor_options=options)
+                restored=cp.restore(cp.save(editor))
+                self.assertEqual(restored.doc.materials[0].graph.edges,["existing","second"])
+                self.assertEqual(restored.doc.time.Get(),2)
+                self.assertEqual(restored.locate(mesh).GetTags()[0].GetType(),80)
+                call("begin_edit_transaction");direct("SetTime",did,3.0);call("rollback_edit_transaction")
+                self.assertEqual(direct("GetTime",did)["value"],2)
+                owner.close()

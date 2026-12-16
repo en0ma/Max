@@ -69,7 +69,8 @@ class ExternalCheckpoints:
         import copy
         self.options["native_reader_policy"]=copy.deepcopy(self.options.get("native_reader_policy",()))
         self.options["native_writer_policy"]=copy.deepcopy(self.options.get("native_writer_policy",()))
-        inventory=catalog(external=contracts(self.options["native_reader_policy"],self.options["native_writer_policy"]))
+        self.options["native_call_policy"]=copy.deepcopy(self.options.get("native_call_policy",()))
+        inventory=catalog(external=contracts(self.options["native_reader_policy"],self.options["native_writer_policy"],self.options["native_call_policy"]))
         self.contract=fingerprint(inventory)
         self.rows={r["id"]:r for r in select(inventory,"external")}
     def usage(self):
