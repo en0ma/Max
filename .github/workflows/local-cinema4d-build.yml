@@ -27,7 +27,7 @@ jobs:
         id: fingerprint
         shell: pwsh
         env:
-          NATIVE_INPUTS: ${{ hashFiles('native/**', 'scripts/**', 'sdk_compiler/**', 'binding_codegen/**', 'capability_registry/scene_catalog.py', 'capability_registry/registry.py', '.github/workflows/local-cinema4d-build.yml') }}
+          NATIVE_INPUTS: ${{ hashFiles('native/**', 'scripts/**', 'sdk_compiler/**', 'binding_codegen/**', 'research_sdk/**', 'capability_registry/**', '.github/workflows/local-cinema4d-build.yml') }}
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:NATIVE_INPUTS -notmatch '^[a-f0-9]{64}$') { throw 'Missing native input hash' }
@@ -192,6 +192,13 @@ jobs:
           python -m capability_registry.registry --run-dir $index --out $genome --syntax-index (Join-Path $index 'syntax-index.private.json') --archive $env:C4D_SDK_ARCHIVE @extra
           if ($LASTEXITCODE -ne 0) { throw 'Real SDK semantic graph generation failed' }
           Copy-Item (Join-Path $genome 'capability-summary.json') genome-summary.json
+          $coverage = Join-Path $env:RUNNER_TEMP 'omni-public-coverage'
+          $coverageArgs = @()
+          if (Test-Path $batch) { $coverageArgs += @('--objects',$batch) }
+          if (Test-Path $link) { $coverageArgs += @('--links',$link) }
+          python -m binding_codegen.coverage --archive $env:C4D_SDK_ARCHIVE --out $coverage @coverageArgs
+          if ($LASTEXITCODE -ne 0) { throw 'Public SDK coverage ledger failed' }
+          Copy-Item (Join-Path $coverage 'coverage-summary.json') coverage-summary.json
       - name: Summarize regression evidence
         shell: pwsh
         env:
@@ -211,4 +218,5 @@ jobs:
             install-report.json
             genome-summary.json
             native-batch-summary.json
+            coverage-summary.json
           if-no-files-found: ignore

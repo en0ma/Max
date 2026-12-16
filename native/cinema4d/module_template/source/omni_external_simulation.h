@@ -221,20 +221,22 @@ public:
         if(!located)return Status::invalid_receiver;
         auto previous=std::find_if(caches.begin(),caches.end(),[&](const CacheRecord& e){return e.owner==owner&&e.ordinal==record.ordinal;});
         if(previous==caches.end()&&caches.size()>=64)return Status::invalid_arguments;
-        graphs.invalidate();invalidate();changed=true;
         DescriptionCommand command{};command._descId=button;
-        if(!tag->Message(MSG_DESCRIPTION_COMMAND,&command))return Status::failed;
-        Scope live;
-        if(!live.collect(doc,&scope)||!scope.same_members(live))return Status::failed;
-        const auto* object=live.get(owner);
-        if(!object||!object->object)return Status::failed;
-        std::size_t visited=0;bool found=false;
-        for(auto* item=object->object->GetFirstTag();item&&visited++<1024;item=item->GetNext())if(item==tag){found=true;break;}
-        bool actual=false;
-        if(!found||!cache_mode(tag,actual)||actual!=expected)return Status::failed;
-        if(previous==caches.end())caches.push_back(record);else *previous=record;
-        if(!verify_caches(live))return Status::failed;
-        out=true;return Status::ok;
+        const auto status=native_command::execute_checked(
+            [&]{return GeIsMainThread()&&locate(scope,record)==tag;},
+            [&]{graphs.invalidate();invalidate();changed=true;},
+            [&]{return tag->Message(MSG_DESCRIPTION_COMMAND,&command);},
+            [&]{
+                Scope live;
+                if(!live.collect(doc,&scope)||!scope.same_members(live))return false;
+                auto* resolved=locate(live,record);
+                bool actual=false;
+                if(resolved!=tag||!cache_mode(resolved,actual)||actual!=expected)return false;
+                if(previous==caches.end())caches.push_back(record);else *previous=record;
+                return verify_caches(live);
+            });
+        if(status==Status::ok)out=true;
+        return status;
     }
 };
 }
