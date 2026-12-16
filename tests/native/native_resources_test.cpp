@@ -58,6 +58,9 @@ int main(){
     assert(!path.resolve(&first,next,down));
     assert(MembershipPath<Tree>::locate(&first,&child,next,down,path));
     assert(path.resolve(&first,next,down)==&child);
+    // Invalid traversals cannot be mistaken for an absent branch.
+    first.child=&first;
+    assert(!MembershipPath<Tree>::locate(&first,&child,next,down,path)&&path.indexes.empty());
     using namespace omni::typed_wire;
     std::array<std::uint8_t,44> raw{};put(raw,0,0x3330424f,4);put(raw,4,1,4);put(raw,24,42,4);
     raw[28]=3;raw[32]=5;raw[33]=1;raw[34]=6;put(raw,35,0x80000001,4);raw[39]=7;put(raw,40,2,2);raw[42]='i';raw[43]='d';

@@ -9,24 +9,29 @@ namespace omni::native_call {
 template<class T> struct MembershipPath {
     std::vector<std::size_t> indexes;
     std::vector<T*> ancestors;
+    enum class Search { found,missing,invalid };
     template<class Next,class Child>
-    static bool scan(T* first,T* target,Next next,Child child,MembershipPath& path,
+    static Search scan(T* first,T* target,Next next,Child child,MembershipPath& path,
                      std::vector<T*>& seen,unsigned depth=0) {
-        if(depth>=32)return false;
+        if(depth>=32)return Search::invalid;
         std::size_t index=0;
         for(auto* node=first;node;node=next(node),++index) {
-            if(seen.size()>=1024||std::find(seen.begin(),seen.end(),node)!=seen.end())return false;
+            if(seen.size()>=1024||std::find(seen.begin(),seen.end(),node)!=seen.end())return Search::invalid;
             seen.push_back(node);path.indexes.push_back(index);path.ancestors.push_back(node);
-            if(node==target)return true;
-            if(auto* below=child(node);below&&scan(below,target,next,child,path,seen,depth+1))return true;
+            if(node==target)return Search::found;
+            if(auto* below=child(node);below){
+                const auto result=scan(below,target,next,child,path,seen,depth+1);
+                if(result!=Search::missing)return result;
+            }
             path.indexes.pop_back();path.ancestors.pop_back();
         }
-        return false;
+        return Search::missing;
     }
     template<class Next,class Child>
     static bool locate(T* first,T* target,Next next,Child child,MembershipPath& out) {
         out={};std::vector<T*> seen;
-        return target&&scan(first,target,next,child,out,seen)&&!out.indexes.empty();
+        if(target&&scan(first,target,next,child,out,seen)==Search::found&&!out.indexes.empty())return true;
+        out={};return false;
     }
     template<class Next,class Child>
     T* resolve(T* first,Next next,Child child)const {

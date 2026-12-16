@@ -73,8 +73,8 @@ class NestedLists {
     static bool owned_arg(const native_call::Scalar& v,std::uint32_t id){
         return id&&valid_arg<ResourceValue>(v)&&std::get<ResourceValue>(v).id==id;
     }
-    static bool live_scope(const Scope& scope,BaseList2D* root){
-        auto* doc=root->GetDocument();Scope actual;
+    static bool live_scope(const Scope& scope,BaseDocument* doc){
+        Scope actual;
         return doc&&actual.collect(doc,&scope)&&scope.same_members(actual);
     }
 public:
@@ -116,6 +116,13 @@ public:
             auto* parent=shaders.resolve(scope,std::get<ResourceValue>(r.arguments[0]).id,owner_id);
             const auto* root=scope.get(owner_id);
             if(!parent||!root)return Status::invalid_receiver;
+            // Only SDK-documented direct-child shader owner conventions are reviewed.
+            if(parent->GetType()!=Xfusion&&parent->GetType()!=Xlayer)return Status::invalid_arguments;
+            auto* doc=root->node->GetDocument();
+            native_call::MembershipPath<BaseShader> parent_path;
+            const auto next=[](BaseShader* p){return p->GetNext();};
+            const auto child=[](BaseShader* p){return p->GetDown();};
+            if(!doc||!native_call::MembershipPath<BaseShader>::locate(first_shader(root->node),parent,next,child,parent_path))return Status::failed;
             std::vector<BaseShader*> before;
             for(auto* p=parent->GetDown();p;p=p->GetNext()){
                 if(before.size()>=1023||std::find(before.begin(),before.end(),p)!=before.end())return Status::invalid_arguments;
@@ -124,7 +131,7 @@ public:
             auto* item=shader.get();
             graphs.invalidate();invalidate();
             auto result=transfer_to_host(shader,[&](BaseShader* p){p->InsertUnder(parent);},[&](BaseShader* p){
-                if(!live_scope(scope,root->node))return false;
+                if(!live_scope(scope,doc)||parent_path.resolve(first_shader(root->node),next,child)!=parent)return false;
                 std::vector<BaseShader*> after;
                 for(auto* child=parent->GetDown();child;child=child->GetNext()){
                     if(after.size()>=1024||std::find(after.begin(),after.end(),child)!=after.end())return false;
@@ -132,7 +139,7 @@ public:
                 }
                 if(after.size()!=before.size()+1||after.front()!=p)return false;
                 after.erase(after.begin());
-                return before==after&&p->GetDocument()==root->node->GetDocument();
+                return before==after&&p->GetDocument()==doc;
             });
             shader_id=0;
             if(result!=TransferStatus::verified)return Status::failed;
@@ -141,6 +148,8 @@ public:
         const auto* owner=scope.get(r.receiver);
         if(!owner)return Status::invalid_receiver;
         auto* root=owner->node;
+        auto* document=root->GetDocument();
+        if(!document)return Status::invalid_receiver;
         if(m==Method::alloc_track){
             if(pending()||r.count!=1||!valid_arg<TextValue>(r.arguments[0])||next_track_id>=0x7ffffffeu)return Status::invalid_arguments;
             DescID path;
@@ -159,7 +168,7 @@ public:
             auto* item=track.get();
             graphs.invalidate();invalidate();
             auto result=transfer_to_host(track,[&](CTrack* p){root->InsertTrackSorted(p);},[&](CTrack* p){
-                return live_scope(scope,root)&&Tracks::inserted(root,p,before)&&root->FindCTrack(track_path)==p&&p->GetDescriptionID()==track_path&&p->GetObject()==root;
+                return live_scope(scope,document)&&Tracks::inserted(root,p,before)&&root->FindCTrack(track_path)==p&&p->GetDescriptionID()==track_path&&p->GetObject()==root;
             });
             track_id=0;track_owner=0;track_path=DescID();
             if(result!=TransferStatus::verified)return Status::failed;
@@ -179,7 +188,7 @@ public:
             auto* item=shader.get();
             graphs.invalidate();invalidate();
             auto result=transfer_to_host(shader,[&](BaseShader* p){root->InsertShader(p,predecessor);},[&](BaseShader* p){
-                return live_scope(scope,root)&&Shaders::inserted(root,p,before)&&p->GetPred()==predecessor&&p->GetDocument()==root->GetDocument();
+                return live_scope(scope,document)&&Shaders::inserted(root,p,before)&&p->GetPred()==predecessor&&p->GetDocument()==document;
             });
             shader_id=0;
             if(result!=TransferStatus::verified)return Status::failed;
