@@ -183,7 +183,14 @@ def launch(args):
             stdin=subprocess.DEVNULL,stdout=log,stderr=log)
         worker=NativeProcess(directory,process,checkpoint=checkpoint,external=getattr(args,"input",None) is not None)
         try:
-            version=worker.ready()
+            timeout=getattr(args,"startup_timeout",60)
+            if type(timeout) is not int or not 1<=timeout<=1800:raise ValueError("native startup timeout")
+            worker.timeout=timeout
+            try:version=worker.ready()
+            except BaseException:
+                worker.failed=True
+                raise
+            worker.timeout=60
             worker.identity=(manifest["sdk_archive_sha256"],version,binary_hash)
             yield worker,manifest,worker.identity
         finally:

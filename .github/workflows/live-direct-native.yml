@@ -1,0 +1,149 @@
+name: Manual licensed native Cinema 4D runtime
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_authorized_license:
+        description: Confirm this runner and selected entitlement are authorized by Maxon; commercial seat must be free
+        type: boolean
+        default: false
+      runtime_method:
+        type: choice
+        options: [trial_native, mx1_native]
+        default: trial_native
+      start_trial:
+        description: Authorize first trial activation on this device only; never restart an existing trial
+        type: boolean
+        default: false
+      commercial_license:
+        type: choice
+        options:
+          - net.maxon.license.app.cinema4d-release~commercial
+          - net.maxon.license.app.bundle_maxonone-release~commercial
+        default: net.maxon.license.app.cinema4d-release~commercial
+      host_timeout_seconds:
+        type: choice
+        options: ['300', '600', '900', '1800']
+        default: '600'
+permissions:
+  contents: read
+concurrency:
+  group: maxon-licensed-host
+  cancel-in-progress: false
+jobs:
+  native:
+    if: github.repository == 'en0ma/Max' && github.actor == 'en0ma' && github.run_attempt == 1 && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/persistent-scene-runtime') && inputs.confirm_authorized_license
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      INSTALLER_URL: https://mx-app-blob-prod.maxon.net/mx-package-production/installer/windows/maxon/cinema4d/releases/2027.1.1/Cinema4D_2027_2027.1.1_Win.exe
+      EXPECTED_SDK_SHA256: CB837C3F758EA1042952B084564F3583BC4A704E61942E62A8392AD2CDBF4DD5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test license orchestration before installation
+        shell: pwsh
+        run: |
+          python -m unittest tests.cinema4d.test_native_license -v
+          if ($LASTEXITCODE -ne 0) { throw 'License controller tests failed' }
+      - name: Download if necessary and verify official installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $dir = Join-Path $env:RUNNER_TEMP 'omni-installer'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $exe = Join-Path $dir 'installer.exe'
+          function IsOfficial([string]$file) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $false }
+            $sig = Get-AuthenticodeSignature -LiteralPath $file
+            return ($sig.Status -eq 'Valid' -and $sig.SignerCertificate.Subject -match 'Maxon')
+          }
+          if (-not (IsOfficial $exe)) {
+            if (Test-Path $exe) { Remove-Item $exe -Force }
+            curl.exe --fail --location --retry 3 --output $exe $env:INSTALLER_URL
+            if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
+            if (-not (IsOfficial $exe)) { throw 'Installer signature verification failed' }
+            Write-Host 'Official installer downloaded and verified'
+          } else {
+            Write-Host 'Reusing signed official installer from cache'
+          }
+          "OMNI_INSTALLER=$exe" >> $env:GITHUB_ENV
+      - name: Install Cinema 4D without launching or licensing
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $root = Join-Path $env:RUNNER_TEMP 'c4d-lab'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          $prefix = Join-Path $root 'app'
+          $exe = $env:OMNI_INSTALLER
+          $sha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+          $p = Start-Process -FilePath $exe -ArgumentList @('--prefix', ('"' + $prefix + '"'), '--mode', 'unattended', '--unattendedmodeui', 'none') -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installer returned $($p.ExitCode)" }
+          $hostExe = Get-ChildItem $prefix -Recurse -Filter Commandline.exe | Select-Object -First 1
+          if (-not $hostExe) { throw 'Commandline.exe not found' }
+          $sdk = Get-ChildItem $prefix -Recurse -Filter sdk.zip | Select-Object -First 1
+          if (-not $sdk) { throw 'Bundled official SDK archive missing' }
+          $sdkDigest = (Get-FileHash -LiteralPath $sdk.FullName -Algorithm SHA256).Hash
+          if ($sdkDigest -ne $env:EXPECTED_SDK_SHA256) { throw 'SDK fingerprint changed; review and update pinned hash' }
+          @{
+            evidence = 'installation_only'
+            installer_sha256 = $sha
+            sdk_sha256 = $sdkDigest
+            commandline_file_version = $hostExe.VersionInfo.FileVersion
+            commandline_present = $true
+            bundled_sdk_present = $true
+            free_gb = [math]::Round((Get-PSDrive C).Free / 1GB,2)
+          } | ConvertTo-Json | Set-Content install-report.json
+          "OMNI_COMMANDLINE=$($hostExe.FullName)" >> $env:GITHUB_ENV
+          "C4D_SDK_ARCHIVE=$($sdk.FullName)" >> $env:GITHUB_ENV
+      - name: Compile matching native plugin and catalog before login
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'licensed-native-build'
+          ./scripts/build-and-test-cinema4d.ps1 -Cinema4D (Split-Path $env:OMNI_COMMANDLINE) -SdkArchive $env:C4D_SDK_ARCHIVE -OutputDirectory $out -BuildOnly
+          python -m pip install --disable-pip-version-check -r host/cinema4d/requirements-mcp.txt tree-sitter==0.25.2 tree-sitter-cpp==0.23.4
+          if ($LASTEXITCODE -ne 0) { throw 'Tooling installation failed' }
+          python -m research_sdk.inventory --archive $env:C4D_SDK_ARCHIVE --out (Join-Path $out 'syntax')
+          if ($LASTEXITCODE -ne 0) { throw 'SDK inventory failed' }
+          python -m capability_registry.scene_catalog --index (Join-Path $out 'syntax/syntax-index.private.json') --archive $env:C4D_SDK_ARCHIVE --out (Join-Path $out 'scene-catalog.json')
+          if ($LASTEXITCODE -ne 0) { throw 'SDK catalog failed' }
+          "OMNI_BUILD=$out" >> $env:GITHUB_ENV
+      - name: Install signed Maxon App
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $exe = Join-Path $env:RUNNER_TEMP 'maxon-app.exe'
+          curl.exe --fail --location --retry 2 --output $exe 'https://mx-app-blob-prod.maxon.net/mx-package-production/website/windows/maxon/maxonapp/releases/2027.1.1/Maxon_App_2027.1.1_Windows.exe'
+          if ($LASTEXITCODE -ne 0) { throw 'Maxon App download failed' }
+          $sig = Get-AuthenticodeSignature $exe
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Maxon') { throw 'Maxon App signature verification failed' }
+          $p = Start-Process -FilePath $exe -ArgumentList @('--mode','unattended','--unattendedmodeui','none','--do_not_execute_maxonapp','1') -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw 'Maxon App installation failed' }
+          Remove-Item $exe
+          if (-not (Test-Path (Join-Path $env:ProgramFiles 'Maxon/Tools/mx1.exe'))) { throw 'MX1 not found' }
+      - name: Authorized Maxon App login and native Commandline acceptance
+        shell: pwsh
+        env:
+          MAXON_EMAIL: ${{ secrets.MAXON_EMAIL }}
+          MAXON_PASSWORD: ${{ secrets.MAXON_PASSWORD }}
+          METHOD: ${{ inputs.runtime_method }}
+          START_TRIAL: ${{ inputs.start_trial }}
+          LICENSE_ID: ${{ inputs.commercial_license }}
+          STARTUP_TIMEOUT: ${{ inputs.host_timeout_seconds }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $mode = if ($env:METHOD -eq 'trial_native') { 'trial' } else { 'commercial' }
+          $extra = @()
+          if ($env:START_TRIAL -eq 'true') { $extra += '--start-trial' }
+          python -m host.cinema4d.native_license --mode $mode --commercial-license $env:LICENSE_ID --commandline $env:OMNI_COMMANDLINE --module (Join-Path $env:OMNI_BUILD 'plugins') --catalog (Join-Path $env:OMNI_BUILD 'scene-catalog.json') --archive $env:C4D_SDK_ARCHIVE --workspace $env:OMNI_BUILD --startup-timeout $env:STARTUP_TIMEOUT --confirm-authorized-host @extra
+          if ($LASTEXITCODE -ne 0) { throw 'Licensed native runtime acceptance failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-license-summary
+          path: native-license-summary.json
+          if-no-files-found: ignore
