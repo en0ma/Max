@@ -1,5 +1,6 @@
 """Licensed headless test of the public native modeling command route."""
 from copy import copy
+from math import dist, isfinite
 from pathlib import Path
 from capability_registry.scene_catalog import lab_catalog
 from host.cinema4d.native_mcp import Session,launch,enabled_opcodes
@@ -11,7 +12,9 @@ def observe_result(call,root):
     """Independently read every admitted native result node and geometry slice."""
     rows=[]
     seen=set()
+    budget=262144
     def visit(item,parent,depth):
+        nonlocal budget
         if depth>=32 or len(rows)>=256 or item in seen:raise RuntimeError("native result hierarchy bounds")
         seen.add(item)
         kind=value(call,"get_type",item)
@@ -25,15 +28,30 @@ def observe_result(call,root):
             if child:raise RuntimeError("polygon result has unexpected children")
             points=value(call,"mesh_point_count",item)
             faces=value(call,"mesh_face_count",item)
-            if not 3<=points<=65536 or not 1<=faces<=65536:raise RuntimeError("invalid native result geometry")
-            def slices(method,count,step):
+            if type(points) is not int or type(faces) is not int or not 3<=points<=65536 or not 1<=faces<=65536:
+                raise RuntimeError("invalid native result geometry")
+            budget-=2+3*points+5*faces
+            if budget<0:raise RuntimeError("native result geometry budget")
+            def slices(method,count,step,width):
                 result=[]
                 for offset in range(0,count,step):
-                    result.extend(value(call,method,item,offset,min(step,count-offset)))
+                    size=min(step,count-offset)
+                    chunk=value(call,method,item,offset,size)
+                    if not isinstance(chunk,list) or len(chunk)!=width*size:
+                        raise RuntimeError("native result slice length mismatch")
+                    result.extend(chunk)
                 return result
-            row.update(points=slices("mesh_point_slice",points,1365),
-                       polygons=slices("mesh_face_slice",faces,1024),
-                       groups=slices("mesh_group_slice",faces,4096))
+            row.update(points=slices("mesh_point_slice",points,1365,3),
+                       polygons=slices("mesh_face_slice",faces,1024,4),
+                       groups=slices("mesh_group_slice",faces,4096,1))
+            if (any(type(x) not in (int,float) or not isfinite(x) for x in row["points"])
+                    or any(type(x) is not int or not 0<=x<points for x in row["polygons"])
+                    or any(type(x) is not int or not 0<=x<faces for x in row["groups"])):
+                raise RuntimeError("invalid native result slice values")
+            next_group=0
+            for group in row["groups"]:
+                if group>next_group:raise RuntimeError("noncanonical native polygon groups")
+                if group==next_group:next_group+=1
         else:
             if kind!=5140 or not child:raise RuntimeError("unexpected result object type")
             while child:
@@ -78,6 +96,54 @@ def run_boolean(call,doc):
         raise RuntimeError("Boolean source ownership changed")
     return observe_result(call,result)
 
+def observe_bend_source(call,source):
+    """Observe the authored fixture without evaluating or modifying it."""
+    bend=value(call,"down",source)
+    if (value(call,"get_type",source)!=5100 or not bend or
+            value(call,"get_type",bend)!=5128 or value(call,"next_object",bend) or value(call,"down",bend)):
+        raise RuntimeError("native Bend source hierarchy differs")
+    if value(call,"mesh_point_count",source)!=6 or value(call,"mesh_face_count",source)!=4:
+        raise RuntimeError("native Bend source geometry differs")
+    return {"points":value(call,"mesh_point_slice",source,0,6),
+            "polygons":value(call,"mesh_face_slice",source,0,4),
+            "groups":value(call,"mesh_group_slice",source,0,4),
+            "nodes":[{method:value(call,method,node) for method in
+                      ("get_name","get_pos","get_rot","get_scale")} for node in (source,bend)]}
+
+def verify_bend_geometry(before,rows):
+    # This fixture is an untransformed, six-point authored mesh. Compare
+    # native point sets independently of SDK point ordering; a successful
+    # command that merely copies the undeformed mesh must not pass.
+    if len(rows)!=1 or rows[0]["type"]!=5100:
+        raise RuntimeError("native Bend result is not a polygon leaf")
+    result=rows[0]
+    if (result["position"]!=[0.,0.,0.] or result["rotation"]!=[0.,0.,0.] or
+            result["scale"]!=[1.,1.,1.] or len(result["points"])!=18 or len(result["polygons"])!=16):
+        raise RuntimeError("native Bend fixture result shape differs")
+    def point_set(points):
+        return sorted(tuple(points[i:i+3]) for i in range(0,len(points),3))
+    if all(dist(a,b)<=1e-6 for a,b in zip(point_set(before["points"]),point_set(result["points"]))):
+        raise RuntimeError("native Bend evaluation returned unchanged geometry")
+
+def run_bend(call,doc,source):
+    call("set_name",source,"Native Bend source",True)
+    bend=value(call,"down",source)
+    if not bend:raise RuntimeError("native Bend fixture missing deformer")
+    call("set_name",bend,"Native Bend deformer",True)
+    before=observe_bend_source(call,source)
+    settings={"MDATA_CURRENTSTATETOOBJECT_INHERITANCE":False,
+              "MDATA_CURRENTSTATETOOBJECT_KEEPANIMATION":False,
+              "MDATA_CURRENTSTATETOOBJECT_NOGENERATE":False,
+              "MDATA_CURRENTSTATETOOBJECT_LOD":1}
+    owned=value(call,"modeling_command",source,"MCOMMAND_CURRENTSTATETOOBJECT","all",[],settings)
+    result=value(call,"insert_object",doc,owned,None,None,False,True)
+    call("set_name",result,"Native Bend result",True)
+    if observe_bend_source(call,source)!=before:
+        raise RuntimeError("native Bend conversion modified its authored source")
+    rows=observe_result(call,result)
+    verify_bend_geometry(before,rows)
+    return before,rows
+
 def run_modeling(args,expected_identity):
     local=copy(args);local.input=None;local.resume=None
     # Seed a small, static, tagless triangle mesh using the existing managed
@@ -98,6 +164,16 @@ def run_modeling(args,expected_identity):
             call("set_point",{"object_id":mesh,"index":i,"position":point})
         call("set_triangle",{"object_id":mesh,"index":0,"vertices":[0,1,2]})
         call("set_triangle",{"object_id":mesh,"index":1,"vertices":[0,2,3]})
+        # Use the existing managed, SDK-resolved Bend parameter contract to
+        # author a nonzero angle. No guessed description IDs or Python SDK.
+        bend_mesh=call("create_mesh",{"parent_id":"","points":6,"faces":4})["object_id"]
+        for i,point in enumerate(([-20,-50,0],[20,-50,0],[-20,0,0],[20,0,0],[-20,50,0],[20,50,0])):
+            call("set_point",{"object_id":bend_mesh,"index":i,"position":point})
+        for i,face in enumerate(([0,1,3],[0,3,2],[2,3,5],[2,5,4])):
+            call("set_triangle",{"object_id":bend_mesh,"index":i,"vertices":face})
+        bend=call("create_object",{"kind":"bend","parent_id":bend_mesh})["object_id"]
+        if call("set_scalar_parameter",{"object_id":bend,"parameter":"bend.strength_mrad","value":500})!={"parameter":"bend.strength_mrad","value":500}:
+            raise RuntimeError("native Bend angle setup failed")
         call("save_scene",{})
         local.input=Path(worker.scene["path"])
     with launch(local) as (worker,manifest,identity):
@@ -107,6 +183,9 @@ def run_modeling(args,expected_identity):
         mesh=value(call,"down",root)
         if not mesh:raise RuntimeError("modeling operand missing")
         call("set_name",mesh,"Native command fixture",True)
+        bend_source=value(call,"next_object",mesh)
+        if not bend_source:raise RuntimeError("native Bend source missing")
+        bend_before,bend_result=run_bend(call,doc,bend_source)
         # Exercise the actual bulk factory, transfer, and resize on a second mesh.
         points=[0,0,0,100,0,0,100,100,0,0,100,0]
         owned=value(call,"alloc_polygon",doc,4,1,points,[0,1,2,3])
@@ -160,6 +239,8 @@ def run_modeling(args,expected_identity):
         call,doc=bind(worker,manifest,identity)
         if observe_result(call,find_named(call,doc,"Native Boolean result"))!=boolean_result:
             raise RuntimeError("native Boolean result hierarchy differs after reopen")
+        if observe_result(call,find_named(call,doc,"Native Bend result"))!=bend_result:
+            raise RuntimeError("native Bend result geometry differs after reopen")
         source=find_named(call,doc,"Native conversion source")
         editable=find_named(call,doc,"Native conversion result")
         if value(call,"get_type",source)!=5159 or value(call,"get_type",editable)!=5100 or value(call,"mesh_point_slice",editable,0,1)!=new_point or value(call,"mesh_face_count",editable)!=tagged_faces or value(call,"mesh_face_slice",editable,0,tagged_faces)!=tagged_polys:raise RuntimeError("converted result missing after reopen")
@@ -176,10 +257,13 @@ def run_modeling(args,expected_identity):
         # geometry and can be used by another native modeling operation.
         if not mesh or value(call,"get_type",mesh)!=5100:
             raise RuntimeError("modeled native polygon object missing after reopen")
+        bend_source=value(call,"next_object",mesh)
+        if not bend_source or observe_bend_source(call,bend_source)!=bend_before:
+            raise RuntimeError("native Bend authored source differs after reopen")
         if value(call,"mesh_face_count",mesh)!=face_count or value(call,"mesh_point_count",mesh)!=point_count or value(call,"mesh_face_slice",mesh,0,face_count)!=faces or value(call,"mesh_point_slice",mesh,0,point_count)!=points or value(call,"mesh_group_slice",mesh,0,face_count)!=groups:
             raise RuntimeError("fresh process modeled geometry differs")
         if value(call,"modeling_command",mesh,"MCOMMAND_TRIANGULATE","all",[],{}) is not True:
             raise RuntimeError("reopened geometry not usable by native command")
-    return {"native_tagged_triangulation_verified":True,"native_boolean_result_reopen_verified":True,"native_bulk_geometry_verified":True,"native_conversion_ownership_verified":True,"native_extrusion_verified":True,"native_triangulation_verified":True,
+    return {"native_bend_evaluation_reopen_verified":True,"native_tagged_triangulation_verified":True,"native_boolean_result_reopen_verified":True,"native_bulk_geometry_verified":True,"native_conversion_ownership_verified":True,"native_extrusion_verified":True,"native_triangulation_verified":True,
         "native_subdivision_verified":True,"native_save_reopen_geometry_verified":True,
         "fresh_process_modeling_verified":True,"scene_sha256":artifact["sha256"]}

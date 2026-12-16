@@ -208,3 +208,42 @@ class ModelingTests(unittest.TestCase):
         self.assertEqual(rows[2]["polygons"],[0,1,2,2])
         siblings["b"]="a"
         with self.assertRaises(RuntimeError):observe_result(call,"root")
+
+    def test_bend_verifier_rejects_unchanged_or_reordered_source_geometry(self):
+        from host.cinema4d.native_modeling_acceptance import verify_bend_geometry
+        points=[-20.,-50.,0.,20.,-50.,0.,-20.,0.,0.,20.,0.,0.,-20.,50.,0.,20.,50.,0.]
+        source={"points":points}
+        row={"type":5100,"position":[0.,0.,0.],"rotation":[0.,0.,0.],"scale":[1.,1.,1.],
+             "points":points[:],"polygons":[0,1,3,3,0,3,2,2,2,3,5,5,2,5,4,4]}
+        with self.assertRaises(RuntimeError):verify_bend_geometry(source,[row])
+        row["points"]=[v for i in reversed(range(0,18,3)) for v in points[i:i+3]]
+        with self.assertRaises(RuntimeError):verify_bend_geometry(source,[row])
+        row["points"][0]+=3.
+        verify_bend_geometry(source,[row])
+        row["position"]=[1.,0.,0.]
+        with self.assertRaises(RuntimeError):verify_bend_geometry(source,[row])
+
+    def test_result_observation_rejects_invalid_slice_and_aggregate_budget(self):
+        from host.cinema4d.native_modeling_acceptance import observe_result
+        counts=(3,1)
+        coords=[0.,0.,0.,1.,0.,0.,0.,1.,0.]
+        faces=[0,1,2,2]
+        groups=[0]
+        def call(method,receiver,*args):
+            data={"get_type":5100,"get_name":"mesh","get_pos":[0.,0.,0.],
+                  "get_rot":[0.,0.,0.],"get_scale":[1.,1.,1.],"down":None,
+                  "mesh_point_count":counts[0],"mesh_face_count":counts[1],
+                  "mesh_point_slice":coords,"mesh_face_slice":faces,"mesh_group_slice":groups}
+            return {"value":data[method]}
+        self.assertEqual(observe_result(call,"mesh")[0]["points"],coords)
+        coords.pop()
+        with self.assertRaises(RuntimeError):observe_result(call,"mesh")
+        coords.append(0.)
+        faces[0]=3
+        with self.assertRaises(RuntimeError):observe_result(call,"mesh")
+        faces[0]=0
+        groups[0]=1
+        with self.assertRaises(RuntimeError):observe_result(call,"mesh")
+        groups[0]=0
+        counts=(65536,65536)
+        with self.assertRaisesRegex(RuntimeError,"geometry budget"):observe_result(call,"mesh")
