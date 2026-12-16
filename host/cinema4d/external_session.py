@@ -114,7 +114,7 @@ class ExternalSession:
                 row["native_enum_choices"]=ENUM_VALUES
                 row["output_schema"]["properties"]["value"]={"oneOf":[{"type":"boolean"},{"type":"string","pattern":"^"+self.namespace+r":d[0-9]{10}$"},{"type":"array","items":{"type":"integer","minimum":0,"maximum":65535},"maxItems":4096,"uniqueItems":True}]}
                 row["selection_projection"]="point/polygon index or edge 4*face+side; unique shared edges; inverse returns current selected indices"
-                row["execution_constraint"]="In-place modeling: static tagless triangle/quad leaf. Make Editable: clone a self-contained cube, return detached polygon lease; source preserved. Explicit selection/settings; fail closed."
+                row["execution_constraint"]="In-place modeling: static tagless triangle/quad leaf. Make Editable / Current State to Object: clone supported self-contained primitive or bounded static polygon/SDS source, return a single detached polygon lease; source preserved. Explicit selection/settings; fail closed."
                 row["verification_scope"]="Native geometry readback, command postconditions and independently reopened mesh comparison"
             self.rows[row["id"]]=row
     @property
@@ -285,7 +285,7 @@ class ExternalSession:
         status,result=self.worker.exchange_contextual(ident,self.receiver(row,args["receiver_id"]),values)
         if status!="verified":return {"status":status}
         codec=row["result_type"]
-        if row["method"]=="modeling_command" and args["arguments"][0]=="MCOMMAND_MAKEEDITABLE":
+        if row["method"]=="modeling_command" and COMMANDS[args["arguments"][0]]["post"]=="detached_polygon":
             if len(result)!=1 or type(result[0]) is not ResourceArgument or not 0x40000000<result[0].id<0x4ffffffe:
                 raise RuntimeError("native detached modeling result")
             value=self.namespace+":d"+str(result[0].id)

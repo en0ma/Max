@@ -47,6 +47,12 @@ COMMANDS={
     "MCOMMAND_SELECTINVERSE":{"modes":("polygon","point","edge"),"settings":(),"post":"selection_inverse"},
     "MCOMMAND_DELETE":{"modes":("point","polygon"),"settings":(),"post":"shrink"},
     "MCOMMAND_MAKEEDITABLE":{"modes":("all",),"settings":(),"post":"detached_polygon"},
+    "MCOMMAND_CURRENTSTATETOOBJECT":{"modes":("all",),"settings":(
+        ("MDATA_CURRENTSTATETOOBJECT_INHERITANCE","bool",0,0),
+        ("MDATA_CURRENTSTATETOOBJECT_KEEPANIMATION","bool",0,0),
+        ("MDATA_CURRENTSTATETOOBJECT_NOGENERATE","bool",0,0),
+        ("MDATA_CURRENTSTATETOOBJECT_LOD","real",1,1),
+    ),"post":"detached_polygon"},
     "ID_XBEVELTOOL":{"modes":("edge",),"settings":(
         ("MDATA_BEVEL_MASTER_MODE","enum",0,1),
         ("MDATA_BEVEL_OFFSET_MODE","enum",0,0),

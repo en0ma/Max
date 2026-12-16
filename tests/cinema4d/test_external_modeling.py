@@ -129,3 +129,18 @@ class ModelingTests(unittest.TestCase):
         for invalid in (1,"private.mode",True):
             with self.assertRaises(ValueError):request("ID_XBEVELTOOL","edge",[0],{**bevel,"MDATA_BEVEL_MASTER_MODE":invalid})
         with self.assertRaises(ValueError):request("ID_MODELING_WELD_TOOL","point",[0],{"MDATA_WELD_TOPOINT":False,"MDATA_WELD_VISIBLE":False})
+
+    def test_current_state_to_object_uses_same_detached_result_projection(self):
+        from host.cinema4d.native_wire import ResourceArgument
+        class ConvertWorker(Worker):
+            def exchange_contextual(self,ident,receiver,args):
+                super().exchange_contextual(ident,receiver,args)
+                return "verified",[ResourceArgument(0x40000001)]
+        w=ConvertWorker();s=ExternalSession(w)
+        ident=next(r["id"] for r in s.rows.values() if r["method"]=="modeling_command")
+        settings={"MDATA_CURRENTSTATETOOBJECT_INHERITANCE":False,"MDATA_CURRENTSTATETOOBJECT_KEEPANIMATION":False,
+                  "MDATA_CURRENTSTATETOOBJECT_NOGENERATE":False,"MDATA_CURRENTSTATETOOBJECT_LOD":1}
+        args={"receiver_id":w.namespace+":e1","arguments":["MCOMMAND_CURRENTSTATETOOBJECT","all",[],settings]}
+        self.assertEqual(s.invoke(ident,args)["result"]["value"],w.namespace+":d1073741825")
+        self.assertEqual(w.last[1][-1],RealBufferArgument((0.,0.,0.,1.)))
+        with self.assertRaises(ValueError):request("MCOMMAND_CURRENTSTATETOOBJECT","all",[],{**settings,"MDATA_CURRENTSTATETOOBJECT_KEEPANIMATION":True})
