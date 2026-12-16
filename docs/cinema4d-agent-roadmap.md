@@ -70,3 +70,5 @@ Generic reviewed copied-value reads accept bounded scalar/compound argument sequ
 Shared hierarchical membership paths now re-resolve borrowed list leases through live ancestor chains. Native nested shader insertion/navigation uses canonical signatures; authored snapshots include nested shader parent order, polygon topology and frozen transforms. Other SDK-owned resource families still require explicit reviewed resolvers.
 
 A distinct flagged-link custom-data codec joins the common typed wire and GeData path. Ordered IDs, flags and metadata are copied and verified independently on reopen, with deletion guards for referenced resources. Full arbitrary custom containers and unrestricted link-list membership edits remain outside the verified scope.
+
+Generated borrowed object bindings now use reviewed managed receiver/result families and live-tree identity resolution. Shared animation observation compares numeric key values, exact times, tangents and interpolation on save/reopen, with bounded counts. Nonnumeric animation data needs a typed observer; no handwritten animation invocation route added.

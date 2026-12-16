@@ -7,6 +7,7 @@
 #include <bit>
 #include <string>
 #include <vector>
+#include "omni_curve_observation.h"
 
 namespace omni::native_artifacts {
 namespace fs=std::filesystem;
@@ -56,6 +57,7 @@ inline bool observe(BaseDocument* doc,std::uint32_t sequence,State& state) {
     if(!tree.visit(root->GetDown(),0,0)||!tree.precedes(sequence)||!materials.collect(doc,sequence,tree))return false;
     if(!state.add(doc->GetTime().Get())||!state.add(static_cast<double>(tree.count))||
        !state.add(tree.identity(root->GetDown())))return false;
+    std::size_t key_budget=8192;
     for(std::uint32_t id=1;id<=tree.nodes.size();++id) {
         auto* object=tree.nodes[id-1];
         if(!object)continue;
@@ -91,13 +93,16 @@ inline bool observe(BaseDocument* doc,std::uint32_t sequence,State& state) {
         if(track) {
             const DescID parameter=DescID::Create(DescLevel(PRIM_SPHERE_RAD,DTYPE_REAL,0));
             if(kind!=3||track!=object->FindCTrack(parameter)||track->GetNext())return false;
-            auto* curve=track->GetCurve();
-            if(!curve)return false;
-            const auto count=curve->GetKeyCount();
-            if(count<0||count>241||!state.add(count))return false;
-            for(Int32 k=0;k<count;++k) {
-                const auto* key=curve->GetKey(k);
-                if(!key||!state.add(key->GetTime().Get())||!state.add(key->GetValue()))return false;
+            curve_observation::Track observed;
+            if(!curve_observation::collect(track,observed,key_budget)||!observed.curve_present||observed.keys.size()>241||
+               !state.add(observed.category)||!state.add(observed.before)||!state.add(observed.after)||
+               !state.add(observed.evaluation)||!state.add(static_cast<double>(observed.keys.size())))return false;
+            for(const auto& key:observed.keys) {
+                if(!state.add(key.time.GetNumerator())||!state.add(key.time.GetDenominator())||
+                   !state.add(key.left.GetNumerator())||!state.add(key.left.GetDenominator())||
+                   !state.add(key.right.GetNumerator())||!state.add(key.right.GetDenominator())||
+                   !state.add(key.value)||!state.add(key.left_value)||!state.add(key.right_value)||
+                   !state.add(key.interpolation))return false;
             }
         } else if(!state.add(-1))return false;
         if(kind==7||kind==8) {

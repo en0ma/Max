@@ -136,6 +136,7 @@ struct Observation {
         VectorValue frozen_scale{};
         std::vector<maxon::String> shader_names;
         std::vector<DescID> track_ids;
+        std::vector<curve_observation::Track> tracks;
     };
     std::vector<Row> rows;
     Int32 fps=0;double seconds=0;
@@ -171,6 +172,7 @@ struct Observation {
     }
     bool collect(BaseDocument* doc,const Scope& scope){
         rows.clear();std::size_t budget=262144;
+        std::size_t key_budget=8192;
         fps=doc->GetFps();seconds=doc->GetTime().Get();
         if(!std::isfinite(seconds)||fps<=0)return false;
         for(const auto& item:scope.entries){
@@ -190,7 +192,10 @@ struct Observation {
             if(!observe_shaders(item.node->GetFirstShader(),0,row,seen))return false;
             for(auto* track=item.node->GetFirstCTrack();track;track=track->GetNext()){
                 if(row.track_ids.size()>=1024)return false;
+                curve_observation::Track observed;
+                if(!curve_observation::collect(track,observed,key_budget))return false;
                 row.track_ids.push_back(track->GetDescriptionID());
+                row.tracks.push_back(std::move(observed));
             }
             rows.push_back(std::move(row));
         }
@@ -204,6 +209,8 @@ struct Observation {
                !equal_vector(a.frozen_pos,b.frozen_pos)||!equal_vector(a.frozen_rot,b.frozen_rot)||!equal_vector(a.frozen_scale,b.frozen_scale)||
                !equal_vector(a.pos,b.pos)||!equal_vector(a.rot,b.rot)||!equal_vector(a.scale,b.scale))return false;
             for(std::size_t j=0;j<a.mesh.size();++j)if(!near(a.mesh[j],b.mesh[j]))return false;
+            if(a.tracks.size()!=b.tracks.size())return false;
+            for(std::size_t j=0;j<a.tracks.size();++j)if(!a.tracks[j].equal(b.tracks[j]))return false;
         }
         return true;
     }
