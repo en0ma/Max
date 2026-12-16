@@ -18,10 +18,10 @@ def review(editor,row):
     rule=reviews.get(row["review_id"]) if type(reviews) is dict else None
     if type(rule) is not dict or not callable(rule.get("guard")):
         raise Rejected("native signature semantic review unavailable")
-    if (reference(row["result"],"resource") or reference(row["result"],"owned")) and not callable(rule.get("result_guard")):
+    if (reference(row["result"],"resource") or reference(row["result"],"resource_array") or reference(row["result"],"owned")) and not callable(rule.get("result_guard")):
         raise Rejected("native result lifetime review unavailable")
     if row["effect"]=="write":
-        if not callable(rule.get("expected")):raise Rejected("native mutation expectation unavailable")
+        if not callable(rule.get("expected")) and not callable(rule.get("predict")):raise Rejected("native mutation expectation unavailable")
         journal(editor,row["journal"])
         if reference(row["result"],"owned") and not callable(rule.get("adopt")):
             raise Rejected("native ownership transfer review unavailable")
@@ -84,6 +84,9 @@ def decode(editor,kind,value,depth):
     if kind=="time_seconds":return editor.c4d.BaseTime(value)
     if kind in ("asset_id","node_path"):
         return resolve_symbol(editor,"maxon.Id" if kind=="asset_id" else "maxon.NodePath")(value)
+    if kind=="port_direction":
+        return getattr(resolve_symbol(editor,"maxon.PORT_DIR"),value)
+    if kind=="wire_mask":return resolve_symbol(editor,"maxon.Wires").All()
     return value
 
 def encode(kind,value):
@@ -117,6 +120,13 @@ def raw_read(editor,ident,row,args,depth=0):
     if row.get("native_call_family") is not True or row["effect"]!="read":raise Rejected("native lease getter not reviewed")
     obj,native,rule,fn=prepare(editor,ident,row,args,depth)
     value=fn(*native)
+    if reference(row["result"],"resource_array"):
+        if type(value) not in (tuple,list) or len(value)>128:
+            raise Rejected("native borrowed array budget")
+        if any(v is None or rule["result_guard"](editor.doc,obj,v) is not True for v in value):
+            raise Rejected("native borrowed array outside owner")
+        if any(v==w for i,v in enumerate(value) for w in value[:i]):raise Rejected("ambiguous native borrowed array")
+        return value
     if reference(row["result"],"resource") and value is not None and rule["result_guard"](editor.doc,obj,value) is not True:
         raise Rejected("native borrowed result outside owner")
     return value
@@ -124,6 +134,8 @@ def raw_read(editor,ident,row,args,depth=0):
 def read(editor,ident,row,args):
     value=raw_read(editor,ident,row,args)
     kind=row["result"]
+    if reference(kind,"resource_array"):
+        return {"value":[editor.resource_leases.borrow(ident,row,args,node,index=i) for i,node in enumerate(value)]}
     if reference(kind,"resource"):
         return {"value":"" if value is None else editor.resource_leases.borrow(ident,row,args,value)}
     return {"value":encode(kind,value)}
@@ -162,7 +174,8 @@ def write(editor,ident,row,args):
         obj,native,rule,fn=prepare(editor,ident,row,args)
         base=anchor(editor,ident,row["journal"])
         old=observe(editor,base,editor.doc)
-        wanted={"state":copied(rule["expected"](copy.deepcopy(old["state"]),copy.deepcopy(args)))}
+        wanted={"state":copied(rule["predict"](copy.deepcopy(old["state"]),copy.deepcopy(args),obj,native)
+            if "predict" in rule else rule["expected"](copy.deepcopy(old["state"]),copy.deepcopy(args)))}
         key=("_native_call_state",json.dumps(base,sort_keys=True))
         capture(editor,base,key)
         objects=[node for node,_ in inventory(editor.doc)[0]]
@@ -186,7 +199,15 @@ def write(editor,ident,row,args):
                 if value is None or rule["result_guard"](editor.doc,obj,value) is not True:raise RuntimeError("native write result membership")
                 result=None
             else:result=encode(kind,value)
-            if ("transaction" in rule):tx.Commit()
+            if "result_check" in rule and rule["result_check"](value) is not True:
+                raise RuntimeError("native mutation result rejected")
+            if "transaction" in rule:
+                # Native graph transaction must not commit a failed
+                # independent postcondition. The committed state is checked
+                # once more below, independently of the call result.
+                if topology(editor.doc)!=expected or expected!=before or not close(observe(editor,base,editor.doc),wanted):
+                    raise RuntimeError("native transaction precommit readback mismatch")
+                tx.Commit()
         # This family permits reviewed nested structural changes only. The
         # current durable object/material table must not be silently remapped.
         actual_objects=[node for node,_ in inventory(editor.doc)[0]]

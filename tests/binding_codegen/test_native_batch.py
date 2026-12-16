@@ -195,3 +195,49 @@ int main() {
             self.assertEqual(proc.returncode,0,proc.stderr)
             subprocess.run([str(binary)],check=True,timeout=10)
             self.assertTrue(staged["owner_policy_sha256"])
+
+    def test_compound_read_dispatch_compiles_and_executes(self):
+        import shutil
+        import subprocess
+        from binding_codegen.discovery_dispatch import generate
+        if not shutil.which("g++"):self.skipTest("C++ compiler required")
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);archive=root/"sdk.zip"
+            with zipfile.ZipFile(archive,"w") as z:
+                z.writestr("cinema.framework/source/fixture.h",
+                    "struct BaseObject { Float GetSample(const Vector& v, const Matrix& m) const; };")
+            rows,_=plan(archive)
+            generated,bindings=generate(rows)
+            self.assertEqual(len(bindings),1)
+            (root/"c4d.h").write_text("""
+#pragma once
+#include <cstdint>
+namespace cinema {
+using Float=double;
+struct Vector {double x,y,z; Vector(double a,double b,double c):x(a),y(b),z(c){}};
+struct Matrix {Vector off,v1,v2,v3; Matrix(Vector a,Vector b,Vector c,Vector d):off(a),v1(b),v2(c),v3(d){}};
+struct BaseObject {Float GetSample(const Vector& v,const Matrix& m) const {return v.x+m.v3.z;}};
+struct PointObject {};struct PolygonObject {};struct BaseDocument {};struct BaseTime {};struct BaseContainer {};
+}
+""")
+            source=root/"main.cpp"
+            source.write_text(render_batch(rows)+"\n"+generated+"""
+#include <cassert>
+int main() {
+    using namespace omni::native_call;
+    cinema::BaseObject obj;
+    ob_discovered::Receivers receiver{static_cast<const cinema::BaseObject*>(&obj)};
+    std::array<Scalar,2> args{VectorValue{2,3,4},MatrixValue{0,1,2,3,4,5,6,7,8,9,10,11}};
+    Result result;
+    assert(ob_discovered::invoke("ID",receiver,args,result)==Status::ok);
+    assert((std::get<std::array<double,1>>(result)[0]==13));
+    args[0]=std::int32_t(2);
+    assert(ob_discovered::invoke("ID",receiver,args,result)==Status::invalid_arguments);
+}
+""".replace("ID",bindings[0]["id"]))
+            include=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source"
+            binary=root/"fixture"
+            proc=subprocess.run(["g++","-std=c++20","-Wall","-Wextra","-Werror","-I",str(root),"-I",str(include),
+                str(source),"-o",str(binary)],capture_output=True,text=True,timeout=60)
+            self.assertEqual(proc.returncode,0,proc.stderr)
+            subprocess.run([str(binary)],check=True,timeout=10)

@@ -18,6 +18,7 @@ class Lease:
     document:object
     method_id:str|None=None
     arguments:tuple=()
+    result_index:int|None=None
 
 class ResourceLeases:
     def __init__(self,editor):
@@ -78,6 +79,9 @@ class ResourceLeases:
             method=self.editor.rows.get(row.method_id)
             if method is None:raise Rejected("nested getter no longer installed")
             native=raw_read(self.editor,row.owner_id,method,list(copy.deepcopy(row.arguments)),depth+1)
+            if row.result_index is not None:
+                if type(native) not in (list,tuple) or not 0<=row.result_index<len(native):raise Rejected("native borrowed array member disappeared")
+                native=native[row.result_index]
             if native is None or native!=row.native:raise Rejected("native borrowed identity changed")
             return native,row.kind
         parent,kind=self.resolve(row.owner_id,depth+1)
@@ -95,17 +99,17 @@ class ResourceLeases:
             if row is None:raise Rejected("stale native lease")
             ident=row.owner_id
         raise Rejected("native resource depth")
-    def borrow(self,owner_id,method,args,native):
+    def borrow(self,owner_id,method,args,native,*,index=None):
         from host.cinema4d.external_editor import Rejected
         self.resolve(owner_id)
         if len(self.rows)>=MAX_LEASES or self.next_id>0xffffffff:raise Rejected("nested lease budget")
         family=method["result"].split(":")[1]
         found=[ident for ident,row in self.rows.items() if row.owner_id==owner_id and row.method_id==method["id"]
-               and row.arguments==tuple(args) and row.native==native]
+               and row.arguments==tuple(args) and row.result_index==index and row.native==native]
         if len(found)>1:raise RuntimeError("ambiguous borrowed identity")
         if found:return found[0]
         ident=self.editor.namespace+":r"+self.epoch+"-"+str(self.next_id);self.next_id+=1
-        self.rows[ident]=Lease(owner_id,family,-1,native,self.editor.doc,method["id"],tuple(copy.deepcopy(args)))
+        self.rows[ident]=Lease(owner_id,family,-1,native,self.editor.doc,method["id"],tuple(copy.deepcopy(args)),index)
         try:self.resolve(ident)
         except Exception:
             self.rows.pop(ident,None);raise
