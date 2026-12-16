@@ -204,9 +204,8 @@ inline bool ngon_creation(PolygonObject* mesh,const std::vector<double>& before,
 // without remapping topology. Do not admit unobserved/custom tag payloads.
 inline bool position_editable(PolygonObject* mesh){
     if(!mesh||mesh->GetFirstCTrack()||mesh->GetFirstShader()||mesh->GetDown())return false;
-    std::size_t seen=0;
     for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext())
-        if(++seen>16||(tag->GetType()!=Tuvw&&tag->GetType()!=Tphong&&tag->GetType()!=Tnormal&&tag->GetType()!=Tvertexmap)||
+        if((tag->GetType()!=Tuvw&&tag->GetType()!=Tphong&&tag->GetType()!=Tnormal&&tag->GetType()!=Tvertexmap)||
            tag->GetFirstCTrack()||tag->GetFirstShader())return false;
     return true;
 }
@@ -350,7 +349,7 @@ public:
         if(values.empty()||values.size()%3||live_count<0||offset<0||offset>live_count||
            values.size()/3>static_cast<std::size_t>(live_count-offset)||mesh->GetDocument()!=doc||
            !position_editable(mesh))return Status::invalid_arguments;
-        for(auto v:values)if(std::abs(v)>1e7)return Status::invalid_arguments;
+        for(auto v:values)if(!std::isfinite(v)||std::abs(v)>1e7)return Status::invalid_arguments;
         std::vector<double> expected;
         std::vector<double> topology;
         std::vector<double> tag_values;
@@ -358,7 +357,6 @@ public:
         if(!geometry(mesh,expected)||!mesh_topology::observe(mesh,topology,budget)||
            !Observation::observe_mesh_tags(mesh,tag_values,budget)||!verify(scope))return Status::invalid_arguments;
         auto prior=std::find_if(edits.begin(),edits.end(),[&](const Edit& e){return e.id==r.receiver;});
-        if(prior==edits.end()&&edits.size()>=64)return Status::invalid_arguments;
         const auto start=2+3*static_cast<std::size_t>(offset);
         std::copy(values.begin(),values.end(),expected.begin()+start);
         std::vector<const BaseTag*> tags;
@@ -413,7 +411,6 @@ public:
            !mesh->GetPolygonH()||mesh->GetPolygonH()->GetCount()||!mesh->GetEdgeH()||mesh->GetEdgeH()->GetCount()||
            !mesh->GetPhongBreak()||mesh->GetPhongBreak()->GetCount())return Status::invalid_arguments;
         auto prior=std::find_if(edits.begin(),edits.end(),[&](const Edit& e){return e.id==r.receiver;});
-        if(prior==edits.end()&&edits.size()>=64)return Status::invalid_arguments;
         const auto status=native_command::execute_checked(
             []{return true;},[&]{invalidate();poisoned=true;},
             [&]{return mesh->ResizeObject(input.points,input.polygons)&&input.write(mesh);},
@@ -544,7 +541,6 @@ public:
             options.SetInt32(MDATA_BRIDGE_ELEMENT2,indices[1]);
         }
         auto prior=std::find_if(edits.begin(),edits.end(),[&](const Edit& e){return e.id==r.receiver;});
-        if(prior==edits.end()&&edits.size()>=64)return Status::invalid_arguments;
         ModelingCommandData data;
         data.doc=doc;
         data.op=mesh;
