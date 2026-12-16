@@ -205,3 +205,7 @@ The generated C++ scene reader table now uses exact canonical SDK signature stri
 ### Typed C++ mutation dispatch
 
 The three existing native transform setters now resolve exact signature strings to a generated mutable receiver dispatch table. The common ABI validates vector arity/type/finiteness before calling an SDK setter; existing scene bounds, document identity, undo and independent readback remain at the owner boundary. The const reader and mutable writer entrypoints are intentionally separate effect boundaries. A generic C++ fixture verifies that invalid arguments or receiver mismatches do not perform mutations. This extends the shared compiled binding ABI rather than adding a creative tool or operation.
+
+### Batched compile verification for discovered native signatures
+
+The batch compiler enumerates supported syntax candidates, emits independent namespaced native wrappers by canonical signature and compiles bounded windows using the actual SDK build's MSVC flags. Failed groups are bisected to obtain per-signature results. Untested signatures remain explicitly deferred. Fresh PR native builds run an initial 32-signature window and merge exact archive-matched successful object receipts into the Genome; cached plugin checks do not fabricate new compilation evidence. Private source and receipts remain local. Full-window compilation, linkage of arbitrary candidates, owner-context admission and licensed execution remain separate work.

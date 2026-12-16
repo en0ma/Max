@@ -137,6 +137,7 @@ def main():
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--syntax-index",type=Path,help="Private syntax index from the same SDK run")
     p.add_argument("--archive",type=Path,help="Exact SDK archive for full supported-signature schema synthesis")
+    p.add_argument("--batch-evidence",type=Path,help="Compile-only batch evidence from the same SDK build")
     a=p.parse_args()
     from binding_codegen.typed import CONTRACTS
     registry,summary=build(a.run_dir,CONTRACTS)
@@ -150,10 +151,19 @@ def main():
         merge(registry,proposals)
         registry["sdk_archive_sha256"]=archive_hash
         registry["input_sha256"]["binding-discovery.sdk_archive"]=archive_hash
+        if a.batch_evidence is not None:
+            from capability_registry.binding_discovery import merge_batch_evidence
+            raw=a.batch_evidence.read_bytes()
+            evidence=json.loads(raw.decode("utf-8-sig"))
+            merge_batch_evidence(registry,evidence)
+            registry["input_sha256"]["native-batch-evidence.private.json"]=digest(raw)
+            summary["native_batch_compilation"]=evidence["report"]
         rows=registry["capabilities"]
         summary.update(unique_signature_candidates=len(rows),best_evidence_counts=dict(Counter(r["best_evidence"] for r in rows)),
             routes=sum(len(r["routes"]) for r in rows),sdk_archive_sha256=archive_hash,
             generated_binding_schemas=len(proposals),binding_discovery_exclusions=excluded)
+    elif a.batch_evidence is not None:
+        raise ValueError("batch evidence requires exact SDK archive")
     a.out.mkdir(parents=True,exist_ok=True)
     from capability_registry.genome import build_genome
     from capability_registry.scene_catalog import contracts as scene_contracts

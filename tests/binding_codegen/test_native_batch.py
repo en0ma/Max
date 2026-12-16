@@ -29,3 +29,19 @@ class NativeBatchTests(unittest.TestCase):
             self.assertTrue(all(r["status"]=="deferred_budget" for r in results))
             with self.assertRaises(ValueError):render_batch([rows[0],rows[0]])
             with self.assertRaises(ValueError):render_batch([{**rows[0],"signature":"wrong"}])
+
+    def test_evidence_joins_exact_archive_without_admission(self):
+        from capability_registry.binding_discovery import candidates,merge,merge_batch_evidence
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"sdk.zip"
+            with zipfile.ZipFile(path,"w") as z:
+                z.writestr("cinema.framework/source/fixture.h","struct Extra { Int32 GetCount() const; };")
+            registry={"sdk_archive_sha256":"a"*64,"capabilities":[]}
+            merge(registry,candidates(path)[0])
+            results,_=compile_plan(plan(path)[0],lambda code,attempt:(True,"ok"))
+            report={"evidence":"real_sdk_batch_object_compilation","archive_sha256":"a"*64,
+                "selected":1,"counts":{"object_compiled":1},"linked":False,"runtime_enabled":False}
+            merge_batch_evidence(registry,{"report":report,"results":results})
+            self.assertEqual(registry["capabilities"][0]["best_evidence"],"object_compiled")
+            self.assertFalse(registry["capabilities"][0]["runtime_enabled"])
+            with self.assertRaises(ValueError):merge_batch_evidence(registry,{"report":{**report,"archive_sha256":"b"*64},"results":results})

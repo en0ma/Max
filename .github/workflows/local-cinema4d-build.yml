@@ -161,6 +161,30 @@ jobs:
         with:
           path: ${{ runner.temp }}/omni-plugin-cache
           key: ${{ steps.fingerprint.outputs.plugin_key }}
+      - name: Compile a discovered native signature batch using the real SDK
+        if: steps.plan.outputs.compile_needed == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --disable-pip-version-check --only-binary=:all: tree-sitter==0.25.2 tree-sitter-cpp==0.23.4
+          if ($LASTEXITCODE -ne 0) { throw 'SDK discovery dependency installation failed' }
+          $work = Join-Path $env:RUNNER_TEMP 'local-omni-build'
+          $build = Join-Path $work 'build'
+          $project = Get-ChildItem $build -Recurse -Filter '*omnibridge_probe*.vcxproj' | Select-Object -First 1
+          if (-not $project) { throw 'Generated SDK project missing' }
+          $report = Get-Content (Join-Path $work 'build-summary.json') -Raw | ConvertFrom-Json
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -version '[17.0,18.0)' -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $vcvars = Join-Path $vs 'VC/Auxiliary/Build/vcvars64.bat'
+          $envLines = cmd.exe /d /c ('call "' + $vcvars + '" ' + $report.windows_sdk + ' >nul && set')
+          if ($LASTEXITCODE -ne 0) { throw 'MSVC environment setup failed' }
+          foreach ($line in $envLines) {
+            if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($Matches[1],$Matches[2],'Process') }
+          }
+          $out = Join-Path $env:RUNNER_TEMP 'omni-native-batch'
+          python -m binding_codegen.native_batch --archive $env:C4D_SDK_ARCHIVE --build $build --project $project.FullName --out $out --limit 32 --batch-size 8 --max-attempts 64
+          if ($LASTEXITCODE -ne 0) { throw 'Native signature batch compilation failed' }
+          Copy-Item (Join-Path $out 'batch-summary.json') native-batch-summary.json
       - name: Verify real SDK discovery for reviewed scene contracts
         shell: pwsh
         run: |
@@ -173,7 +197,10 @@ jobs:
           python -m capability_registry.scene_catalog --index (Join-Path $index 'syntax-index.private.json') --archive $env:C4D_SDK_ARCHIVE --out $catalog
           if ($LASTEXITCODE -ne 0) { throw 'Reviewed scene capability discovery failed' }
           $genome = Join-Path $env:RUNNER_TEMP 'omni-regression-genome'
-          python -m capability_registry.registry --run-dir $index --out $genome --syntax-index (Join-Path $index 'syntax-index.private.json') --archive $env:C4D_SDK_ARCHIVE
+          $batch = Join-Path $env:RUNNER_TEMP 'omni-native-batch/batch-evidence.private.json'
+          $extra = @()
+          if (Test-Path $batch) { $extra = @('--batch-evidence',$batch) }
+          python -m capability_registry.registry --run-dir $index --out $genome --syntax-index (Join-Path $index 'syntax-index.private.json') --archive $env:C4D_SDK_ARCHIVE @extra
           if ($LASTEXITCODE -ne 0) { throw 'Real SDK semantic graph generation failed' }
           Copy-Item (Join-Path $genome 'capability-summary.json') genome-summary.json
       - name: Summarize regression evidence
@@ -194,4 +221,5 @@ jobs:
             local-build-summary.json
             install-report.json
             genome-summary.json
+            native-batch-summary.json
           if-no-files-found: ignore
