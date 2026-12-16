@@ -5,7 +5,7 @@
 #include "omni_native_artifacts.h"
 #include "omni_cinema_parameters.h"
 #include <vector>
-#include "c4d_simulation/description/ocache.h"
+#include "description/trigidbody.h"
 #if __has_include("omni_graph_build_config.h")
 #include "omni_graph_build_config.h"
 #endif

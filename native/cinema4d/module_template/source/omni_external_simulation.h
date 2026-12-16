@@ -25,13 +25,8 @@ class TagOwner {
     }
     static bool cache_mode(BaseTag* tag,bool& enabled){
         GeData v;
-        if(!tag->GetParameter(DescID(DescLevel(SIMULATION_CACHE_ENABLED)),v,DESCFLAGS_GET::NONE)||v.GetType()!=DA_LONG)return false;
+        if(!tag->GetParameter(DescID(DescLevel(RIGIDBODY_PBD_CACHE_ENABLE)),v,DESCFLAGS_GET::NONE)||v.GetType()!=DA_LONG)return false;
         enabled=v.GetInt32()!=0;return true;
-    }
-    static bool internal_cache(BaseTag* tag){
-        GeData v;
-        return tag->GetParameter(DescID(DescLevel(SIMULATION_CACHE_LOCATION)),v,DESCFLAGS_GET::NONE)&&
-            v.GetType()==DA_LONG&&v.GetInt32()==SIMULATION_CACHE_INTERNAL;
     }
 public:
     void invalidate(){leases.clear();}
@@ -65,7 +60,7 @@ public:
         auto* tag=resolve(scope,r.receiver);
         if(!tag||tag->GetType()!=Trigidbody)return Status::invalid_receiver;
         if(r.count!=2||!valid_arg<TextValue>(r.arguments[0])||!valid_arg<TextValue>(r.arguments[1])||
-            std::get<TextValue>(r.arguments[0]).value!="MSG_DESCRIPTION_COMMAND"||!internal_cache(tag))return Status::invalid_arguments;
+            std::get<TextValue>(r.arguments[0]).value!="MSG_DESCRIPTION_COMMAND")return Status::invalid_arguments;
         const auto fps=doc->GetFps();
         if(fps<1||fps>240||doc->GetMinTime().GetFrame(fps)!=0||doc->GetMaxTime().GetFrame(fps)>240||
             doc->GetMaxTime().GetFrame(fps)<1)return Status::invalid_arguments;
@@ -81,7 +76,7 @@ public:
             while(guard.desc->GetNext(guard.cursor,&info,id,group)){
                 if(visited++>=512)return Status::failed;
                 if(id.GetDepth()!=1||id[0].dtype!=DTYPE_BUTTON||
-                    (id[0].id!=SIMULATION_DO_CALCULATE&&id[0].id!=SIMULATION_DELCACHE))continue;
+                    (id[0].id!=RIGIDBODY_PBD_DO_CALCULATE&&id[0].id!=RIGIDBODY_PBD_DELCACHE))continue;
                 const auto key=std::to_string(id[0].id)+":"+std::to_string(id[0].dtype)+":"+std::to_string(id[0].creator);
                 if(key!=path)continue;
                 if(matched||!info||info->GetBool(DESC_HIDE))return Status::invalid_arguments;
@@ -91,7 +86,7 @@ public:
             }
             if(!matched)return Status::invalid_arguments;
         }
-        const bool expected=button[0].id==SIMULATION_DO_CALCULATE;
+        const bool expected=button[0].id==RIGIDBODY_PBD_DO_CALCULATE;
         bool before=false;
         if(!cache_mode(tag,before))return Status::failed;
         const auto owner=scope.identity(tag->GetObject());
@@ -105,7 +100,7 @@ public:
         std::size_t visited=0;bool found=false;
         for(auto* item=object->object->GetFirstTag();item&&visited++<1024;item=item->GetNext())if(item==tag){found=true;break;}
         bool actual=false;
-        if(!found||!internal_cache(tag)||!cache_mode(tag,actual)||actual!=expected)return Status::failed;
+        if(!found||!cache_mode(tag,actual)||actual!=expected)return Status::failed;
         // This verifies the native cache-mode transition, not solver bytes or
         // multi-frame replay equivalence. Authored save remains barred.
         out=true;return Status::ok;

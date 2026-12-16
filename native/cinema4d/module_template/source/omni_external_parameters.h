@@ -162,7 +162,7 @@ class ParameterOwner {
         Int32 visible=0;
         while(guard.desc->GetNext(guard.cursor,&info,id,group)){
             if(visited++>=512)return Status::failed;
-            if(!info||info->GetBool(DESC_HIDE)||id.GetDepth()<1||(!supported(id[id.GetDepth()-1].dtype)&&!(buttons&&id.GetDepth()==1&&id[0].dtype==DTYPE_BUTTON&&(id[0].id==SIMULATION_DO_CALCULATE||id[0].id==SIMULATION_DELCACHE))))continue;
+            if(!info||info->GetBool(DESC_HIDE)||id.GetDepth()<1||(!supported(id[id.GetDepth()-1].dtype)&&!(buttons&&id.GetDepth()==1&&id[0].dtype==DTYPE_BUTTON&&(id[0].id==RIGIDBODY_PBD_DO_CALCULATE||id[0].id==RIGIDBODY_PBD_DELCACHE))))continue;
             auto path=path_for(id);
             if(path.empty()||path.size()>=TextValue::max_size)continue;
             if(visible++!=index)continue;
