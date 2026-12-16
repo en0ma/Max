@@ -8,6 +8,14 @@ class TagOwner {
     std::uint32_t detached_id=0;
     std::uint32_t next_owned=0x50000000u;
     struct Lease {std::uint32_t id,owner;BaseTag* tag;};
+    struct CacheRecord {
+        std::uint32_t owner=0;
+        std::size_t ordinal=0;
+        Int32 type=0;
+        maxon::String name;
+        bool enabled=false;
+    };
+    std::vector<CacheRecord> caches;
     std::vector<Lease> leases;
     std::uint32_t next=0x20000000u;
     BaseTag* resolve(const Scope& scope,std::uint32_t id)const{
@@ -32,7 +40,63 @@ class TagOwner {
         if(!tag->GetParameter(DescID(DescLevel(RIGIDBODY_PBD_CACHE_ENABLE)),v,DESCFLAGS_GET::NONE)||v.GetType()!=DA_LONG)return false;
         enabled=v.GetInt32()!=0;return true;
     }
+    static BaseTag* locate(const Scope& scope,const CacheRecord& record){
+        const auto* owner=scope.get(record.owner);
+        if(!owner||!owner->object)return nullptr;
+        std::size_t index=0;
+        for(auto* tag=owner->object->GetFirstTag();tag&&index<1024;tag=tag->GetNext(),++index)
+            if(index==record.ordinal)return tag->GetType()==record.type&&tag->GetName()==record.name?tag:nullptr;
+        return nullptr;
+    }
+    static bool matrix(const BaseObject* object,std::array<double,12>& out){
+        if(!object)return false;
+        const auto m=object->GetMg();
+        out={m.off.x,m.off.y,m.off.z,m.sqmat.v1.x,m.sqmat.v1.y,m.sqmat.v1.z,
+            m.sqmat.v2.x,m.sqmat.v2.y,m.sqmat.v2.z,m.sqmat.v3.x,m.sqmat.v3.y,m.sqmat.v3.z};
+        for(auto v:out)if(!std::isfinite(v))return false;
+        return true;
+    }
 public:
+    bool baked()const{
+        for(const auto& record:caches)if(record.enabled)return true;
+        return false;
+    }
+    bool verify_caches(const Scope& scope)const{
+        for(const auto& record:caches){
+            auto* tag=locate(scope,record);
+            bool enabled=false;
+            if(!tag||!cache_mode(tag,enabled)||enabled!=record.enabled)return false;
+        }
+        return true;
+    }
+    // Independent playback observation, not internal solver serialization.
+    // Compare every frame in an alternating-end order, rather than merely
+    // advancing two simulations in lockstep from frame zero.
+    bool observe_cached_playback(BaseDocument* doc,const Scope& scope,std::vector<double>& values)const{
+        if(!baked()||!verify_caches(scope))return false;
+        const auto fps=doc->GetFps();
+        if(fps<1||fps>240||doc->GetMinTime().GetFrame(fps)!=0)return false;
+        const auto end=doc->GetMaxTime().GetFrame(fps);
+        if(end<1||end>240||caches.size()>64)return false;
+        values.clear();
+        for(Int32 i=0;i<=end;++i){
+            const Int32 frame=(i%2==0)?i/2:end-i/2;
+            doc->SetTime(BaseTime(frame,fps));
+            if(!doc->ExecutePasses(nullptr,true,true,true,BUILDFLAGS::NONE))return false;
+            Scope live;
+            if(!live.collect(doc,&scope)||!scope.same_members(live)||!verify_caches(live)||
+                !near(doc->GetTime().Get(),BaseTime(frame,fps).Get()))return false;
+            values.push_back(frame);
+            for(const auto& record:caches){
+                if(!record.enabled)continue;
+                const auto* entry=live.get(record.owner);
+                std::array<double,12> pose{};
+                if(!entry||!matrix(entry->object,pose))return false;
+                values.insert(values.end(),pose.begin(),pose.end());
+            }
+        }
+        return !values.empty();
+    }
     bool pending()const{return static_cast<bool>(detached);}
     static bool factory_method(Method m){return m==Method::alloc_tag||m==Method::free_tag||m==Method::insert_tag;}
     Status factory(const Scope& scope,Method m,const typed_wire::Request& r,Result& out,GraphOwner& graphs){
@@ -148,6 +212,15 @@ public:
         bool before=false;
         if(!cache_mode(tag,before))return Status::failed;
         const auto owner=scope.identity(tag->GetObject());
+        if(!owner)return Status::invalid_receiver;
+        CacheRecord record;
+        record.owner=owner;record.type=tag->GetType();record.name=tag->GetName();record.enabled=expected;
+        bool located=false;
+        for(auto* current=tag->GetObject()->GetFirstTag();current&&record.ordinal<1024;current=current->GetNext(),++record.ordinal)
+            if(current==tag){located=true;break;}
+        if(!located)return Status::invalid_receiver;
+        auto previous=std::find_if(caches.begin(),caches.end(),[&](const CacheRecord& e){return e.owner==owner&&e.ordinal==record.ordinal;});
+        if(previous==caches.end()&&caches.size()>=64)return Status::invalid_arguments;
         graphs.invalidate();invalidate();changed=true;
         DescriptionCommand command{};command._descId=button;
         if(!tag->Message(MSG_DESCRIPTION_COMMAND,&command))return Status::failed;
@@ -159,8 +232,8 @@ public:
         for(auto* item=object->object->GetFirstTag();item&&visited++<1024;item=item->GetNext())if(item==tag){found=true;break;}
         bool actual=false;
         if(!found||!cache_mode(tag,actual)||actual!=expected)return Status::failed;
-        // This verifies the native cache-mode transition, not solver bytes or
-        // multi-frame replay equivalence. Authored save remains barred.
+        if(previous==caches.end())caches.push_back(record);else *previous=record;
+        if(!verify_caches(live))return Status::failed;
         out=true;return Status::ok;
     }
 };

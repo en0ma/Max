@@ -56,3 +56,5 @@ Graph deletion/grouping candidates now use the public Remove/MoveToGroup APIs an
 External structural editing now uses monotonic element IDs, plugin-registry-driven object/material allocation, verified insertion, detach and explicit free. Existing resource identities are not reassigned when hierarchy order changes. Full link remapping, detached-subtree edited journal remapping and other factory classes remain open.
 
 The SDK build at 2928252 failed because the ocache header was unavailable; the native rigid-body tag path now uses the documented public trigidbody header and tag-specific PBD identifiers. Prior graph and factory builds through af1c149 passed; the corrected simulation build needs independent CI.
+
+Cache-bearing save/reopen now has an explicit bounded rigid-body playback observer and separate artifact, checking cached tag identity and cache mode plus all-frame global transforms in a nonsequential order. It is terminal, separate from authored checkpoints, and requires licensed verification. Other solver families and full solver-state equivalence remain open.

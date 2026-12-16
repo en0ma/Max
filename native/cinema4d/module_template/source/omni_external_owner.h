@@ -251,6 +251,32 @@ class Owner {
         if(p&&!id)return Status::failed;
         out=ResourceValue{id};return Status::ok;
     }
+    bool save_cached(const Scope& scope){
+        if(saved||evaluated()||!cache_changed||!tags.baked()||structure.pending()||tags.pending()||!tags.verify_caches(scope))return false;
+        Observation before;
+        Observation after;
+        if(!before.collect(doc,scope)||!graphs.verify(scope)||!parameters.verify(scope))return false;
+        const auto temp=directory/"cache-staged.c4d";
+        const auto target=directory/"external-cached.c4d";
+        if(fs::exists(temp)||fs::is_symlink(temp)||fs::exists(target)||fs::is_symlink(target))return false;
+        const Filename path(temp.string().c_str());
+        if(!SaveDocument(doc,path,SAVEDOCUMENTFLAGS::DONTADDTORECENTLIST,FORMAT_C4DEXPORT)||
+           !fs::is_regular_file(temp)||fs::is_symlink(temp)||!fs::file_size(temp)||fs::file_size(temp)>512ull*1024*1024)return false;
+        auto* loaded=LoadDocument(path,SCENEFILTER::OBJECTS|SCENEFILTER::MATERIALS,nullptr);
+        if(!loaded)return false;
+        struct Guard{BaseDocument* doc;~Guard(){BaseDocument::Free(doc);}} reopened{loaded};
+        Scope check;
+        if(!check.collect(loaded)||!check.align(scope)||!after.collect(loaded,check)||!before.equal(after)||
+            doc->GetMinTime()!=loaded->GetMinTime()||doc->GetMaxTime()!=loaded->GetMaxTime()||
+            !tags.verify_caches(check)||!graphs.verify(check)||!parameters.verify(check))return false;
+        Scope live;
+        if(!live.collect(doc,&scope)||!live.same_members(scope)||!tags.verify_caches(live))return false;
+        std::vector<double> expected;
+        std::vector<double> actual;
+        if(!tags.observe_cached_playback(doc,live,expected)||!tags.observe_cached_playback(loaded,check,actual)||
+            !same_geometry(expected,actual))return false;
+        fs::rename(temp,target);saved=true;return true;
+    }
     bool save(const Scope& scope){
         Observation before;
         Observation after;
@@ -303,7 +329,7 @@ public:
            method==Method::graph_add_child||method==Method::graph_remove||method==Method::graph_group||
            method==Method::evaluate||method==Method::polygonize||method==Method::save_copy||
            (StructureOwner::handles(method)&&method!=Method::plugin_at))tags.invalidate();
-        if((evaluated()||cache_changed)&&(method==Method::save_copy||method==Method::set_name||method==Method::set_pos||
+        if((evaluated()||cache_changed)&&(method==Method::set_name||method==Method::set_pos||
            method==Method::set_rot||method==Method::set_scale||method==Method::graph_set_real||method==Method::graph_connect||method==Method::graph_create_empty||method==Method::graph_add_child||method==Method::parameter_set||method==Method::graph_remove||method==Method::graph_group))return Status::invalid_arguments;
         if(StructureOwner::handles(method)){
             if((evaluated()||cache_changed)&&method!=Method::plugin_at)return Status::invalid_arguments;
@@ -361,7 +387,8 @@ public:
             if(method==Method::first_material)return resource(scope,doc->GetFirstMaterial(),out);
             if(method==Method::get_fps){out=std::array<std::int32_t,1>{doc->GetFps()};return Status::ok;}
             if(method==Method::get_time){out=std::array<double,1>{doc->GetTime().Get()};return Status::ok;}
-            if(!save(scope))return Status::failed;
+            if(evaluated()||(cache_changed&&!tags.baked()))return Status::invalid_arguments;
+            if(!(cache_changed?save_cached(scope):save(scope)))return Status::failed;
             out=true;return Status::ok;
         }
         const auto* e=scope.get(r.receiver);

@@ -56,6 +56,7 @@ class ExternalSession:
                 row["output_schema"]["required"].append("artifact")
                 row["verification_scope"]="element names, types, hierarchy, local transforms, document time, FPS and edited graph port defaults/connections; not full scene equivalence"
                 row["terminal"]=True
+            if row["method"]=="save_copy":row["verification_scope"]+="; after verified bake, separate cache-bearing artifact with all-frame cached-object transform playback comparison, no authored checkpoint"
             if row["method"]=="polygonize":
                 row["verification_scope"]="static polygonized copy: polygon points/indices, hierarchy, transforms and names; not live solver state"
                 row["result_projection"]="artifact receipt for a native-owned polygonized document, not a pointer"
@@ -103,7 +104,8 @@ class ExternalSession:
         row=self.rows.get(ident)
         if self.closed or row is None or type(args) is not dict or set(args)!={"receiver_id","arguments"}:raise ValueError("external call fields")
         self.receiver(row,args["receiver_id"])
-        if (self.evaluated or self.cache_changed) and row["effect"]=="write" and row["method"] not in ("evaluate","polygonize","set_time","cache_message"):
+        if self.evaluated and row["method"]=="save_copy":raise ValueError("evaluated state cannot be saved as authored or cache-bearing state")
+        if (self.evaluated or self.cache_changed) and row["effect"]=="write" and row["method"] not in ("evaluate","polygonize","set_time","cache_message","save_copy"):
             raise ValueError("simulation cache state cannot be saved as authored state")
         if self.evaluated and row["method"]=="cache_message":
             raise ValueError("evaluated document cannot be saved as authored state")
@@ -210,9 +212,9 @@ class ExternalSession:
             self.evaluated=True
         if row["method"] in ("save_copy","polygonize"):
             if value is not True:raise RuntimeError("external save receipt")
-            path=self.worker.directory/("external-evaluated.c4d" if row["method"]=="polygonize" else "external-result.c4d")
+            path=self.worker.directory/("external-evaluated.c4d" if row["method"]=="polygonize" else "external-cached.c4d" if self.cache_changed else "external-result.c4d")
             out["artifact"]={"path":str(path),"sha256":digest(path,512*1024*1024)}
-            if row["method"]=="save_copy" and getattr(self.worker,"identity",None) is not None:
+            if row["method"]=="save_copy" and not self.cache_changed and getattr(self.worker,"identity",None) is not None:
                 from host.cinema4d.external_checkpoint import publish
                 publish(self.worker.directory,self.worker.identity,self.namespace,self.seq)
             self.worker.scene=out["artifact"];self.closed=True
