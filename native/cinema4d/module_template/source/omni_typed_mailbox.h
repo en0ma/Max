@@ -43,9 +43,7 @@ public:
         if(out.size<header_size || out.size>max_response || u32(out.bytes,0)!=0x3330524f ||
            !std::equal(frame.bytes.begin()+4,frame.bytes.begin()+28,out.bytes.begin()+4) ||
            out.bytes[30] || out.bytes[31] || out.bytes[28]>4)return MailStatus::invalid;
-        const auto tag=out.bytes[29];
-        const std::size_t payload=tag==1?4:tag==2?8:tag==3?24:tag==4?96:0;
-        if(out.bytes[28] ? (tag!=0 || out.size!=header_size) : (!payload || out.size!=header_size+payload))
+        if(!valid_result_payload(std::span<const std::uint8_t>(out.bytes.data(),out.size)))
             return MailStatus::invalid;
         receipt=out;state=MailState::ready;return MailStatus::ok;
     }

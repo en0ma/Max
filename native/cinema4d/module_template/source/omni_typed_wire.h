@@ -6,7 +6,7 @@ namespace omni::typed_wire {
 // Bounded OB03 typed invocation envelope. Addresses use a complete Genome ID and
 // an owner-scoped integer, never a native pointer. This codec grants no authority.
 constexpr std::size_t header_size=32,max_args=6,max_request=header_size+max_args*25,max_response=header_size+96;
-enum class Tag : std::uint8_t { none=0,i32=1,f64=2,vector=3,matrix=4 };
+enum class Tag : std::uint8_t { none=0,i32=1,f64=2,vector=3,matrix=4,boolean=5,resource=6,text=7,empty=8 };
 static_assert(sizeof(double)==8 && std::numeric_limits<double>::is_iec559);
 struct Request {
     std::uint32_t sequence=0,receiver=0;
@@ -58,7 +58,21 @@ inline bool decode(std::span<const std::uint8_t> bytes,Request& out) {
             native_call::MatrixValue value{};
             for(auto& v:value) {v=f64(bytes,p);p+=8;if(!std::isfinite(v))return false;}
             candidate.arguments[i]=value;
-        } else return false;
+        } else if(tag==Tag::boolean) {
+            if(p==bytes.size()||bytes[p]>1)return false;
+            candidate.arguments[i]=bytes[p++]!=0;
+        } else if(tag==Tag::resource) {
+            if(bytes.size()-p<4||!u32(bytes,p))return false;
+            candidate.arguments[i]=native_call::ResourceValue{u32(bytes,p)};p+=4;
+        } else if(tag==Tag::text) {
+            if(bytes.size()-p<2)return false;
+            const std::size_t count=bytes[p]|(std::size_t(bytes[p+1])<<8);p+=2;
+            if(count>native_call::TextValue::max_size||bytes.size()-p<count)return false;
+            native_call::TextValue value{std::string(reinterpret_cast<const char*>(bytes.data()+p),count)};
+            if(!native_call::valid_text(value))return false;
+            candidate.arguments[i]=std::move(value);p+=count;
+        } else if(tag==Tag::empty)candidate.arguments[i]=native_call::NullValue{};
+        else return false;
     }
     if(p!=bytes.size())return false;
     out=candidate;return true;
@@ -89,6 +103,17 @@ inline bool encode(std::span<const std::uint8_t> original,native_call::Status st
         else if constexpr(std::is_same_v<T,std::array<std::int32_t,1>>) {
             bytes[29]=static_cast<std::uint8_t>(Tag::i32);
             put(bytes,header_size,std::bit_cast<std::uint32_t>(value[0]),4);out.size+=4;return true;
+        } else if constexpr(std::is_same_v<T,bool>) {
+            bytes[29]=static_cast<std::uint8_t>(Tag::boolean);bytes[out.size++]=value?1:0;return true;
+        } else if constexpr(std::is_same_v<T,native_call::ResourceValue>) {
+            bytes[29]=static_cast<std::uint8_t>(Tag::resource);put(bytes,out.size,value.id,4);out.size+=4;return true;
+        } else if constexpr(std::is_same_v<T,native_call::TextValue>) {
+            if(!native_call::valid_text(value))return false;
+            bytes[29]=static_cast<std::uint8_t>(Tag::text);put(bytes,out.size,value.value.size(),2);out.size+=2;
+            for(unsigned char c:value.value)bytes[out.size++]=c;
+            return true;
+        } else if constexpr(std::is_same_v<T,native_call::VoidValue>) {
+            bytes[29]=static_cast<std::uint8_t>(Tag::empty);return true;
         } else {
             constexpr auto n=std::tuple_size_v<T>;
             bytes[29]=static_cast<std::uint8_t>(n==1?Tag::f64:n==3?Tag::vector:Tag::matrix);
@@ -101,6 +126,31 @@ inline bool encode(std::span<const std::uint8_t> original,native_call::Status st
     },result);
     if(!valid)return false;
     response=out;return true;
+}
+inline bool valid_result_payload(std::span<const std::uint8_t> bytes) {
+    if(bytes.size()<header_size||bytes.size()>max_response)return false;
+    const auto tag=static_cast<Tag>(bytes[29]);
+    const auto n=bytes.size()-header_size;
+    if(bytes[28])return tag==Tag::none&&n==0;
+    switch(tag) {
+        case Tag::i32: case Tag::resource:return n==4;
+        case Tag::boolean:return n==1&&bytes[header_size]<=1;
+        case Tag::empty:return n==0;
+        case Tag::text:{
+            if(n<2)return false;
+            const std::size_t count=bytes[header_size]|(std::size_t(bytes[header_size+1])<<8);
+            if(count!=n-2||count>native_call::TextValue::max_size)return false;
+            for(std::size_t i=header_size+2;i<bytes.size();++i)if(bytes[i]<32||bytes[i]>126)return false;
+            return true;
+        }
+        case Tag::f64: case Tag::vector: case Tag::matrix:{
+            const std::size_t expected=tag==Tag::f64?8:tag==Tag::vector?24:96;
+            if(n!=expected)return false;
+            for(std::size_t i=header_size;i<bytes.size();i+=8)if(!std::isfinite(f64(bytes,i)))return false;
+            return true;
+        }
+        default:return false;
+    }
 }
 // Trusted owner callback receives the decoded, pointer-free request. It
 // must authorize the signature, check sequence/receiver scope and resolve

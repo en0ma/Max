@@ -2,6 +2,7 @@
 import math
 import re
 import struct
+from dataclasses import dataclass
 from threading import get_ident
 
 ID=re.compile(r"ob:[0-9a-f]{32}")
@@ -11,6 +12,15 @@ RESULT_HEADER=struct.Struct("<4sI16sIBB2x")
 MAX_ARGS=6
 MAX_REQUEST=32+25*MAX_ARGS
 MAX_RESPONSE=32+96
+MAX_TEXT=94
+
+@dataclass(frozen=True)
+class ResourceArgument:
+    id:int
+
+def text_bytes(value):
+    if type(value) is not str or len(value)>MAX_TEXT or any(not 32<=ord(c)<=126 for c in value):raise ValueError("invalid native text")
+    return value.encode("ascii")
 
 def uint32(v):
     return type(v) is int and 1<=v<=0xffffffff
@@ -24,7 +34,12 @@ def encode_request(sequence,signature,receiver,arguments):
     if type(arguments) not in (tuple,list) or len(arguments)>MAX_ARGS:raise ValueError("typed argument limit")
     parts=[HEADER.pack(b"OB03",sequence,bytes.fromhex(signature[3:]),receiver,len(arguments))]
     for value in arguments:
-        if type(value) is int and -(2**31)<=value<2**31:parts.append(struct.pack("<Bi",1,value))
+        if type(value) is bool:parts.append(struct.pack("<BB",5,int(value)))
+        elif type(value) is ResourceArgument and uint32(value.id):parts.append(struct.pack("<BI",6,value.id))
+        elif type(value) is str:
+            text=text_bytes(value);parts.append(struct.pack("<BH",7,len(text))+text)
+        elif value is None:parts.append(b"\x08")
+        elif type(value) is int and -(2**31)<=value<2**31:parts.append(struct.pack("<Bi",1,value))
         elif type(value) is float and floating(value):parts.append(struct.pack("<Bd",2,value))
         elif type(value) in (list,tuple) and len(value)==3 and all(floating(v) for v in value):
             parts.append(struct.pack("<B3d",3,*value))
@@ -48,6 +63,21 @@ def decode_result(request,response):
     if status:
         if tag or len(response)!=32:raise ValueError("invalid typed rejection")
         raise RuntimeError("native typed call rejected: "+str(status))
+    payload=response[32:]
+    if tag==5:
+        if payload not in (b"\0",b"\1"):raise ValueError("invalid native Boolean")
+        return [payload==b"\1"]
+    if tag==6:
+        if len(payload)!=4:raise ValueError("invalid native resource result")
+        return [ResourceArgument(struct.unpack("<I",payload)[0])]
+    if tag==7:
+        if len(payload)<2 or struct.unpack_from("<H",payload)[0]!=len(payload)-2:raise ValueError("invalid native text size")
+        value=payload[2:].decode("ascii")
+        text_bytes(value)
+        return [value]
+    if tag==8:
+        if payload:raise ValueError("invalid native void result")
+        return []
     fmt={1:"<i",2:"<d",3:"<3d",4:"<12d"}.get(tag)
     if fmt is None or len(response)!=32+struct.calcsize(fmt):raise ValueError("invalid typed result codec")
     values=struct.unpack_from(fmt,response,32)

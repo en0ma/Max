@@ -13,7 +13,7 @@ class NativeWireTests(unittest.TestCase):
         for bad in (response[:-1],response+b"0",response[:4]+b"\0"*4+response[8:],head+struct.pack("<3d",1,2,float("nan"))):
             with self.assertRaises(ValueError):decode_result(raw,bad)
         with self.assertRaises(RuntimeError):decode_result(raw,RESULT_HEADER.pack(b"OR03",7,bytes.fromhex(ident[3:]),42,2,0))
-        for v in (True,2**31,float("inf"),[0,1,False]):
+        for v in (2**31,float("inf"),[0,1,False]):
             with self.assertRaises(ValueError):encode_request(1,ident,1,[v])
 
     def test_owner_bound_backend(self):
@@ -107,3 +107,18 @@ class NativeWireTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<B12d",raw,32),(4,*matrix))
         with self.assertRaises(ValueError):encode_request(1,ident,1,[matrix,matrix])
         with self.assertRaises(ValueError):encode_request(1,ident,1,[[0]*11+[float("nan")]])
+
+    def test_text_resource_boolean_and_void_wire_values_are_distinct(self):
+        from host.cinema4d.native_wire import ResourceArgument
+        ident="ob:"+"a"*32
+        raw=encode_request(3,ident,42,[True,ResourceArgument(0x80000001),"asset.id",None])
+        self.assertEqual(raw[32:],b"\x05\x01\x06\x01\x00\x00\x80\x07\x08\x00asset.id\x08")
+        def result(tag,payload):return RESULT_HEADER.pack(b"OR03",3,bytes.fromhex(ident[3:]),42,0,tag)+payload
+        self.assertEqual(decode_result(raw,result(5,b"\1")),[True])
+        self.assertEqual(decode_result(raw,result(6,struct.pack("<I",0x80000001))),[ResourceArgument(0x80000001)])
+        self.assertEqual(decode_result(raw,result(7,b"\x08\x00asset.id")),["asset.id"])
+        self.assertEqual(decode_result(raw,result(8,b"")),[])
+        for bad in (result(5,b"\x02"),result(6,b"\0"),result(7,b"\x01\x00\n"),result(8,b"\0")):
+            with self.assertRaises(ValueError):decode_result(raw,bad)
+        for bad in (ResourceArgument(0),"a"*95,"line\nfeed"):
+            with self.assertRaises(ValueError):encode_request(3,ident,42,[bad])

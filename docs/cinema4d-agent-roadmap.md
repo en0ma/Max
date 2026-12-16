@@ -24,3 +24,5 @@ The managed runtime is a bounded subset, not UI parity or unrestricted SDK autho
 Native managed checkpoint resume is now wired to the existing native session ledger. The copied-state snapshot and saved document are checked on restart, preserving durable logical IDs and monotonic allocation sequence. Arbitrary external documents and unobserved graph/solver state are still outside the verified snapshot contract.
 
 Local staged job orchestration now uses native managed checkpoint resume, existing capability IDs, result references, explicit cursor checks and immutable per-stage records. An interrupted stage requires explicit recovery from the prior verified artifact. Persistent jobs for arbitrary external documents, graphs and simulation require corresponding native state verification first.
+
+The common native ABI and ownership primitives now support distinct textual IDs, resource references, Boolean/null/void values, typed owner-local leases and exact static factory transfer adapters. The remaining SDK-specific generated receiver integration and admission still require work; the resource fixture is not a licensed Maxon graph or simulation test.

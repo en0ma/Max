@@ -87,8 +87,8 @@ class NativeProcess:
                     with path.open("rb") as stream:sha=hashlib.file_digest(stream,"sha256").hexdigest()
                     self.scene={"sha256":sha,"path":str(path)}
                     if self.identity is not None:
-                        from host.cinema4d.native_checkpoints import publish
-                        publish(self.directory,self.identity,self.namespace,seq)
+                        from host.cinema4d.native_checkpoints import publish as publish_checkpoint
+                        publish_checkpoint(self.directory,self.identity,self.namespace,seq)
                         self.scene["checkpoint"]=str(self.directory/"checkpoint.json")
                 return result
             except Exception:

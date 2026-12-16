@@ -1,0 +1,46 @@
+#include "omni_native_resources.h"
+#include "omni_typed_mailbox.h"
+#include <cassert>
+using namespace omni::native_call;
+struct Doc {};
+struct Node {static inline int live=0;int value;static Node* Alloc(int value){++live;return new Node{value};} static void Free(Node*& ptr){delete ptr;ptr=nullptr;--live;}};
+struct GraphValue {int id=0;};
+using Factory=FactoryBinding<Node,&Node::Alloc,&Node::Free>;
+int main(){
+    Doc a,b;ResourceLeases<Doc,Node*,GraphValue> leases(&a);
+    Node* node=nullptr;ResourceValue id{};
+    auto valid=[](const Doc*,Node* p){return p!=nullptr;};
+    auto adopt=[&](Node* p){node=p;};
+    auto verify=[&](Node* p,ResourceValue& result){return leases.issue(&a,p,valid,result)==Status::ok;};
+    assert(Factory::invoke([](int v){return v>0;},adopt,verify,id,-1)==Status::invalid_arguments&&Node::live==0);
+    assert(Factory::invoke([](int v){return v>0;},adopt,verify,id,7)==Status::ok&&Node::live==1);
+    Node* resolved=nullptr;
+    assert(leases.resolve(&a,id,valid,resolved)==Status::ok&&resolved==node);
+    assert(leases.resolve(&b,id,valid,resolved)==Status::invalid_receiver);
+    GraphValue graph{};auto graph_guard=[](const Doc*,const GraphValue& g){return g.id==2;};
+    assert(leases.resolve(&a,id,graph_guard,graph)==Status::invalid_receiver);
+    ResourceValue graph_id{};
+    assert(leases.issue(&a,GraphValue{2},graph_guard,graph_id)==Status::ok);
+    assert(leases.resolve(&a,graph_id,graph_guard,graph)==Status::ok&&graph.id==2);
+    std::thread other([&]{assert(leases.invalidate(&a)==Status::invalid_receiver);});other.join();
+    assert(leases.invalidate(&a)==Status::ok);
+    assert(leases.resolve(&a,id,valid,resolved)==Status::invalid_receiver);
+    ResourceValue newer{};
+    assert(leases.issue(&a,node,valid,newer)==Status::ok&&newer.id>graph_id.id);
+    assert(leases.invalidate(&a)==Status::ok);Node::Free(node);
+    // Uncertain adoption must not double-free host-owned resource.
+    assert(Factory::invoke([](int){return true;},adopt,[](Node*,ResourceValue&){return false;},id,1)==Status::failed);
+    assert(!id.id&&Node::live==1);Node::Free(node);
+    using namespace omni::typed_wire;
+    std::array<std::uint8_t,44> raw{};put(raw,0,0x3330424f,4);put(raw,4,1,4);put(raw,24,42,4);
+    raw[28]=3;raw[32]=5;raw[33]=1;raw[34]=6;put(raw,35,0x80000001,4);raw[39]=7;put(raw,40,2,2);raw[42]='i';raw[43]='d';
+    Request request;assert(decode(raw,request));
+    assert(std::get<bool>(request.arguments[0])&&std::get<ResourceValue>(request.arguments[1]).id==0x80000001);
+    assert(std::get<TextValue>(request.arguments[2]).value=="id");
+    Response out;
+    assert(owner_exchange(raw,[](const Request&,Result& result){result=TextValue{"node.path"};return Status::ok;},out));
+    assert(out.bytes[29]==7&&out.size==43);
+    assert(owner_exchange(raw,[](const Request&,Result& result){result=VoidValue{};return Status::ok;},out));
+    assert(out.bytes[29]==8&&out.size==32);
+    raw[33]=2;assert(!decode(raw,request));
+}

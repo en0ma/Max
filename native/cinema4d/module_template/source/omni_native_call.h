@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include <string>
 #include <variant>
 #include <algorithm>
 #include <cstddef>
@@ -16,9 +17,25 @@
 namespace omni::native_call {
 using VectorValue = std::array<double,3>;
 using MatrixValue = std::array<double,12>;
-using Scalar = std::variant<std::int32_t,double,VectorValue,MatrixValue>;
+// Distinct types prevent implicit integer-to-resource/Boolean conversion.
+struct ResourceValue { std::uint32_t id=0; };
+struct NullValue {};
+struct VoidValue {};
+struct TextValue {
+    static constexpr std::size_t max_size=94;
+    std::string value;
+};
+inline bool valid_text(const TextValue& text) {
+    if(text.value.size()>TextValue::max_size)return false;
+    for(unsigned char c:text.value)if(c<32||c>126)return false;
+    return true;
+}
+using Scalar = std::variant<std::int32_t,double,VectorValue,MatrixValue,bool,ResourceValue,TextValue,NullValue>;
 using Result = std::variant<std::monostate,std::array<std::int32_t,1>,
-    std::array<double,1>,std::array<double,3>,std::array<double,12>>;
+    std::array<double,1>,std::array<double,3>,std::array<double,12>,bool,ResourceValue,TextValue,VoidValue>;
+template<class T> inline constexpr bool numeric_result =
+    std::is_same_v<T,std::array<std::int32_t,1>> || std::is_same_v<T,std::array<double,1>> ||
+    std::is_same_v<T,VectorValue> || std::is_same_v<T,MatrixValue>;
 enum class Status { ok, unknown_signature, invalid_receiver, invalid_arguments, failed };
 
 template<class Receivers>
@@ -31,6 +48,8 @@ inline bool valid_arg(const Scalar& value) {
     const auto* item=std::get_if<T>(&value);
     if(!item) return false;
     if constexpr (std::is_same_v<T,double>) return std::isfinite(*item);
+    if constexpr (std::is_same_v<T,ResourceValue>) return item->id!=0;
+    if constexpr (std::is_same_v<T,TextValue>) return valid_text(*item);
     if constexpr (std::is_same_v<T,VectorValue> || std::is_same_v<T,MatrixValue>)
         for(const auto component:*item) if(!std::isfinite(component)) return false;
     return true;

@@ -39,7 +39,7 @@ inline bool desired(const MutationPolicy& policy,const typed_wire::Request& requ
     else return false;
     const bool valid=std::visit([&](const auto& values) {
         using T=std::decay_t<decltype(values)>;
-        if constexpr(std::is_same_v<T,std::monostate>)return false;
+        if constexpr(!native_call::numeric_result<T>)return false;
         else {
             if(values.size()!=policy.components ||
                (std::is_same_v<typename T::value_type,std::int32_t>)!=(policy.value==Value::integer))return false;
@@ -55,7 +55,7 @@ inline bool matches(const MutationPolicy& policy,const native_call::Result& want
     if(wanted.index()!=actual.index())return false;
     return std::visit([&](const auto& values) {
         using T=std::decay_t<decltype(values)>;
-        if constexpr(std::is_same_v<T,std::monostate>)return false;
+        if constexpr(!native_call::numeric_result<T>)return false;
         else {
             const auto* got=std::get_if<T>(&actual);
             if(!got || values.size()!=policy.components)return false;
@@ -86,7 +86,7 @@ inline bool arguments(const Policy& p,const typed_wire::Request& r,std::int32_t 
 inline bool result(const Policy& p,const native_call::Result& r) {
     return std::visit([&](const auto& value) {
         using T=std::decay_t<decltype(value)>;
-        if constexpr(std::is_same_v<T,std::monostate>)return false;
+        if constexpr(!native_call::numeric_result<T>)return false;
         else {
             constexpr bool integer=std::is_same_v<typename T::value_type,std::int32_t>;
             if(integer!=(p.value==Value::integer) || value.size()!=p.components)return false;
