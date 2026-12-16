@@ -3,6 +3,7 @@
 #include "omni_generated_scene_bindings.h"
 #include "omni_generated_signature_routes.h"
 #include "omni_typed_wire.h"
+#include "omni_typed_mailbox.h"
 #include "omni_generated_scalar_parameters.h"
 #include "omni_generated_transaction_policy.h"
 #include "omni_undo_journal.h"
@@ -725,7 +726,8 @@ inline native_call::Status typed_scene_read(BaseDocument* doc,BaseObject* root,
     if(!GeIsMainThread() || !doc || !root) return Status::failed;
     const auto* policy=read_policy(direct_reads,request.identity().substr(3));
     if(!policy) return Status::unknown_signature;
-    if(request.count || (policy->receiver!=ReceiverKind::object &&
+    const bool container=policy->receiver==ReceiverKind::container_int || policy->receiver==ReceiverKind::container_float;
+    if(request.count!=(container?1u:0u) || (!container && policy->receiver!=ReceiverKind::object &&
        policy->receiver!=ReceiverKind::point && policy->receiver!=ReceiverKind::polygon) ||
        policy->result==ResultKind::borrowed) return Status::invalid_arguments;
     SceneNodes tree;
@@ -740,8 +742,24 @@ inline native_call::Status typed_scene_read(BaseDocument* doc,BaseObject* root,
     ob_native::Receivers receiver{static_cast<const BaseObject*>(object)};
     if(policy->receiver==ReceiverKind::point) receiver=static_cast<const PointObject*>(object);
     if(policy->receiver==ReceiverKind::polygon) receiver=static_cast<const PolygonObject*>(object);
+    std::array<native_call::Scalar,2> arguments{};
+    std::span<const native_call::Scalar> args{};
+    ob_scene::ScalarParameter parameter{};
+    if(container) {
+        const auto* selector=std::get_if<std::int32_t>(&request.arguments[0]);
+        const bool real=policy->receiver==ReceiverKind::container_float;
+        if(!selector || *selector<=0 || !ob_scene::scalar_parameter(static_cast<std::uint32_t>(*selector),parameter) ||
+           object->GetType()!=parameter.kind || parameter.real!=real) return Status::invalid_arguments;
+        const auto* data=object->GetDataInstance();
+        if(!data)return Status::failed;
+        const auto* entry=data->GetDataPointer(parameter.id);
+        if(!entry || entry->GetType()!=(real?DA_REAL:DA_LONG))return Status::invalid_arguments;
+        receiver=data;arguments[0]=static_cast<std::int32_t>(parameter.id);
+        if(real)arguments[1]=-1.0;else arguments[1]=std::int32_t(-1);
+        args=arguments;
+    }
     const auto status=native_call::dispatch(std::span<const ob_native::Route>(ob_native::routes),
-        policy->signature,receiver,{},result);
+        policy->signature,receiver,args,result);
     if(status!=Status::ok) return Status::failed;
     if(policy->result==ResultKind::integer) {
         const auto* v=std::get_if<std::array<std::int32_t,1>>(&result);
@@ -753,9 +771,25 @@ inline native_call::Status typed_scene_read(BaseDocument* doc,BaseObject* root,
             static_cast<std::uint32_t>(policy->maximum),policy->bias,policy->factor};
         if(!v || !encode_scene_vector(codec,*v,encoded)) return Status::failed;
     } else if(policy->result==ResultKind::numeric) {
-        const auto* v=std::get_if<std::array<double,12>>(&result);
-        if(!v || policy->count!=v->size()) return Status::failed;
-        for(auto x:*v) if(!std::isfinite(x) || x<policy->minimum || x>policy->maximum) return Status::failed;
+        if(container) {
+            double value=0;
+            if(policy->receiver==ReceiverKind::container_float) {
+                const auto* v=std::get_if<std::array<double,1>>(&result);
+                if(!v)return Status::failed;
+                value=(*v)[0];
+            } else {
+                const auto* v=std::get_if<std::array<std::int32_t,1>>(&result);
+                if(!v)return Status::failed;
+                value=(*v)[0];
+            }
+            if(!std::isfinite(value) || value<policy->minimum || value>policy->maximum ||
+               value*parameter.factor<parameter.minimum-1e-5 || value*parameter.factor>parameter.maximum+1e-5)
+                return Status::failed;
+        } else {
+            const auto* v=std::get_if<std::array<double,12>>(&result);
+            if(!v || policy->count!=v->size()) return Status::failed;
+            for(auto x:*v) if(!std::isfinite(x) || x<policy->minimum || x>policy->maximum) return Status::failed;
+        }
     } else return Status::failed;
     return Status::ok;
 }
@@ -765,20 +799,24 @@ inline bool persistent_scene_command(BaseDocument* doc) {
     if(!root || root->GetType()!=Onull || root->GetNext()) return false;
     const std::string normal_prefix="OmniBridge Session Challenge ";
     const std::string resume_prefix="OmniBridge Resume Challenge ";
-    std::array<maxon::Char,256> bytes{};
+    std::array<maxon::Char,512> bytes{};
     auto converted=root->GetName().GetCStringBlock(maxon::Block<maxon::Char>(bytes.data(),static_cast<maxon::Int>(bytes.size())));
     if(converted==maxon::FAILED || converted.GetValue()<0 || converted.GetValue()>=static_cast<maxon::Int>(bytes.size())) return false;
     const std::string input(bytes.data(),static_cast<std::size_t>(converted.GetValue()));
     const bool resume=input.compare(0,resume_prefix.size(),resume_prefix)==0;
     const auto& prefix=resume?resume_prefix:normal_prefix;
     const auto offset=prefix.size()+33;
-    if(input.compare(0,prefix.size(),prefix)!=0 ||
-       (input.size()!=offset+64 && input.size()!=offset+72 && input.size()!=offset+80) || input[offset-1]!=' ') return false;
+    if(input.compare(0,prefix.size(),prefix)!=0 || input.size()<offset+64 ||
+       input.size()>offset+2*typed_wire::max_request || input[offset-1]!=' ' ||
+       (input.size()-offset)%2) return false;
+    const bool typed=input.compare(offset,8,"4f423033")==0;
+    if(!typed && input.size()!=offset+72 && input.size()!=offset+80)return false;
     const auto nonce=input.substr(prefix.size(),32);
     for(char ch:nonce) if(rpc_hex(ch)<0) return false;
     wire::Batch batch;
     batch.count=1;
     auto parse=[&](auto& frame) {
+        if(input.size()!=offset+2*frame.size())return false;
         for(std::size_t j=0;j<frame.size();++j) {
             const int hi=rpc_hex(input[offset+2*j]),lo=rpc_hex(input[offset+2*j+1]);
             if(hi<0||lo<0) return false;
@@ -788,8 +826,9 @@ inline bool persistent_scene_command(BaseDocument* doc) {
     };
     // All three frame versions share one sequence/nonce ledger.
     static SceneSessions<BaseDocument,SceneTransaction> sessions;
-    if(input.size()==offset+64) {
-        std::array<std::uint8_t,typed_wire::header_size> raw{};
+    if(typed) {
+        std::array<std::uint8_t,typed_wire::max_request> storage{};
+        auto raw=std::span<std::uint8_t>(storage.data(),(input.size()-offset)/2);
         typed_wire::Request request;
         if(!parse(raw) || !typed_wire::decode(raw,request) || request.sequence>ob_scene::scene_limit) return false;
         SceneNodes initial;
@@ -802,7 +841,7 @@ inline bool persistent_scene_command(BaseDocument* doc) {
         auto owner=[&](const typed_wire::Request& decoded,native_call::Result& value) {
             return typed_scene_read(doc,root,decoded,value);
         };
-        if(!typed_wire::exchange(raw,owner,response)) { sessions.retire(*slot); return false; }
+        if(!typed_wire::owner_exchange(raw,owner,response)) { sessions.retire(*slot); return false; }
         slot->sequence=request.sequence;
         if(response.bytes[28]==1 || response.bytes[28]==4) sessions.retire(*slot);
         std::string reply="OmniBridge Session Response "+nonce+" ";

@@ -100,10 +100,12 @@ def managed_request(raw,rpc):
     row=rpc["_SCENE_ROWS"][op]
     if row.get("execution_strategy")!="generated_cpp" or row["effect"]!="read" or not receiver:
         return rpc["native_signature_request"](raw)
-    if x or y or z or index or reserved or "native_resource_read" in row:
+    if y or z or index or reserved or "native_resource_read" in row:
         return rpc["native_signature_request"](raw)
     numeric=row.get("native_numeric_read")
-    if numeric is not None and numeric["receiver"]!="object":
+    if numeric is not None and numeric["receiver"]=="container":
+        return encode_request(seq,row["id"],receiver,[x])
+    if x or (numeric is not None and numeric["receiver"]!="object"):
         return rpc["native_signature_request"](raw)
     return encode_request(seq,row["id"],receiver,[])
 
@@ -121,7 +123,8 @@ def managed_response(raw,native,response,rpc):
     row=rpc["_SCENE_ROWS"][op]
     numeric=row.get("native_numeric_read")
     if numeric is not None:
-        if len(values)!=numeric["count"] or any(type(v) is not float for v in values):
+        expected_type=int if numeric["wire"]=="i32" else float
+        if len(values)!=numeric["count"] or any(type(v) is not expected_type for v in values):
             raise ValueError("managed numeric type mismatch")
         result=rpc["RES"].pack(rpc["MAGIC"],seq,0,len(values),0,0)+struct.pack("<"+"d"*len(values),*values)
     elif "native_scalar_read" in row:

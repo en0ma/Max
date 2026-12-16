@@ -65,3 +65,17 @@ class NativeWireTests(unittest.TestCase):
         for op,ident in ((38,0),(45,1)):
             raw=RPC["scene_request"](10,op,ident)
             self.assertEqual(managed_request(raw,RPC)[:4],b"OB02")
+
+    def test_managed_container_selectors_use_typed_arguments(self):
+        from host.cinema4d.persistent_scene import RPC
+        from host.cinema4d.native_wire import managed_request,managed_response
+        for op,selector,tag,fmt,value in ((43,2,1,"<i",3),(44,1,2,"<d",100.0)):
+            raw=RPC["scene_request"](10,op,1,selector)
+            native=managed_request(raw,RPC)
+            self.assertEqual(native[:4],b"OB03")
+            self.assertEqual(struct.unpack_from("<Bi",native,32),(1,selector))
+            response=RESULT_HEADER.pack(b"OR03",10,native[8:24],1,0,tag)+struct.pack(fmt,value)
+            legacy=managed_response(raw,native,response,RPC)
+            self.assertEqual(RPC["scene_response"](raw,legacy),(0,(value,)))
+            wrong=RESULT_HEADER.pack(b"OR03",10,native[8:24],1,0,2 if tag==1 else 1)+struct.pack("<d" if tag==1 else "<i",3)
+            with self.assertRaises(ValueError):managed_response(raw,native,wrong,RPC)
