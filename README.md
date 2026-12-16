@@ -62,7 +62,7 @@ Run the credential-free registry, C++ fixture, compiler and transport tests thro
 
 See [the current native-only roadmap](docs/cinema4d-agent-roadmap.md) and [architecture diagrams](docs/architecture/README.md) (historical diagrams may show the retired host path).
 
-The target remains broad public SDK parity through shared binding, resource, property, reflection and command execution infrastructure, rather than one wrapper per creative workflow.
+The target is **headless functional parity with user-accessible Cinema 4D features wherever their implementation is reachable through documented public native APIs**. Cinema 4D's graphical interface and Max's native plugin are alternative consumers of existing application functionality; Max does not implement creative algorithms, replay GUI events, or depend on a desktop interaction fallback. Discover native methods, reflection, registered commands, public properties, resources and typed messages through a shared Application Genome, then invoke them through the same four generic MCP tools. A UI feature without a verified public headless route remains a documented coverage gap, not permission to access private interfaces. See [native functional parity](docs/public-sdk-parity.md).
 
 ### Native managed checkpoint resume
 

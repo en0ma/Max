@@ -1,6 +1,29 @@
-# Public SDK parity: one native execution architecture
+# Native functional parity: one headless execution architecture
 
-The target is reachable **public** Cinema 4D functionality for a matching installation, not private C++ ABI calls or a claim that every GUI feature has a headless API.
+## Architectural decision
+
+Max is an alternative programmatic consumer of Cinema 4D's existing native functionality. The user-facing feature inventory is the target; the documented public native SDK is the execution boundary. Use the same native operations the application uses wherever a supported route exists, without the GUI itself. Keep the dedicated native owner, one Application Genome and the four generic MCP tools. Do not introduce an interactive desktop runtime, synthetic mouse/keyboard events, screenshots for navigation, arbitrary Python SDK execution, private ABI access, private keys/properties/messages or undocumented payloads. Do not recreate native creative algorithms.
+
+A capability identifies an existing public native operation or registered command, not an agent-specific creative workflow. Distinguish operation identity from its execution strategy and required context. A documented public numeric command or plugin ID is not a private key; a discovered identifier alone is not proof of a supported invocation contract.
+
+## Native execution strategies
+
+| Strategy | Discovery | Execution boundary |
+| --- | --- | --- |
+| Runtime reflection | Public Maxon reflection packages, containers, functions and exact registered type identities | Invoke only when the public interface, receiver, argument/return types, lifetime and execution context are established |
+| Generated native calls | Exact SDK declarations, compiler and link evidence | C++ generated typed adapters for non-reflected interfaces |
+| Registered commands | Classic public plugin/command APIs and modern Maxon CommandClasses registries | Documented command context, availability and supported headless invocation; no arbitrary UI replay |
+| Structured messages | Public node/tool description and message contracts | Explicitly typed documented payload, live receiver and independent postcondition |
+| Registered resources/properties | Public plugin factories, descriptions, graph/node and asset registries | Native allocation, ownership, membership and typed value codecs |
+| Evaluation/rendering | Public document, modeling, solver, cache and render APIs | Native owner-thread and worker lifecycle, documented dependencies and output verification |
+
+These are execution strategies beneath the existing MCP interface, not six additional tools. Runtime reflection is an experiment until inventory and native execution are demonstrated; the generated compiler remains necessary for non-reflected public surfaces.
+
+## Functional coverage and evidence
+
+Maintain a user-facing feature inventory based on official product documentation and installed public registries. Link each feature to one or more canonical operation identities and a reproducible native scenario. Do not create a handcrafted wrapper per feature. Record documentation, SDK/host/plugin versions, required context and entitlements, execution strategy, candidate/compiled/linked/runtime-observed status and independent output evidence. Mark unresolved public routes, UI-required operations, absent plugins and undocumented/private-only paths separately. Do not count any of these as implemented. Measure functional coverage through reproducible headless outcomes, not a percentage inferred from header counts.
+
+The next experimental milestone is bounded public runtime reflection and registered command inventory in the existing C++ worker, followed by exact typed invocation and independently observed native command scenarios. Preserve explicit review/evidence admission and licensing controls. Full GUI-feature coverage is an objective, not a guarantee that every feature exposes a public headless entry point.
 
 ## Enumerate surfaces
 
