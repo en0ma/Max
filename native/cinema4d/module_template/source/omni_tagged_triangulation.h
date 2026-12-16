@@ -34,7 +34,7 @@ class TaggedTriangulation {
     static bool faces(PolygonObject* mesh,std::vector<triangulation::Face>& out){
         const auto count=mesh->GetPolygonCount();
         const auto* polygons=mesh->GetPolygonR();
-        if(count<1||count>65536||!polygons)return false;
+        if(count<1||!polygons)return false;
         for(Int32 i=0;i<count;++i)out.push_back({polygons[i].a,polygons[i].b,polygons[i].c,polygons[i].d});
         return true;
     }
@@ -184,7 +184,7 @@ class TaggedGrowth {
     static bool point_rows(PolygonObject* mesh,std::vector<VectorValue>& out){
         const auto count=mesh->GetPointCount();
         const auto* data=mesh->GetPointR();
-        if(count<3||count>65536||!data)return false;
+        if(count<3||!data)return false;
         for(Int32 i=0;i<count;++i){
             auto v=copied(data[i]);
             if(!equal_vector(v,v))return false;

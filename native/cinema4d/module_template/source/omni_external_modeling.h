@@ -92,9 +92,7 @@ inline Status resolve_description(const Command* command,native_call::IndexBuffe
     const BaseContainer* info=nullptr;
     DescID id;
     DescID group;
-    std::size_t visited=0;
     while(guard.desc->GetNext(guard.cursor,&info,id,group)){
-        if(visited++>=512)return Status::failed;
         if(!info||id.GetDepth()!=1)continue;
         for(std::size_t i=0;i<command->count;++i){
             const auto& setting=command->settings[i];
@@ -345,7 +343,7 @@ public:
         const auto offset=std::get<std::int32_t>(r.arguments[0]);
         const auto& values=std::get<native_call::RealBuffer>(r.arguments[1]).values;
         const auto live_count=mesh->GetPointCount();
-        if(values.empty()||values.size()%3||live_count<0||live_count>65536||offset<0||offset>live_count||
+        if(values.empty()||values.size()%3||live_count<0||offset<0||offset>live_count||
            values.size()/3>static_cast<std::size_t>(live_count-offset)||mesh->GetDocument()!=doc||
            !position_editable(mesh))return Status::invalid_arguments;
         for(auto v:values)if(std::abs(v)>1e7)return Status::invalid_arguments;
