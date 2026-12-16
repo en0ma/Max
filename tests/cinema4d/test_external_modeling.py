@@ -247,3 +247,15 @@ class ModelingTests(unittest.TestCase):
         groups[0]=0
         counts=(65536,65536)
         with self.assertRaisesRegex(RuntimeError,"geometry budget"):observe_result(call,"mesh")
+
+    def test_selected_triangulation_acceptance_rejects_count_only_success(self):
+        from host.cinema4d.native_modeling_acceptance import verify_selected_triangulation
+        points=[0.,0.,0.,100.,0.,0.,200.,0.,0.,0.,100.,0.,100.,100.,0.,200.,100.,0.]
+        row={"type":5100,"points":points,"polygons":[0,1,4,4,0,4,3,3,1,2,5,4]}
+        verify_selected_triangulation([row],points)
+        row["polygons"]=[0,1,3,3,1,4,3,3,2,5,4,1]
+        verify_selected_triangulation([row],points)
+        row["polygons"]=[0,1,3,3,1,4,3,3,1,4,5,2]
+        with self.assertRaises(RuntimeError):verify_selected_triangulation([row],points)
+        row["polygons"]=[0,1,4,4,0,4,3,3,1,2,5,3]
+        with self.assertRaises(RuntimeError):verify_selected_triangulation([row],points)

@@ -144,6 +144,37 @@ def run_bend(call,doc,source):
     verify_bend_geometry(before,rows)
     return before,rows
 
+def run_selected_triangulation(call,doc):
+    points=[0.,0.,0.,100.,0.,0.,200.,0.,0.,0.,100.,0.,100.,100.,0.,200.,100.,0.]
+    source=[0,1,4,3,1,2,5,4]
+    owned=value(call,"alloc_polygon",doc,6,2,points,source)
+    mesh=value(call,"insert_object",doc,owned,None,None,False,True)
+    call("set_name",mesh,"Native selected triangulation",True)
+    if value(call,"mesh_point_slice",mesh,0,6)!=points or value(call,"mesh_face_slice",mesh,0,2)!=source:
+        raise RuntimeError("native selected triangulation setup differs")
+    if value(call,"modeling_command",mesh,"MCOMMAND_TRIANGULATE","polygon",[0],{}) is not True:
+        raise RuntimeError("native selected triangulation failed")
+    rows=observe_result(call,mesh)
+    verify_selected_triangulation(rows,points)
+    return rows
+
+def verify_selected_triangulation(rows,points):
+    if len(rows)!=1 or rows[0]["type"]!=5100 or rows[0]["points"]!=points:
+        raise RuntimeError("native selected triangulation changed points")
+    def oriented(face):
+        return min(face[i:]+face[:i] for i in range(len(face)))
+    quads=[]
+    triangles=[]
+    polys=rows[0]["polygons"]
+    for i in range(0,len(polys),4):
+        a,b,c,d=polys[i:i+4]
+        if c==d:triangles.append(oriented((a,b,c)))
+        else:quads.append(oriented((a,b,c,d)))
+    allowed=[sorted((oriented((0,1,4)),oriented((0,4,3)))),
+             sorted((oriented((0,1,3)),oriented((1,4,3))))]
+    if quads!=[(1,2,5,4)] or sorted(triangles) not in allowed:
+        raise RuntimeError("native selected triangulation changed unselected topology or winding")
+
 def run_modeling(args,expected_identity):
     local=copy(args);local.input=None;local.resume=None
     # Seed a small, static, tagless triangle mesh using the existing managed
@@ -186,6 +217,7 @@ def run_modeling(args,expected_identity):
         bend_source=value(call,"next_object",mesh)
         if not bend_source:raise RuntimeError("native Bend source missing")
         bend_before,bend_result=run_bend(call,doc,bend_source)
+        selected_result=run_selected_triangulation(call,doc)
         # Exercise the actual bulk factory, transfer, and resize on a second mesh.
         points=[0,0,0,100,0,0,100,100,0,0,100,0]
         owned=value(call,"alloc_polygon",doc,4,1,points,[0,1,2,3])
@@ -241,6 +273,8 @@ def run_modeling(args,expected_identity):
             raise RuntimeError("native Boolean result hierarchy differs after reopen")
         if observe_result(call,find_named(call,doc,"Native Bend result"))!=bend_result:
             raise RuntimeError("native Bend result geometry differs after reopen")
+        if observe_result(call,find_named(call,doc,"Native selected triangulation"))!=selected_result:
+            raise RuntimeError("native selected triangulation differs after reopen")
         source=find_named(call,doc,"Native conversion source")
         editable=find_named(call,doc,"Native conversion result")
         if value(call,"get_type",source)!=5159 or value(call,"get_type",editable)!=5100 or value(call,"mesh_point_slice",editable,0,1)!=new_point or value(call,"mesh_face_count",editable)!=tagged_faces or value(call,"mesh_face_slice",editable,0,tagged_faces)!=tagged_polys:raise RuntimeError("converted result missing after reopen")
@@ -264,6 +298,6 @@ def run_modeling(args,expected_identity):
             raise RuntimeError("fresh process modeled geometry differs")
         if value(call,"modeling_command",mesh,"MCOMMAND_TRIANGULATE","all",[],{}) is not True:
             raise RuntimeError("reopened geometry not usable by native command")
-    return {"native_bend_evaluation_reopen_verified":True,"native_tagged_triangulation_verified":True,"native_boolean_result_reopen_verified":True,"native_bulk_geometry_verified":True,"native_conversion_ownership_verified":True,"native_extrusion_verified":True,"native_triangulation_verified":True,
+    return {"native_selected_triangulation_reopen_verified":True,"native_bend_evaluation_reopen_verified":True,"native_tagged_triangulation_verified":True,"native_boolean_result_reopen_verified":True,"native_bulk_geometry_verified":True,"native_conversion_ownership_verified":True,"native_extrusion_verified":True,"native_triangulation_verified":True,
         "native_subdivision_verified":True,"native_save_reopen_geometry_verified":True,
         "fresh_process_modeling_verified":True,"scene_sha256":artifact["sha256"]}
