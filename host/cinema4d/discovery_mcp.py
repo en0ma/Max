@@ -6,17 +6,21 @@ server. No request can install reviews, select a binary, or supply permissions.
 from copy import deepcopy
 from threading import get_ident
 
+def value_schema(kind,limits):
+    if kind in ("bool","std::uint8_t"):
+        return {"type":"boolean","enum":[v for v in (False,True) if limits[0]<=v<=limits[1]]}
+    return {"type":"integer" if kind=="std::int32_t" else "number","minimum":limits[0],"maximum":limits[1]}
+
 def schemas(row):
     if row.get("contextual"):return row["input_schema"],row["output_schema"]
     fields=[]
     for kind,limits in zip(row["arguments"],row["argument_bounds"]):
-        field={"type":"integer" if kind=="std::int32_t" else "number","minimum":limits[0],"maximum":limits[1]}
+        field=value_schema(kind,limits)
         if kind.endswith(("VectorValue","MatrixValue")):
             count=3 if kind.endswith("VectorValue") else 12
             field={"type":"array","items":field,"minItems":count,"maxItems":count}
         fields.append(field)
-    output={"type":"integer" if row["result_type"]=="std::int32_t" else "number",
-            "minimum":row["result_bounds"][0],"maximum":row["result_bounds"][1]}
+    output=value_schema(row["result_type"],row["result_bounds"])
     return ({"type":"object","properties":{"receiver_id":{"type":"string","pattern":"^[a-f0-9]{32}:[1-9][0-9]{0,9}$"},
         "arguments":{"type":"array","prefixItems":fields,"items":False,"minItems":len(fields),"maxItems":len(fields)}},
         "required":["receiver_id","arguments"],"additionalProperties":False},

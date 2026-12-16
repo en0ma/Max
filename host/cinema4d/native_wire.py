@@ -154,6 +154,7 @@ class WireReadBackend:
         for kind,value in zip(kinds,args):
             if kind=="std::int32_t" and type(value) is int and -(2**31)<=value<2**31:converted.append(value)
             elif kind=="double" and floating(value):converted.append(float(value))
+            elif kind=="bool" and type(value) is bool:converted.append(value)
             elif kind in ("omni::native_call::VectorValue","omni::native_call::MatrixValue") and type(value) is list and len(value)==(3 if kind.endswith("VectorValue") else 12) and all(floating(v) for v in value):
                 converted.append([float(v) for v in value])
             else:raise ValueError("invalid native argument codec")

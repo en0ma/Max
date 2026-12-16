@@ -7,14 +7,30 @@ from auto_discovery.synthesize import TYPES
 from parameter_synthesis.synthesize import schema
 from capability_registry.registry import key_for,signature
 
-# Reuse existing typed ABI. Other families remain explicitly unsupported.
-RECEIVERS=("BaseObject","PointObject","PolygonObject","BaseDocument","BaseTime","BaseContainer")
-ARG_TYPES={"Int32":"std::int32_t","Float":"double","Float64":"double"}
+# The installed owner has explicit receiver resolvers. This is not a
+# discovery filter: object-compiled signatures determine the remaining types.
+# Retain the owner types even when an empty review table is staged.
+OWNER_RECEIVERS=("BaseObject","PointObject","PolygonObject")
+ARG_TYPES={"Int32":"std::int32_t","Float":"double","Float64":"double",
+           "Bool":"bool","bool":"bool","Int64":"omni::native_call::Int64Value"}
 # Compound wrappers use a separate adapter family to expand copied values.
 COMPOUND_TYPES={**ARG_TYPES,"Vector":"omni::native_call::VectorValue","Matrix":"omni::native_call::MatrixValue"}
 for _type in tuple(COMPOUND_TYPES):
     COMPOUND_TYPES["const "+_type+"&"]=COMPOUND_TYPES[_type]
-RESULT_TYPES={("std::int32_t",1),("double",1),("double",3),("double",12)}
+RESULT_TYPES={("std::int32_t",1),("double",1),("double",3),("double",12),
+              ("std::uint8_t",1),("std::int64_t",1),("float",1)}
+
+def receiver_types(bindings):
+    return sorted(set(OWNER_RECEIVERS)|{r["receiver"] for r in bindings})
+
+def adapter(kind):
+    return kind not in ("std::int32_t","double")
+
+def abi_arguments(kind,name):
+    if kind=="bool":return ["static_cast<std::uint8_t>("+name+")"]
+    if kind=="omni::native_call::Int64Value":return [name+".value"]
+    count=3 if kind.endswith("VectorValue") else 12 if kind.endswith("MatrixValue") else 1
+    return [name] if count==1 else [f"{name}[{j}]" for j in range(count)]
 
 def describe(row):
     if row["family"]=="factory":return None # ownership is not a copied-value reader
@@ -27,7 +43,7 @@ def describe(row):
         d=schema(src);sig=d["native_signature"];args=src["args"];effect=d["effect"]
     else:raise ValueError("unknown binding family")
     if row["id"]!=key_for(sig) or row["signature"]!=sig:raise ValueError("candidate identity mismatch")
-    if effect!="read" or cls not in RECEIVERS or any(a not in COMPOUND_TYPES for a in args):
+    if effect!="read" or any(a not in COMPOUND_TYPES for a in args):
         return None
     wire,fields=TYPES[ret]
     if (wire,len(fields)) not in RESULT_TYPES:return None
@@ -43,18 +59,17 @@ def generate(rows):
         if candidate is not None:supported.append(candidate)
     supported.sort(key=lambda r:r["id"])
     lines=['#include "omni_native_call.h"','namespace ob_discovered {',
-        'using Receivers = std::variant<'+', '.join("const cinema::"+cls+"*" for cls in RECEIVERS)+'>;',
+        'using Receivers = std::variant<'+', '.join("const cinema::"+cls+"*" for cls in receiver_types(supported))+'>;',
         'using Route = omni::native_call::Route<Receivers>;']
     # The object-compiled wrapper ABI flattens vector/matrix arguments.
     # Reuse the existing typed argument variant and adapt only the ABI.
     for row in supported:
-        if not any(kind.endswith(("VectorValue","MatrixValue")) for kind in row["arguments"]):continue
+        if not any(adapter(kind) for kind in row["arguments"]):continue
         token=row["id"][3:];symbol=row["symbol"];declarations=[];arguments=[]
         for i,kind in enumerate(row["arguments"]):
             name="a"+str(i)
             declarations.append(kind+" "+name)
-            count=3 if kind.endswith("VectorValue") else 12 if kind.endswith("MatrixValue") else 1
-            arguments.extend([name] if count==1 else [f"{name}[{j}]" for j in range(count)])
+            arguments.extend(abi_arguments(kind,name))
         lines.append(f'inline bool read_{token}(const cinema::{row["receiver"]}* self, '+", ".join(declarations)+
             f', {row["result_type"]}* out, std::uint32_t capacity) {{')
         lines.append(f'    return {symbol}::{symbol}(self, '+", ".join(arguments)+', out, capacity)!=0;')
@@ -62,7 +77,7 @@ def generate(rows):
     lines.append(f'inline constexpr std::array<Route,{len(supported)}> routes = {{{{')
     for row in supported:
         symbol=row["symbol"]
-        target="read_"+row["id"][3:] if any(kind.endswith(("VectorValue","MatrixValue")) for kind in row["arguments"]) else symbol+"::"+symbol
+        target="read_"+row["id"][3:] if any(adapter(kind) for kind in row["arguments"]) else symbol+"::"+symbol
         args=", ".join([target,"cinema::"+row["receiver"],row["result_type"],str(row["components"]),*row["arguments"]])
         lines.append(f'    {{"{row["id"]}", &omni::native_call::Binding<{args}>::invoke<Receivers>}},')
     lines.extend(['}};',
@@ -80,7 +95,7 @@ def describe_mutation(row):
     if row["family"]!="args":return None
     desc=schema(src);sig=desc["native_signature"]
     if row["id"]!=key_for(sig) or row["signature"]!=sig:raise ValueError("candidate identity mismatch")
-    if desc["effect"]!="write" or src["class"] not in RECEIVERS or any(a not in COMPOUND_TYPES for a in src["args"]):
+    if desc["effect"]!="write" or any(a not in COMPOUND_TYPES for a in src["args"]):
         return None
     return {"id":row["id"],"signature":sig,"receiver":src["class"],
             "arguments":[COMPOUND_TYPES[a] for a in src["args"]],
@@ -95,7 +110,7 @@ def generate_mutations(rows):
         if desc is not None:supported.append(desc)
     supported.sort(key=lambda r:r["id"])
     lines=['#include "omni_native_call.h"','namespace ob_discovered_mutation {',
-        'using Receivers = std::variant<'+', '.join("cinema::"+cls+"*" for cls in RECEIVERS)+'>;',
+        'using Receivers = std::variant<'+', '.join("cinema::"+cls+"*" for cls in receiver_types(supported))+'>;',
         'using Route = omni::native_call::WriteRoute<Receivers>;']
     for row in supported:
         token=row["id"][3:];symbol=row["symbol"]
@@ -103,8 +118,7 @@ def generate_mutations(rows):
         for i,kind in enumerate(row["arguments"]):
             name="a"+str(i)
             declarations.append(kind+" "+name)
-            count=3 if kind.endswith("VectorValue") else 12 if kind.endswith("MatrixValue") else 1
-            arguments.extend([name] if count==1 else [f"{name}[{j}]" for j in range(count)])
+            arguments.extend(abi_arguments(kind,name))
         lines.append(f'inline bool invoke_{token}(cinema::{row["receiver"]}* self, '+", ".join(declarations)+') {')
         lines.append(f'    return {symbol}::{symbol}(self, '+", ".join(arguments)+')!=0;')
         lines.append('}')

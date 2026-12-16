@@ -22,7 +22,8 @@ HASH=re.compile(r"[a-f0-9]{64}")
 
 def scalar(value,kind):
     if kind=="std::int32_t":return type(value) is int and -(2**31)<=value<2**31
-    return kind=="double" and type(value) in (int,float) and abs(value)<=1e100 and math.isfinite(value)
+    if kind in ("bool","std::uint8_t"):return type(value) is bool
+    return kind in ("double","float") and type(value) in (int,float) and abs(value)<=1e100 and math.isfinite(value)
 
 def bounds(pair,kind):
     if type(pair) is not list or len(pair)!=2 or not all(scalar(v,kind) for v in pair) or pair[0]>pair[1]:
@@ -83,7 +84,7 @@ def compile_admission(archive,object_evidence,link_evidence,reviews,identity,*,n
             function=backend.write if write else backend.read
             return {"value":checked(function(ident,args["receiver_id"],tuple(args["arguments"])))}
         def equal(a,b):
-            if outtype=="std::int32_t":return a==b
+            if outtype in ("std::int32_t","std::uint8_t"):return a==b
             return all(math.isclose(x,y,rel_tol=1e-12,abs_tol=1e-12) for x,y in zip(a,b))
         def verify(args,result):
             actual=checked(observer(binding["readback_id"] if write else ident,args["receiver_id"],

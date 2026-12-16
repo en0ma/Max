@@ -66,6 +66,12 @@ inline bool supported(const std::string& raw,std::uint32_t sequence) {
         typed_wire::Request request{};
         if(!typed_wire::decode(std::span<const std::uint8_t>(bytes),request))return false;
         const auto id=request.identity().substr(3);
+#ifdef OMNI_REVIEWED_DISCOVERY_OWNER
+        // Permit only compiled, locally reviewed readers here. The native
+        // dispatcher still checks membership, guard, transaction and result.
+        // Unobserved writes remain blocked.
+        if(discovery_owner::find(ob_discovered::policies,request.identity()))return true;
+#endif
         return contextual::find(request.identity()) || signature_wire::read_policy(signature_wire::direct_reads,id) ||
                signature_wire::write_policy(signature_wire::direct_writes,id);
     }

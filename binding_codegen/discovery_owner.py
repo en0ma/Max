@@ -64,7 +64,7 @@ def generate(bindings,manifest,archive_sha256,mutations=()):
         receiver={"BaseObject":"object","PointObject":"point","PolygonObject":"polygon"}[row["receiver"]]
         lo,hi=row["argument_bounds"][0] if row["argument_bounds"] else (0,0)
         outlo,outhi=row["result_bounds"]
-        kind="integer" if row["result_type"]=="std::int32_t" else "real"
+        kind={"std::int32_t":"integer","std::uint8_t":"boolean","double":"real","float":"real"}[row["result_type"]]
         lines.append(f'    {{"{row["id"]}", Receiver::{receiver}, Guard::{row["guard"]}, Value::{kind}, {row["components"]}, {lo}, {hi}, {float(outlo)!r}, {float(outhi)!r}}},')
     lines.extend(['}};',f'inline constexpr std::array<MutationPolicy,{len(writes)}> mutations = {{{{'])
     for row in writes:

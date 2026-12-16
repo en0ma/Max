@@ -3,7 +3,7 @@
 namespace omni::discovery_owner {
 enum class Receiver { object,point,polygon };
 enum class Guard { none,point_index,polygon_index };
-enum class Value { integer,real };
+enum class Value { integer,real,boolean };
 struct Policy {
     std::string_view id;
     Receiver receiver;
@@ -86,10 +86,11 @@ inline bool arguments(const Policy& p,const typed_wire::Request& r,std::int32_t 
 inline bool result(const Policy& p,const native_call::Result& r) {
     return std::visit([&](const auto& value) {
         using T=std::decay_t<decltype(value)>;
-        if constexpr(!native_call::numeric_result<T>)return false;
+        if constexpr(std::is_same_v<T,bool>)return p.value==Value::boolean&&p.components==1&&value>=p.result_minimum&&value<=p.result_maximum;
+        else if constexpr(!native_call::numeric_result<T>)return false;
         else {
             constexpr bool integer=std::is_same_v<typename T::value_type,std::int32_t>;
-            if(integer!=(p.value==Value::integer) || value.size()!=p.components)return false;
+            if(p.value==Value::boolean||integer!=(p.value==Value::integer) || value.size()!=p.components)return false;
             for(auto x:value)if(!std::isfinite(static_cast<double>(x)) || x<p.result_minimum || x>p.result_maximum)return false;
             return true;
         }

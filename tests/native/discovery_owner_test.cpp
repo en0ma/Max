@@ -15,6 +15,11 @@ int main() {
     assert(result(p,native_call::Result{std::array<double,3>{1,2,3}}));
     assert(!result(p,native_call::Result{std::array<double,3>{1,2,11}}));
     assert(!result(p,native_call::Result{std::array<double,1>{1}}));
+    const Policy boolean{"ob:bool",Receiver::object,Guard::none,Value::boolean,1,0,0,0,1};
+    assert(result(boolean,native_call::Result{true}));
+    assert(result(boolean,native_call::Result{false}));
+    assert(!result(boolean,native_call::Result{std::array<std::int32_t,1>{1}}));
+    assert(!result(boolean,native_call::Result{std::array<double,1>{1}}));
     const Policy rows[]={p,p};
     assert(find(rows,p.id)==nullptr);
     const MutationPolicy mutation{"ob:writer","ob:getter",Value::real,3,-8,8,-10,10};

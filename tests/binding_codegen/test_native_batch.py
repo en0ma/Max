@@ -83,14 +83,14 @@ class NativeBatchTests(unittest.TestCase):
                     "struct BaseObject { Vector GetPosition() const; Int32 GetValue(Int32 i) const; Bool IsReady() const; void SetValue(Float v); };")
             rows,_=plan(path)
             code,supported=generate(rows)
-            self.assertEqual(len(supported),2)
+            self.assertEqual(len(supported),3)
             self.assertEqual({r["components"] for r in supported},{1,3})
+            self.assertTrue(any(r["result_type"]=="std::uint8_t" for r in supported))
             for row in supported:
                 self.assertIn('{"'+row["id"]+'", &omni::native_call::Binding<',code)
                 self.assertIn(row["symbol"]+"::"+row["symbol"],code)
             self.assertEqual(code,generate(list(reversed(rows)))[0])
             self.assertNotIn("SetValue",code)
-            self.assertNotIn("IsReady",code)
             with self.assertRaises(ValueError):generate([rows[0],rows[0]])
             self.assertEqual(generate([])[1],[])
 
@@ -288,5 +288,81 @@ int main() {
             binary=root/"fixture"
             proc=subprocess.run(["g++","-std=c++20","-Wall","-Wextra","-Werror","-I",str(root),"-I",str(include),
                 str(source),"-o",str(binary)],capture_output=True,text=True,timeout=60)
+            self.assertEqual(proc.returncode,0,proc.stderr)
+            subprocess.run([str(binary)],check=True,timeout=10)
+
+
+    def test_receiver_and_codec_families_are_generated_from_sdk(self):
+        import shutil
+        import subprocess
+        from binding_codegen.discovery_dispatch import generate,generate_mutations
+        from binding_codegen.discovery_owner import generate as owner_policy
+        import hashlib
+        if not shutil.which("g++"):self.skipTest("C++ compiler required")
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);archive=root/"sdk.zip"
+            with zipfile.ZipFile(archive,"w") as z:
+                z.writestr("cinema.framework/source/fixture.h",
+                    "struct FutureSdkType { Bool IsReady(Bool gate) const; Int64 GetLarge() const; Float32 GetSmall() const; void SetLarge(Int64 value); };")
+            rows,_=plan(archive)
+            reads,bindings=generate(rows);writes,mutations=generate_mutations(rows)
+            self.assertEqual(len(bindings),3)
+            self.assertEqual(len(mutations),1)
+            self.assertEqual({r["receiver"] for r in bindings+mutations},{"FutureSdkType"})
+            sha=hashlib.sha256(archive.read_bytes()).hexdigest()
+            read=bindings[0]
+            with self.assertRaises(ValueError):
+                owner_policy(bindings,{"schema_version":1,"archive_sha256":sha,"reviews":[{
+                    "id":read["id"],"signature":read["signature"],"review_id":"fixture",
+                    "argument_bounds":[],"result_bounds":[0,1],"guard":"none"}]},sha)
+            (root/"c4d.h").write_text("""
+#pragma once
+#include <cstdint>
+namespace cinema {
+using Bool=bool;
+using Int64=std::int64_t;
+using Float32=float;
+struct BaseObject {}; struct PointObject {}; struct PolygonObject {};
+struct FutureSdkType {
+    Int64 value=9223372036854775807LL;
+    Bool IsReady(Bool gate) const {return gate;}
+    Int64 GetLarge() const {return value;}
+    Float32 GetSmall() const {return 1.25f;}
+    void SetLarge(Int64 v) {value=v;}
+};
+}
+""")
+            names={r["source"]["method"]:r["id"] for r in rows}
+            source=root/"main.cpp"
+            code="""
+#include <cassert>
+int main(){
+    using namespace omni::native_call;
+    cinema::FutureSdkType sdk;
+    ob_discovered::Receivers receiver{static_cast<const cinema::FutureSdkType*>(&sdk)};
+    ob_discovered_mutation::Receivers writer{&sdk};
+    Result result;
+    std::array<Scalar,1> args{true};
+    assert(ob_discovered::invoke("READY",receiver,args,result)==Status::ok && std::get<bool>(result));
+    args[0]=std::int32_t(1);
+    assert(ob_discovered::invoke("READY",receiver,args,result)==Status::invalid_arguments);
+    assert(ob_discovered::invoke("LARGE",receiver,{},result)==Status::ok);
+    assert(std::get<Int64Value>(result).value==9223372036854775807LL);
+    assert(ob_discovered::invoke("SMALL",receiver,{},result)==Status::ok);
+    assert((std::get<std::array<double,1>>(result)[0]==1.25));
+    args[0]=Int64Value{-9223372036854775807LL-1};
+    assert(ob_discovered_mutation::invoke("SET_LARGE",writer,args)==Status::ok);
+    assert(ob_discovered::invoke("LARGE",receiver,{},result)==Status::ok);
+    assert(std::get<Int64Value>(result).value==-9223372036854775807LL-1);
+    cinema::BaseObject unrelated;
+    assert(ob_discovered::invoke("LARGE",ob_discovered::Receivers{static_cast<const cinema::BaseObject*>(&unrelated)},{},result)==Status::invalid_receiver);
+}
+"""
+            for token,method in (("SET_LARGE","SetLarge"),("LARGE","GetLarge"),("READY","IsReady"),("SMALL","GetSmall")):
+                code=code.replace('"'+token+'"','"'+names[method]+'"')
+            source.write_text(render_batch(rows)+"\n"+reads+"\n"+writes+code)
+            include=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source"
+            binary=root/"fixture"
+            proc=subprocess.run(["g++","-std=c++20","-Wall","-Wextra","-Werror","-I",str(root),"-I",str(include),str(source),"-o",str(binary)],capture_output=True,text=True,timeout=60)
             self.assertEqual(proc.returncode,0,proc.stderr)
             subprocess.run([str(binary)],check=True,timeout=10)

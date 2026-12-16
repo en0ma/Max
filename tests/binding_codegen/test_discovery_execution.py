@@ -27,23 +27,25 @@ class DiscoveryExecutionTests(unittest.TestCase):
             archive=root/"sdk.zip"
             with zipfile.ZipFile(archive,"w") as z:
                 z.writestr("cinema.framework/source/fixture.h",
-                    "struct BaseObject { Float GetValue(Int32 i, Float v) const; Vector GetPosition() const; };")
+                    "struct BaseObject { Float GetValue(Int32 i, Float v) const; Vector GetPosition() const; Bool IsReady(Bool gate) const; };")
             sdk=hashlib.sha256(archive.read_bytes()).hexdigest()
             rows,_=plan(archive)
-            self.assertEqual(len(rows),2)
+            self.assertEqual(len(rows),3)
             dispatch,bindings=generate(rows)
-            self.assertEqual(len(bindings),2)
+            self.assertEqual(len(bindings),3)
             include=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source"
             (root/"c4d.h").write_text("""
 #pragma once
 #include <cstdint>
 namespace cinema {
 using Int32=std::int32_t;
+using Bool=bool;
 using Float=double;
 struct Vector { double x,y,z; };
 struct BaseObject {
     Float GetValue(Int32 i,Float v) const {return i+v;}
     Vector GetPosition() const {return {1,2,3};}
+    Bool IsReady(Bool gate) const {return gate;}
 };
 struct PointObject {};
 struct PolygonObject {};
@@ -99,19 +101,21 @@ int main() {
                 "exports":[{"id":r["id"],"signature":r["signature"],"symbol":"ob_batch_"+r["id"][3:]} for r in rows]}
             export_text="\n".join(f" {i+1} 0 00001000 {row['symbol']}" for i,row in enumerate(staged["exports"]) if row["symbol"] in actual)
             linked=inspect_exports(staged,export_text,binary_hash)
-            self.assertEqual(linked["report"]["verified"],2)
+            self.assertEqual(linked["report"]["verified"],3)
             objects={"report":{"evidence":"real_sdk_batch_object_compilation","archive_sha256":sdk,
-                "selected":2,"counts":{"object_compiled":2},"linked":False,"runtime_enabled":False},"results":results}
+                "selected":3,"counts":{"object_compiled":3},"linked":False,"runtime_enabled":False},"results":results}
             namespace="a"*32;resource=namespace+":7"
             def exchange(raw):
                 return subprocess.run([str(binary)],input=raw,capture_output=True,check=True,timeout=10).stdout
             backend=WireReadBackend(namespace,bindings,lambda kind,r,signature,args:kind=="BaseObject" and r==resource,exchange)
             value_id=next(r["id"] for r in rows if "::GetValue(" in r["signature"])
+            boolean_id=next(r["id"] for r in rows if "::IsReady(" in r["signature"])
             def observe(ident,receiver,args):
-                return [args[0]+args[1]] if ident==value_id else [1,2,3]
+                return [args[0]+args[1]] if ident==value_id else [args[0]] if ident==boolean_id else [1,2,3]
             manifest={"schema_version":1,"archive_sha256":sdk,"binary_sha256":binary_hash,"host_build":"synthetic-sdk",
                 "reviews":[{"id":r["id"],"signature":r["signature"],"review_id":"synthetic-review",
-                    "argument_bounds":[[0,10],[0,10]] if r["id"]==value_id else [],"result_bounds":[0,100]} for r in rows]}
+                    "argument_bounds":[[0,10],[0,10]] if r["id"]==value_id else [[False,True]] if r["id"]==boolean_id else [],
+                    "result_bounds":[False,True] if r["id"]==boolean_id else [0,100]} for r in rows]}
             inventory,routes,handlers=compile_admission(archive,objects,linked,manifest,(sdk,"synthetic-sdk",binary_hash),
                 namespace=namespace,backend=backend,observer=observe)
             dispatcher=Dispatcher(Linker(inventory,routes,acceptance_mode=True),handlers)
@@ -119,11 +123,15 @@ int main() {
                 frozenset({"effect:read"}|{"capability:"+r["id"] for r in rows}),True)
             dispatcher.open_session("fixture",lambda:context)
             for i,r in enumerate(rows):
-                args=[2,1.25] if r["id"]==value_id else []
+                args=[2,1.25] if r["id"]==value_id else [True] if r["id"]==boolean_id else []
                 request=json.dumps({"id":str(i),"capability":r["id"],"effect":"read",
                     "arguments":{"receiver_id":resource,"arguments":args}}).encode()
                 future=dispatcher.submit("fixture",request);dispatcher.pump()
                 result=future.result()
                 self.assertEqual(result["status"],"verified",result)
                 self.assertEqual(result["result"]["value"],observe(r["id"],resource,args))
-            self.assertEqual(backend.sequence,2)
+            self.assertEqual(backend.sequence,3)
+            from host.cinema4d.discovery_mcp import schemas
+            inputs,outputs=schemas(next(r for r in inventory["capabilities"] if r["id"]==boolean_id))
+            self.assertEqual(inputs["properties"]["arguments"]["prefixItems"][0],{"type":"boolean","enum":[False,True]})
+            self.assertEqual(outputs["properties"]["value"]["items"],{"type":"boolean","enum":[False,True]})

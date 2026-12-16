@@ -86,9 +86,22 @@ struct Binding {
         std::array<Out,Count> value{};
         if(!Function(*object,std::get<Args>(args[I])...,value.data(),static_cast<std::uint32_t>(Count)))
             return Status::failed;
-        if constexpr (std::is_same_v<Out,double>)
-            for(const auto item:value) if(!std::isfinite(item)) return Status::failed;
-        result=value;
+        if constexpr (std::is_same_v<Out,std::uint8_t>) {
+            static_assert(Count==1);
+            if(value[0]>1)return Status::failed;
+            result=static_cast<bool>(value[0]);
+        } else if constexpr (std::is_same_v<Out,std::int64_t>) {
+            static_assert(Count==1);
+            result=Int64Value{value[0]};
+        } else if constexpr (std::is_same_v<Out,float>) {
+            static_assert(Count==1);
+            if(!std::isfinite(value[0]))return Status::failed;
+            result=std::array<double,1>{static_cast<double>(value[0])};
+        } else {
+            if constexpr (std::is_same_v<Out,double>)
+                for(const auto item:value) if(!std::isfinite(item)) return Status::failed;
+            result=value;
+        }
         return Status::ok;
     }
     template<class Receivers>
