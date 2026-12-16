@@ -125,6 +125,13 @@ def run_modeling(args,expected_identity):
         new_point=[old_point[0]+1.0,old_point[1],old_point[2]]
         if not value(call,"mesh_point_write",editable,0,new_point) or value(call,"mesh_point_slice",editable,0,1)!=new_point:
             raise RuntimeError("native tagged point slice write failed")
+        # Native triangulation of the tagged editable result must preserve UV
+        # corners and Phong settings, verified by the native owner.
+        if not value(call,"modeling_command",editable,"MCOMMAND_TRIANGULATE","all",[],{}):
+            raise RuntimeError("native tagged triangulation failed")
+        tagged_faces=value(call,"mesh_face_count",editable)
+        tagged_polys=value(call,"mesh_face_slice",editable,0,tagged_faces)
+        if any(tagged_polys[i+2]!=tagged_polys[i+3] for i in range(0,len(tagged_polys),4)):raise RuntimeError("native tagged triangulation not triangular")
         # No tool activation, UI document or mouse interaction.
         options={"MDATA_EXTRUDE_OFFSET":10.0,"MDATA_EXTRUDE_VARIANCE":0.0,
             "MDATA_EXTRUDE_SUBDIVISION":0.0,"MDATA_EXTRUDE_CREATENGONS":False,
@@ -155,7 +162,7 @@ def run_modeling(args,expected_identity):
             raise RuntimeError("native Boolean result hierarchy differs after reopen")
         source=find_named(call,doc,"Native conversion source")
         editable=find_named(call,doc,"Native conversion result")
-        if value(call,"get_type",source)!=5159 or value(call,"get_type",editable)!=5100 or value(call,"mesh_point_slice",editable,0,1)!=new_point:raise RuntimeError("converted result missing after reopen")
+        if value(call,"get_type",source)!=5159 or value(call,"get_type",editable)!=5100 or value(call,"mesh_point_slice",editable,0,1)!=new_point or value(call,"mesh_face_count",editable)!=tagged_faces or value(call,"mesh_face_slice",editable,0,tagged_faces)!=tagged_polys:raise RuntimeError("converted result missing after reopen")
         root=value(call,"first_object",doc)
         mesh=None
         for _ in range(1024):
@@ -173,6 +180,6 @@ def run_modeling(args,expected_identity):
             raise RuntimeError("fresh process modeled geometry differs")
         if value(call,"modeling_command",mesh,"MCOMMAND_TRIANGULATE","all",[],{}) is not True:
             raise RuntimeError("reopened geometry not usable by native command")
-    return {"native_boolean_result_reopen_verified":True,"native_bulk_geometry_verified":True,"native_conversion_ownership_verified":True,"native_extrusion_verified":True,"native_triangulation_verified":True,
+    return {"native_tagged_triangulation_verified":True,"native_boolean_result_reopen_verified":True,"native_bulk_geometry_verified":True,"native_conversion_ownership_verified":True,"native_extrusion_verified":True,"native_triangulation_verified":True,
         "native_subdivision_verified":True,"native_save_reopen_geometry_verified":True,
         "fresh_process_modeling_verified":True,"scene_sha256":artifact["sha256"]}

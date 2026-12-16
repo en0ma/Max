@@ -21,6 +21,7 @@
 #endif
 #include "omni_generated_modeling.h"
 #include "omni_modeling_selection.h"
+#include "omni_tagged_triangulation.h"
 namespace omni::external::modeling {
 inline const Command* find_command(std::string_view symbol){
     for(const auto& item:commands)if(item.name==symbol)return &item;
@@ -142,7 +143,7 @@ inline bool postcondition(const Command& command,PolygonObject* mesh,
     return triangles==previous_triangles+2*split_quads;
 }
 class Owner {
-    struct Edit {std::uint32_t id;std::vector<double> mesh;std::vector<double> topology;};
+    struct Edit {std::uint32_t id;std::vector<double> mesh;std::vector<double> topology;std::vector<double> tags;};
     std::vector<Edit> edits;
     bool poisoned=false;
 public:
@@ -160,7 +161,10 @@ public:
             for(std::size_t i=0;i<actual.size();++i)if(!near(actual[i],edit.mesh[i]))return false;
             std::vector<double> topology;
             std::size_t budget=262144;
-            if(!mesh_topology::observe(static_cast<PolygonObject*>(entry->object),topology,budget)||topology!=edit.topology)return false;
+            std::vector<double> tags;
+            if(!mesh_topology::observe(static_cast<PolygonObject*>(entry->object),topology,budget)||topology!=edit.topology||
+               !Observation::observe_mesh_tags(entry->object,tags,budget)||tags.size()!=edit.tags.size())return false;
+            for(std::size_t i=0;i<tags.size();++i)if(!near(tags[i],edit.tags[i]))return false;
         }
         return true;
     }
@@ -215,8 +219,8 @@ public:
                    !mesh_topology::observe(mesh,actual_topology,remaining)||actual_topology!=topology||
                    !Observation::observe_mesh_tags(mesh,actual_tags,remaining)||actual_tags!=tag_values)return false;
                 for(std::size_t i=0;i<actual.size();++i)if(!near(actual[i],expected[i]))return false;
-                if(prior==edits.end())edits.push_back({r.receiver,std::move(actual),std::move(topology)});
-                else {prior->mesh=std::move(actual);prior->topology=std::move(topology);}
+                if(prior==edits.end())edits.push_back({r.receiver,std::move(actual),std::move(topology),std::move(actual_tags)});
+                else {prior->mesh=std::move(actual);prior->topology=std::move(topology);prior->tags=std::move(actual_tags);}
                 poisoned=false;
                 if(!verify(live)){poisoned=true;return false;}
                 return true;
@@ -254,8 +258,10 @@ public:
                 std::vector<double> topology;
                 std::size_t budget=262144;
                 if(!mesh_topology::observe(mesh,topology,budget))return false;
-                if(prior==edits.end())edits.push_back({r.receiver,std::move(after),std::move(topology)});
-                else {prior->mesh=std::move(after);prior->topology=std::move(topology);}
+                std::vector<double> tag_values;
+                if(!Observation::observe_mesh_tags(mesh,tag_values,budget))return false;
+                if(prior==edits.end())edits.push_back({r.receiver,std::move(after),std::move(topology),std::move(tag_values)});
+                else {prior->mesh=std::move(after);prior->topology=std::move(topology);prior->tags=std::move(tag_values);}
                 poisoned=false;
                 if(!verify(live)){poisoned=true;return false;}
                 return true;
@@ -281,7 +287,12 @@ public:
         auto* mesh=static_cast<PolygonObject*>(entry->object);
         if(mesh->GetDocument()!=doc||mesh->GetPointCount()>4096||mesh->GetPolygonCount()>4096)return Status::invalid_arguments;
         std::vector<double> before;
-        if(!editable(mesh)||!geometry(mesh,before)||!verify(scope))return Status::invalid_arguments;
+        const bool tagged=mesh->GetFirstTag()!=nullptr;
+        TaggedTriangulation tag_verifier;
+        if(tagged){
+            if(command->post!=Post::triangles||mode!=0||!tag_verifier.prepare(mesh))return Status::invalid_arguments;
+        }else if(!editable(mesh))return Status::invalid_arguments;
+        if(!geometry(mesh,before)||!verify(scope))return Status::invalid_arguments;
         const auto face_count=mesh->GetPolygonCount();
         ComponentSelection selection(mesh,mode);
         if(!selection.prepare(indices)||(command->post==Post::selection_inverse&&!selection.can_return_inverse()))return Status::invalid_arguments;
@@ -320,13 +331,15 @@ public:
                 if(!current||current->object!=mesh)return false;
                 if(data.result&&data.result->GetCount()!=0)return false;
                 std::vector<double> after;
-                if(!editable(mesh)||!geometry(mesh,after)||!postcondition(*command,mesh,before,after,split_quads,previous_triangles))return false;
+                if(!(tagged?tag_verifier.verify(mesh):editable(mesh))||!geometry(mesh,after)||!postcondition(*command,mesh,before,after,split_quads,previous_triangles))return false;
                 if(command->post==Post::selection_inverse&&!selection.observe(true,&selected_result))return false;
                 std::vector<double> topology;
                 std::size_t budget=262144;
                 if(!mesh_topology::observe(mesh,topology,budget))return false;
-                if(prior==edits.end())edits.push_back({r.receiver,std::move(after),std::move(topology)});
-                else {prior->mesh=std::move(after);prior->topology=std::move(topology);}
+                std::vector<double> tag_values;
+                if(!Observation::observe_mesh_tags(mesh,tag_values,budget))return false;
+                if(prior==edits.end())edits.push_back({r.receiver,std::move(after),std::move(topology),std::move(tag_values)});
+                else {prior->mesh=std::move(after);prior->topology=std::move(topology);prior->tags=std::move(tag_values);}
                 poisoned=false;
                 if(!verify(live)){poisoned=true;return false;}
                 return true;
