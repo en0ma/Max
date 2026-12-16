@@ -1183,7 +1183,7 @@ class ExternalEditorTests(unittest.TestCase):
             options={"rules":{},"resource_rules":rules}
             identity=("a"*64,"fixture","b"*64)
             editor=ExternalEditor.open(c4d,source,root/"output",**options);owner=ExternalOwner(editor,identity)
-            def call(name,**args):return owner.invoke(editor.by_name[name],args)
+            def call(operation,**args):return owner.invoke(editor.by_name[operation],args)
             info=call("inventory");mesh=info["objects"][1]["object_id"];material=info["materials"][0]["material_id"]
             tag={"owner_id":mesh,"factory":"fixture-tag","name":"Custom tag","values":[5]}
             shader={"owner_id":material,"factory":"fixture-shader","name":"Custom shader","values":["fixture"]}
