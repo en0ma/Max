@@ -36,3 +36,5 @@ External document copy editing now has a separate native scope with name-indepen
 Native graph inspection and Float64 input-port default edits now use actual Maxon node references, native transactions, post-commit verification and an external copy reopen journal. This is a bounded graph binding family rather than unrestricted graph editing or evaluation.
 
 The graph family now includes guarded connection creation and reopen verification of edited wires. Graph topology creation/deletion and broader value codecs remain unadmitted.
+
+The contextual factory surface now covers primitive, polygon, linear spline and standard material allocations and verified document transfers. It shares typed resource ownership rather than adding per-feature MCP tools; unrestricted allocation and plugin-specific initialization remain outside the reviewed contract.

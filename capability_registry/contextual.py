@@ -65,7 +65,11 @@ SPECS = [
   }
 , {"method":"alloc_object","signature":"BaseObject::Alloc(Int32) static -> BaseObject*","receiver":"document","effect":"write","args":["int32"],"result":"resource"},
 {"method":"get_first_object","signature":"BaseDocument::GetFirstObject() const -> BaseObject*","receiver":"document","effect":"read","args":[],"result":"resource"},
-{"method":"insert_object","signature":"BaseDocument::InsertObject(BaseObject*,BaseObject*,BaseObject*,Bool,Bool) -> void","receiver":"document","effect":"write","args":["owned_object","object_ref","null","bool","bool"],"result":"resource"}
+{"method":"insert_object","signature":"BaseDocument::InsertObject(BaseObject*,BaseObject*,BaseObject*,Bool,Bool) -> void","receiver":"document","effect":"write","args":["owned_object","object_ref","null","bool","bool"],"result":"resource"},
+{"method":"alloc_mesh","signature":"PolygonObject::Alloc(Int32,Int32) static -> PolygonObject*","receiver":"document","effect":"write","args":["int32","int32"],"result":"resource"},
+{"method":"alloc_spline","signature":"SplineObject::Alloc(Int32,SPLINETYPE) static -> SplineObject*","receiver":"document","effect":"write","args":["int32","linear"],"result":"resource"},
+{"method":"alloc_material","signature":"BaseMaterial::Alloc(Int32) static -> BaseMaterial*","receiver":"document","effect":"write","args":["int32"],"result":"resource"},
+{"method":"insert_material","signature":"BaseDocument::InsertMaterial(BaseMaterial*,BaseMaterial*,Bool) -> void","receiver":"document","effect":"write","args":["owned_material","null","false"],"result":"material_resource"}
 ]
 def rows():
     return [{"id":key_for(s["signature"]),"name":s["signature"],"signature":s["signature"],

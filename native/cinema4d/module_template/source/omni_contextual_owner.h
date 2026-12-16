@@ -12,17 +12,26 @@ struct CacheLease {
     bool deformed=false;
 };
 struct DetachedLease { BaseObject* pointer=nullptr; };
+struct DetachedMaterial { BaseMaterial* pointer=nullptr; };
 inline BaseObject* allocate_native_object(Int32 type){return BaseObject::Alloc(type);}
 inline void free_native_object(BaseObject*& object){BaseObject::Free(object);}
 using ObjectFactory=FactoryBinding<BaseObject,allocate_native_object,free_native_object>;
+inline BaseObject* allocate_native_mesh(Int32 points,Int32 faces){return PolygonObject::Alloc(points,faces);}
+inline BaseObject* allocate_native_spline(Int32 points,SPLINETYPE kind){return SplineObject::Alloc(points,kind);}
+inline BaseMaterial* allocate_native_material(Int32 kind){return BaseMaterial::Alloc(kind);}
+inline void free_native_material(BaseMaterial*& material){BaseMaterial::Free(material);}
+using MeshFactory=FactoryBinding<BaseObject,allocate_native_mesh,free_native_object>;
+using SplineFactory=FactoryBinding<BaseObject,allocate_native_spline,free_native_object>;
+using MaterialFactory=FactoryBinding<BaseMaterial,allocate_native_material,free_native_material>;
 class Owner {
     BaseDocument* doc;
-    ResourceLeases<BaseDocument,CacheLease,DetachedLease> leases;
+    ResourceLeases<BaseDocument,CacheLease,DetachedLease,DetachedMaterial> leases;
     OwnedResource<BaseObject,free_native_object> detached;
+    OwnedResource<BaseMaterial,free_native_material> detached_material;
     bool durable=true;
 public:
     explicit Owner(BaseDocument* document):doc(document),leases(document){}
-    void invalidate(){leases.invalidate(doc);detached.reset();}
+    void invalidate(){leases.invalidate(doc);detached.reset();detached_material.reset();}
     bool checkpointable()const{return durable;}
     Status invoke(BaseObject* root,const Policy& policy,const typed_wire::Request& r,Result& out) {
         if(!doc||!root||!GeIsMainThread())return Status::failed;
@@ -97,6 +106,64 @@ public:
             if(leases.issue(doc,DetachedLease{detached.get()},[&](const BaseDocument*,const DetachedLease& v){return v.pointer==detached.get();},id)!=Status::ok)return Status::failed;
             out=id;return Status::ok;
         }
+        case Method::alloc_mesh:
+        case Method::alloc_spline:{
+            if(r.receiver!=document_receiver)return Status::invalid_receiver;
+            if(r.count!=2||!valid_arg<std::int32_t>(r.arguments[0])||!valid_arg<std::int32_t>(r.arguments[1]))return Status::invalid_arguments;
+            const auto points=std::get<std::int32_t>(r.arguments[0]),second=std::get<std::int32_t>(r.arguments[1]);
+            const bool mesh=policy.method==Method::alloc_mesh;
+            if(points<(mesh?3:2)||points>16||(mesh?(second<1||second>points-2):second!=0))return Status::invalid_arguments;
+            invalidate();
+            detached=mesh?MeshFactory::allocate(points,second):SplineFactory::allocate(points,SPLINETYPE::LINEAR);
+            if(!detached||detached.get()->GetDocument()||scene_kind(detached.get())!=(mesh?7u:8u))return Status::failed;
+            auto* shape=static_cast<PointObject*>(detached.get());
+            if(shape->GetPointCount()!=points)return Status::failed;
+            auto* coordinates=shape->GetPointW();if(!coordinates)return Status::failed;
+            for(Int32 i=0;i<points;++i)coordinates[i]=Vector(10*i,i*i,0);
+            if(mesh){
+                auto* polygon=static_cast<PolygonObject*>(shape);
+                if(polygon->GetPolygonCount()!=second)return Status::failed;
+                auto* faces=polygon->GetPolygonW();if(!faces)return Status::failed;
+                for(Int32 i=0;i<second;++i)faces[i]=CPolygon(0,i+1,i+2,i+2);
+            }
+            shape->Message(MSG_UPDATE);
+            ResourceValue id;
+            if(leases.issue(doc,DetachedLease{detached.get()},[&](const BaseDocument*,const DetachedLease& v){return v.pointer==detached.get();},id)!=Status::ok)return Status::failed;
+            out=id;return Status::ok;
+        }
+        case Method::alloc_material:{
+            if(r.receiver!=document_receiver)return Status::invalid_receiver;
+            if(r.count!=1||!valid_arg<std::int32_t>(r.arguments[0])||std::get<std::int32_t>(r.arguments[0])!=Mmaterial)return Status::invalid_arguments;
+            invalidate();
+            detached_material=MaterialFactory::allocate(Mmaterial);
+            if(!detached_material||detached_material.get()->GetDocument()||detached_material.get()->GetType()!=Mmaterial)return Status::failed;
+            std::array<std::uint32_t,3> color{};
+            if(!read_material_color(detached_material.get(),color))return Status::failed;
+            ResourceValue id;
+            if(leases.issue(doc,DetachedMaterial{detached_material.get()},[&](const BaseDocument*,const DetachedMaterial& v){return v.pointer==detached_material.get();},id)!=Status::ok)return Status::failed;
+            out=id;return Status::ok;
+        }
+        case Method::insert_material:{
+            if(r.receiver!=document_receiver)return Status::invalid_receiver;
+            if(r.count!=3||!valid_arg<ResourceValue>(r.arguments[0])||!valid_arg<NullValue>(r.arguments[1])||
+               !valid_arg<bool>(r.arguments[2])||std::get<bool>(r.arguments[2]))return Status::invalid_arguments;
+            DetachedMaterial owned;
+            if(!detached_material||leases.resolve(doc,std::get<ResourceValue>(r.arguments[0]),
+                [&](const BaseDocument*,const DetachedMaterial& v){return v.pointer==detached_material.get();},owned)!=Status::ok)return Status::invalid_receiver;
+            if(r.sequence>=tree.nodes.size()||tree.contains(r.sequence)||materials.find(r.sequence))return Status::invalid_arguments;
+            auto resource=std::move(detached_material);invalidate();
+            resource.get()->SetName(maxon::String("Material ")+maxon::String::IntToString(static_cast<Int32>(r.sequence)));
+            const auto transferred=transfer_to_host(resource,[&](BaseMaterial* node){doc->InsertMaterial(node,nullptr,false);},
+                [&](BaseMaterial* node){
+                    SceneNodes after;SceneMaterials am;std::array<std::uint32_t,3> color{};
+                    if(!after.visit(root->GetDown(),0,0)||after.nodes!=tree.nodes||after.parents!=tree.parents||
+                       !am.collect(doc,r.sequence+1,after)||am.find(r.sequence)!=node||!read_material_color(node,color))return false;
+                    for(std::size_t i=0;i<materials.nodes.size();++i)if(i+1!=r.sequence&&am.nodes[i]!=materials.nodes[i])return false;
+                    return true;
+                });
+            if(transferred!=TransferStatus::verified)return Status::failed;
+            out=ResourceValue{r.sequence};return Status::ok;
+        }
         case Method::insert_object:{
             if(r.receiver!=document_receiver)return Status::invalid_receiver;
             if(r.count!=5||!valid_arg<ResourceValue>(r.arguments[0])||!valid_arg<ResourceValue>(r.arguments[1])||
@@ -133,6 +200,7 @@ public:
         case Method::get_type:{
             if(r.count)return Status::invalid_arguments;
             const BaseObject* target=nullptr;
+            if(auto* material=materials.find(r.receiver)){out=std::array<std::int32_t,1>{material->GetType()};return Status::ok;}
             if(r.receiver==root_receiver)target=root;
             else if(tree.contains(r.receiver))target=tree.nodes[r.receiver-1];
             else {
@@ -140,8 +208,12 @@ public:
                 if(leases.resolve(doc,ResourceValue{r.receiver},current,value)==Status::ok)target=value.pointer;
                 else {
                     DetachedLease owned;
-                    if(!detached||leases.resolve(doc,ResourceValue{r.receiver},[&](const BaseDocument*,const DetachedLease& v){return v.pointer==detached.get();},owned)!=Status::ok)return Status::invalid_receiver;
-                    target=owned.pointer;
+                    if(detached&&leases.resolve(doc,ResourceValue{r.receiver},[&](const BaseDocument*,const DetachedLease& v){return v.pointer==detached.get();},owned)==Status::ok)target=owned.pointer;
+                    else {
+                        DetachedMaterial material;
+                        if(!detached_material||leases.resolve(doc,ResourceValue{r.receiver},[&](const BaseDocument*,const DetachedMaterial& v){return v.pointer==detached_material.get();},material)!=Status::ok)return Status::invalid_receiver;
+                        out=std::array<std::int32_t,1>{material.pointer->GetType()};return Status::ok;
+                    }
                 }
             }
             out=std::array<std::int32_t,1>{target->GetType()};return Status::ok;
