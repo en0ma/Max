@@ -50,6 +50,10 @@ def run_modeling(args,expected_identity):
         editable=value(call,"insert_object",doc,converted,None,None,False,True)
         call("set_name",editable,"Native conversion result",True)
         if value(call,"get_type",cube)!=5159 or value(call,"get_type",editable)!=5100:raise RuntimeError("native conversion ownership failed")
+        old_point=value(call,"mesh_point_slice",editable,0,1)
+        new_point=[old_point[0]+1.0,old_point[1],old_point[2]]
+        if not value(call,"mesh_point_write",editable,0,new_point) or value(call,"mesh_point_slice",editable,0,1)!=new_point:
+            raise RuntimeError("native tagged point slice write failed")
         # No tool activation, UI document or mouse interaction.
         options={"MDATA_EXTRUDE_OFFSET":10.0,"MDATA_EXTRUDE_VARIANCE":0.0,
             "MDATA_EXTRUDE_SUBDIVISION":0.0,"MDATA_EXTRUDE_CREATENGONS":False,
@@ -78,7 +82,7 @@ def run_modeling(args,expected_identity):
         from host.cinema4d.native_external_acceptance import find_named
         source=find_named(call,doc,"Native conversion source")
         editable=find_named(call,doc,"Native conversion result")
-        if value(call,"get_type",source)!=5159 or value(call,"get_type",editable)!=5100:raise RuntimeError("converted result missing after reopen")
+        if value(call,"get_type",source)!=5159 or value(call,"get_type",editable)!=5100 or value(call,"mesh_point_slice",editable,0,1)!=new_point:raise RuntimeError("converted result missing after reopen")
         root=value(call,"first_object",doc)
         mesh=None
         for _ in range(1024):

@@ -38,6 +38,7 @@ ARG={"description_message":{"type":"string","const":"MSG_DESCRIPTION_COMMAND"},"
      "description_index":{"type":"integer","minimum":0,"maximum":511},"none_flags":{"type":"integer","const":0},
      "desc_path":{"type":"string","maxLength":94,"pattern":"^"+PATH+"$"},"parameter_value":PARAMETER_VALUE}
 ARG.update({"mesh_offset":{"type":"integer","minimum":0,"maximum":65535},"mesh_slice_count":{"type":"integer","minimum":1,"maximum":4096}})
+ARG.update({"mesh_write_coordinates":{"type":"array","minItems":3,"maxItems":4095,"items":{"type":"number","minimum":-1e7,"maximum":1e7}}})
 ARG.update({"mesh_points":{"type":"integer","minimum":3,"maximum":1365},
     "mesh_faces":{"type":"integer","minimum":1,"maximum":1024},
     "mesh_coordinates":{"type":"array","minItems":9,"maxItems":4095,"items":{"type":"number","minimum":-1e7,"maximum":1e7}},
@@ -97,6 +98,10 @@ class ExternalSession:
             if row["method"]=="graph_group":row["execution_constraint"]="selected live sibling nodes at any editable depth; journaled crossing wires require separate route verification"
             if row["method"]=="graph_remove":row["execution_constraint"]="editable nested node; subtree and affected journal entries removed; root is protected"
             if row["method"]=="graph_wires":row["result_projection"]="SDK value wire mode, not the full Wires struct"
+            if row["method"]=="mesh_point_write":
+                row["result_projection"]="Write a bounded XYZ slice through native writable points; offset/count inferred from typed buffer"
+                row["execution_constraint"]="Static polygon leaf; only UVW/Phong tags, no unobserved custom tag data; preserves topology and component state"
+                row["verification_scope"]="Complete mesh readback against expected coordinates; exact observed topology, selection and UVW/Phong data preservation"
             if row["method"] in ("mesh_point_slice","mesh_face_slice","mesh_group_slice"):
                 row["result_projection"]="Counted slice of current native data; point=3 components, face=4 indices (triangle repeats c), group=canonical N-gon group per face"
                 row["execution_constraint"]="Use current point/face count before slicing; component indices expire when topology changes; no native pointers returned"
@@ -161,6 +166,9 @@ class ExternalSession:
         if row["method"]=="modeling_command":
             modeling_request(*values)
             return ident,args
+        if row["method"]=="mesh_point_write":
+            self.point_write_values(*values)
+            return ident,args
         if row["method"] in ("mesh_point_slice","mesh_face_slice","mesh_group_slice"):
             offset,count=values
             width={"mesh_point_slice":3,"mesh_face_slice":4,"mesh_group_slice":1}[row["method"]]
@@ -210,6 +218,11 @@ class ExternalSession:
             else:valid=type(v) is list and len(v)==3 and all(type(x) in (int,float) and abs(x)<=1e7 and math.isfinite(x) for x in v)
             if not valid:raise ValueError("external argument codec")
         return ident,args
+    @staticmethod
+    def point_write_values(offset,values):
+        if type(offset) is not int or not 0<=offset<65536 or type(values) is not list or not 3<=len(values)<=4095 or len(values)%3 or offset+len(values)//3>65536 or not all(type(v) in (int,float) and -1e7<=v<=1e7 and math.isfinite(v) for v in values):
+            raise ValueError("native writable point slice")
+        return [offset,RealBufferArgument(tuple(float(v) for v in values))]
     @staticmethod
     def mesh_values(points,faces,coordinates,indices):
         if type(points) is not int or not 3<=points<=1365 or type(faces) is not int or not 1<=faces<=1024:
@@ -263,6 +276,8 @@ class ExternalSession:
         values=[self.encode_scoped_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"tag"},v)) if k=="tag_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"shader"},v)) if k in ("shader_or_null","shader_ref") and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
         if row["method"] in ("alloc_polygon","resize_polygon"):
             values=self.mesh_values(*args["arguments"])
+        if row["method"]=="mesh_point_write":
+            values=self.point_write_values(*args["arguments"])
         if row["method"]=="modeling_command":
             command,mode,selection,settings=args["arguments"]
             values=[command,["all","polygon","point","edge"].index(mode),IndexBufferArgument(tuple(selection)),RealBufferArgument(tuple(modeling_request(command,mode,selection,settings)))]

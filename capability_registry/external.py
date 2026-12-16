@@ -215,7 +215,8 @@ SPECS = [
 {"method":"mesh_face_count","signature":"PolygonObject::GetPolygonCount() const -> Int32","receiver":"object","effect":"read","args":[],"result":"int32"},
 {"method":"mesh_point_slice","signature":"PointObject::GetPointR() const -> const Vector*","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"real_buffer"},
 {"method":"mesh_face_slice","signature":"PolygonObject::GetPolygonR() const -> const CPolygon*","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"index_buffer"},
-{"method":"mesh_group_slice","signature":"PolygonObject::GetPolygonTranslationMap(Int32&,Int32*&) -> Bool","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"index_buffer"}
+{"method":"mesh_group_slice","signature":"PolygonObject::GetPolygonTranslationMap(Int32&,Int32*&) -> Bool","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"index_buffer"},
+{"method":"mesh_point_write","signature":"PointObject::GetPointW() -> Vector*","receiver":"object","effect":"write","args":["mesh_offset","mesh_write_coordinates"],"result":"bool"}
 ]
 
 def rows():

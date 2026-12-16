@@ -34,12 +34,21 @@ inline bool settings(const Command& command,const native_call::RealBuffer& value
     return true;
 }
 inline bool geometry(PolygonObject* mesh,std::vector<double>& out){
-    if(!mesh||mesh->GetNgonCount()!=0||mesh->GetPointCount()<3||mesh->GetPolygonCount()<1)return false;
+    if(!mesh||mesh->GetPointCount()<3||mesh->GetPolygonCount()<1)return false;
     std::size_t budget=262144;
     return Observation::observe_mesh(mesh,out,budget);
 }
 inline bool editable(PolygonObject* mesh){
-    return mesh&&!mesh->GetFirstTag()&&!mesh->GetFirstCTrack()&&!mesh->GetFirstShader()&&!mesh->GetDown();
+    return mesh&&mesh->GetNgonCount()==0&&!mesh->GetFirstTag()&&!mesh->GetFirstCTrack()&&!mesh->GetFirstShader()&&!mesh->GetDown();
+}
+// Position-only writes can preserve documented per-corner UV and Phong data
+// without remapping topology. Do not admit unobserved/custom tag payloads.
+inline bool position_editable(PolygonObject* mesh){
+    if(!mesh||mesh->GetFirstCTrack()||mesh->GetFirstShader()||mesh->GetDown())return false;
+    std::size_t seen=0;
+    for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext())
+        if(++seen>16||(tag->GetType()!=Tuvw&&tag->GetType()!=Tphong)||tag->GetFirstCTrack()||tag->GetFirstShader())return false;
+    return true;
 }
 inline bool postcondition(const Command& command,PolygonObject* mesh,
     const std::vector<double>& before,const std::vector<double>& after,Int32 split_quads,Int32 previous_triangles){
@@ -84,6 +93,66 @@ public:
             if(!mesh_topology::observe(static_cast<PolygonObject*>(entry->object),topology,budget)||topology!=edit.topology)return false;
         }
         return true;
+    }
+    template<class Invalidate>
+    Status write_points(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r,Result& out,Invalidate invalidate){
+        if(poisoned||!GeIsMainThread())return Status::failed;
+        const auto* entry=scope.get(r.receiver);
+        if(!entry||!entry->object||entry->object->GetType()!=Opolygon)return Status::invalid_receiver;
+        if(r.count!=2||!valid_arg<std::int32_t>(r.arguments[0])||!valid_arg<native_call::RealBuffer>(r.arguments[1]))return Status::invalid_arguments;
+        auto* mesh=static_cast<PolygonObject*>(entry->object);
+        const auto offset=std::get<std::int32_t>(r.arguments[0]);
+        const auto& values=std::get<native_call::RealBuffer>(r.arguments[1]).values;
+        const auto live_count=mesh->GetPointCount();
+        if(values.empty()||values.size()%3||live_count<0||live_count>65536||offset<0||offset>live_count||
+           values.size()/3>static_cast<std::size_t>(live_count-offset)||mesh->GetDocument()!=doc||
+           !position_editable(mesh))return Status::invalid_arguments;
+        for(auto v:values)if(std::abs(v)>1e7)return Status::invalid_arguments;
+        std::vector<double> expected;
+        std::vector<double> topology;
+        std::vector<double> tag_values;
+        std::size_t budget=262144;
+        if(!geometry(mesh,expected)||!mesh_topology::observe(mesh,topology,budget)||
+           !Observation::observe_mesh_tags(mesh,tag_values,budget)||!verify(scope))return Status::invalid_arguments;
+        auto prior=std::find_if(edits.begin(),edits.end(),[&](const Edit& e){return e.id==r.receiver;});
+        if(prior==edits.end()&&edits.size()>=64)return Status::invalid_arguments;
+        const auto start=2+3*static_cast<std::size_t>(offset);
+        std::copy(values.begin(),values.end(),expected.begin()+start);
+        std::vector<const BaseTag*> tags;
+        for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext())tags.push_back(tag);
+        const auto status=native_command::execute_checked(
+            []{return true;},[&]{invalidate();poisoned=true;},
+            [&]{
+                auto* points=mesh->GetPointW();
+                if(!points)return false;
+                for(std::size_t i=0;i<values.size()/3;++i)
+                    points[offset+i]=Vector(values[3*i],values[3*i+1],values[3*i+2]);
+                return mesh->Message(MSG_UPDATE);
+            },
+            [&]{
+                Scope live;
+                if(!live.collect(doc,&scope)||!scope.same_members(live))return false;
+                const auto* current=live.get(r.receiver);
+                if(!current||current->object!=mesh||!position_editable(mesh))return false;
+                std::vector<const BaseTag*> live_tags;
+                for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext())live_tags.push_back(tag);
+                if(tags!=live_tags)return false;
+                std::vector<double> actual;
+                std::vector<double> actual_topology;
+                std::vector<double> actual_tags;
+                std::size_t remaining=262144;
+                if(!geometry(mesh,actual)||actual.size()!=expected.size()||
+                   !mesh_topology::observe(mesh,actual_topology,remaining)||actual_topology!=topology||
+                   !Observation::observe_mesh_tags(mesh,actual_tags,remaining)||actual_tags!=tag_values)return false;
+                for(std::size_t i=0;i<actual.size();++i)if(!near(actual[i],expected[i]))return false;
+                if(prior==edits.end())edits.push_back({r.receiver,std::move(actual),std::move(topology)});
+                else {prior->mesh=std::move(actual);prior->topology=std::move(topology);}
+                poisoned=false;
+                if(!verify(live)){poisoned=true;return false;}
+                return true;
+            });
+        if(status==Status::ok)out=true;
+        return status;
     }
     template<class Invalidate>
     Status resize(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r,Result& out,Invalidate invalidate){

@@ -104,3 +104,12 @@ class ModelingTests(unittest.TestCase):
         for bad in ([-1,1],[0,0],[0,1366],[65535,2],[False,1]):
             with self.assertRaises(ValueError):s.prepare(ids["mesh_point_slice"],{**args,"arguments":bad})
         with self.assertRaises(RuntimeError):s.invoke(ids["mesh_group_slice"],{**args,"arguments":[0,1]})
+
+    def test_chunked_point_write_projection(self):
+        w=Worker();s=ExternalSession(w)
+        ident=next(r["id"] for r in s.rows.values() if r["method"]=="mesh_point_write")
+        args={"receiver_id":w.namespace+":e1","arguments":[2000,[1,2,3,4,5,6]]}
+        self.assertTrue(s.invoke(ident,args)["result"]["value"])
+        self.assertEqual(w.last[1],[2000,RealBufferArgument((1.,2.,3.,4.,5.,6.))])
+        for bad in ([0,[]],[0,[1,2]],[0,[True,2,3]],[65535,[1,2,3,4,5,6]],[0,[float("nan"),2,3]],[0,[1]*4098]):
+            with self.assertRaises(ValueError):s.prepare(ident,{**args,"arguments":bad})

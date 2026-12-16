@@ -462,6 +462,10 @@ public:
             if(structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
             return mesh_readers::invoke(scope,method,r,out);
         }
+        if(method==Method::mesh_point_write){
+            if(evaluated()||cache_changed||structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
+            return modeling_owner.write_points(doc,scope,r,out,[&]{graphs.invalidate();tags.invalidate();nested.invalidate();});
+        }
         if(method==Method::resize_polygon){
             if(evaluated()||cache_changed||structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
             return modeling_owner.resize(doc,scope,r,out,[&]{graphs.invalidate();tags.invalidate();nested.invalidate();});
