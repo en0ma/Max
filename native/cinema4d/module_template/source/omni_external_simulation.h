@@ -37,7 +37,7 @@ class TagOwner {
     }
     static bool cache_mode(BaseTag* tag,bool& enabled){
         GeData v;
-        if(!tag->GetParameter(DescID(DescLevel(RIGIDBODY_PBD_CACHE_ENABLE)),v,DESCFLAGS_GET::NONE)||v.GetType()!=DA_LONG)return false;
+        if(!tag->GetParameter(ConstDescID(DescLevel(RIGIDBODY_PBD_CACHE_ENABLE)),v,DESCFLAGS_GET::NONE)||v.GetType()!=DA_LONG)return false;
         enabled=v.GetInt32()!=0;return true;
     }
     static BaseTag* locate(const Scope& scope,const CacheRecord& record){
