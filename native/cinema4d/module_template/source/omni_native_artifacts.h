@@ -4,6 +4,8 @@
 #include "omni_persistent_scene.h"
 #include <filesystem>
 #include <cmath>
+#include <bit>
+#include <string>
 #include <vector>
 
 namespace omni::native_artifacts {
@@ -22,6 +24,27 @@ struct State {
         return true;
     }
 };
+// Versioned snapshot of copied native values, never addresses. Used only
+// with the matching SDK/binary/contract fingerprint and saved document.
+inline std::string encode_state(const State& state) {
+    std::string out="OBS1";
+    for(double value:state.values) {
+        auto bits=std::bit_cast<std::uint64_t>(value);
+        for(unsigned i=0;i<8;++i)out+=static_cast<char>((bits>>(8*i))&255);
+    }
+    return out;
+}
+inline bool decode_state(const std::string& raw,State& state) {
+    state.values.clear();
+    if(raw.size()<12||raw.compare(0,4,"OBS1")!=0||(raw.size()-4)%8||
+       (raw.size()-4)/8>262144)return false;
+    for(std::size_t i=4;i<raw.size();i+=8) {
+        std::uint64_t bits=0;
+        for(unsigned j=0;j<8;++j)bits|=static_cast<std::uint64_t>(static_cast<unsigned char>(raw[i+j]))<<(8*j);
+        if(!state.add(std::bit_cast<double>(bits)))return false;
+    }
+    return true;
+}
 inline bool observe(BaseDocument* doc,std::uint32_t sequence,State& state) {
     state.values.clear();
     if(!doc||doc->GetFps()!=24)return false;

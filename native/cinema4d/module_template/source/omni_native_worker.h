@@ -70,9 +70,9 @@ inline bool supported(const std::string& raw,std::uint32_t sequence) {
     }
     return false;
 }
-inline bool exchange(BaseDocument* doc,const std::string& nonce,const std::string& raw,std::string& result) {
+inline bool exchange(BaseDocument* doc,const std::string& nonce,const std::string& raw,std::string& result,bool resume=false) {
     constexpr char hex[]="0123456789abcdef";
-    std::string challenge="OmniBridge Session Challenge "+nonce+" ";
+    std::string challenge=(resume?"OmniBridge Resume Challenge ":"OmniBridge Session Challenge ")+nonce+" ";
     for(unsigned char b:raw){challenge+=hex[b>>4];challenge+=hex[b&15];}
     std::string receipt;
     if(!persistent_scene_exchange(doc,challenge,receipt))return false;
@@ -95,27 +95,52 @@ inline bool run_native_worker(const std::string& workspace) {
     if(!GeIsMainThread() || GeGetVersionType()!=VERSIONTYPE::COMMANDLINE)return false;
     try {
         const fs::path directory(workspace);
-        if(!directory.is_absolute()||fs::is_symlink(directory)||!fs::is_directory(directory)||!fs::is_empty(directory))return false;
+        if(!directory.is_absolute()||fs::is_symlink(directory)||!fs::is_directory(directory))return false;
         const std::string name=directory.filename().string();
         if(name.size()!=37||name.compare(0,5,"omni-")!=0)return false;
         const std::string nonce=name.substr(5);
         for(char c:nonce)if(rpc_hex(c)<0)return false;
-        // Isolated document, allocated and freed entirely in C++.
-        ScratchDocumentGuard owned;
-        if(!owned.doc)return false;
-        owned.doc->SetFps(24);
-        auto* root=BaseObject::Alloc(Onull);
-        if(!root)return false;
-        owned.doc->InsertObject(root,nullptr,nullptr);
-        root->SetName(maxon::String("OmniBridge Native Scene"));
+        // Resume only from the three fixed, locally staged checkpoint
+        // files. Never load an agent-selected filesystem path.
+        const bool resume=!fs::is_empty(directory);
+        struct Owner { BaseDocument* doc=nullptr; ~Owner(){if(doc)BaseDocument::Free(doc);} } owned;
+        std::uint32_t start=0;
+        if(resume) {
+            std::size_t entries=0;
+            for(const auto& entry:fs::directory_iterator(directory)) {
+                const auto name=entry.path().filename().string();
+                if(++entries>3||entry.is_symlink()||!entry.is_regular_file()||
+                    (name!="resume.c4d"&&name!="resume.state"&&name!="resume.sequence"))return false;
+            }
+            if(entries!=3)return false;
+            std::string raw_sequence,raw_state;
+            const auto source=directory/"resume.c4d";
+            if(!read(directory/"resume.sequence",raw_sequence,4)||raw_sequence.size()!=4||
+               !read(directory/"resume.state",raw_state,4+8*262144)||
+               !fs::file_size(source)||fs::file_size(source)>512ull*1024*1024)return false;
+            start=word(raw_sequence,0);
+            if(!start||start>=ob_scene::scene_limit)return false;
+            owned.doc=LoadDocument(Filename(source.string().c_str()),SCENEFILTER::OBJECTS|SCENEFILTER::MATERIALS,nullptr);
+            native_artifacts::State expected,actual;
+            if(!owned.doc||!native_artifacts::decode_state(raw_state,expected)||
+               !native_artifacts::observe(owned.doc,start,actual)||!expected.equal(actual))return false;
+        } else {
+            owned.doc=BaseDocument::Alloc();
+            if(!owned.doc)return false;
+            owned.doc->SetFps(24);
+            auto* root=BaseObject::Alloc(Onull);
+            if(!root)return false;
+            owned.doc->InsertObject(root,nullptr,nullptr);
+            root->SetName(maxon::String("OmniBridge Native Scene"));
+        }
         // The bounded managed dispatcher operates on an explicitly owned
         // document. No active UI document is used.
-        if(!publish(directory/"ready","OBN1 "+nonce+" "+std::to_string(GetC4DVersion())))return false;
+        if(!publish(directory/"ready","OBN1 "+nonce+" "+std::to_string(GetC4DVersion())+" "+std::to_string(start)))return false;
         using Clock=std::chrono::steady_clock;
         auto deadline=Clock::now()+std::chrono::minutes(5);
         native_artifacts::State undo_state;
         bool undo_active=false;
-        for(std::uint32_t seq=1;seq<=ob_scene::scene_limit;) {
+        for(std::uint32_t seq=start+1;seq<=ob_scene::scene_limit;) {
             if(Clock::now()>=deadline)return false;
             const auto stop=directory/"stop";
             if(fs::exists(stop)||fs::is_symlink(stop)) {
@@ -132,7 +157,7 @@ inline bool run_native_worker(const std::string& workspace) {
             const auto op=raw.compare(0,4,"OB01")==0?word(raw,8):0;
             native_artifacts::State candidate;
             if(op==33 && !undo_active && !native_artifacts::observe(owned.doc,seq,candidate))return false;
-            if(!exchange(owned.doc,nonce,raw,result))return false;
+            if(!exchange(owned.doc,nonce,raw,result,resume&&seq==start+1))return false;
             const bool success=result.compare(0,4,"OB01")==0 && word(result,8)==0;
             if(success) {
                 if(op==33) {undo_state=std::move(candidate);undo_active=true;}
@@ -142,7 +167,12 @@ inline bool run_native_worker(const std::string& workspace) {
                     if(!undo_active||!native_artifacts::observe(owned.doc,seq,restored)||!undo_state.equal(restored))return false;
                     undo_active=false;
                 }
-                if(op==10 && (undo_active||!native_artifacts::save_verified(owned.doc,directory,seq)))return false;
+                if(op==10) {
+                    native_artifacts::State saved;
+                    if(undo_active||!native_artifacts::save_verified(owned.doc,directory,seq)||
+                       !native_artifacts::observe(owned.doc,seq,saved)||
+                       !publish(directory/"scene.state",native_artifacts::encode_state(saved)))return false;
+                }
                 if(op==36 && !native_artifacts::preview_verified(owned.doc,directory,seq,word(raw,12),word(raw,16),word(raw,20)))return false;
             }
             if(!publish(directory/(std::to_string(seq)+".response"),result))return false;

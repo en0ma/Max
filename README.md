@@ -63,3 +63,7 @@ Run the credential-free registry, C++ fixture, compiler and transport tests thro
 See [the current native-only roadmap](docs/cinema4d-agent-roadmap.md) and [architecture diagrams](docs/architecture/README.md) (historical diagrams may show the retired host path).
 
 The target remains broad public SDK parity through shared binding, resource, property, reflection and command execution infrastructure, rather than one wrapper per creative workflow.
+
+### Native managed checkpoint resume
+
+A successful native save publishes an independently observed bounded state snapshot alongside the .c4d artifact and an immutable manifest bound to the SDK archive, native plugin hash, host version, catalog digest, logical scene namespace and consumed sequence. A trusted local operator may pass `--resume <checkpoint-directory>` to start a new native process, stage verified bytes in its private workspace and independently compare the loaded scene against the snapshot before admitting further calls. The transport nonce changes, but durable managed resource IDs and sequence remain continuous. This is managed-document resume only, not arbitrary external document import or licensed acceptance evidence.

@@ -20,3 +20,5 @@ The C++ plugin is the only SDK execution engine. External Python may handle disc
 7. Independently verify licensed cumulative scene, graph, simulation and document preservation conformance before production admission.
 
 The managed runtime is a bounded subset, not UI parity or unrestricted SDK authority. The removal of legacy Python SDK code intentionally removes those unported execution routes rather than claiming native parity. Existing public API exposure remains subject to SDK availability, context, ownership and versioned evidence.
+
+Native managed checkpoint resume is now wired to the existing native session ledger. The copied-state snapshot and saved document are checked on restart, preserving durable logical IDs and monotonic allocation sequence. Arbitrary external documents and unobserved graph/solver state are still outside the verified snapshot contract.

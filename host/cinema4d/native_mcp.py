@@ -34,12 +34,14 @@ def publish(path,data):
     temporary.rename(path)
 
 class NativeProcess:
-    def __init__(self,directory,process,*,timeout=60):
+    def __init__(self,directory,process,*,timeout=60,checkpoint=None):
         self.directory=Path(directory)
         if not re.fullmatch(r"omni-[a-f0-9]{32}",self.directory.name):
             raise ValueError("invalid native workspace")
         self.nonce=self.directory.name[5:]
-        self.process=process;self.timeout=timeout;self.sequence=0;self.failed=False
+        self.process=process;self.timeout=timeout;self.checkpoint=checkpoint;self.identity=None
+        self.namespace=checkpoint["namespace"] if checkpoint else self.nonce
+        self.sequence=checkpoint["sequence"] if checkpoint else 0;self.failed=False
         self.lock=RLock();self.preview=None;self.scene=None
     def wait(self,name,limit):
         path=self.directory/name
@@ -55,8 +57,9 @@ class NativeProcess:
             time.sleep(.02)
     def ready(self):
         data=self.wait("ready",128).decode("ascii")
-        match=re.fullmatch("OBN1 "+self.nonce+r" ([1-9][0-9]{0,15})",data)
-        if match is None:raise RuntimeError("native startup identity mismatch")
+        match=re.fullmatch("OBN1 "+self.nonce+r" ([1-9][0-9]{0,15}) (0|[1-9][0-9]{0,3})",data)
+        if match is None or int(match.group(2))!=self.sequence or (self.checkpoint and match.group(1)!=self.checkpoint["identity"][1]):
+            raise RuntimeError("native startup identity mismatch")
         return match.group(1)
     def execute(self,raw):
         with self.lock:
@@ -83,6 +86,10 @@ class NativeProcess:
                         raise RuntimeError("missing native verified scene")
                     with path.open("rb") as stream:sha=hashlib.file_digest(stream,"sha256").hexdigest()
                     self.scene={"sha256":sha,"path":str(path)}
+                    if self.identity is not None:
+                        from host.cinema4d.native_checkpoints import publish
+                        publish(self.directory,self.identity,self.namespace,seq)
+                        self.scene["checkpoint"]=str(self.directory/"checkpoint.json")
                 return result
             except Exception:
                 self.failed=True
@@ -109,7 +116,7 @@ class NativeProcess:
 class Session:
     def __init__(self,worker,manifest,identity):
         self.worker=worker;self.lock=worker.lock
-        self.owner=SceneOwner(worker.execute,manifest,identity)
+        self.owner=SceneOwner(worker.execute,manifest,identity,start_sequence=worker.sequence)
     def exchange(self,raw):
         result=self.owner.execute(raw)
         return result,self.worker.preview
@@ -130,14 +137,20 @@ def launch(args):
     directory=workspace/("omni-"+secrets.token_hex(16))
     if not str(directory).isascii():raise ValueError("ASCII native workspace required")
     directory.mkdir(mode=0o700)
+    checkpoint=None
+    if getattr(args,"resume",None) is not None:
+        from host.cinema4d.native_checkpoints import load,stage
+        checkpoint=load(args.resume,manifest["sdk_archive_sha256"],binary_hash)
+        stage(args.resume,directory,checkpoint)
     env={**rpc.child_environment(os.environ),"g_additionalModulePath":str(module)}
     with tempfile.TemporaryFile() as log:
         process=subprocess.Popen([str(exe),"-omnibridge-native-lab",str(directory)],env=env,
             stdin=subprocess.DEVNULL,stdout=log,stderr=log)
-        worker=NativeProcess(directory,process)
+        worker=NativeProcess(directory,process,checkpoint=checkpoint)
         try:
             version=worker.ready()
-            yield worker,manifest,(manifest["sdk_archive_sha256"],version,binary_hash)
+            worker.identity=(manifest["sdk_archive_sha256"],version,binary_hash)
+            yield worker,manifest,worker.identity
         finally:
             worker.close()
 
@@ -149,8 +162,10 @@ def main():
     parser.add_argument("--archive",type=Path,required=True)
     parser.add_argument("--workspace",type=Path,required=True)
     parser.add_argument("--confirm-authorized-host",action="store_true")
+    parser.add_argument("--resume",type=Path,help="Trusted local native checkpoint directory")
     parser.add_argument("--acceptance",action="store_true",help="Run existing managed MCP conformance instead of serving stdio")
     args=parser.parse_args()
+    if args.acceptance and args.resume:parser.error("fresh scene required for acceptance")
     with launch(args) as (worker,manifest,identity):
         if args.acceptance:
             report=rpc.run_exchange(worker.execute,sys.executable,
@@ -167,6 +182,6 @@ def main():
             from host.cinema4d.scene_mcp import register
             server=FastMCP("OmniBridge native-only acceptance")
             session=Session(worker,manifest,identity)
-            register(server,session,manifest,namespace=worker.nonce,enabled_opcodes=enabled_opcodes(manifest))
+            register(server,session,manifest,start_sequence=worker.sequence,namespace=worker.namespace,enabled_opcodes=enabled_opcodes(manifest))
             server.run(transport="stdio")
 if __name__=="__main__":main()
