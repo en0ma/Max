@@ -7,6 +7,7 @@
 #include <cmath>
 #include <type_traits>
 #include "omni_owned_resource.h"
+#include "omni_native_call.h"
 namespace ob_owned {
 using namespace cinema;
 inline void free_BaseMaterial(BaseMaterial*& p) { BaseMaterial::Free(p); }
@@ -238,17 +239,40 @@ inline int omni_BaseContainer_GetFloat(const Obj* obj, std::int32_t a0, double a
     return 1;
 }
 }
+namespace ob_native {
+using Receivers = std::variant<const cinema::BaseObject*, const cinema::PointObject*, const cinema::PolygonObject*, const cinema::BaseDocument*, const cinema::BaseTime*, const cinema::BaseContainer*>;
+using Route = omni::native_call::Route<Receivers>;
+inline constexpr Route routes[] = {
+    {"BaseObject::GetRelPos() const -> Vector", &omni::native_call::Binding<ob_scene_BaseObject_GetRelPos::omni_BaseObject_GetRelPos, cinema::BaseObject, double, 3>::invoke<Receivers>},
+    {"BaseObject::GetAbsPos() const -> Vector", &omni::native_call::Binding<ob_scene_BaseObject_GetAbsPos::omni_BaseObject_GetAbsPos, cinema::BaseObject, double, 3>::invoke<Receivers>},
+    {"BaseObject::GetRelRot() const -> Vector", &omni::native_call::Binding<ob_scene_BaseObject_GetRelRot::omni_BaseObject_GetRelRot, cinema::BaseObject, double, 3>::invoke<Receivers>},
+    {"BaseObject::GetRelScale() const -> Vector", &omni::native_call::Binding<ob_scene_BaseObject_GetRelScale::omni_BaseObject_GetRelScale, cinema::BaseObject, double, 3>::invoke<Receivers>},
+    {"PointObject::GetPointCount() const -> Int32", &omni::native_call::Binding<ob_scene_PointObject_GetPointCount::omni_PointObject_GetPointCount, cinema::PointObject, std::int32_t, 1>::invoke<Receivers>},
+    {"PolygonObject::GetPolygonCount() const -> Int32", &omni::native_call::Binding<ob_scene_PolygonObject_GetPolygonCount::omni_PolygonObject_GetPolygonCount, cinema::PolygonObject, std::int32_t, 1>::invoke<Receivers>},
+    {"BaseDocument::GetFps() const -> Int32", &omni::native_call::Binding<ob_scene_BaseDocument_GetFps::omni_BaseDocument_GetFps, cinema::BaseDocument, std::int32_t, 1>::invoke<Receivers>},
+    {"BaseObject::GetMg() const -> Matrix", &omni::native_call::Binding<ob_scene_BaseObject_GetMg::omni_BaseObject_GetMg, cinema::BaseObject, double, 12>::invoke<Receivers>},
+    {"BaseObject::GetMl() const -> const Matrix&", &omni::native_call::Binding<ob_scene_BaseObject_GetMl::omni_BaseObject_GetMl, cinema::BaseObject, double, 12>::invoke<Receivers>},
+    {"BaseObject::GetRelMl() const -> Matrix", &omni::native_call::Binding<ob_scene_BaseObject_GetRelMl::omni_BaseObject_GetRelMl, cinema::BaseObject, double, 12>::invoke<Receivers>},
+    {"BaseTime::Get() const -> Float", &omni::native_call::Binding<ob_scene_BaseTime_Get::omni_BaseTime_Get, cinema::BaseTime, double, 1>::invoke<Receivers>},
+    {"BaseContainer::GetInt32(Int32,Int32) const -> Int32", &omni::native_call::Binding<ob_scene_BaseContainer_GetInt32::omni_BaseContainer_GetInt32, cinema::BaseContainer, std::int32_t, 1, std::int32_t, std::int32_t>::invoke<Receivers>},
+    {"BaseContainer::GetFloat(Int32,Float) const -> Float", &omni::native_call::Binding<ob_scene_BaseContainer_GetFloat::omni_BaseContainer_GetFloat, cinema::BaseContainer, double, 1, std::int32_t, double>::invoke<Receivers>},
+};
+template<class Out,std::size_t Count>
+inline bool read(std::string_view signature,const Receivers& receiver,std::initializer_list<omni::native_call::Scalar> args,Out* out,std::size_t capacity) {
+    return omni::native_call::copy_read<Out,Count>(std::span<const Route>(routes),signature,receiver,args,out,capacity);
+}
+}
 namespace ob_scene {
 constexpr std::uint32_t scene_limit = 1024;
 inline bool readback(std::uint32_t opcode,const cinema::BaseObject* object,double* out) {
     switch(opcode) {
-    case 5: return ob_scene_BaseObject_GetRelPos::omni_BaseObject_GetRelPos(object,out,3)!=0;
-    case 6: return ob_scene_BaseObject_GetRelPos::omni_BaseObject_GetRelPos(object,out,3)!=0;
-    case 11: return ob_scene_BaseObject_GetAbsPos::omni_BaseObject_GetAbsPos(object,out,3)!=0;
-    case 12: return ob_scene_BaseObject_GetRelRot::omni_BaseObject_GetRelRot(object,out,3)!=0;
-    case 13: return ob_scene_BaseObject_GetRelRot::omni_BaseObject_GetRelRot(object,out,3)!=0;
-    case 14: return ob_scene_BaseObject_GetRelScale::omni_BaseObject_GetRelScale(object,out,3)!=0;
-    case 15: return ob_scene_BaseObject_GetRelScale::omni_BaseObject_GetRelScale(object,out,3)!=0;
+    case 5: return ob_native::read<double,3>("BaseObject::GetRelPos() const -> Vector",object,{},out,3);
+    case 6: return ob_native::read<double,3>("BaseObject::GetRelPos() const -> Vector",object,{},out,3);
+    case 11: return ob_native::read<double,3>("BaseObject::GetAbsPos() const -> Vector",object,{},out,3);
+    case 12: return ob_native::read<double,3>("BaseObject::GetRelRot() const -> Vector",object,{},out,3);
+    case 13: return ob_native::read<double,3>("BaseObject::GetRelRot() const -> Vector",object,{},out,3);
+    case 14: return ob_native::read<double,3>("BaseObject::GetRelScale() const -> Vector",object,{},out,3);
+    case 15: return ob_native::read<double,3>("BaseObject::GetRelScale() const -> Vector",object,{},out,3);
     default: return false;
     }
 }
@@ -290,17 +314,17 @@ inline ScalarReadStatus scalar_read(std::uint32_t opcode,const cinema::BaseDocum
         if(!id) return ScalarReadStatus::invalid;
         if(!object) return ScalarReadStatus::stale;
         if(kind!=7 && kind!=8) return ScalarReadStatus::invalid;
-        if(!ob_scene_PointObject_GetPointCount::omni_PointObject_GetPointCount(static_cast<const cinema::PointObject*>(object),&value,1) || value<2 || value>16) return ScalarReadStatus::uncertain;
+        if(!ob_native::read<std::int32_t,1>("PointObject::GetPointCount() const -> Int32",static_cast<const cinema::PointObject*>(object),{},&value,1) || value<2 || value>16) return ScalarReadStatus::uncertain;
         break;
     case 37:
         if(!id) return ScalarReadStatus::invalid;
         if(!object) return ScalarReadStatus::stale;
         if(kind!=7) return ScalarReadStatus::invalid;
-        if(!ob_scene_PolygonObject_GetPolygonCount::omni_PolygonObject_GetPolygonCount(static_cast<const cinema::PolygonObject*>(object),&value,1) || value<0 || value>14) return ScalarReadStatus::uncertain;
+        if(!ob_native::read<std::int32_t,1>("PolygonObject::GetPolygonCount() const -> Int32",static_cast<const cinema::PolygonObject*>(object),{},&value,1) || value<0 || value>14) return ScalarReadStatus::uncertain;
         break;
     case 38:
         if(id || !doc) return ScalarReadStatus::invalid;
-        if(!ob_scene_BaseDocument_GetFps::omni_BaseDocument_GetFps(doc,&value,1) || value<1 || value>240) return ScalarReadStatus::uncertain;
+        if(!ob_native::read<std::int32_t,1>("BaseDocument::GetFps() const -> Int32",doc,{},&value,1) || value<1 || value>240) return ScalarReadStatus::uncertain;
         break;
     default: return ScalarReadStatus::invalid;
     }
@@ -325,7 +349,7 @@ inline ScalarReadStatus numeric_read(std::uint32_t opcode,const cinema::BaseObje
         if(!id || frame) return ScalarReadStatus::invalid;
         if(!object) return ScalarReadStatus::stale;
         count=12;
-        if(!ob_scene_BaseObject_GetMg::omni_BaseObject_GetMg(object,values.data(),count)) return ScalarReadStatus::uncertain;
+        if(!ob_native::read<double,12>("BaseObject::GetMg() const -> Matrix",object,{},values.data(),count)) return ScalarReadStatus::uncertain;
         for(std::uint32_t i=0;i<count;++i) if(!std::isfinite(values[i]) || values[i]<-1000000000 || values[i]>1000000000) return ScalarReadStatus::uncertain;
         return ScalarReadStatus::ok;
     }
@@ -333,7 +357,7 @@ inline ScalarReadStatus numeric_read(std::uint32_t opcode,const cinema::BaseObje
         if(!id || frame) return ScalarReadStatus::invalid;
         if(!object) return ScalarReadStatus::stale;
         count=12;
-        if(!ob_scene_BaseObject_GetMl::omni_BaseObject_GetMl(object,values.data(),count)) return ScalarReadStatus::uncertain;
+        if(!ob_native::read<double,12>("BaseObject::GetMl() const -> const Matrix&",object,{},values.data(),count)) return ScalarReadStatus::uncertain;
         for(std::uint32_t i=0;i<count;++i) if(!std::isfinite(values[i]) || values[i]<-1000000000 || values[i]>1000000000) return ScalarReadStatus::uncertain;
         return ScalarReadStatus::ok;
     }
@@ -341,7 +365,7 @@ inline ScalarReadStatus numeric_read(std::uint32_t opcode,const cinema::BaseObje
         if(!id || frame) return ScalarReadStatus::invalid;
         if(!object) return ScalarReadStatus::stale;
         count=12;
-        if(!ob_scene_BaseObject_GetRelMl::omni_BaseObject_GetRelMl(object,values.data(),count)) return ScalarReadStatus::uncertain;
+        if(!ob_native::read<double,12>("BaseObject::GetRelMl() const -> Matrix",object,{},values.data(),count)) return ScalarReadStatus::uncertain;
         for(std::uint32_t i=0;i<count;++i) if(!std::isfinite(values[i]) || values[i]<-1000000000 || values[i]>1000000000) return ScalarReadStatus::uncertain;
         return ScalarReadStatus::ok;
     }
@@ -349,7 +373,7 @@ inline ScalarReadStatus numeric_read(std::uint32_t opcode,const cinema::BaseObje
         if(id || frame>240) return ScalarReadStatus::invalid;
         const cinema::BaseTime time(static_cast<cinema::Int32>(frame),24);
         count=1;
-        if(!ob_scene_BaseTime_Get::omni_BaseTime_Get(&time,values.data(),count)) return ScalarReadStatus::uncertain;
+        if(!ob_native::read<double,1>("BaseTime::Get() const -> Float",&time,{},values.data(),count)) return ScalarReadStatus::uncertain;
         for(std::uint32_t i=0;i<count;++i) if(!std::isfinite(values[i]) || values[i]<0 || values[i]>10) return ScalarReadStatus::uncertain;
         return ScalarReadStatus::ok;
     }
@@ -364,7 +388,7 @@ inline ScalarReadStatus numeric_read(std::uint32_t opcode,const cinema::BaseObje
         if(!data || data->GetType()!=DA_LONG) return ScalarReadStatus::invalid;
         count=1;
         std::int32_t value=0;
-        if(!ob_scene_BaseContainer_GetInt32::omni_BaseContainer_GetInt32(container,p.id,-1,&value,1)) return ScalarReadStatus::uncertain;
+        if(!ob_native::read<std::int32_t,1>("BaseContainer::GetInt32(Int32,Int32) const -> Int32",container,{std::int32_t(p.id),std::int32_t(-1)},&value,1)) return ScalarReadStatus::uncertain;
         values[0]=static_cast<double>(value);
         if(!std::isfinite(values[0]) || values[0]*p.factor<p.minimum-1e-5 || values[0]*p.factor>p.maximum+1e-5) return ScalarReadStatus::uncertain;
         return ScalarReadStatus::ok;
@@ -379,7 +403,7 @@ inline ScalarReadStatus numeric_read(std::uint32_t opcode,const cinema::BaseObje
         const auto* data=container->GetDataPointer(p.id);
         if(!data || data->GetType()!=DA_REAL) return ScalarReadStatus::invalid;
         count=1;
-        if(!ob_scene_BaseContainer_GetFloat::omni_BaseContainer_GetFloat(container,p.id,-1.0,values.data(),1)) return ScalarReadStatus::uncertain;
+        if(!ob_native::read<double,1>("BaseContainer::GetFloat(Int32,Float) const -> Float",container,{std::int32_t(p.id),-1.0},values.data(),1)) return ScalarReadStatus::uncertain;
         if(!std::isfinite(values[0]) || values[0]*p.factor<p.minimum-1e-5 || values[0]*p.factor>p.maximum+1e-5) return ScalarReadStatus::uncertain;
         return ScalarReadStatus::ok;
     }

@@ -1,0 +1,80 @@
+#pragma once
+// SDK-independent typed native reader ABI. Receiver pointers are resolved
+// by a trusted owner before invocation; the wire never carries a pointer.
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <span>
+#include <string_view>
+#include <variant>
+#include <algorithm>
+#include <cstddef>
+#include <type_traits>
+#include <utility>
+#include <initializer_list>
+
+namespace omni::native_call {
+using Scalar = std::variant<std::int32_t,double>;
+using Result = std::variant<std::monostate,std::array<std::int32_t,1>,
+    std::array<double,1>,std::array<double,3>,std::array<double,12>>;
+enum class Status { ok, unknown_signature, invalid_receiver, invalid_arguments, failed };
+
+template<class Receivers>
+struct Route {
+    std::string_view signature;
+    Status (*invoke)(const Receivers&,std::span<const Scalar>,Result&);
+};
+template<class T>
+inline bool valid_arg(const Scalar& value) {
+    const auto* item=std::get_if<T>(&value);
+    if(!item) return false;
+    if constexpr (std::is_same_v<T,double>) return std::isfinite(*item);
+    return true;
+}
+template<auto Function,class Receiver,class Out,std::size_t Count,class... Args>
+struct Binding {
+    template<class Receivers,std::size_t... I>
+    static Status run(const Receivers& receiver,std::span<const Scalar> args,Result& result,
+                      std::index_sequence<I...>) {
+        const auto* object=std::get_if<const Receiver*>(&receiver);
+        if(!object || !*object) return Status::invalid_receiver;
+        if(args.size()!=sizeof...(Args) || !(valid_arg<Args>(args[I]) && ...))
+            return Status::invalid_arguments;
+        std::array<Out,Count> value{};
+        if(!Function(*object,std::get<Args>(args[I])...,value.data(),static_cast<std::uint32_t>(Count)))
+            return Status::failed;
+        if constexpr (std::is_same_v<Out,double>)
+            for(const auto item:value) if(!std::isfinite(item)) return Status::failed;
+        result=value;
+        return Status::ok;
+    }
+    template<class Receivers>
+    static Status invoke(const Receivers& receiver,std::span<const Scalar> args,Result& result) {
+        return run(receiver,args,result,std::index_sequence_for<Args...>{});
+    }
+};
+template<class Receivers>
+inline Status dispatch(std::span<const Route<Receivers>> routes,std::string_view signature,
+                       const Receivers& receiver,std::span<const Scalar> args,Result& result) {
+    result=std::monostate{};
+    const Route<Receivers>* found=nullptr;
+    for(const auto& route:routes) if(route.signature==signature) {
+        if(found) return Status::failed; // ambiguous manifests fail closed
+        found=&route;
+    }
+    return found?found->invoke(receiver,args,result):Status::unknown_signature;
+}
+template<class Out,std::size_t Count,class Receivers>
+inline bool copy_read(std::span<const Route<Receivers>> routes,std::string_view signature,
+                      const Receivers& receiver,std::initializer_list<Scalar> args,
+                      Out* out,std::size_t capacity) {
+    if(!out || capacity<Count) return false;
+    Result result{};
+    if(dispatch(routes,signature,receiver,std::span<const Scalar>(args.begin(),args.size()),result)!=Status::ok)
+        return false;
+    const auto* value=std::get_if<std::array<Out,Count>>(&result);
+    if(!value) return false;
+    std::copy(value->begin(),value->end(),out);
+    return true;
+}
+}

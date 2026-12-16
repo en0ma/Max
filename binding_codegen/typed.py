@@ -174,9 +174,34 @@ def ownership_bindings():
                       f"    return Owned{owner}({cls}::Alloc({values}));","}"])
     return "\n".join(lines+["}"])+"\n"
 
+def native_reader_table(contracts):
+    """One typed dispatch table keyed by exact SDK signature, not scene opcode."""
+    from capability_registry.registry import signature
+    unique=list(dict.fromkeys(contracts))
+    receivers=list(dict.fromkeys(c[0] for c in unique))
+    lines=["namespace ob_native {",
+        "using Receivers = std::variant<"+", ".join("const cinema::"+c+"*" for c in receivers)+">;",
+        "using Route = omni::native_call::Route<Receivers>;",
+        "inline constexpr Route routes[] = {"]
+    for cls,method,ret,wire,args in unique:
+        out,count=WIRE[wire]
+        if any(a not in ("Int32","Float") for a in args):raise ValueError("unsupported native reader ABI argument")
+        types=["std::int32_t" if a=="Int32" else "double" for a in args]
+        binding=", ".join(["ob_scene_"+cls+"_"+method+"::omni_"+cls+"_"+method,"cinema::"+cls,out,str(count),*types])
+        lines.append(f'    {{"{signature(cls,method,ret,args)}", &omni::native_call::Binding<{binding}>::invoke<Receivers>}},')
+    lines+=["};","template<class Out,std::size_t Count>",
+            "inline bool read(std::string_view signature,const Receivers& receiver,std::initializer_list<omni::native_call::Scalar> args,Out* out,std::size_t capacity) {",
+            "    return omni::native_call::copy_read<Out,Count>(std::span<const Route>(routes),signature,receiver,args,out,capacity);",
+            "}","}"]
+    return "\n".join(lines)+"\n"
+
 def scene_header():
     """Generate exact typed getter/setter bindings and vector codec dispatch."""
     from capability_registry.scene_catalog import contracts, vector_codec, SCENE_LIMIT
+    from capability_registry.registry import signature
+    def native_read(c,receiver,args,out,capacity):
+        typ,count=WIRE[c[3]]
+        return f'ob_native::read<{typ},{count}>("{signature(c[0],c[1],c[2],c[4])}",{receiver},{{{args}}},{out},{capacity})'
     routes=scene_bindings()
     scalar_routes=scene_scalar_bindings()
     numeric_routes=scene_numeric_bindings()
@@ -189,7 +214,7 @@ def scene_header():
         wrappers.append(text.replace("namespace "+ns, "namespace ob_scene_"+contract[0]+"_"+contract[1]).replace('extern "C" __declspec(dllexport) int '+symbol,'inline int '+symbol))
     lines=["namespace ob_scene {",f"constexpr std::uint32_t scene_limit = {SCENE_LIMIT};","inline bool readback(std::uint32_t opcode,const cinema::BaseObject* object,double* out) {","    switch(opcode) {"]
     for op,c in routes:
-        lines.append(f"    case {op}: return ob_scene_{c[0]}_{c[1]}::omni_{c[0]}_{c[1]}(object,out,3)!=0;")
+        lines.append(f"    case {op}: return {native_read(c,'object','','out','3')};")
     lines+=["    default: return false;","    }","}","using Setter = void (cinema::BaseObject::*)(const cinema::Vector&);","inline Setter setter(std::uint32_t opcode) {","    switch(opcode) {"]
     for op,method in setters:
         lines.append(f"    case {op}: return static_cast<Setter>(&cinema::BaseObject::{method});")
@@ -219,7 +244,7 @@ def scene_header():
             check=" && ".join(f"kind!={k}" for k in meta["kinds"])
             lines.append(f"        if({check}) return ScalarReadStatus::invalid;")
             receiver=f"static_cast<const cinema::{cls}*>(object)"
-        lines.append(f"        if(!ob_scene_{cls}_{method}::omni_{cls}_{method}({receiver},&value,1) || value<{meta['minimum']} || value>{meta['maximum']}) return ScalarReadStatus::uncertain;")
+        lines.append(f"        if(!{native_read(c,receiver,'','&value','1')} || value<{meta['minimum']} || value>{meta['maximum']}) return ScalarReadStatus::uncertain;")
         lines+=["        break;"]
     lines+=["    default: return ScalarReadStatus::invalid;","    }","    out=static_cast<std::uint32_t>(value);","    return ScalarReadStatus::ok;","}"]
     lines+=["inline bool numeric_operation(std::uint32_t opcode) {","    switch(opcode) {"]
@@ -253,15 +278,15 @@ def scene_header():
                     "        count=1;"]
             if c[3]=="i32":
                 lines+=["        std::int32_t value=0;",
-                        f"        if(!ob_scene_{cls}_{method}::omni_{cls}_{method}(container,p.id,-1,&value,1)) return ScalarReadStatus::uncertain;",
+                        f"        if(!{native_read(c,'container','std::int32_t(p.id),std::int32_t(-1)','&value','1')}) return ScalarReadStatus::uncertain;",
                         "        values[0]=static_cast<double>(value);"]
             else:
-                lines.append(f"        if(!ob_scene_{cls}_{method}::omni_{cls}_{method}(container,p.id,-1.0,values.data(),1)) return ScalarReadStatus::uncertain;")
+                lines.append(f"        if(!{native_read(c,'container','std::int32_t(p.id),-1.0','values.data()','1')}) return ScalarReadStatus::uncertain;")
             lines+=["        if(!std::isfinite(values[0]) || values[0]*p.factor<p.minimum-1e-5 || values[0]*p.factor>p.maximum+1e-5) return ScalarReadStatus::uncertain;",
                     "        return ScalarReadStatus::ok;","    }"]
             continue
         lines.append(f"        count={meta['count']};")
-        lines.append(f"        if(!ob_scene_{cls}_{method}::omni_{cls}_{method}({receiver},values.data(),count)) return ScalarReadStatus::uncertain;")
+        lines.append(f"        if(!{native_read(c,receiver,'','values.data()','count')}) return ScalarReadStatus::uncertain;")
         lines.append(f"        for(std::uint32_t i=0;i<count;++i) if(!std::isfinite(values[i]) || values[i]<{meta['minimum']} || values[i]>{meta['maximum']}) return ScalarReadStatus::uncertain;")
         lines+=["        return ScalarReadStatus::ok;","    }"]
     lines+=["    default: return ScalarReadStatus::invalid;","    }","}"]
@@ -273,7 +298,7 @@ def scene_header():
     for op,c in resource_routes:
         lines.append(f"    case {op}: return static_cast<ResourceGetter>(&cinema::BaseObject::{c[1]});")
     lines+=["    default: return nullptr;","    }","}","}"]
-    return "#pragma once\n// Generated by binding_codegen.typed.scene_header; do not edit.\n"+HEADER+'#include "omni_scene_vector_codec.h"\n#include "omni_generated_scalar_parameters.h"\n#include <cmath>\n#include <type_traits>\n#include "omni_owned_resource.h"\n'+ownership_bindings()+"".join(wrappers)+"\n".join(lines)+"\n"
+    return "#pragma once\n// Generated by binding_codegen.typed.scene_header; do not edit.\n"+HEADER+'#include "omni_scene_vector_codec.h"\n#include "omni_generated_scalar_parameters.h"\n#include <cmath>\n#include <type_traits>\n#include "omni_owned_resource.h"\n#include "omni_native_call.h"\n'+ownership_bindings()+"".join(wrappers)+native_reader_table([c for _,c in routes+scalar_routes+numeric_routes])+"\n".join(lines)+"\n"
 
 
 def scalar_parameter_header():
