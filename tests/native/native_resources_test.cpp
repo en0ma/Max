@@ -36,7 +36,7 @@ int main(){
     const auto detached=[](const Doc*,const Owned& v){return bool(v);};
     ResourceValue own;
     assert(mixed.issue(&a,Factory::allocate(9),detached,own)==Status::ok&&mixed.holds<Owned>(&a));
-    assert(mixed.inspect(&a,own,detached,[](const Owned& v){return v.get()->value==9;})==Status::ok);
+    assert(mixed.inspect<Owned>(&a,own,detached,[](const Owned& v){return v.get()->value==9;})==Status::ok);
     std::optional<Owned> extracted;
     assert(mixed.take(&b,own,detached,extracted)==Status::invalid_receiver&&!extracted);
     assert(mixed.take(&a,own,detached,extracted)==Status::ok&&extracted&&*extracted);

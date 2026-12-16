@@ -205,9 +205,9 @@ public:
                 CacheLease value{};
                 if(leases.resolve(doc,ResourceValue{r.receiver},current,value)==Status::ok)target=value.pointer;
                 else {
-                    if(leases.inspect(doc,ResourceValue{r.receiver},detached_object,[&](const DetachedObject& v){
+                    if(leases.inspect<DetachedObject>(doc,ResourceValue{r.receiver},detached_object,[&](const DetachedObject& v){
                         out=std::array<std::int32_t,1>{v.get()->GetType()};return true;})==Status::ok)return Status::ok;
-                    return leases.inspect(doc,ResourceValue{r.receiver},detached_material,[&](const DetachedMaterial& v){
+                    return leases.inspect<DetachedMaterial>(doc,ResourceValue{r.receiver},detached_material,[&](const DetachedMaterial& v){
                         out=std::array<std::int32_t,1>{v.get()->GetType()};return true;});
                 }
             }

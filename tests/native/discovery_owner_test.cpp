@@ -31,7 +31,7 @@ int main() {
     const Policy rows[]={p,p};
     assert(find(rows,p.id)==nullptr);
     const MutationPolicy mutation{"ob:writer","ob:getter",Value::real,3,-8,8,-10,10};
-    request.arguments[0]=native_call::VectorValue{1,2,3};
+    request.count=1;request.arguments[0]=native_call::VectorValue{1,2,3};
     native_call::Result wanted;
     assert(desired(mutation,request,wanted));
     assert(matches(mutation,wanted,native_call::Result{native_call::VectorValue{1,2,3}}));
