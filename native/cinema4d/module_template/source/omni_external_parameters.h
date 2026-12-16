@@ -70,8 +70,8 @@ class ParameterOwner {
         if(dtype==DTYPE_STRING&&value.GetType()==DA_STRING){
             const auto converted=omni::convert_text(value.GetString());
             if(converted.kind!=omni::ValueKind::text||converted.text_size>TextValue::max_size)return false;
-            TextValue text{std::string(converted.text.data(),converted.text_size)};
-            if(!native_call::valid_text(text))return false;
+            native_call::Utf8Value text{std::string(converted.text.data(),converted.text_size)};
+            if(!native_call::valid_utf8(text))return false;
             out=std::move(text);return true;
         }
         return false;
@@ -130,8 +130,12 @@ class ParameterOwner {
             for(auto x:v)if(std::abs(x)>1e12||(dtype==DTYPE_COLOR&&(x<0||x>1)))return false;
             result=GeData(Vector(v[0],v[1],v[2]));return true;
         }
-        if(dtype==DTYPE_STRING&&valid_arg<TextValue>(scalar)){
-            result=GeData(maxon::String(std::get<TextValue>(scalar).value.c_str()));return true;
+        if(dtype==DTYPE_STRING&&(valid_arg<TextValue>(scalar)||valid_arg<native_call::Utf8Value>(scalar))){
+            const auto& text=std::holds_alternative<TextValue>(scalar)?std::get<TextValue>(scalar).value:std::get<native_call::Utf8Value>(scalar).value;
+            maxon::String value(text.c_str());
+            const auto roundtrip=omni::convert_text(value);
+            if(roundtrip.kind!=omni::ValueKind::text||std::string(roundtrip.text.data(),roundtrip.text_size)!=text)return false;
+            result=GeData(value);return true;
         }
         return false;
     }

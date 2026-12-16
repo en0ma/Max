@@ -46,3 +46,20 @@ class ExternalParameterTests(unittest.TestCase):
         header=RESULT_HEADER.pack(b"OR03",1,bytes.fromhex(ident[3:]),1,0,11)
         self.assertEqual(decode_result(req,header+struct.pack("<2d",1,24)),[TimeArgument(1,24)])
         with self.assertRaises(ValueError):decode_result(req,header+struct.pack("<2d",1,0))
+
+
+    def test_authored_utf8_is_not_an_sdk_identifier(self):
+        from host.cinema4d.native_wire import Utf8Argument,encode_request,decode_result,RESULT_HEADER
+        import struct
+        item={"kind":"text","value":"Àṣẹ 日本語 🌍"}
+        self.assertTrue(ExternalSession.valid_parameter(item))
+        self.assertEqual(ExternalSession.encode_parameter(item),Utf8Argument(item["value"]))
+        ident="ob:"+"b"*32;raw=encode_request(1,ident,1,[Utf8Argument(item["value"])])
+        encoded=item["value"].encode("utf-8")
+        self.assertEqual(raw[32:],struct.pack("<BH",12,len(encoded))+encoded)
+        header=RESULT_HEADER.pack(b"OR03",1,bytes.fromhex(ident[3:]),1,0,12)
+        self.assertEqual(decode_result(raw,header+struct.pack("<H",len(encoded))+encoded),[Utf8Argument(item["value"])])
+        for value in ("\0","é"*48,"\ud800"):
+            with self.assertRaises(ValueError):encode_request(1,ident,1,[Utf8Argument(value)])
+        with self.assertRaises(ValueError):encode_request(1,ident,1,[item["value"]])
+        with self.assertRaises(ValueError):decode_result(raw,header+b"\x02\x00\xc0\x80")

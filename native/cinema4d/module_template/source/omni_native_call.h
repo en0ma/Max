@@ -48,9 +48,32 @@ inline bool valid_text(const TextValue& text) {
     for(unsigned char c:text.value)if(c<32||c>126)return false;
     return true;
 }
-using Scalar = std::variant<std::int32_t,double,VectorValue,MatrixValue,bool,ResourceValue,TextValue,NullValue,Int64Value,ResourceArray,TimeValue>;
+// Authored text is distinct from ASCII SDK identifiers and paths.
+struct Utf8Value { std::string value; };
+inline bool valid_utf8(const Utf8Value& text) {
+    if(text.value.size()>TextValue::max_size)return false;
+    const auto& s=text.value;
+    for(std::size_t i=0;i<s.size();) {
+        auto a=static_cast<unsigned char>(s[i++]);
+        std::uint32_t code=0,minimum=0;
+        unsigned extra=0;
+        if(a<0x80)code=a;
+        else if(a>=0xc2&&a<=0xdf){code=a&31;extra=1;minimum=0x80;}
+        else if(a>=0xe0&&a<=0xef){code=a&15;extra=2;minimum=0x800;}
+        else if(a>=0xf0&&a<=0xf4){code=a&7;extra=3;minimum=0x10000;}
+        else return false;
+        if(extra>s.size()-i)return false;
+        for(unsigned j=0;j<extra;++j) {
+            auto b=static_cast<unsigned char>(s[i++]);if((b&0xc0)!=0x80)return false;
+            code=(code<<6)|(b&63);
+        }
+        if(code<minimum||code>0x10ffff||(code>=0xd800&&code<=0xdfff)||code<32||(code>=127&&code<=159))return false;
+    }
+    return true;
+}
+using Scalar = std::variant<std::int32_t,double,VectorValue,MatrixValue,bool,ResourceValue,TextValue,NullValue,Int64Value,ResourceArray,TimeValue,Utf8Value>;
 using Result = std::variant<std::monostate,std::array<std::int32_t,1>,
-    std::array<double,1>,std::array<double,3>,std::array<double,12>,bool,ResourceValue,TextValue,VoidValue,Int64Value,ResourceArray,TimeValue>;
+    std::array<double,1>,std::array<double,3>,std::array<double,12>,bool,ResourceValue,TextValue,VoidValue,Int64Value,ResourceArray,TimeValue,Utf8Value>;
 template<class T> inline constexpr bool numeric_result =
     std::is_same_v<T,std::array<std::int32_t,1>> || std::is_same_v<T,std::array<double,1>> ||
     std::is_same_v<T,VectorValue> || std::is_same_v<T,MatrixValue>;
@@ -68,6 +91,7 @@ inline bool valid_arg(const Scalar& value) {
     if constexpr (std::is_same_v<T,double>) return std::isfinite(*item);
     if constexpr (std::is_same_v<T,ResourceValue>) return item->id!=0;
     if constexpr (std::is_same_v<T,TextValue>) return valid_text(*item);
+    if constexpr (std::is_same_v<T,Utf8Value>) return valid_utf8(*item);
     if constexpr (std::is_same_v<T,ResourceArray>) return valid_resources(*item);
     if constexpr (std::is_same_v<T,TimeValue>) return valid_time(*item);
     if constexpr (std::is_same_v<T,VectorValue> || std::is_same_v<T,MatrixValue>)

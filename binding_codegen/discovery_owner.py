@@ -6,7 +6,22 @@ supply this policy through a request.
 """
 import hashlib
 import json
-from capability_registry.native_admission import bounds,REVIEW
+from capability_registry.native_admission import bounds,REVIEW,INT64_KINDS
+
+def i64_literal(value):
+    return "(-9223372036854775807LL-1)" if int(value)==-(2**63) else str(int(value))+"LL"
+
+def bound_kind(kind):
+    return "double" if kind.endswith(("VectorValue","MatrixValue")) else kind
+
+def argument_policy(kind,limits):
+    value={"std::int32_t":"integer","bool":"boolean","double":"real",
+           "omni::native_call::Int64Value":"wide",
+           "omni::native_call::VectorValue":"real","omni::native_call::MatrixValue":"real"}[kind]
+    count=3 if kind.endswith("VectorValue") else 12 if kind.endswith("MatrixValue") else 1
+    lo,hi=limits
+    if value=="wide":return f'ArgumentPolicy{{Value::wide,1,0,0,{i64_literal(lo)},{i64_literal(hi)}}}'
+    return f'ArgumentPolicy{{Value::{value},{count},{float(lo)!r},{float(hi)!r}}}'
 
 def policy_digest(archive_sha256,reviews):
     return hashlib.sha256(json.dumps({"archive_sha256":archive_sha256,"reviews":reviews},
@@ -44,12 +59,13 @@ def generate(bindings,manifest,archive_sha256,mutations=()):
             raise ValueError("unsupported owner receiver")
         if not ((args==[] and guard=="none") or
                 (args==["std::int32_t"] and ((guard=="point_index" and receiver in ("PointObject","PolygonObject")) or
-                (guard=="polygon_index" and receiver=="PolygonObject")))):
+                (guard=="polygon_index" and receiver=="PolygonObject"))) or
+                (bool(args) and guard=="bounded_values")):
             raise ValueError("unsupported contextual guard")
         limits=item["argument_bounds"]
         if type(limits) is not list or len(limits)!=len(args):raise ValueError("owner argument bounds")
-        limits=[list(bounds(pair,kind)) for pair,kind in zip(limits,args)]
-        if limits and limits[0][0]<0:raise ValueError("negative index bounds")
+        limits=[list(bounds(pair,bound_kind(kind))) for pair,kind in zip(limits,args)]
+        if guard in ("point_index","polygon_index") and limits[0][0]<0:raise ValueError("negative index bounds")
         result=list(bounds(item["result_bounds"],binding["result_type"]))
         reviews.append({**item,"argument_bounds":limits,"result_bounds":result,
                         "receiver":receiver,"components":binding["components"],"result_type":binding["result_type"]})
@@ -62,10 +78,15 @@ def generate(bindings,manifest,archive_sha256,mutations=()):
            f'inline constexpr std::array<Policy,{len(reads)}> policies = {{{{']
     for row in reads:
         receiver={"BaseObject":"object","PointObject":"point","PolygonObject":"polygon"}[row["receiver"]]
-        lo,hi=row["argument_bounds"][0] if row["argument_bounds"] else (0,0)
+        lo,hi=row["argument_bounds"][0] if row["guard"] in ("point_index","polygon_index") else (0,0)
         outlo,outhi=row["result_bounds"]
-        kind={"std::int32_t":"integer","std::uint8_t":"boolean","double":"real","float":"real"}[row["result_type"]]
-        lines.append(f'    {{"{row["id"]}", Receiver::{receiver}, Guard::{row["guard"]}, Value::{kind}, {row["components"]}, {lo}, {hi}, {float(outlo)!r}, {float(outhi)!r}}},')
+        kind={"std::int32_t":"integer","std::uint8_t":"boolean","double":"real","float":"real","std::int64_t":"wide"}[row["result_type"]]
+        wide=(i64_literal(outlo),i64_literal(outhi)) if kind=="wide" else ("0","0")
+        if kind=="wide":outlo,outhi=0,0
+        args=available[row["id"]]["arguments"]
+        policies=", ".join(argument_policy(k,b) for k,b in zip(args,row["argument_bounds"])) if row["guard"]=="bounded_values" else ""
+        count=len(args) if row["guard"]=="bounded_values" else 0
+        lines.append(f'    {{"{row["id"]}", Receiver::{receiver}, Guard::{row["guard"]}, Value::{kind}, {row["components"]}, {lo}, {hi}, {float(outlo)!r}, {float(outhi)!r}, {wide[0]}, {wide[1]}, {count}, {{{policies}}}}},')
     lines.extend(['}};',f'inline constexpr std::array<MutationPolicy,{len(writes)}> mutations = {{{{'])
     for row in writes:
         lo,hi=row["argument_bounds"][0]

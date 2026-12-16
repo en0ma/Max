@@ -119,3 +119,38 @@ class NativeMcpTests(unittest.TestCase):
             with self.assertRaises(ValueError):NativeDiscoverySession(worker,archive,objects,links,{**manifest,"reviews":[{**read,"result_bounds":[-9,9]}]})
             worker.discovery_marker="0"*64
             with self.assertRaises(ValueError):NativeDiscoverySession(worker,archive,objects,links,manifest)
+
+
+    def test_reviewed_exact_wide_values_and_multi_argument_guards(self):
+        import hashlib
+        import zipfile
+        from binding_codegen.native_batch import plan,compile_plan
+        from binding_codegen.native_link import stage,inspect_exports
+        from host.cinema4d.native_discovery_session import NativeDiscoverySession
+        from host.cinema4d.native_wire import RESULT_HEADER
+        import struct
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);archive=root/"sdk.zip"
+            with zipfile.ZipFile(archive,"w") as z:
+                z.writestr("cinema.framework/source/fixture.h","struct BaseObject { Int64 GetReviewed(Int64 value, Bool gate) const; };")
+            sdk=hashlib.sha256(archive.read_bytes()).hexdigest();binary="b"*64
+            rows,_=plan(archive);row=rows[0];ident=row["id"]
+            limit=["-9223372036854775808","9223372036854775807"]
+            review={"id":ident,"signature":row["signature"],"review_id":"fixture","argument_bounds":[limit,[False,True]],"result_bounds":limit}
+            receipts,_=compile_plan(rows,lambda code,attempt:(True,"ok"))
+            objects={"report":{"evidence":"real_sdk_batch_object_compilation","archive_sha256":sdk,"selected":1,"counts":{"object_compiled":1},"linked":False,"runtime_enabled":False},"results":receipts}
+            source=root/"main.cpp";source.write_text("// fixture")
+            staged=stage(archive,objects,source,{"schema_version":1,"archive_sha256":sdk,"reviews":[{**review,"guard":"bounded_values"}]})
+            exports=" 1 0 00001000 "+staged["exports"][0]["symbol"]+"\n 2 0 00001000 ob_owner_"+staged["owner_policy_sha256"]
+            links=inspect_exports(staged,exports,binary)
+            manifest={"schema_version":1,"archive_sha256":sdk,"binary_sha256":binary,"host_build":"2027000","reviews":[review]}
+            directory=root/("omni-"+"a"*32);directory.mkdir()
+            worker=native_mcp.NativeProcess(directory,Process(),timeout=.01)
+            worker.identity=(sdk,"2027000",binary);worker.discovery_marker=staged["owner_policy_sha256"]
+            session=NativeDiscoverySession(worker,archive,objects,links,manifest)
+            receiver=worker.namespace+":1"
+            for value in (2**53,"9223372036854775808","-0"):
+                with self.assertRaises(ValueError):session.prepare(ident,{"receiver_id":receiver,"arguments":[value,True]})
+            (directory/"1.response").write_bytes(RESULT_HEADER.pack(b"OR03",1,bytes.fromhex(ident[3:]),1,0,9)+struct.pack("<q",2**63-1))
+            self.assertEqual(session.invoke(ident,{"receiver_id":receiver,"arguments":[limit[0],True]})["result"]["value"],[limit[1]])
+            self.assertEqual((directory/"1.request").read_bytes()[32:],struct.pack("<BqBB",9,-(2**63),5,1))

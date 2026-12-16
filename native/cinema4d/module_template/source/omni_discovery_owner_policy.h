@@ -2,8 +2,14 @@
 #include "omni_typed_wire.h"
 namespace omni::discovery_owner {
 enum class Receiver { object,point,polygon };
-enum class Guard { none,point_index,polygon_index };
-enum class Value { integer,real,boolean };
+enum class Guard { none,point_index,polygon_index,bounded_values };
+enum class Value { integer,real,boolean,wide };
+struct ArgumentPolicy {
+    Value value=Value::integer;
+    std::size_t components=0;
+    double minimum=0,maximum=0;
+    std::int64_t wide_minimum=0,wide_maximum=0;
+};
 struct Policy {
     std::string_view id;
     Receiver receiver;
@@ -12,6 +18,9 @@ struct Policy {
     std::size_t components;
     std::int32_t minimum,maximum;
     double result_minimum,result_maximum;
+    std::int64_t wide_minimum=0,wide_maximum=0;
+    std::size_t argument_count=0;
+    std::array<ArgumentPolicy,typed_wire::max_args> argument_limits{};
 };
 struct MutationPolicy {
     std::string_view id,readback;
@@ -76,8 +85,28 @@ inline const Policy* find(std::span<const Policy> rows,std::string_view id) {
     }
     return found;
 }
+inline bool argument(const ArgumentPolicy& p,const native_call::Scalar& scalar) {
+    auto inside=[&](double v){return std::isfinite(v)&&v>=p.minimum&&v<=p.maximum;};
+    return std::visit([&](const auto& value) {
+        using T=std::decay_t<decltype(value)>;
+        if constexpr(std::is_same_v<T,std::int32_t>)return p.value==Value::integer&&p.components==1&&inside(value);
+        else if constexpr(std::is_same_v<T,bool>)return p.value==Value::boolean&&p.components==1&&inside(value);
+        else if constexpr(std::is_same_v<T,native_call::Int64Value>)return p.value==Value::wide&&p.components==1&&value.value>=p.wide_minimum&&value.value<=p.wide_maximum;
+        else if constexpr(std::is_same_v<T,double>)return p.value==Value::real&&p.components==1&&inside(value);
+        else if constexpr(std::is_same_v<T,native_call::VectorValue>||std::is_same_v<T,native_call::MatrixValue>) {
+            if(p.value!=Value::real||p.components!=value.size())return false;
+            for(auto v:value)if(!inside(v))return false;
+            return true;
+        } else return false;
+    },scalar);
+}
 inline bool arguments(const Policy& p,const typed_wire::Request& r,std::int32_t point_count,std::int32_t polygon_count) {
     if(p.guard==Guard::none)return r.count==0;
+    if(p.guard==Guard::bounded_values) {
+        if(!p.argument_count||r.count!=p.argument_count||r.count>p.argument_limits.size())return false;
+        for(std::size_t i=0;i<r.count;++i)if(!argument(p.argument_limits[i],r.arguments[i]))return false;
+        return true;
+    }
     if(r.count!=1)return false;
     const auto* index=std::get_if<std::int32_t>(&r.arguments[0]);
     const auto count=p.guard==Guard::point_index?point_count:polygon_count;
@@ -87,10 +116,12 @@ inline bool result(const Policy& p,const native_call::Result& r) {
     return std::visit([&](const auto& value) {
         using T=std::decay_t<decltype(value)>;
         if constexpr(std::is_same_v<T,bool>)return p.value==Value::boolean&&p.components==1&&value>=p.result_minimum&&value<=p.result_maximum;
+        else if constexpr(std::is_same_v<T,native_call::Int64Value>)
+            return p.value==Value::wide&&p.components==1&&value.value>=p.wide_minimum&&value.value<=p.wide_maximum;
         else if constexpr(!native_call::numeric_result<T>)return false;
         else {
             constexpr bool integer=std::is_same_v<typename T::value_type,std::int32_t>;
-            if(p.value==Value::boolean||integer!=(p.value==Value::integer) || value.size()!=p.components)return false;
+            if(p.value==Value::boolean||p.value==Value::wide||integer!=(p.value==Value::integer) || value.size()!=p.components)return false;
             for(auto x:value)if(!std::isfinite(static_cast<double>(x)) || x<p.result_minimum || x>p.result_maximum)return false;
             return true;
         }

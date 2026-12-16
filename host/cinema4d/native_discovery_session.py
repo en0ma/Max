@@ -15,7 +15,7 @@ from binding_codegen.discovery_owner import generate as generate_owner,policy_di
 from capability_registry.binding_discovery import candidates,merge,merge_batch_evidence,merge_link_evidence
 from capability_registry.native_admission import argument_inside,inside
 from capability_registry.scene_catalog import SCENE_LIMIT
-from host.cinema4d.native_wire import encode_request
+from host.cinema4d.native_wire import encode_request,Int64Argument
 
 def read_evidence(path):
     path=Path(path)
@@ -83,13 +83,15 @@ class NativeDiscoverySession:
         return ident,args
     @staticmethod
     def convert(row,values):
-        return [float(v) if k=="double" else [float(x) for x in v] if k.endswith(("VectorValue","MatrixValue")) else v
+        return [Int64Argument(int(v)) if k=="omni::native_call::Int64Value" else float(v) if k=="double" else [float(x) for x in v] if k.endswith(("VectorValue","MatrixValue")) else v
                 for k,v in zip(row["arguments"],values)]
     def invoke(self,ident,args):
         self.reserve(1);ident,args=self.prepare(ident,args)
         row=self.rows[ident];values=self.convert(row,args["arguments"])
         status,result=self.worker.exchange_contextual(ident,int(args["receiver_id"].split(":")[1]),values)
         if status!="verified":return {"status":status}
+        if row["result_type"]=="std::int64_t" and type(result) is list:
+            result=[str(v.value) if type(v) is Int64Argument else None for v in result]
         if (type(result) is not list or len(result)!=row["components"] or
             not all(inside(v,row["result_type"],row["result_bounds"]) for v in result)):
             self.worker.failed=True

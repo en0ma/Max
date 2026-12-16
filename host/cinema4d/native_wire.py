@@ -33,6 +33,18 @@ def valid_time(value):
             1<=value.denominator<=2**53-1)
 
 @dataclass(frozen=True)
+class Utf8Argument:
+    value:str
+
+def utf8_bytes(value):
+    if type(value) is not str or any(ord(ch)<32 or 127<=ord(ch)<=159 for ch in value):
+        raise ValueError("invalid authored text")
+    try:raw=value.encode("utf-8")
+    except UnicodeError as exc:raise ValueError("invalid authored text") from exc
+    if len(raw)>MAX_TEXT:raise ValueError("authored text byte budget")
+    return raw
+
+@dataclass(frozen=True)
 class ResourceArrayArgument:
     ids:tuple
 
@@ -60,6 +72,8 @@ def encode_request(sequence,signature,receiver,arguments):
             parts.append(struct.pack("<B2d",11,value.numerator,value.denominator))
         elif type(value) is ResourceArrayArgument and type(value.ids) is tuple and len(value.ids)<=16 and all(uint32(i) for i in value.ids):
             parts.append(struct.pack("<BB"+"I"*len(value.ids),10,len(value.ids),*value.ids))
+        elif type(value) is Utf8Argument:
+            text=utf8_bytes(value.value);parts.append(struct.pack("<BH",12,len(text))+text)
         elif type(value) is str:
             text=text_bytes(value);parts.append(struct.pack("<BH",7,len(text))+text)
         elif value is None:parts.append(b"\x08")
@@ -99,6 +113,12 @@ def decode_result(request,response):
         value=payload[2:].decode("ascii")
         text_bytes(value)
         return [value]
+    if tag==12:
+        if len(payload)<2 or struct.unpack_from("<H",payload)[0]!=len(payload)-2:raise ValueError("invalid native authored text size")
+        try:value=payload[2:].decode("utf-8")
+        except UnicodeError as exc:raise ValueError("invalid native authored text") from exc
+        utf8_bytes(value)
+        return [Utf8Argument(value)]
     if tag==9:
         if len(payload)!=8:raise ValueError("invalid native Int64")
         return [Int64Argument(struct.unpack("<q",payload)[0])]
@@ -155,12 +175,13 @@ class WireReadBackend:
             if kind=="std::int32_t" and type(value) is int and -(2**31)<=value<2**31:converted.append(value)
             elif kind=="double" and floating(value):converted.append(float(value))
             elif kind=="bool" and type(value) is bool:converted.append(value)
+            elif kind=="omni::native_call::Int64Value" and type(value) is str and re.fullmatch(r"(?:0|-?[1-9][0-9]{0,18})",value) and -(2**63)<=int(value)<2**63:converted.append(Int64Argument(int(value)))
             elif kind in ("omni::native_call::VectorValue","omni::native_call::MatrixValue") and type(value) is list and len(value)==(3 if kind.endswith("VectorValue") else 12) and all(floating(v) for v in value):
                 converted.append([float(v) for v in value])
             else:raise ValueError("invalid native argument codec")
         self.sequence+=1
         request=encode_request(self.sequence,signature,int(resource.split(":")[1]),converted)
-        try:return decode_result(request,self.exchange(request))
+        try:return [str(v.value) if type(v) is Int64Argument else v for v in decode_result(request,self.exchange(request))]
         except Exception:
             self.failed=True
             raise

@@ -6,7 +6,7 @@ namespace omni::typed_wire {
 // Bounded OB03 typed invocation envelope. Addresses use a complete Genome ID and
 // an owner-scoped integer, never a native pointer. This codec grants no authority.
 constexpr std::size_t header_size=32,max_args=6,max_request=header_size+max_args*25,max_response=header_size+96;
-enum class Tag : std::uint8_t { none=0,i32=1,f64=2,vector=3,matrix=4,boolean=5,resource=6,text=7,empty=8,i64=9,resources=10,time=11 };
+enum class Tag : std::uint8_t { none=0,i32=1,f64=2,vector=3,matrix=4,boolean=5,resource=6,text=7,empty=8,i64=9,resources=10,time=11,utf8=12 };
 static_assert(sizeof(double)==8 && std::numeric_limits<double>::is_iec559);
 struct Request {
     std::uint32_t sequence=0,receiver=0;
@@ -64,13 +64,21 @@ inline bool decode(std::span<const std::uint8_t> bytes,Request& out) {
         } else if(tag==Tag::resource) {
             if(bytes.size()-p<4||!u32(bytes,p))return false;
             candidate.arguments[i]=native_call::ResourceValue{u32(bytes,p)};p+=4;
-        } else if(tag==Tag::text) {
+        } else if(tag==Tag::text||tag==Tag::utf8) {
             if(bytes.size()-p<2)return false;
             const std::size_t count=bytes[p]|(std::size_t(bytes[p+1])<<8);p+=2;
             if(count>native_call::TextValue::max_size||bytes.size()-p<count)return false;
-            native_call::TextValue value{std::string(reinterpret_cast<const char*>(bytes.data()+p),count)};
-            if(!native_call::valid_text(value))return false;
-            candidate.arguments[i]=std::move(value);p+=count;
+            std::string text(reinterpret_cast<const char*>(bytes.data()+p),count);
+            if(tag==Tag::text){
+                native_call::TextValue value{std::move(text)};
+                if(!native_call::valid_text(value))return false;
+                candidate.arguments[i]=std::move(value);
+            }else{
+                native_call::Utf8Value value{std::move(text)};
+                if(!native_call::valid_utf8(value))return false;
+                candidate.arguments[i]=std::move(value);
+            }
+            p+=count;
         } else if(tag==Tag::i64) {
             if(bytes.size()-p<8)return false;
             std::uint64_t n=0;
@@ -126,9 +134,14 @@ inline bool encode(std::span<const std::uint8_t> original,native_call::Status st
             bytes[29]=static_cast<std::uint8_t>(Tag::boolean);bytes[out.size++]=value?1:0;return true;
         } else if constexpr(std::is_same_v<T,native_call::ResourceValue>) {
             bytes[29]=static_cast<std::uint8_t>(Tag::resource);put(bytes,out.size,value.id,4);out.size+=4;return true;
-        } else if constexpr(std::is_same_v<T,native_call::TextValue>) {
-            if(!native_call::valid_text(value))return false;
-            bytes[29]=static_cast<std::uint8_t>(Tag::text);put(bytes,out.size,value.value.size(),2);out.size+=2;
+        } else if constexpr(std::is_same_v<T,native_call::TextValue>||std::is_same_v<T,native_call::Utf8Value>) {
+            if constexpr(std::is_same_v<T,native_call::TextValue>) {
+                if(!native_call::valid_text(value))return false;
+                bytes[29]=static_cast<std::uint8_t>(Tag::text);
+            }else{
+                if(!native_call::valid_utf8(value))return false;
+                bytes[29]=static_cast<std::uint8_t>(Tag::utf8);
+            }put(bytes,out.size,value.value.size(),2);out.size+=2;
             for(unsigned char c:value.value)bytes[out.size++]=c;
             return true;
         } else if constexpr(std::is_same_v<T,native_call::Int64Value>) {
@@ -179,10 +192,11 @@ inline bool valid_result_payload(std::span<const std::uint8_t> bytes) {
             for(std::size_t i=0;i<count;++i)if(!u32(bytes,header_size+1+4*i))return false;
             return true;
         }
-        case Tag::text:{
+        case Tag::text: case Tag::utf8:{
             if(n<2)return false;
             const std::size_t count=bytes[header_size]|(std::size_t(bytes[header_size+1])<<8);
             if(count!=n-2||count>native_call::TextValue::max_size)return false;
+            if(tag==Tag::utf8)return native_call::valid_utf8({std::string(reinterpret_cast<const char*>(bytes.data()+header_size+2),count)});
             for(std::size_t i=header_size+2;i<bytes.size();++i)if(bytes[i]<32||bytes[i]>126)return false;
             return true;
         }

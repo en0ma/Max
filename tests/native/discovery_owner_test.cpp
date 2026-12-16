@@ -20,6 +20,14 @@ int main() {
     assert(result(boolean,native_call::Result{false}));
     assert(!result(boolean,native_call::Result{std::array<std::int32_t,1>{1}}));
     assert(!result(boolean,native_call::Result{std::array<double,1>{1}}));
+    const Policy bounded{"ob:wide",Receiver::object,Guard::bounded_values,Value::wide,1,0,0,0,0,
+        INT64_MIN,INT64_MAX,2,{ArgumentPolicy{Value::wide,1,0,0,INT64_MIN,INT64_MAX},ArgumentPolicy{Value::boolean,1,0,1}}};
+    request.count=2;request.arguments[0]=native_call::Int64Value{INT64_MIN};request.arguments[1]=true;
+    assert(arguments(bounded,request,0,0));
+    assert(result(bounded,native_call::Result{native_call::Int64Value{INT64_MAX}}));
+    request.arguments[1]=std::int32_t(1);
+    assert(!arguments(bounded,request,0,0));
+    assert(!result(bounded,native_call::Result{std::array<double,1>{1}}));
     const Policy rows[]={p,p};
     assert(find(rows,p.id)==nullptr);
     const MutationPolicy mutation{"ob:writer","ob:getter",Value::real,3,-8,8,-10,10};

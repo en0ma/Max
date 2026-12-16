@@ -62,6 +62,7 @@ class DiscoverySession:
             if rule=="value_write":
                 return len(args)==1 and obj.GetDown() is None and not obj.GetTags() and not obj.GetCTracks()
             if rule=="none":return not args
+            if rule=="bounded_values":return True # admission and native owner enforce exact typed bounds
             if len(args)!=1 or type(args[0]) is not int or args[0]<0:return False
             if rule=="point_index":return args[0]<obj.GetPointCount()
             if rule=="polygon_index":return args[0]<obj.GetPolygonCount()

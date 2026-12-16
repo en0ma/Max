@@ -7,6 +7,9 @@ from copy import deepcopy
 from threading import get_ident
 
 def value_schema(kind,limits):
+    if kind in ("std::int64_t","omni::native_call::Int64Value"):
+        return {"type":"string","pattern":"^(?:0|-?[1-9][0-9]{0,18})$",
+                "description":"Exact signed 64-bit decimal integer, inclusive bounds "+limits[0]+" to "+limits[1]}
     if kind in ("bool","std::uint8_t"):
         return {"type":"boolean","enum":[v for v in (False,True) if limits[0]<=v<=limits[1]]}
     return {"type":"integer" if kind=="std::int32_t" else "number","minimum":limits[0],"maximum":limits[1]}

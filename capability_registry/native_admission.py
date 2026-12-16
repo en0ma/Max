@@ -20,18 +20,24 @@ REVIEW=re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 RESOURCE=re.compile(r"[a-f0-9]{32}:[1-9][0-9]{0,9}")
 HASH=re.compile(r"[a-f0-9]{64}")
 
+INT64_KINDS=("std::int64_t","omni::native_call::Int64Value")
+def ordered(value,kind):
+    return int(value) if kind in INT64_KINDS else value
+
 def scalar(value,kind):
+    if kind in INT64_KINDS:
+        return type(value) is str and re.fullmatch(r"(?:0|-?[1-9][0-9]{0,18})",value) is not None and -(2**63)<=int(value)<2**63
     if kind=="std::int32_t":return type(value) is int and -(2**31)<=value<2**31
     if kind in ("bool","std::uint8_t"):return type(value) is bool
     return kind in ("double","float") and type(value) in (int,float) and abs(value)<=1e100 and math.isfinite(value)
 
 def bounds(pair,kind):
-    if type(pair) is not list or len(pair)!=2 or not all(scalar(v,kind) for v in pair) or pair[0]>pair[1]:
+    if type(pair) is not list or len(pair)!=2 or not all(scalar(v,kind) for v in pair) or ordered(pair[0],kind)>ordered(pair[1],kind):
         raise ValueError("invalid reviewed native bounds")
     return tuple(pair)
 
 def inside(value,kind,limit):
-    return scalar(value,kind) and limit[0]<=value<=limit[1]
+    return scalar(value,kind) and ordered(limit[0],kind)<=ordered(value,kind)<=ordered(limit[1],kind)
 
 def argument_inside(value,kind,limit):
     if kind in ("omni::native_call::VectorValue","omni::native_call::MatrixValue"):
@@ -84,7 +90,7 @@ def compile_admission(archive,object_evidence,link_evidence,reviews,identity,*,n
             function=backend.write if write else backend.read
             return {"value":checked(function(ident,args["receiver_id"],tuple(args["arguments"])))}
         def equal(a,b):
-            if outtype in ("std::int32_t","std::uint8_t"):return a==b
+            if outtype in ("std::int32_t","std::uint8_t","std::int64_t"):return a==b
             return all(math.isclose(x,y,rel_tol=1e-12,abs_tol=1e-12) for x,y in zip(a,b))
         def verify(args,result):
             actual=checked(observer(binding["readback_id"] if write else ident,args["receiver_id"],

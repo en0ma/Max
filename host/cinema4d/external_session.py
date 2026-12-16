@@ -2,7 +2,7 @@
 import math
 import re
 from capability_registry.external import rows
-from host.cinema4d.native_wire import ResourceArgument,ResourceArrayArgument,Int64Argument,TimeArgument,valid_time,text_bytes
+from host.cinema4d.native_wire import ResourceArgument,ResourceArrayArgument,Int64Argument,TimeArgument,Utf8Argument,valid_time,text_bytes,utf8_bytes
 from host.cinema4d.native_checkpoints import digest
 from capability_registry.scene_catalog import SCENE_LIMIT
 from host.cinema4d.contextual_session import DOCUMENT
@@ -169,12 +169,13 @@ class ExternalSession:
         if k=="int64":return type(v) is str and re.fullmatch(r"-?(0|[1-9][0-9]{0,18})",v) is not None and -(2**63)<=int(v)<2**63
         if k=="time":return type(v) is dict and set(v)=={"numerator","denominator"} and valid_time(TimeArgument(v["numerator"],v["denominator"]))
         if k in ("vector","matrix"):return type(v) is list and len(v)==(3 if k=="vector" else 12) and all(type(x) in (int,float) and abs(x)<=1e12 and math.isfinite(x) for x in v)
-        if k=="text":text_bytes(v);return True
+        if k=="text":utf8_bytes(v);return True
         return False
     @staticmethod
     def encode_parameter(item):
         k,v=item["kind"],item["value"]
         if k=="real":return float(v)
+        if k=="text":return Utf8Argument(v)
         if k=="int64":return Int64Argument(int(v))
         if k=="time":return TimeArgument(v["numerator"],v["denominator"])
         return v
@@ -198,6 +199,7 @@ class ExternalSession:
                 if not 0<=n<=9999:raise RuntimeError("invalid parameter link identity")
                 value={"kind":"link","value":self.namespace+":e"+str(n) if n else None}
             elif len(result)==1 and type(result[0]) is Int64Argument:value={"kind":"int64","value":str(result[0].value)}
+            elif len(result)==1 and type(result[0]) is Utf8Argument:value={"kind":"text","value":result[0].value}
             elif len(result)==1 and type(result[0]) is TimeArgument:value={"kind":"time","value":{"numerator":result[0].numerator,"denominator":result[0].denominator}}
             elif len(result)==1 and type(result[0]) in (bool,int,float,str):
                 value={"kind":{bool:"bool",int:"int32",float:"real",str:"text"}[type(result[0])],"value":result[0]}
