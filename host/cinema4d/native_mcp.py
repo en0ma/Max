@@ -22,9 +22,7 @@ from host.cinema4d.native_wire import managed_request,managed_response
 from host.cinema4d.scene_owner import SceneOwner
 
 def enabled_opcodes(manifest):
-    # These two legacy contracts depended on host-side Python SDK calls.
-    # Never expose them until their complete native semantics are ported.
-    return frozenset(r["opcode"] for r in lab_catalog(manifest) if r["opcode"] not in (10,36))
+    return frozenset(r["opcode"] for r in lab_catalog(manifest))
 
 def publish(path,data):
     temporary=path.with_suffix(path.suffix+".tmp")
@@ -39,7 +37,7 @@ class NativeProcess:
             raise ValueError("invalid native workspace")
         self.nonce=self.directory.name[5:]
         self.process=process;self.timeout=timeout;self.sequence=0;self.failed=False
-        self.lock=RLock()
+        self.lock=RLock();self.preview=None;self.scene=None
     def wait(self,name,limit):
         path=self.directory/name
         deadline=time.monotonic()+self.timeout
@@ -62,14 +60,26 @@ class NativeProcess:
             if self.failed:raise RuntimeError("native worker unavailable")
             seq=self.sequence+1
             op=rpc.scene_validate(raw,seq)
-            if op in (10,36):raise ValueError("legacy host-dependent operation not ported")
             native=managed_request(raw,rpc.__dict__)
             self.sequence=seq
             try:
                 publish(self.directory/(str(seq)+".request"),native)
                 response=self.wait(str(seq)+".response",512)
                 result=managed_response(raw,native,response,rpc.__dict__)
-                rpc.scene_response(raw,result)
+                status,values=rpc.scene_response(raw,result)
+                self.preview=None
+                if not status and op==36:
+                    from host.cinema4d.preview import png_bytes_receipt,MAX_PNG_BYTES
+                    path=self.directory/(str(seq)+".png")
+                    if path.is_symlink() or not path.is_file():raise RuntimeError("missing native preview")
+                    with path.open("rb") as stream:self.preview=stream.read(MAX_PNG_BYTES+1)
+                    png_bytes_receipt(self.preview,values[0],values[1])
+                if not status and op==10:
+                    path=self.directory/"scene.c4d"
+                    if path.is_symlink() or not path.is_file() or not 0<path.stat().st_size<=512*1024*1024:
+                        raise RuntimeError("missing native verified scene")
+                    with path.open("rb") as stream:sha=hashlib.file_digest(stream,"sha256").hexdigest()
+                    self.scene={"sha256":sha,"path":str(path)}
                 return result
             except Exception:
                 self.failed=True
@@ -97,7 +107,8 @@ class Session:
         self.worker=worker;self.lock=worker.lock
         self.owner=SceneOwner(worker.execute,manifest,identity)
     def exchange(self,raw):
-        return self.owner.execute(raw),None
+        result=self.owner.execute(raw)
+        return result,self.worker.preview
     def close(self):self.worker.close()
 
 def main():

@@ -22,16 +22,29 @@ class NativeMcpTests(unittest.TestCase):
             (directory/"1.response").write_bytes(reply)
             self.assertEqual(worker.execute(raw),reply)
             self.assertEqual((directory/"1.request").read_bytes(),managed_request(raw,rpc.__dict__))
-            with self.assertRaises(ValueError):worker.execute(rpc.scene_request(2,10,0,0,0,0,0))
-            self.assertEqual(worker.sequence,1)
             with self.assertRaises(TimeoutError):worker.execute(rpc.scene_request(2,4,2,0,0,0,0))
             self.assertTrue(worker.failed)
             with self.assertRaises(RuntimeError):worker.execute(rpc.scene_request(3,4,2,0,0,0,0))
             self.assertFalse((directory/"3.request").exists())
 
-    def test_native_catalog_excludes_python_dependent_artifacts(self):
+    def test_native_catalog_retains_existing_managed_contracts(self):
         from capability_registry.scene_catalog import lab_catalog
-        rows=lab_catalog()
-        ids=native_mcp.enabled_opcodes(None)
-        self.assertEqual(ids,{r["opcode"] for r in rows}-{10,36})
-        self.assertNotIn(10,ids);self.assertNotIn(36,ids)
+        self.assertEqual(native_mcp.enabled_opcodes(None),{r["opcode"] for r in lab_catalog()})
+
+    def test_native_save_requires_artifact_before_accepting_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory=Path(tmp)/("omni-"+"b"*32);directory.mkdir()
+            raw=rpc.scene_request(1,10)
+            reply=rpc.RES.pack(rpc.MAGIC,1,0,0,0,0)
+            (directory/"1.response").write_bytes(reply)
+            worker=native_mcp.NativeProcess(directory,Process(),timeout=.01)
+            with self.assertRaises(RuntimeError):worker.execute(raw)
+            self.assertTrue(worker.failed)
+        with tempfile.TemporaryDirectory() as tmp:
+            directory=Path(tmp)/("omni-"+"b"*32);directory.mkdir()
+            (directory/"1.response").write_bytes(reply)
+            (directory/"scene.c4d").write_bytes(b"synthetic scene receipt fixture")
+            worker=native_mcp.NativeProcess(directory,Process(),timeout=.01)
+            self.assertEqual(worker.execute(raw),reply)
+            self.assertEqual(worker.scene["path"],str(directory/"scene.c4d"))
+            self.assertEqual(len(worker.scene["sha256"]),64)

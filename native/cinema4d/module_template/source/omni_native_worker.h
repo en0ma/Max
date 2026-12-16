@@ -3,6 +3,7 @@
 // credentials, arbitrary file selectors or Python SDK bootstrap.
 // Workspace is provisioned by a trusted local launcher with exclusive access.
 #include "omni_persistent_scene.h"
+#include "omni_native_artifacts.h"
 #include <filesystem>
 #include <fstream>
 #include <chrono>
@@ -41,12 +42,12 @@ inline std::uint32_t word(const std::string& s,std::size_t n) {
 }
 inline bool supported(const std::string& raw,std::uint32_t sequence) {
     if(raw.size()<8 || raw.size()>typed_wire::max_request || word(raw,4)!=sequence)return false;
-    // Only the existing compiled managed catalog. Save/preview formerly
-    // rely on Python SDK artifact work and must not return false success.
+    // Only the existing compiled managed catalog. Artifact routes are
+    // independently completed by the native owner before a receipt.
     if(raw.compare(0,4,"OB01")==0) {
         if(raw.size()!=wire::Request{}.size())return false;
         const auto op=word(raw,8);
-        return op>=4 && op<=53 && op!=10 && op!=36;
+        return op>=4 && op<=53;
     }
     if(raw.compare(0,4,"OB02")==0) {
         if(raw.size()!=signature_wire::Request{}.size())return false;
@@ -112,6 +113,8 @@ inline bool run_native_worker(const std::string& workspace) {
         if(!publish(directory/"ready","OBN1 "+nonce+" "+std::to_string(GetC4DVersion())))return false;
         using Clock=std::chrono::steady_clock;
         auto deadline=Clock::now()+std::chrono::minutes(5);
+        native_artifacts::State undo_state;
+        bool undo_active=false;
         for(std::uint32_t seq=1;seq<=ob_scene::scene_limit;) {
             if(Clock::now()>=deadline)return false;
             const auto stop=directory/"stop";
@@ -125,8 +128,25 @@ inline bool run_native_worker(const std::string& workspace) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));continue;
             }
             std::string raw,result;
-            if(!read(request,raw,max_frame)||!supported(raw,seq)||!exchange(owned.doc,nonce,raw,result))return false;
+            if(!read(request,raw,max_frame)||!supported(raw,seq))return false;
+            const auto op=raw.compare(0,4,"OB01")==0?word(raw,8):0;
+            native_artifacts::State candidate;
+            if(op==33 && !undo_active && !native_artifacts::observe(owned.doc,seq,candidate))return false;
+            if(!exchange(owned.doc,nonce,raw,result))return false;
+            const bool success=result.compare(0,4,"OB01")==0 && word(result,8)==0;
+            if(success) {
+                if(op==33) {undo_state=std::move(candidate);undo_active=true;}
+                if(op==34) {if(!undo_active)return false;undo_active=false;}
+                if(op==35) {
+                    native_artifacts::State restored;
+                    if(!undo_active||!native_artifacts::observe(owned.doc,seq,restored)||!undo_state.equal(restored))return false;
+                    undo_active=false;
+                }
+                if(op==10 && (undo_active||!native_artifacts::save_verified(owned.doc,directory,seq)))return false;
+                if(op==36 && !native_artifacts::preview_verified(owned.doc,directory,seq,word(raw,12),word(raw,16),word(raw,20)))return false;
+            }
             if(!publish(directory/(std::to_string(seq)+".response"),result))return false;
+            if(success && op==10)return publish(directory/"closed","OBN1 "+nonce);
             ++seq;
             deadline=Clock::now()+std::chrono::minutes(5);
             // Uncertain native responses must never be followed by another
