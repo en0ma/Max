@@ -59,7 +59,12 @@ def generate(bindings,manifest,archive_sha256,mutations=()):
         receiver=binding["receiver"];args=binding["arguments"];guard=item["guard"]
         if receiver not in ("BaseObject","PointObject","PolygonObject","BaseMaterial","BaseList2D"):
             raise ValueError("unsupported owner receiver")
-        if not ((args==[] and guard=="none") or
+        is_buffer=binding.get("projection")=="counted_slice"
+        if is_buffer:
+            if not ((guard=="point_buffer" and receiver in ("PointObject","PolygonObject") and binding["result_type"]=="real_buffer") or
+                    (guard=="polygon_buffer" and receiver=="PolygonObject" and binding["result_type"]=="index_buffer")):
+                raise ValueError("reviewed buffer count relation required")
+        elif not ((args==[] and guard=="none") or
                 (args==["std::int32_t"] and ((guard=="point_index" and receiver in ("PointObject","PolygonObject")) or
                 (guard=="polygon_index" and receiver=="PolygonObject"))) or
                 (bool(args) and guard=="bounded_values")):
@@ -68,7 +73,11 @@ def generate(bindings,manifest,archive_sha256,mutations=()):
         if type(limits) is not list or len(limits)!=len(args):raise ValueError("owner argument bounds")
         limits=[list(bounds(pair,bound_kind(kind))) for pair,kind in zip(limits,args)]
         if guard in ("point_index","polygon_index") and limits[0][0]<0:raise ValueError("negative index bounds")
-        if binding["result_type"]=="managed_resource":
+        if is_buffer:
+            if limits[0][0]<0 or limits[1][0]<1 or limits[1][1]>4096//binding["components"]:
+                raise ValueError("invalid buffer slice bounds")
+            result=list(bounds(item["result_bounds"],"double" if binding["result_type"]=="real_buffer" else "std::int32_t"))
+        elif binding["result_type"]=="managed_resource":
             if binding.get("target") not in ("BaseObject","PointObject","PolygonObject","BaseMaterial","BaseList2D"):
                 raise ValueError("unsupported borrowed target resolver")
             result=list(bounds(item["result_bounds"],"std::int32_t"))
@@ -87,12 +96,12 @@ def generate(bindings,manifest,archive_sha256,mutations=()):
         receiver={"BaseObject":"object","PointObject":"point","PolygonObject":"polygon","BaseMaterial":"material","BaseList2D":"list_node"}[row["receiver"]]
         lo,hi=row["argument_bounds"][0] if row["guard"] in ("point_index","polygon_index") else (0,0)
         outlo,outhi=row["result_bounds"]
-        kind={"std::int32_t":"integer","std::uint8_t":"boolean","double":"real","float":"real","std::int64_t":"wide","managed_resource":"resource"}[row["result_type"]]
+        kind={"std::int32_t":"integer","std::uint8_t":"boolean","double":"real","float":"real","std::int64_t":"wide","managed_resource":"resource","real_buffer":"real_buffer","index_buffer":"index_buffer"}[row["result_type"]]
         wide=(i64_literal(outlo),i64_literal(outhi)) if kind=="wide" else ("0","0")
         if kind=="wide":outlo,outhi=0,0
         args=available[row["id"]]["arguments"]
-        policies=", ".join(argument_policy(k,b) for k,b in zip(args,row["argument_bounds"])) if row["guard"]=="bounded_values" else ""
-        count=len(args) if row["guard"]=="bounded_values" else 0
+        policies=", ".join(argument_policy(k,b) for k,b in zip(args,row["argument_bounds"])) if row["guard"] in ("bounded_values","point_buffer","polygon_buffer") else ""
+        count=len(args) if row["guard"] in ("bounded_values","point_buffer","polygon_buffer") else 0
         lines.append(f'    {{"{row["id"]}", Receiver::{receiver}, Guard::{row["guard"]}, Value::{kind}, {row["components"]}, {lo}, {hi}, {float(outlo)!r}, {float(outhi)!r}, {wide[0]}, {wide[1]}, {count}, {{{policies}}}}},')
     lines.extend(['}};',f'inline constexpr std::array<MutationPolicy,{len(writes)}> mutations = {{{{'])
     for row in writes:

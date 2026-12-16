@@ -159,3 +159,30 @@ def generate_borrowed(rows):
         lines.append(f'    if(id=="{row["id"]}")return {row["symbol"]}::ScopedBinding::invoke(receiver,args,resolve,result);')
     lines.extend(['    return omni::native_call::Status::unknown_signature;','}','}'])
     return "\n".join(lines)+"\n",bindings
+
+def describe_buffer(row):
+    if row["family"]!="borrowed":return None
+    from binding_codegen.borrowed_candidates import buffer_candidate,BUFFER_ELEMENTS,schema as borrowed_schema
+    src=row["source"]
+    if not buffer_candidate(src):return None
+    sig=borrowed_schema(src)["native_signature"]
+    if row["signature"]!=sig or row["id"]!=key_for(sig):raise ValueError("buffer signature mismatch")
+    kind,width=BUFFER_ELEMENTS[src["target"]]
+    # Offset/count are bounded projections of the pointer result, not C++
+    # arguments. The explicit owner review must attest its count relation.
+    return {"id":row["id"],"signature":sig,"receiver":src["class"],
+        "arguments":["std::int32_t","std::int32_t"],"result_type":kind,"components":width,
+        "symbol":"ob_batch_"+row["id"][3:],"projection":"counted_slice"}
+
+def generate_buffers(rows):
+    bindings=sorted([r for row in rows if (r:=describe_buffer(row)) is not None],key=lambda r:r["id"])
+    if len({r["id"] for r in bindings})!=len(bindings):raise ValueError("duplicate buffer binding")
+    lines=['#include "omni_native_call.h"','namespace ob_discovered_buffer {',
+        'using Receivers = std::variant<'+', '.join("const cinema::"+cls+"*" for cls in receiver_types(bindings))+'>;',
+        'inline omni::native_call::Status invoke(std::string_view id,const Receivers& receiver,',
+        '    std::span<const omni::native_call::Scalar> args,std::int32_t live_count,omni::native_call::Result& result) {',
+        '    (void)id;(void)receiver;(void)args;(void)live_count;(void)result;']
+    for row in bindings:
+        lines.append(f'    if(id=="{row["id"]}")return {row["symbol"]}::CountedBinding::invoke(receiver,args,live_count,result);')
+    lines.extend(['    return omni::native_call::Status::unknown_signature;','}','}'])
+    return "\n".join(lines)+"\n",bindings

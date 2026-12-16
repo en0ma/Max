@@ -5,7 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 from binding_codegen.native_batch import plan
-from binding_codegen.discovery_dispatch import describe,describe_mutation,describe_borrowed,MEMBERSHIP_RECEIVERS
+from binding_codegen.discovery_dispatch import describe,describe_mutation,describe_borrowed,describe_buffer,MEMBERSHIP_RECEIVERS
 from capability_registry.binding_discovery import candidates,merge,merge_batch_evidence,merge_link_evidence
 from research_sdk.inventory import inventory,framework
 
@@ -30,7 +30,7 @@ def report(archive,object_evidence=(),link_evidence=()):
     for r in planned:
         s=r["source"]
         by_location[(s["header"],s["class"],s["method"],s["line"])].append(r)
-        desc=describe(r) or describe_mutation(r) or describe_borrowed(r)
+        desc=describe(r) or describe_mutation(r) or describe_borrowed(r) or describe_buffer(r)
         stage=("linked_export" if binaries[r["id"]] else "object_compiled" if "object_compiled" in statuses[r["id"]]
                else "compile_attempted" if statuses[r["id"]] else "candidate_uncompiled")
         next_gate=("extend_typed_dispatch" if desc is None else "extend_receiver_resolver"

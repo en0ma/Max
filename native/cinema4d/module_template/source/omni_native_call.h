@@ -113,6 +113,32 @@ template<class T> inline constexpr bool numeric_result =
     std::is_same_v<T,VectorValue> || std::is_same_v<T,MatrixValue>;
 enum class Status { ok, unknown_signature, invalid_receiver, invalid_arguments, failed };
 
+// The trusted owner checks the count relation and resolves the receiver
+// before invoking a getter. No pointer survives the synchronous copy.
+template<auto Borrow,auto Copy,class Receiver,class Buffer,std::size_t Width>
+struct CountedBufferBinding {
+    template<class Receivers>
+    static Status invoke(const Receivers& receiver,std::span<const Scalar> args,std::int32_t live_count,Result& result){
+        result=std::monostate{};
+        const auto* object=std::get_if<const Receiver*>(&receiver);
+        if(!object||!*object)return Status::invalid_receiver;
+        if(args.size()!=2||!std::holds_alternative<std::int32_t>(args[0])||!std::holds_alternative<std::int32_t>(args[1]))return Status::invalid_arguments;
+        const auto offset=std::get<std::int32_t>(args[0]);
+        const auto count=std::get<std::int32_t>(args[1]);
+        if(offset<0||count<1||live_count<0||offset>live_count||count>live_count-offset||
+           static_cast<std::size_t>(count)>bulk_limit/Width)return Status::invalid_arguments;
+        const auto* pointer=Borrow(*object);
+        if(!pointer)return Status::failed;
+        Buffer out;
+        out.values.reserve(static_cast<std::size_t>(count)*Width);
+        for(std::int32_t i=0;i<count;++i){
+            const auto values=Copy(pointer[offset+i]);
+            out.values.insert(out.values.end(),values.begin(),values.end());
+        }
+        if(!valid_buffer(out))return Status::failed;
+        result=std::move(out);return Status::ok;
+    }
+};
 template<class Receivers>
 struct Route {
     std::string_view signature;

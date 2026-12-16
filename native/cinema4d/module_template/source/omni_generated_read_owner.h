@@ -40,7 +40,13 @@ native_call::Status invoke_discovered_read(const discovery_owner::Policy& review
     };
     const auto args=std::span<const native_call::Scalar>(request.arguments.data(),request.count);
     Status status=Status::failed;
-    if(review.value==discovery_owner::Value::resource){
+    if(review.value==discovery_owner::Value::real_buffer||review.value==discovery_owner::Value::index_buffer){
+        ob_discovered_buffer::Receivers receiver{};
+        if(!select(receiver))return Status::invalid_receiver;
+        if(!discovery_owner::arguments(review,request,points,polygons))return Status::invalid_arguments;
+        const auto live_count=review.guard==discovery_owner::Guard::point_buffer?points:polygons;
+        status=ob_discovered_buffer::invoke(request.identity(),receiver,args,live_count,result);
+    }else if(review.value==discovery_owner::Value::resource){
         ob_discovered_borrowed::Receivers receiver{};
         if(!select(receiver))return Status::invalid_receiver;
         if(!discovery_owner::arguments(review,request,points,polygons))return Status::invalid_arguments;

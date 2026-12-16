@@ -56,6 +56,12 @@ def classes_and_rows(raw,root,header):
                          "target":ret,"args":args,"header":header,"line":child.start_point.row+1})
     return classes,rows
 
+BUFFER_ELEMENTS={"Vector":("real_buffer",3),"CPolygon":("index_buffer",4)}
+
+def buffer_candidate(row):
+    return (not row["args"] and row["return"]=="const "+row["target"]+"*" and
+            row["target"] in BUFFER_ELEMENTS and row["class"] in ("PointObject","PolygonObject"))
+
 def discover(archive):
     from tree_sitter import Language,Parser
     import tree_sitter_cpp
@@ -69,7 +75,7 @@ def discover(archive):
             classes.update(types);rows.extend(found)
     groups=defaultdict(list)
     for row in rows:
-        if row["target"] in classes:
+        if row["target"] in classes or buffer_candidate(row):
             groups[(row["class"],row["method"],tuple(row["args"]))].append(row)
     return [v[0] for _,v in sorted(groups.items()) if len(v)==1],sum(len(v)>1 for v in groups.values())
 
@@ -79,6 +85,13 @@ def schema(row):
         ret not in (target+"*","const "+target+"*") or len(args)>6 or any(a not in ARGS for a in args)):
         raise ValueError("invalid borrowed-result signature")
     sig=cls+"::"+m+"("+",".join(args)+") const -> "+ret
+    if buffer_candidate(row):
+        kind,width=BUFFER_ELEMENTS[target]
+        return {"native_signature":sig,"receiver_type":cls,"effect":"read","parameters":[],
+            "result":{"native_type":ret,"wire_element":kind,"components_per_element":width,
+                      "ownership":"counted_buffer_hypothesis","native_pointer_on_wire":False},
+            "requirements":["exact_member_pointer_compilation","owner_thread","reviewed_count_relation","bounded_slice","runtime_verification"],
+            "generator":"automatic_counted_buffer_candidate","runtime_enabled":False}
     return {"native_signature":sig,"receiver_type":cls,"effect":"read",
             "parameters":[{"name":"a"+str(i),"native_type":a,"wire_element":ARGS[a][1],"components":1} for i,a in enumerate(args)],
             "result":{"native_type":ret,"wire_element":"scoped_resource_id","resource_type":target,
@@ -104,6 +117,14 @@ def generate(row):
         elif kind.endswith("Int64Value"):adapted.append(kind+"{"+name+"}")
         else:adapted.append(name)
     suffix=lambda items:(", "+", ".join(items)) if items else ""
+    buffer=""
+    if buffer_candidate(row):
+        kind,width=BUFFER_ELEMENTS[target]
+        codec="RealBuffer" if kind=="real_buffer" else "IndexBuffer"
+        fields="p.x,p.y,p.z" if kind=="real_buffer" else "p.a,p.b,p.c,p.d"
+        buffer=f"""inline std::array<{"double" if kind=="real_buffer" else "std::int32_t"},{width}> copy_element(const Target& p) {{return {{{fields}}};}}
+using CountedBinding = omni::native_call::CountedBufferBinding<borrow,copy_element,Obj,omni::native_call::{codec},{width}>;
+"""
     return HEADER+f'''using Obj = cinema::{cls};
 using Target = cinema::{target};
 using Signature = {native_type(ret)} (Obj::*)({", ".join(native_type(a) for a in args)}) const;
@@ -113,7 +134,7 @@ inline const Target* borrow(const Obj* self{suffix(typed)}) {{
 }}
 // The owner must supply live membership/lifetime resolution before use.
 using ScopedBinding = omni::native_call::ScopedBorrowedBinding<borrow,Obj,Target{suffix([ARGS[a][0] for a in args])}>;
-// Compile/link evidence export has no native pointer result.
+{buffer}// Compile/link evidence export has no native pointer result.
 extern "C" int {symbol}(const Obj* self{suffix(exported)}) {{
     if (!self) return 0;
 {chr(10).join(checks)}

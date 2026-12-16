@@ -10,12 +10,12 @@ import json
 from pathlib import Path
 import re
 from binding_codegen.native_batch import plan
-from binding_codegen.discovery_dispatch import describe,describe_mutation,describe_borrowed
+from binding_codegen.discovery_dispatch import describe,describe_mutation,describe_borrowed,describe_buffer
 from binding_codegen.discovery_owner import generate as generate_owner,policy_digest
 from capability_registry.binding_discovery import candidates,merge,merge_batch_evidence,merge_link_evidence
 from capability_registry.native_admission import argument_inside,inside
 from capability_registry.scene_catalog import SCENE_LIMIT
-from host.cinema4d.native_wire import encode_request,Int64Argument,ResourceArgument
+from host.cinema4d.native_wire import encode_request,Int64Argument,ResourceArgument,RealBufferArgument,IndexBufferArgument
 
 def read_evidence(path):
     path=Path(path)
@@ -40,7 +40,7 @@ class NativeDiscoverySession:
         merge_batch_evidence(registry,objects);merge_link_evidence(registry,links)
         linked={r["id"] for r in links["results"] if r["status"]=="linked_export"}
         rows=[r for r in plan(archive)[0] if r["id"] in linked]
-        reads=[v for r in rows if (v:=describe(r) or describe_borrowed(r)) is not None]
+        reads=[v for r in rows if (v:=describe(r) or describe_borrowed(r) or describe_buffer(r)) is not None]
         writes=[v for r in rows if (v:=describe_mutation(r)) is not None]
         installed=links.get("owner_reviews",[])
         if type(installed) is not list or not installed:raise ValueError("no compiled discovery reviews")
@@ -105,6 +105,15 @@ class NativeDiscoverySession:
         row=self.rows[ident];values=self.convert(row,args["arguments"])
         status,result=self.worker.exchange_contextual(ident,self.receiver(row,args["receiver_id"]),values)
         if status!="verified":return {"status":status}
+        if row["result_type"] in ("real_buffer","index_buffer"):
+            real=row["result_type"]=="real_buffer"
+            kind=RealBufferArgument if real else IndexBufferArgument
+            expected=args["arguments"][1]*row["components"]
+            if type(result) is not list or len(result)!=1 or type(result[0]) is not kind or len(result[0].values)!=expected or not all(
+                inside(v,"double" if real else "std::int32_t",row["result_bounds"]) for v in result[0].values):
+                self.worker.failed=True
+                raise RuntimeError("native counted buffer receipt mismatch")
+            return {"status":"verified","result":{"value":list(result[0].values)}}
         if row["result_type"]=="managed_resource":
             if type(result) is not list or len(result)!=1 or type(result[0]) is not ResourceArgument or not 0<=result[0].id<=(min(row["result_bounds"][1],9999) if self.external else min(self.seq-1,SCENE_LIMIT)):
                 self.worker.failed=True

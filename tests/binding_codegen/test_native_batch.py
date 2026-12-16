@@ -552,3 +552,57 @@ int main(){
             self.assertEqual(len(reviewed),4)
             self.assertIn("Receiver::material",code)
             self.assertIn("Receiver::list_node",code)
+
+    def test_counted_buffer_family_is_generated_and_requires_count_review(self):
+        import shutil
+        import subprocess
+        from binding_codegen.discovery_dispatch import generate_buffers
+        from binding_codegen.discovery_owner import generate as owner_policy
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);archive=root/"sdk.zip"
+            with zipfile.ZipFile(archive,"w") as z:
+                z.writestr("cinema.framework/source/fixture.h","struct PointObject { const Vector* GetPoints() const; };")
+            rows,_=plan(archive);self.assertEqual(len(rows),1)
+            dispatch,bindings=generate_buffers(rows);self.assertEqual(len(bindings),1)
+            row=bindings[0]
+            review={"id":row["id"],"signature":row["signature"],"review_id":"fixture",
+                "argument_bounds":[[0,10000],[1,100]],"result_bounds":[-100,100],"guard":"point_buffer"}
+            manifest={"schema_version":1,"archive_sha256":"a"*64,"reviews":[review]}
+            code,reviewed=owner_policy(bindings,manifest,"a"*64)
+            self.assertIn("Guard::point_buffer",code)
+            self.assertIn("Value::real_buffer",code)
+            for invalid in ({**review,"guard":"bounded_values"},{**review,"argument_bounds":[[0,100],[1,2000]]}):
+                with self.assertRaises(ValueError):owner_policy(bindings,{**manifest,"reviews":[invalid]},"a"*64)
+            if not shutil.which("g++"):self.skipTest("C++ compiler required")
+            (root/"c4d.h").write_text("""
+#pragma once
+namespace cinema {
+struct Vector {double x,y,z;};
+struct BaseObject {};struct PolygonObject {};
+struct PointObject {
+    Vector data[2]={{1,2,3},{4,5,6}};
+    const Vector* GetPoints()const{return data;}
+};
+}
+""")
+            source=root/"main.cpp"
+            source.write_text(render_batch(rows)+"\n"+dispatch+"""
+#include <cassert>
+int main(){
+    using namespace omni::native_call;
+    cinema::PointObject object;
+    ob_discovered_buffer::Receivers receiver{static_cast<const cinema::PointObject*>(&object)};
+    std::array<Scalar,2> args{std::int32_t(1),std::int32_t(1)};
+    Result result;
+    assert(ob_discovered_buffer::invoke("TOKEN",receiver,args,2,result)==Status::ok);
+    assert((std::get<RealBuffer>(result).values==std::vector<double>{4,5,6}));
+    args[1]=std::int32_t(2);
+    assert(ob_discovered_buffer::invoke("TOKEN",receiver,args,2,result)==Status::invalid_arguments);
+    assert(ob_discovered_buffer::invoke("TOKEN",receiver,args,0,result)==Status::invalid_arguments);
+}
+""".replace("TOKEN",row["id"]))
+            include=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source"
+            binary=root/"fixture"
+            proc=subprocess.run(["g++","-std=c++20","-Wall","-Wextra","-Werror","-I",str(root),"-I",str(include),str(source),"-o",str(binary)],capture_output=True,text=True,timeout=60)
+            self.assertEqual(proc.returncode,0,proc.stderr)
+            subprocess.run([str(binary)],check=True,timeout=10)
