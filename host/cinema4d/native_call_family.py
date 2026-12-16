@@ -25,6 +25,10 @@ def review(editor,row):
         journal(editor,row["journal"])
         if reference(row["result"],"owned") and not callable(rule.get("adopt")):
             raise Rejected("native ownership transfer review unavailable")
+        if row["result"] in ("owned:object","owned:material") and not callable(rule.get("topology")):
+            raise Rejected("durable allocation requires exact topology prediction")
+        if "reorder" in rule and (rule["reorder"] is not True or not callable(rule.get("topology"))):
+            raise Rejected("native reorder requires exact topology prediction")
         for key in ("transaction","topology"):
             if key in rule and not callable(rule[key]):raise Rejected("invalid native mutation policy")
     return rule
@@ -166,6 +170,30 @@ def capture(editor,base,key):
         editor.before_edits[key]=("_native_call_state",base,observe(editor,base,original))
     finally:editor.object_order,editor.initial_topology,editor.material_order=saved
 
+def reconcile_membership(old,order,current,added,new_id,allow_reorder):
+    """Resolve actual SDK identity, not name, ordinal or agent claims.
+
+    For a reviewed durable factory exactly one new node is permitted.
+    For a structural reorder all prior members must still be present.
+    """
+    if len(old)!=len(order) or len(current)!=len(old)+(1 if added is not None else 0):
+        raise RuntimeError("native structural membership count")
+    if not allow_reorder and added is None:
+        if current!=old:raise RuntimeError("native structural identities changed")
+        return list(order)
+    result=[]
+    for native in current:
+        matches=[i for i,previous in zip(order,old) if native==previous]
+        if added is not None and native==added:
+            if matches:raise RuntimeError("native factory returned existing resource")
+            matches=[new_id]
+        if len(matches)!=1 or matches[0] in result:
+            raise RuntimeError("native structural membership identity")
+        result.append(matches[0])
+    if set(result)!=set(order)|({new_id} if added is not None else set()):
+        raise RuntimeError("native structural membership lost")
+    return result
+
 def write(editor,ident,row,args):
     # Resolve nested receiver and all resource arguments before invalidating
     # leases; native wrappers stay local to this one invocation only.
@@ -208,11 +236,22 @@ def write(editor,ident,row,args):
                 if topology(editor.doc)!=expected or expected!=before or not close(observe(editor,base,editor.doc),wanted):
                     raise RuntimeError("native transaction precommit readback mismatch")
                 tx.Commit()
-        # This family permits reviewed nested structural changes only. The
-        # current durable object/material table must not be silently remapped.
         actual_objects=[node for node,_ in inventory(editor.doc)[0]]
-        if actual_objects!=objects or list(editor.doc.GetMaterials())!=materials or topology(editor.doc)!=expected:
-            raise RuntimeError("native mutation changed unreviewed topology or identities")
+        actual_materials=list(editor.doc.GetMaterials())
+        if topology(editor.doc)!=expected:
+            raise RuntimeError("native mutation changed unreviewed topology")
+        added_object=value if row["result"]=="owned:object" else None
+        added_material=value if row["result"]=="owned:material" else None
+        reorder=rule.get("reorder") is True
+        object_order=reconcile_membership(objects,editor.object_order,actual_objects,added_object,
+            editor.next_object_id,reorder)
+        material_order=reconcile_membership(materials,editor.material_order,actual_materials,added_material,
+            editor.next_material_id,reorder)
+        editor.object_order=object_order;editor.material_order=material_order
+        if added_object is not None:
+            result=editor.oid(editor.next_object_id);editor.next_object_id+=1
+        if added_material is not None:
+            result=editor.oid(editor.next_material_id,True);editor.next_material_id+=1
         editor.initial_topology=expected
         actual=observe(editor,base,editor.doc)
         if not close(actual,wanted):raise RuntimeError("native mutation independent readback mismatch")

@@ -137,3 +137,42 @@ class NativeCallTests(unittest.TestCase):
         self.assertEqual(next(r for r in extensions if r["method"]=="Connect")["arguments"],["resource:graph_node"])
         self.assertEqual(next(r for r in extensions if r["method"]=="ExecutePasses")["arguments"],["null","boolean","boolean","boolean","integer"])
         self.assertEqual(len({r["id"] for r in extensions}),len(extensions))
+
+    def test_direct_owned_object_factory_returns_nonrecycled_durable_identity(self):
+        from host.cinema4d.external_document import inventory
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source=root/"source.c4d";save(Doc(),source)
+            c4d=api();c4d.BaseObject=lambda kind:Node(kind,"allocated")
+            row=dict(receiver="document",declaring_type="c4d.BaseObject",method="__init__",
+                arguments=["integer"],result="owned:object",call_kind="constructor",effect="write",
+                review_id="allocate",journal="objects")
+            def predict_topology(editor,doc,args,before):
+                objects,materials=before
+                return [(1,0,args[0],[],0)]+[(i+1,parent+1 if parent else 0,kind,tags,tracks)
+                    for i,parent,kind,tags,tracks in objects],materials
+            reviews={"allocate":{"guard":lambda doc,obj,args:obj is doc and args==[42],
+                "result_guard":lambda doc,obj,value:value.GetType()==42 and value.GetDown() is None,
+                "adopt":lambda doc,obj,value:doc.InsertObject(value),
+                "expected":lambda before,args:args+before,"topology":predict_topology}}
+            journals={"objects":{"observe":lambda doc,obj:[r["type"] for _,r in inventory(doc)[0]]}}
+            options={"rules":{},"native_call_policy":[row],"resource_rules":{"native_call_reviews":reviews,"native_call_journals":journals}}
+            editor=ExternalEditor.open(c4d,source,root/"out",**options)
+            identity=("a"*64,"fixture","b"*64);owner=ExternalOwner(editor,identity)
+            def call(name,**args):return owner.invoke(editor.by_name[name],args)
+            did=call("inventory")["document_id"]
+            original_ids=[r["object_id"] for r in call("inventory")["objects"]]
+            def allocate():return call("sdk.c4d.BaseObject.__init__",receiver_id=did,a0=42)["value"]
+            call("begin_edit_transaction")
+            first=allocate()
+            self.assertEqual([r["object_id"] for r in call("inventory")["objects"]],[first]+original_ids)
+            call("rollback_edit_transaction")
+            with self.assertRaises(Rejected):call("sdk.object.GetRelPos",receiver_id=first)
+            call("begin_edit_transaction")
+            second=allocate()
+            self.assertNotEqual(second,first)
+            call("commit_edit_transaction")
+            cp=ExternalCheckpoints(c4d,root/"cp",identity,policy_revision="owned-v1",editor_options=options)
+            restored=cp.restore(cp.save(editor))
+            self.assertEqual(restored.locate(second).GetType(),42)
+            self.assertEqual([r["object_id"] for r in restored.describe()["objects"]],[second]+original_ids)
+            owner.close()
