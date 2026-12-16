@@ -13,7 +13,7 @@ PARAMETER_TYPES.update({"link":{"type":["string","null"]},"int64":{"type":"strin
     "time":{"type":"object","properties":{"numerator":{"type":"integer","minimum":-(2**53-1),"maximum":2**53-1},"denominator":{"type":"integer","minimum":1,"maximum":2**53-1}},"required":["numerator","denominator"],"additionalProperties":False}})
 PARAMETER_VALUE={"oneOf":[{"type":"object","properties":{"kind":{"const":kind},"value":schema},"required":["kind","value"],"additionalProperties":False} for kind,schema in PARAMETER_TYPES.items()]}
 PATH=r"-?[0-9]+:-?[0-9]+:-?[0-9]+(?:/-?[0-9]+:-?[0-9]+:-?[0-9]+){0,15}"
-ARG={"description_message":{"type":"string","const":"MSG_DESCRIPTION_COMMAND"},"plugin_family":{"type":"integer","enum":[0,1,2,3],"description":"0=object, 1=material, 2=tag, 3=shader"},"plugin_index":{"type":"integer","minimum":0,"maximum":65535},
+ARG={"curve_type":{"type":"integer","const":0,"description":"CCURVE::CURVE"},"curve_ref":{"type":"string"},"time":PARAMETER_TYPES["time"],"description_message":{"type":"string","const":"MSG_DESCRIPTION_COMMAND"},"plugin_family":{"type":"integer","enum":[0,1,2,3],"description":"0=object, 1=material, 2=tag, 3=shader"},"plugin_index":{"type":"integer","minimum":0,"maximum":65535},
      "positive_int32":{"type":"integer","minimum":1,"maximum":2147483647},
      "shader_or_null":{"type":["string","null"]},"tag_or_null":{"type":["string","null"]},"detached_ref":{"type":"string"},"element_or_null":{"type":["string","null"]},"text":{"type":"string","maxLength":94,"pattern":"^[ -~]*$"},"true":{"type":"boolean","const":True},
      "vector":{"type":"array","items":{"type":"number","minimum":-1e7,"maximum":1e7},"minItems":3,"maxItems":3},
@@ -28,7 +28,7 @@ ARG={"description_message":{"type":"string","const":"MSG_DESCRIPTION_COMMAND"},"
      "graph_array":{"type":"array","minItems":1,"maxItems":16,"uniqueItems":True,"items":{"type":"string"}},
      "description_index":{"type":"integer","minimum":0,"maximum":511},"none_flags":{"type":"integer","const":0},
      "desc_path":{"type":"string","maxLength":94,"pattern":"^"+PATH+"$"},"parameter_value":PARAMETER_VALUE}
-RESULT={"plugin_type":{"type":["integer","null"]},"description":{"oneOf":[{"type":"null"},{"type":"object","properties":{"path":{"type":"string"},"label":{"type":"string"}},"required":["path","label"],"additionalProperties":False}]},
+RESULT={"time":PARAMETER_TYPES["time"],"plugin_type":{"type":["integer","null"]},"description":{"oneOf":[{"type":"null"},{"type":"object","properties":{"path":{"type":"string"},"label":{"type":"string"}},"required":["path","label"],"additionalProperties":False}]},
         "parameter_value":PARAMETER_VALUE,"optional_text":{"type":["string","null"]},"text":{"type":"string"},"int32":{"type":"integer"},"resource":{"type":["string","null"]},
         "void":{"type":"null"},"vector":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
         "seconds":{"type":"number"},"real":{"type":"number"},"bool":{"type":"boolean"}}
@@ -44,6 +44,7 @@ class ExternalSession:
             if row["receiver"] in ("graph","graph_node"):receiver={"type":"string","pattern":"^"+self.namespace+r":g[0-9]{10}$"}
             if row["receiver"]=="tag":receiver={"type":"string","pattern":"^"+self.namespace+r":t[0-9]{9}$"}
             if row["receiver"] in ("shader","track"):receiver={"type":"string","pattern":"^"+self.namespace+(":s" if row["receiver"]=="shader" else ":a")+r"[0-9]{9}$"}
+            if row["receiver"] in ("curve","key"):receiver={"type":"string","pattern":"^"+self.namespace+(":c" if row["receiver"]=="curve" else ":k")+r"[0-9]{9,10}$"}
             if row["method"] in ("get_type","description_at","parameter_get"):receiver={"type":"string","pattern":"^"+self.namespace+r":(e[1-9][0-9]{0,3}|[tsa][0-9]{9})$"}
             args=[ARG[a] for a in row["arguments"]]
             row["input_schema"]={"type":"object","properties":{"receiver_id":receiver,
@@ -76,6 +77,8 @@ class ExternalSession:
             if row["method"]=="graph_group":row["execution_constraint"]="selected live sibling nodes at any editable depth; journaled crossing wires require separate route verification"
             if row["method"]=="graph_remove":row["execution_constraint"]="editable nested node; subtree and affected journal entries removed; root is protected"
             if row["method"]=="graph_wires":row["result_projection"]="SDK value wire mode, not the full Wires struct"
+            if row["method"] in ("track_curve","curve_key","curve_add_key"):row["ownership"]="borrowed animation lease; rediscover after mutation"
+            if row["method"] in ("curve_add_key","key_set_value"):row["verification_scope"]="value tracks only; bounded membership, exact time, native readback and reopened scalar key observation; no component synchronization"
             self.rows[row["id"]]=row
     @property
     def seq(self):return self.worker.sequence
@@ -97,7 +100,12 @@ class ExternalSession:
             family="shader" if prefix=="s" else "track"
             bounds=(0x30000000,0x34000000) if prefix=="s" else (0x34000000,0x38000000)
             if (row["receiver"]==family or row.get("method") in ("get_type","description_at","parameter_get")) and bounds[0]<n<bounds[1]:return n
-        elif row["receiver"] not in ("tag","shader","track") and re.fullmatch(self.namespace+r":e[1-9][0-9]{0,3}",value):
+        elif re.fullmatch(self.namespace+r":[ck][0-9]{9,10}",value):
+            prefix=value[len(self.namespace)+1];n=int(value[len(self.namespace)+2:])
+            family="curve" if prefix=="c" else "key"
+            bounds=(0x38000000,0x3c000000) if prefix=="c" else (0x3c000000,0x40000000)
+            if row["receiver"]==family and bounds[0]<n<bounds[1]:return n
+        elif row["receiver"] not in ("tag","shader","track","curve","key") and re.fullmatch(self.namespace+r":e[1-9][0-9]{0,3}",value):
             n=int(value.split(":e")[1])
             if 1<=n<=9999:return n
         raise ValueError("foreign external receiver")
@@ -146,6 +154,9 @@ class ExternalSession:
             elif k=="null":valid=v is None
             elif k=="evaluation_flags":valid=type(v) is int and v in (0,1)
             elif k=="wire_mode":valid=type(v) is int and v==0
+            elif k=="curve_type":valid=type(v) is int and v==0
+            elif k=="curve_ref":self.receiver({"receiver":"curve"},v);valid=True
+            elif k=="time":valid=self.valid_parameter({"kind":"time","value":v}) and 0<=v["numerator"]/v["denominator"]<=3600
             elif k=="graph_ref":self.receiver({"receiver":"graph_node"},v);valid=True
             elif k=="graph_array":
                 valid=type(v) is list and 1<=len(v)<=16 and all(type(x) is str for x in v) and len(set(v))==len(v)
@@ -180,7 +191,7 @@ class ExternalSession:
         return v
     def invoke(self,ident,args):
         ident,args=self.prepare(ident,args);row=self.rows[ident]
-        values=[(ResourceArgument(self.receiver({"receiver":"element"},v["value"])) if v["value"] is not None else None) if k=="parameter_value" and v["kind"]=="link" else self.encode_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"tag"},v)) if k=="tag_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"shader"},v)) if k=="shader_or_null" and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
+        values=[(ResourceArgument(self.receiver({"receiver":"element"},v["value"])) if v["value"] is not None else None) if k=="parameter_value" and v["kind"]=="link" else self.encode_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else TimeArgument(v["numerator"],v["denominator"]) if k=="time" else ResourceArgument(self.receiver({"receiver":"curve"},v)) if k=="curve_ref" else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"tag"},v)) if k=="tag_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"shader"},v)) if k=="shader_or_null" and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
         status,result=self.worker.exchange_contextual(ident,self.receiver(row,args["receiver_id"]),values)
         if status!="verified":return {"status":status}
         codec=row["result_type"]
@@ -202,13 +213,19 @@ class ExternalSession:
             elif len(result)==1 and type(result[0]) in (bool,int,float,str):
                 value={"kind":{bool:"bool",int:"int32",float:"real",str:"text"}[type(result[0])],"value":result[0]}
             else:raise RuntimeError("native parameter receipt")
+        elif codec=="time":
+            if len(result)!=1 or type(result[0]) is not TimeArgument or not valid_time(result[0]):raise RuntimeError("native time receipt")
+            value={"numerator":result[0].numerator,"denominator":result[0].denominator}
         elif codec in ("void","optional_text","plugin_type") and not result:value=None
         elif codec=="vector" and len(result)==3 and all(type(v) is float for v in result):value=result
         elif len(result)==1:
             value=result[0]
             if codec=="resource":
-                if type(value) is not ResourceArgument or not (0<=value.id<=9999 or 0x20000000<value.id<0x30000000 or 0x30000000<value.id<0x34000000 or 0x34000000<value.id<0x38000000 or 0x40000000<value.id<0x7ffffffe or 0x80000000<value.id<=0xffffffff):raise RuntimeError("external resource receipt")
-                prefix=":g" if value.id>0x80000000 else ":d" if value.id>0x40000000 else ":a" if value.id>0x34000000 else ":s" if value.id>0x30000000 else ":t" if value.id>0x20000000 else ":e"
+                if type(value) is not ResourceArgument or not (0<=value.id<=9999 or 0x20000000<value.id<0x30000000 or 0x30000000<value.id<0x34000000 or 0x34000000<value.id<0x38000000 or 0x38000000<value.id<0x3c000000 or 0x3c000000<value.id<0x40000000 or 0x40000000<value.id<0x7ffffffe or 0x80000000<value.id<=0xffffffff):raise RuntimeError("external resource receipt")
+                prefix=":g" if value.id>0x80000000 else ":d" if value.id>0x40000000 else ":k" if value.id>0x3c000000 else ":c" if value.id>0x38000000 else ":a" if value.id>0x34000000 else ":s" if value.id>0x30000000 else ":t" if value.id>0x20000000 else ":e"
+                expected={"track_curve":":c","curve_key":":k","curve_add_key":":k"}.get(row["method"])
+                if expected and value.id and prefix!=expected:raise RuntimeError("animation resource family mismatch")
+                if row["method"]=="curve_add_key" and not value.id:raise RuntimeError("missing added key receipt")
                 value=(self.namespace+prefix+str(value.id)) if value.id else None
             elif type(value) is not {"text":str,"optional_text":str,"plugin_type":int,"int32":int,"seconds":float,"real":float,"bool":bool}[codec]:raise RuntimeError("external result codec")
         else:raise RuntimeError("external result arity")

@@ -57,6 +57,92 @@ class NestedLists {
     std::uint32_t shader_id=0,track_id=0,track_owner=0;
     std::uint32_t next_shader_id=0x60000000u,next_track_id=0x70000000u;
     DescID track_path;
+    // Animation leases carry an owner/track/curve chain, not a reusable index
+    // or wire pointer. Membership is re-walked before touching a borrowed key.
+    struct AnimationLease {
+        std::uint32_t id,owner;
+        CTrack* track;
+        CCurve* curve;
+        CKey* key;
+    };
+    std::vector<AnimationLease> animation;
+    std::uint32_t next_curve=0x38000000u,next_key=0x3c000000u;
+    static bool curve_id(std::uint32_t id){return id>0x38000000u&&id<0x3c000000u;}
+    static bool key_id(std::uint32_t id){return id>0x3c000000u&&id<0x40000000u;}
+    static bool member(const Scope& scope,const AnimationLease& a){
+        const auto* root=scope.get(a.owner);
+        if(!root)return false;
+        CTrack* track=nullptr;
+        std::size_t visited=0;
+        for(auto* p=root->node->GetFirstCTrack();p&&visited++<1024;p=p->GetNext()){
+            if(p==a.track){track=p;break;}
+        }
+        if(!track||track->GetTrackCategory()!=CTRACK_CATEGORY_VALUE||
+           track->GetCurve(CCURVE::CURVE,false)!=a.curve||!a.curve)return false;
+        const auto count=a.curve->GetKeyCount();
+        if(count<0||count>512)return false;
+        if(!a.key)return true;
+        for(Int32 i=0;i<count;++i)if(a.curve->GetKey(i)==a.key)return true;
+        return false;
+    }
+    bool animation_resolve(const Scope& scope,std::uint32_t id,AnimationLease& out)const{
+        for(const auto& a:animation)if(a.id==id&&member(scope,a)){out=a;return true;}
+        return false;
+    }
+    Status animation_issue(AnimationLease a,Result& out){
+        auto& next=a.key?next_key:next_curve;
+        const auto end=a.key?0x40000000u:0x3c000000u;
+        if(animation.size()>=512||next>=end-1)return Status::invalid_arguments;
+        a.id=++next;animation.push_back(a);out=ResourceValue{a.id};return Status::ok;
+    }
+    Status animation_read(const Scope& scope,Method m,const typed_wire::Request& r,Result& out){
+        if(m==Method::track_curve){
+            std::uint32_t owner=0;
+            auto* t=tracks.resolve(scope,r.receiver,owner);
+            if(!t)return Status::invalid_receiver;
+            if(r.count!=2||!valid_arg<std::int32_t>(r.arguments[0])||std::get<std::int32_t>(r.arguments[0])!=0||
+               !valid_arg<bool>(r.arguments[1])||std::get<bool>(r.arguments[1])||
+               t->GetTrackCategory()!=CTRACK_CATEGORY_VALUE)return Status::invalid_arguments;
+            auto* c=t->GetCurve(CCURVE::CURVE,false);
+            if(!c){out=ResourceValue{0};return Status::ok;}
+            AnimationLease a{0,owner,t,c,nullptr};
+            if(!member(scope,a))return Status::invalid_arguments;
+            return animation_issue(a,out);
+        }
+        AnimationLease a{};
+        if(!animation_resolve(scope,r.receiver,a))return Status::invalid_receiver;
+        if(m==Method::curve_key){
+            if(a.key)return Status::invalid_receiver;
+            if(r.count!=1||!valid_arg<std::int32_t>(r.arguments[0]))return Status::invalid_arguments;
+            const auto i=std::get<std::int32_t>(r.arguments[0]);
+            if(i<0||i>=a.curve->GetKeyCount())return Status::invalid_arguments;
+            a.key=a.curve->GetKey(i);
+            if(!a.key)return Status::failed;
+            return animation_issue(a,out);
+        }
+        if(r.count)return Status::invalid_arguments;
+        if(m==Method::curve_count){
+            if(a.key)return Status::invalid_receiver;
+            out=std::array<std::int32_t,1>{a.curve->GetKeyCount()};return Status::ok;
+        }
+        if(!a.key)return Status::invalid_receiver;
+        if(m==Method::key_time){
+            const auto& time=a.key->GetTime();
+            native_call::TimeValue v{time.GetNumerator(),time.GetDenominator()};
+            if(!native_call::valid_time(v))return Status::invalid_arguments;
+            out=v;return Status::ok;
+        }
+        if(m==Method::key_value){
+            const double v=a.key->GetValue();
+            if(!std::isfinite(v))return Status::invalid_arguments;
+            out=std::array<double,1>{v};return Status::ok;
+        }
+        if(m==Method::key_interpolation){
+            out=std::array<std::int32_t,1>{static_cast<Int32>(a.key->GetInterpolation())};return Status::ok;
+        }
+        return Status::invalid_arguments;
+    }
+
     static bool owned_arg(const native_call::Scalar& v,std::uint32_t id){
         return id&&valid_arg<ResourceValue>(v)&&std::get<ResourceValue>(v).id==id;
     }
@@ -65,9 +151,11 @@ class NestedLists {
         return doc&&actual.collect(doc,&scope)&&scope.same_members(actual);
     }
 public:
-    void invalidate(){shaders.invalidate();tracks.invalidate();}
+    void invalidate(){shaders.invalidate();tracks.invalidate();animation.clear();}
     bool pending()const{return static_cast<bool>(shader)||static_cast<bool>(track);}
-    static bool is_nested(std::uint32_t id){return Shaders::contains(id)||Tracks::contains(id);}
+    static bool is_nested(std::uint32_t id){return Shaders::contains(id)||Tracks::contains(id)||curve_id(id)||key_id(id);}
+    static bool animation_write_method(Method m){return m==Method::curve_add_key||m==Method::key_set_value;}
+    static bool animation_read_method(Method m){return m==Method::track_curve||m==Method::curve_count||m==Method::curve_key||m==Method::key_time||m==Method::key_value||m==Method::key_interpolation;}
     static bool factory_method(Method m){
         return m==Method::alloc_shader||m==Method::insert_shader||m==Method::free_shader||
                m==Method::alloc_track||m==Method::insert_track||m==Method::free_track;
@@ -145,7 +233,47 @@ public:
         }
         return Status::unknown_signature;
     }
+    Status write_animation(const Scope& scope,Method m,const typed_wire::Request& r,Result& out,GraphOwner& graphs){
+        if(pending())return Status::invalid_arguments;
+        AnimationLease a{};
+        if(!animation_resolve(scope,r.receiver,a))return Status::invalid_receiver;
+        const auto count=a.curve->GetKeyCount();
+        if(m==Method::curve_add_key){
+            if(a.key)return Status::invalid_receiver;
+            if(count>=512||next_key>=0x3fffffffu||r.count!=4||!valid_arg<native_call::TimeValue>(r.arguments[0])||
+               !valid_arg<native_call::NullValue>(r.arguments[1])||!valid_arg<bool>(r.arguments[2])||
+               !valid_arg<bool>(r.arguments[3])||std::get<bool>(r.arguments[2])||std::get<bool>(r.arguments[3]))return Status::invalid_arguments;
+            const auto v=std::get<native_call::TimeValue>(r.arguments[0]);
+            if(v.numerator<0||v.numerator/v.denominator>3600)return Status::invalid_arguments;
+            const BaseTime time(v.numerator,v.denominator);
+            if(a.curve->FindKey(time))return Status::invalid_arguments;
+            graphs.invalidate();invalidate();
+            // Caller-selected synchronization and SDK undo are intentionally
+            // disabled in this isolated authored-copy owner.
+            auto* key=a.curve->AddKey(time,nullptr,false,false);
+            if(!key||a.curve->GetKeyCount()!=count+1||a.curve->FindKey(time)!=key||key->GetTime()!=time)return Status::failed;
+            a.key=key;
+            if(!member(scope,a))return Status::failed;
+            return animation_issue(a,out);
+        }
+        if(m==Method::key_set_value){
+            if(!a.key)return Status::invalid_receiver;
+            if(r.count!=2||!valid_arg<ResourceValue>(r.arguments[0])||!valid_arg<double>(r.arguments[1]))return Status::invalid_arguments;
+            AnimationLease c{};
+            if(!animation_resolve(scope,std::get<ResourceValue>(r.arguments[0]).id,c)||c.key||c.curve!=a.curve||c.track!=a.track||c.owner!=a.owner)return Status::invalid_receiver;
+            const auto v=std::get<double>(r.arguments[1]);
+            if(std::abs(v)>1e9)return Status::invalid_arguments;
+            const BaseTime time=a.key->GetTime();
+            graphs.invalidate();invalidate();
+            a.key->SetValue(a.curve,v);
+            if(!member(scope,a)||a.curve->GetKeyCount()!=count||a.curve->FindKey(time)!=a.key||
+               a.key->GetTime()!=time||!near(a.key->GetValue(),v))return Status::failed;
+            out=VoidValue{};return Status::ok;
+        }
+        return Status::unknown_signature;
+    }
     Status read(const Scope& scope,Method m,const typed_wire::Request& r,Result& out,ParameterOwner& parameters,GraphOwner& graphs){
+        if(animation_read_method(m))return animation_read(scope,m,r,out);
         if(m==Method::first_shader||m==Method::first_track){
             const auto* root=scope.get(r.receiver);
             if(!root)return Status::invalid_receiver;

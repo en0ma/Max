@@ -118,6 +118,7 @@ inline bool equal_vector(const VectorValue& a,const VectorValue& b){
     return true;
 }
 struct Observation {
+    struct ScalarKey { BaseTime time; double value; Int32 interpolation; };
     struct Row {
         maxon::String name;
         Int32 type=0;
@@ -131,12 +132,15 @@ struct Observation {
         std::vector<Int32> shader_types;
         std::vector<maxon::String> shader_names;
         std::vector<DescID> track_ids;
+        std::vector<Int32> track_categories;
+        std::vector<std::vector<ScalarKey>> scalar_keys;
     };
     std::vector<Row> rows;
     Int32 fps=0;double seconds=0;
     bool collect(BaseDocument* doc,const Scope& scope){
         fps=doc->GetFps();seconds=doc->GetTime().Get();
         if(!std::isfinite(seconds)||fps<=0)return false;
+        std::size_t total_keys=0;
         for(const auto& item:scope.entries){
             Row row;
             row.name=item.node->GetName();row.type=item.node->GetType();row.parent=item.parent;row.object=item.object!=nullptr;
@@ -155,6 +159,21 @@ struct Observation {
             for(auto* track=item.node->GetFirstCTrack();track;track=track->GetNext()){
                 if(row.track_ids.size()>=1024)return false;
                 row.track_ids.push_back(track->GetDescriptionID());
+                const auto category=track->GetTrackCategory();
+                row.track_categories.push_back(category);
+                row.scalar_keys.emplace_back();
+                if(category==CTRACK_CATEGORY_VALUE){
+                    const auto* curve=static_cast<const CTrack*>(track)->GetCurve(CCURVE::CURVE);
+                    if(!curve)continue;
+                    const auto count=curve->GetKeyCount();
+                    if(count<0||count>512||total_keys+static_cast<std::size_t>(count)>8192)return false;
+                    total_keys+=count;
+                    for(Int32 i=0;i<count;++i){
+                        const auto* key=curve->GetKey(i);
+                        if(!key||!std::isfinite(key->GetValue())||!std::isfinite(key->GetTime().Get()))return false;
+                        row.scalar_keys.back().push_back({key->GetTime(),key->GetValue(),static_cast<Int32>(key->GetInterpolation())});
+                    }
+                }
             }
             rows.push_back(std::move(row));
         }
@@ -164,8 +183,13 @@ struct Observation {
         if(fps!=other.fps||!near(seconds,other.seconds)||rows.size()!=other.rows.size())return false;
         for(std::size_t i=0;i<rows.size();++i){
             const auto& a=rows[i];const auto& b=other.rows[i];
-            if(a.name!=b.name||a.type!=b.type||a.parent!=b.parent||a.object!=b.object||a.tag_types!=b.tag_types||a.tag_names!=b.tag_names||a.shader_types!=b.shader_types||a.shader_names!=b.shader_names||a.track_ids!=b.track_ids||
+            if(a.name!=b.name||a.type!=b.type||a.parent!=b.parent||a.object!=b.object||a.tag_types!=b.tag_types||a.tag_names!=b.tag_names||a.shader_types!=b.shader_types||a.shader_names!=b.shader_names||a.track_ids!=b.track_ids||a.track_categories!=b.track_categories||a.scalar_keys.size()!=b.scalar_keys.size()||
                !equal_vector(a.pos,b.pos)||!equal_vector(a.rot,b.rot)||!equal_vector(a.scale,b.scale))return false;
+            for(std::size_t t=0;t<a.scalar_keys.size();++t){
+                const auto& x=a.scalar_keys[t];const auto& y=b.scalar_keys[t];
+                if(x.size()!=y.size())return false;
+                for(std::size_t k=0;k<x.size();++k)if(x[k].time!=y[k].time||!near(x[k].value,y[k].value)||x[k].interpolation!=y[k].interpolation)return false;
+            }
         }
         return true;
     }
@@ -326,7 +350,12 @@ public:
             tags.invalidate();
             return nested.factory(scope,method,r,out,graphs);
         }
-        if(NestedLists::read_method(method)||NestedLists::is_nested(r.receiver)){
+        if(NestedLists::animation_write_method(method)){
+            if(evaluated()||cache_changed||structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
+            tags.invalidate();
+            return nested.write_animation(scope,method,r,out,graphs);
+        }
+        if(NestedLists::read_method(method)||NestedLists::animation_read_method(method)||NestedLists::is_nested(r.receiver)){
             if(structure.pending()||tags.pending())return Status::invalid_arguments;
             return nested.read(scope,method,r,out,parameters,graphs);
         }
