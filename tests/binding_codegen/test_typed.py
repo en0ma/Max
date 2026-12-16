@@ -16,7 +16,8 @@ class TypedTests(unittest.TestCase):
             self.assertIn("allocate_"+row["name"],generated)
             self.assertIn("ob_owned::allocate_"+row["name"],text)
         self.assertIn("std::is_same_v",generated)
-        self.assertIn("owned.release()",text)
+        self.assertEqual(text.count("transfer_to_host(owned"),3)
+        self.assertNotIn("owned.release()",text)
 
     def test_runtime_parameter_selector_uses_dynamic_description(self):
         source=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source/omni_persistent_scene.h"
