@@ -446,13 +446,16 @@ public:
         const bool tagged=mesh->GetFirstTag()!=nullptr;
         TaggedTriangulation tag_verifier;
         PhongPolicy phong;
-        const bool exact_tag_triangles=tagged&&command->post==Post::triangles;
+        const bool exact_tag_triangles=command->post==Post::triangles;
+        const bool ngon_triangles=exact_tag_triangles&&mesh->GetNgonCount()!=0;
+        if(ngon_triangles&&mode!=0)return Status::invalid_arguments;
         const bool phong_growth=tagged&&command->post==Post::growth;
         if(group_mode){
             if(!static_leaf(mesh)||tagged)return Status::invalid_arguments;
+        }else if(exact_tag_triangles){
+            if(!static_leaf(mesh))return Status::invalid_arguments;
         }else if(tagged){
-            if(exact_tag_triangles){if(mode!=0||!tag_verifier.prepare(mesh))return Status::invalid_arguments;}
-            else if(!phong_growth||!phong.capture(mesh))return Status::invalid_arguments;
+            if(!phong_growth||!phong.capture(mesh))return Status::invalid_arguments;
         }else if(!editable(mesh))return Status::invalid_arguments;
         if(!geometry(mesh,before)||!verify(scope))return Status::invalid_arguments;
         const auto face_count=mesh->GetPolygonCount();
@@ -470,22 +473,17 @@ public:
         if(!selection.prepare(group_mode?group_faces:indices)||(command->post==Post::selection_inverse&&!selection.can_return_inverse()))return Status::invalid_arguments;
         Int32 split_quads=0;
         Int32 previous_triangles=0;
-        triangulation::SelectionVerifier face_verifier;
         if(command->post==Post::triangles){
             const auto* polys=mesh->GetPolygonR();
             if(!polys)return Status::invalid_arguments;
-            std::vector<triangulation::Face> source_faces;
             std::vector<bool> selected_faces;
             for(Int32 i=0;i<face_count;++i){
                 const bool selected=mode==0||selection.selected(i);
                 if(polys[i].c==polys[i].d)++previous_triangles;
                 else if(selected)++split_quads;
-                if(!tagged){
-                    source_faces.push_back({polys[i].a,polys[i].b,polys[i].c,polys[i].d});
-                    selected_faces.push_back(selected);
-                }
+                selected_faces.push_back(selected);
             }
-            if(!tagged&&!face_verifier.prepare(source_faces,selected_faces))return Status::invalid_arguments;
+            if(!tag_verifier.prepare(mesh,selected_faces,mode==1))return Status::invalid_arguments;
         }
         BaseContainer options;
         if(!settings(*command,std::get<native_call::RealBuffer>(r.arguments[3]),options))return Status::invalid_arguments;
@@ -536,14 +534,6 @@ public:
                     if(command->post==Post::bridge){
                         if(!bridge.verify(mesh,before,after))return false;
                     }else if(!postcondition(*command,mesh,before,after,split_quads,previous_triangles))return false;
-                }
-                if(command->post==Post::triangles&&!tagged){
-                    const auto* polygons=mesh->GetPolygonR();
-                    const auto count=mesh->GetPolygonCount();
-                    if(!polygons||count<1||count>8192)return false;
-                    std::vector<triangulation::Face> actual;
-                    for(Int32 i=0;i<count;++i)actual.push_back({polygons[i].a,polygons[i].b,polygons[i].c,polygons[i].d});
-                    if(!face_verifier.match(actual))return false;
                 }
                 if(command->post==Post::selection_inverse){
                     if(!selection.observe(true,&selected_result))return false;

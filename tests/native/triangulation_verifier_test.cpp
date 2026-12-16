@@ -18,6 +18,14 @@ int main(){
     SelectionVerifier selection;
     const std::vector<Face> input{{0,1,2,3},{4,5,6,7},{8,9,10,10}};
     assert(selection.prepare(input,{true,false,false}));
+    std::vector<FaceMapping> complete;
+    assert(selection.match({{2,3,0,0},{6,7,4,5},{1,2,0,0},{9,10,8,8}},complete));
+    assert(complete.size()==4);
+    assert(complete[0].face==0&&(complete[0].corners==std::array<unsigned,4>{2,3,0,0}));
+    assert(complete[1].face==1&&(complete[1].corners==std::array<unsigned,4>{2,3,0,1}));
+    assert(complete[2].face==0&&(complete[2].corners==std::array<unsigned,4>{1,2,0,0}));
+    assert(complete[3].face==2&&(complete[3].corners==std::array<unsigned,4>{1,2,0,0}));
+    assert(!selection.match({{0,1,2,2},{0,2,3,3},{4,7,6,5},{8,9,10,10}},complete)&&complete.empty());
     assert(selection.match({{2,3,0,0},{6,7,4,5},{1,2,0,0},{9,10,8,8}}));
     assert(selection.match({{0,1,3,3},{1,2,3,3},{4,5,6,7},{8,9,10,10}}));
     // Counts alone match, but a nonselected face, winding, or native

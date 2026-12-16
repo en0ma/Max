@@ -1,18 +1,33 @@
 #pragma once
 #include "omni_triangulation_verifier.h"
 namespace omni::external::modeling {
-// Conservative first topology-changing tag policy. No UV pins, explicit
-// Phong breaks or hidden/selected components are silently remapped.
+// Native triangulation preserves authored state according to the same
+// oriented face/corner mapping for selected and unselected polygons.
+// This observer never writes UVs, pins or component selections.
 class TaggedTriangulation {
     using UV=std::array<VectorValue,4>;
     struct Tag {
         Int32 type=0;
         maxon::String name;
         std::vector<UV> uv;
+        std::vector<bool> pins;
         std::array<double,4> phong{};
     };
-    triangulation::Verifier verifier;
+    triangulation::SelectionVerifier verifier;
     std::vector<Tag> before;
+    std::vector<triangulation::Face> original;
+    std::vector<bool> point_selection,point_hidden,polygon_selection,polygon_hidden,edge_selection,edge_hidden,phong_breaks;
+    static bool bits(const BaseSelect* source,Int32 count,std::vector<bool>& out){
+        if(!source||count<0||count>262144)return false;
+        out.assign(static_cast<std::size_t>(count),false);
+        Int32 observed=0;
+        for(Int32 i=0;i<count;++i)if(source->IsSelected(i)){out[i]=true;++observed;}
+        return observed==source->GetCount();
+    }
+    static bool matches(const BaseSelect* source,const std::vector<bool>& expected){
+        std::vector<bool> actual;
+        return bits(source,static_cast<Int32>(expected.size()),actual)&&actual==expected;
+    }
     static bool faces(PolygonObject* mesh,std::vector<triangulation::Face>& out){
         const auto count=mesh->GetPolygonCount();
         const auto* polygons=mesh->GetPolygonR();
@@ -21,11 +36,7 @@ class TaggedTriangulation {
         return true;
     }
     static bool clean(PolygonObject* mesh){
-        return mesh&&mesh->GetNgonCount()==0&&!mesh->GetDown()&&!mesh->GetFirstShader()&&!mesh->GetFirstCTrack()&&
-            mesh->GetPointH()&&!mesh->GetPointH()->GetCount()&&mesh->GetPolygonH()&&!mesh->GetPolygonH()->GetCount()&&
-            mesh->GetEdgeH()&&!mesh->GetEdgeH()->GetCount()&&mesh->GetPhongBreak()&&!mesh->GetPhongBreak()->GetCount()&&
-            mesh->GetPointS()&&!mesh->GetPointS()->GetCount()&&mesh->GetPolygonS()&&!mesh->GetPolygonS()->GetCount()&&
-            mesh->GetEdgeS()&&!mesh->GetEdgeS()->GetCount();
+        return mesh&&!mesh->GetDown()&&!mesh->GetFirstShader()&&!mesh->GetFirstCTrack();
     }
     static bool capture(PolygonObject* mesh,std::vector<Tag>& out){
         std::size_t budget=262144;
@@ -36,8 +47,9 @@ class TaggedTriangulation {
             if(row.type==Tuvw){
                 auto* uvw=static_cast<UVWTag*>(tag);
                 const auto count=uvw->GetDataCount();
-                if(count!=mesh->GetPolygonCount()||count<1||12ull*count>budget||uvw->GetPinSelection().GetCount())return false;
-                budget-=12ull*count;
+                if(count!=mesh->GetPolygonCount()||count<1||16ull*count>budget||
+                   !bits(&uvw->GetPinSelection(),4*count,row.pins))return false;
+                budget-=16ull*count;
                 const auto handle=uvw->GetDataAddressR();
                 if(!handle)return false;
                 for(Int32 i=0;i<count;++i){
@@ -66,15 +78,42 @@ class TaggedTriangulation {
         return true;
     }
 public:
-    bool prepare(PolygonObject* mesh){
-        std::vector<triangulation::Face> original;
-        return clean(mesh)&&faces(mesh,original)&&verifier.prepare(original)&&capture(mesh,before);
+    bool prepare(PolygonObject* mesh,const std::vector<bool>& selected,bool explicit_selection){
+        if(!clean(mesh)||!faces(mesh,original)||!verifier.prepare(original,selected)||!capture(mesh,before))return false;
+        const auto p=mesh->GetPointCount();const auto f=mesh->GetPolygonCount();
+        if(!bits(mesh->GetPointS(),p,point_selection)||!bits(mesh->GetPointH(),p,point_hidden)||
+           !bits(mesh->GetPolygonS(),f,polygon_selection)||!bits(mesh->GetPolygonH(),f,polygon_hidden)||
+           !bits(mesh->GetEdgeS(),4*f,edge_selection)||!bits(mesh->GetEdgeH(),4*f,edge_hidden)||
+           !bits(mesh->GetPhongBreak(),4*f,phong_breaks))return false;
+        if(explicit_selection)polygon_selection=selected;
+        // A triangle's c-d slot is not a geometric edge.
+        for(std::size_t i=0;i<original.size();++i)
+            if(original[i][2]==original[i][3]&&(edge_selection[4*i+2]||edge_hidden[4*i+2]||phong_breaks[4*i+2]))return false;
+        return true;
     }
     bool verify(PolygonObject* mesh)const{
         std::vector<triangulation::Face> triangles;
-        std::vector<triangulation::Mapping> mapping;
+        std::vector<triangulation::FaceMapping> mapping;
         std::vector<Tag> after;
-        if(!clean(mesh)||!faces(mesh,triangles)||!verifier.match(triangles,mapping)||!capture(mesh,after)||before.size()!=after.size())return false;
+        if(!clean(mesh)||mesh->GetNgonCount()!=0||!faces(mesh,triangles)||!verifier.match(triangles,mapping)||!capture(mesh,after)||before.size()!=after.size())return false;
+        if(!matches(mesh->GetPointS(),point_selection)||!matches(mesh->GetPointH(),point_hidden))return false;
+        std::vector<bool> poly_s,poly_h,edge_s(4*mapping.size(),false),edge_h(edge_s),breaks(edge_s);
+        for(std::size_t i=0;i<mapping.size();++i){
+            const auto& m=mapping[i];const auto& f=original[m.face];
+            poly_s.push_back(polygon_selection[m.face]);poly_h.push_back(polygon_hidden[m.face]);
+            for(unsigned j=0;j<4;++j){
+                const auto a=triangles[i][j],b=triangles[i][(j+1)%4];
+                if(a==b)continue;
+                for(unsigned k=0;k<4;++k){
+                    if(f[k]!=a||f[(k+1)%4]!=b)continue;
+                    edge_s[4*i+j]=edge_selection[4*m.face+k];
+                    edge_h[4*i+j]=edge_hidden[4*m.face+k];
+                    breaks[4*i+j]=phong_breaks[4*m.face+k];
+                }
+            }
+        }
+        if(!matches(mesh->GetPolygonS(),poly_s)||!matches(mesh->GetPolygonH(),poly_h)||
+           !matches(mesh->GetEdgeS(),edge_s)||!matches(mesh->GetEdgeH(),edge_h)||!matches(mesh->GetPhongBreak(),breaks))return false;
         for(std::size_t t=0;t<before.size();++t){
             const auto& a=before[t];const auto& b=after[t];
             if(a.type!=b.type||a.name!=b.name||a.phong!=b.phong)return false;
@@ -83,8 +122,18 @@ public:
             for(std::size_t i=0;i<mapping.size();++i){
                 const auto& m=mapping[i];
                 if(m.face>=a.uv.size())return false;
-                for(unsigned j=0;j<3;++j)if(!equal_vector(a.uv[m.face][m.corners[j]],b.uv[i][j]))return false;
-                if(!equal_vector(b.uv[i][2],b.uv[i][3]))return false;
+                const bool source_tri=original[m.face][2]==original[m.face][3];
+                const bool target_tri=triangles[i][2]==triangles[i][3];
+                // Triangle c/d are a single logical UV corner. Compare
+                // their combined pin state rather than a duplicate slot.
+                for(unsigned j=0;j<(target_tri?3u:4u);++j){
+                    const auto k=m.corners[j];
+                    if(!equal_vector(a.uv[m.face][k],b.uv[i][j]))return false;
+                    const bool source_pin=a.pins[4*m.face+k]||(source_tri&&k==2&&a.pins[4*m.face+3]);
+                    const bool target_pin=b.pins[4*i+j]||(target_tri&&j==2&&b.pins[4*i+3]);
+                    if(source_pin!=target_pin)return false;
+                }
+                if(target_tri&&!equal_vector(b.uv[i][2],b.uv[i][3]))return false;
             }
         }
         return true;
