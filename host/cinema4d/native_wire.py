@@ -91,17 +91,21 @@ class WireReadBackend:
 
 
 def managed_request(raw,rpc):
-    """Upgrade only already-reviewed object value reads to OB03.
+    """Upgrade reviewed object value reads and vector mutations to OB03.
 
-    Preserve the public managed contract and sequence. Contextual receivers,
-    borrowed references, writes and other operations retain OB01/OB02.
+    Preserve public managed units, bounds and sequence. Unsupported contextual
+    receivers, borrowed references and other operations retain OB01/OB02.
     """
     _,seq,op,receiver,x,y,z,index,reserved=rpc["REQ"].unpack(raw)
     rpc["scene_validate"](raw,seq)
     row=rpc["_SCENE_ROWS"][op]
-    if row.get("execution_strategy")!="generated_cpp" or row["effect"]!="read" or not receiver:
+    if row.get("execution_strategy")!="generated_cpp" or not receiver:
         return rpc["native_signature_request"](raw)
-    if y or z or index or reserved or "native_resource_read" in row:
+    if row["effect"]=="write" and "native_setter_signature" in row:
+        _,codec=rpc["_vector_codec"](row)
+        if index or reserved:raise ValueError("invalid typed mutation fields")
+        return encode_request(seq,row["id"],receiver,[[(n-codec["bias"])/codec["factor"] for n in (x,y,z)]])
+    if row["effect"]!="read" or y or z or index or reserved or "native_resource_read" in row:
         return rpc["native_signature_request"](raw)
     numeric=row.get("native_numeric_read")
     if numeric is not None and numeric["receiver"]=="container":

@@ -3,7 +3,7 @@
 #include <bit>
 #include <limits>
 namespace omni::typed_wire {
-// Bounded OB03 reader envelope. Addresses use a complete Genome ID and
+// Bounded OB03 typed invocation envelope. Addresses use a complete Genome ID and
 // an owner-scoped integer, never a native pointer. This codec grants no authority.
 constexpr std::size_t header_size=32,max_args=6,max_request=header_size+max_args*25,max_response=header_size+96;
 enum class Tag : std::uint8_t { none=0,i32=1,f64=2,vector=3,matrix=4 };

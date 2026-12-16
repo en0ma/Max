@@ -228,6 +228,21 @@ inline wire::Response direct_scene_read(BaseDocument* doc,BaseObject* root,const
     }
     return reply(Code::uncertain);
 }
+inline native_call::Status invoke_scene_vector_write(BaseDocument* doc,BaseObject* object,
+    std::uint32_t id,SceneTransaction& transaction,const signature_wire::WritePolicy& policy,
+    const native_call::VectorValue& value,native_call::VectorValue& actual) {
+    using native_call::Status;
+    const SceneVectorCodec codec{policy.minimum,policy.maximum,policy.bias,policy.factor};
+    std::array<std::uint32_t,3> desired{},encoded{};
+    native_call::VectorValue normalized{};
+    if(!encode_scene_vector(codec,value,desired) || !decode_scene_vector(codec,desired,normalized))
+        return Status::invalid_arguments;
+    if(!transaction.remember(doc,object,id))return Status::failed;
+    if(!ob_native::write(policy.signature,object,normalized) ||
+       !ob_native::read<double,3>(policy.readback,static_cast<const BaseObject*>(object),{},actual.data(),3) ||
+       !encode_scene_vector(codec,actual,encoded) || encoded!=desired)return Status::failed;
+    return Status::ok;
+}
 inline wire::Response direct_scene_write(BaseDocument* doc,const SceneNodes& tree,
     SceneTransaction& transaction,const signature_wire::WritePolicy& policy,const wire::Request& f) {
     using wire::Code;
@@ -241,10 +256,8 @@ inline wire::Response direct_scene_write(BaseDocument* doc,const SceneNodes& tre
     std::array<double,3> decoded{},actual{};
     std::array<std::uint32_t,3> encoded{};
     if(!decode_scene_vector(codec,desired,decoded)) return reply(Code::invalid);
-    if(!transaction.remember(doc,object,id)) return reply(Code::uncertain);
-    if(!ob_native::write(policy.signature,object,decoded) ||
-       !ob_native::read<double,3>(policy.readback,static_cast<const BaseObject*>(object),{},actual.data(),3) ||
-       !encode_scene_vector(codec,actual,encoded) || encoded!=desired) return reply(Code::uncertain);
+    if(invoke_scene_vector_write(doc,object,id,transaction,policy,decoded,actual)!=native_call::Status::ok ||
+       !encode_scene_vector(codec,actual,encoded)) return reply(Code::uncertain);
     return reply(Code::ok,encoded);
 }
 inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wire::Request& f,SceneTransaction& transaction,wire::NumericPayload& payload,
@@ -828,6 +841,24 @@ inline native_call::Status typed_scene_read(BaseDocument* doc,BaseObject* root,
     } else return Status::failed;
     return Status::ok;
 }
+inline native_call::Status typed_scene_write(BaseDocument* doc,BaseObject* root,
+    SceneTransaction& transaction,const signature_wire::WritePolicy& policy,
+    const typed_wire::Request& request,native_call::Result& result) {
+    using native_call::Status;
+    if(!GeIsMainThread() || !doc || !root)return Status::failed;
+    if(request.count!=1)return Status::invalid_arguments;
+    const auto* value=std::get_if<native_call::VectorValue>(&request.arguments[0]);
+    if(!value)return Status::invalid_arguments;
+    SceneNodes tree;SceneMaterials materials;
+    if(!tree.visit(root->GetDown(),0,0) || !tree.precedes(request.sequence) ||
+       !materials.collect(doc,request.sequence,tree))return Status::failed;
+    if(!tree.contains(request.receiver))return Status::invalid_receiver;
+    native_call::VectorValue actual{};
+    auto status=invoke_scene_vector_write(doc,tree.nodes[request.receiver-1],request.receiver,
+        transaction,policy,*value,actual);
+    if(status==Status::ok)result=actual;
+    return status;
+}
 inline bool persistent_scene_command(BaseDocument* doc) {
     if(!doc || !GeIsMainThread()) return false;
     auto* root=doc->GetFirstObject();
@@ -874,6 +905,12 @@ inline bool persistent_scene_command(BaseDocument* doc) {
         if(!slot) return false;
         typed_wire::Response response;
         auto owner=[&](const typed_wire::Request& decoded,native_call::Result& value) {
+            const auto id=decoded.identity().substr(3);
+            const auto* write=signature_wire::write_policy(signature_wire::direct_writes,id);
+            if(write)return typed_scene_write(doc,root,slot->transaction,*write,decoded,value);
+            // Discovery reviews are admitted only outside edit transactions.
+            if(slot->transaction.active && !signature_wire::read_policy(signature_wire::direct_reads,id))
+                return native_call::Status::invalid_arguments;
             return typed_scene_read(doc,root,decoded,value);
         };
         if(!typed_wire::owner_exchange(raw,owner,response)) { sessions.retire(*slot); return false; }

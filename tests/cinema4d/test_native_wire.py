@@ -79,3 +79,20 @@ class NativeWireTests(unittest.TestCase):
             self.assertEqual(RPC["scene_response"](raw,legacy),(0,(value,)))
             wrong=RESULT_HEADER.pack(b"OR03",10,native[8:24],1,0,2 if tag==1 else 1)+struct.pack("<d" if tag==1 else "<i",3)
             with self.assertRaises(ValueError):managed_response(raw,native,wrong,RPC)
+
+    def test_managed_vector_mutations_preserve_exact_units_and_readback(self):
+        from host.cinema4d.persistent_scene import RPC
+        from host.cinema4d.native_wire import managed_request,managed_response
+        for op,wire,values in ((5,(9999,10000,10002),(-1.,0.,2.)),
+                               (12,(500,1000,1500),(-.5,0.,.5)),
+                               (14,(500,1000,2000),(.5,1.,2.))):
+            raw=RPC["scene_request"](10,op,1,*wire)
+            native=managed_request(raw,RPC)
+            self.assertEqual(native[:4],b"OB03")
+            self.assertEqual(HEADER.unpack_from(native)[4],1)
+            self.assertEqual(struct.unpack_from("<B3d",native,32),(3,*values))
+            head=RESULT_HEADER.pack(b"OR03",10,native[8:24],1,0,3)
+            response=head+struct.pack("<3d",*values)
+            self.assertEqual(RPC["scene_response"](raw,managed_response(raw,native,response,RPC)),(0,wire))
+            with self.assertRaises(ValueError):
+                managed_response(raw,native,head+struct.pack("<3d",values[0]+1,values[1],values[2]),RPC)
