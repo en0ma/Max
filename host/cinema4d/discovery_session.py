@@ -85,6 +85,7 @@ class DiscoverySession:
             raise ValueError("discovery dispatcher request budget")
     def invoke(self,signature,receiver_id,arguments):
         if get_ident()!=self.owner or self.closed or self.scene.closed:raise RuntimeError("discovery session unavailable")
+        self.reserve(1)
         self.counter+=1
         request={"id":"native-"+str(self.counter),"capability":signature,"effect":"read",
                  "arguments":{"receiver_id":receiver_id,"arguments":arguments}}

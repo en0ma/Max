@@ -68,3 +68,50 @@ class DiscoverySessionTests(unittest.TestCase):
             self.assertEqual(session.invoke(ident,resource,[2])["status"],"state_uncertain")
             self.assertTrue(scene.closed)
             session.close()
+
+            # Exclusive manager lifecycle: resume at the actual shared sequence,
+            # but discard an uncertain document rather than publishing it.
+            from host.cinema4d.sessions import SceneSessions
+            from host.cinema4d.scene_owner import SceneOwner
+            from host.cinema4d import rpc_lab as rpc
+            from types import SimpleNamespace
+            killed=[]
+            class ManagedScene(Scene):
+                def __init__(self):
+                    self.seq=9;self.closed=False;self.transaction=None
+                    self.doc=object()
+                    self.c4d=SimpleNamespace(documents=SimpleNamespace(KillDocument=killed.append))
+                def execute(self,raw):
+                    self.seq+=1
+                    op=rpc.scene_validate(raw,self.seq)
+                    if op!=9:raise AssertionError(op)
+                    return rpc.RES.pack(rpc.MAGIC,self.seq,0,7,7,0)
+            manager=SceneSessions(root/"workspace",None,(sdk,"fixture",binary),1,scene_type=ManagedScene)
+            scene=ManagedScene();key=scene.nonce
+            manager.sessions[key]=(scene,SceneOwner(scene.execute,None,manager.identity,start_sequence=scene.seq))
+            mismatch=False
+            def bind(server,permissions=None):
+                return manager.bind_discovery_mcp(key,server,archive,objects,linked,manifest,plugin_file=plugin,
+                    observer=observer,permissions={"effect:read","capability:"+ident} if permissions is None else permissions)
+            # Unauthorized signatures must not be advertised.
+            denied=Server();bind(denied,{"effect:read"})
+            self.assertEqual(denied.tools["search_capabilities"](),{"capabilities":[]})
+            with self.assertRaises(ValueError):denied.tools["invoke_capability"](**call(1))
+            manager.close_discovery_mcp(key)
+            self.assertEqual(scene.seq,9)
+            server=Server();bind(server)
+            with self.assertRaises(ValueError):bind(Server())
+            with self.assertRaises(ValueError):manager.execute(key,rpc.scene_request(10,9,7))
+            self.assertEqual(server.tools["invoke_capability"](**call(1))["result"],{"value":[1.,2.,3.]})
+            manager.close_discovery_mcp(key)
+            self.assertNotIn(key,manager.bound)
+            self.assertEqual(manager.sessions[key][1].start_sequence,10)
+            with self.assertRaises(RuntimeError):server.tools["search_capabilities"]()
+            raw=rpc.scene_request(11,9,7)
+            self.assertEqual(rpc.scene_response(raw,manager.execute(key,raw)),(0,(7,7,0)))
+            server=Server();bind(server);mismatch=True
+            batch=server.tools["invoke_batch"]([call(1),call(2)])
+            self.assertEqual([r["status"] for r in batch["outcomes"]],["state_uncertain","not_executed"])
+            manager.close_discovery_mcp(key)
+            self.assertNotIn(key,manager.sessions)
+            self.assertEqual(killed,[scene.doc])
