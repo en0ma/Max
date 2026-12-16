@@ -40,7 +40,10 @@ class StructureOwner {
         if(index>=entries->GetCount()){out=VoidValue{};return Status::ok;}
         const auto* atom=entries->GetIndex(index);
         if(!atom)return Status::failed;
-        out=std::array<std::int32_t,1>{atom->GetType()};return Status::ok;
+        const auto* plugin=static_cast<const BasePlugin*>(atom);
+        const auto type=family==0?PLUGINTYPE::OBJECT:PLUGINTYPE::MATERIAL;
+        if(plugin->GetPluginType()!=type||plugin->GetID()<=0||!FindPlugin(plugin->GetID(),type))return Status::failed;
+        out=std::array<std::int32_t,1>{plugin->GetID()};return Status::ok;
     }
 public:
     bool pending()const{return static_cast<bool>(object)||static_cast<bool>(material);}

@@ -6,7 +6,7 @@ namespace omni::typed_wire {
 // Bounded OB03 typed invocation envelope. Addresses use a complete Genome ID and
 // an owner-scoped integer, never a native pointer. This codec grants no authority.
 constexpr std::size_t header_size=32,max_args=6,max_request=header_size+max_args*25,max_response=header_size+96;
-enum class Tag : std::uint8_t { none=0,i32=1,f64=2,vector=3,matrix=4,boolean=5,resource=6,text=7,empty=8,i64=9,resources=10 };
+enum class Tag : std::uint8_t { none=0,i32=1,f64=2,vector=3,matrix=4,boolean=5,resource=6,text=7,empty=8,i64=9,resources=10,time=11 };
 static_assert(sizeof(double)==8 && std::numeric_limits<double>::is_iec559);
 struct Request {
     std::uint32_t sequence=0,receiver=0;
@@ -77,6 +77,11 @@ inline bool decode(std::span<const std::uint8_t> bytes,Request& out) {
             for(std::size_t j=0;j<8;++j)n|=std::uint64_t(bytes[p+j])<<(8*j);
             p+=8;
             candidate.arguments[i]=native_call::Int64Value{std::bit_cast<std::int64_t>(n)};
+        } else if(tag==Tag::time) {
+            if(bytes.size()-p<16)return false;
+            native_call::TimeValue value{f64(bytes,p),f64(bytes,p+8)};
+            if(!native_call::valid_time(value))return false;
+            candidate.arguments[i]=value;p+=16;
         } else if(tag==Tag::resources) {
             if(bytes.size()-p<1)return false;
             native_call::ResourceArray value;
@@ -129,6 +134,12 @@ inline bool encode(std::span<const std::uint8_t> original,native_call::Status st
         } else if constexpr(std::is_same_v<T,native_call::Int64Value>) {
             bytes[29]=static_cast<std::uint8_t>(Tag::i64);
             put(bytes,out.size,std::bit_cast<std::uint64_t>(value.value),8);out.size+=8;return true;
+        } else if constexpr(std::is_same_v<T,native_call::TimeValue>) {
+            if(!native_call::valid_time(value))return false;
+            bytes[29]=static_cast<std::uint8_t>(Tag::time);
+            put(bytes,out.size,std::bit_cast<std::uint64_t>(value.numerator),8);
+            put(bytes,out.size+8,std::bit_cast<std::uint64_t>(value.denominator),8);
+            out.size+=16;return true;
         } else if constexpr(std::is_same_v<T,native_call::ResourceArray>) {
             if(!native_call::valid_resources(value))return false;
             bytes[29]=static_cast<std::uint8_t>(Tag::resources);
@@ -160,6 +171,7 @@ inline bool valid_result_payload(std::span<const std::uint8_t> bytes) {
         case Tag::boolean:return n==1&&bytes[header_size]<=1;
         case Tag::empty:return n==0;
         case Tag::i64:return n==8;
+        case Tag::time:return n==16&&native_call::valid_time({f64(bytes,header_size),f64(bytes,header_size+8)});
         case Tag::resources:{
             if(n<1)return false;
             const std::size_t count=bytes[header_size];

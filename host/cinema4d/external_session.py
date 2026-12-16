@@ -2,12 +2,15 @@
 import math
 import re
 from capability_registry.external import rows
-from host.cinema4d.native_wire import ResourceArgument,ResourceArrayArgument,text_bytes
+from host.cinema4d.native_wire import ResourceArgument,ResourceArrayArgument,Int64Argument,TimeArgument,valid_time,text_bytes
 from host.cinema4d.native_checkpoints import digest
 from capability_registry.scene_catalog import SCENE_LIMIT
 from host.cinema4d.contextual_session import DOCUMENT
 
 PARAMETER_TYPES={"bool":{"type":"boolean"},"int32":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"real":{"type":"number","minimum":-1e12,"maximum":1e12},"vector":{"type":"array","items":{"type":"number","minimum":-1e12,"maximum":1e12},"minItems":3,"maxItems":3},"text":{"type":"string","maxLength":94}}
+PARAMETER_TYPES.update({"int64":{"type":"string","pattern":"^-?(0|[1-9][0-9]{0,18})$"},
+    "matrix":{"type":"array","items":{"type":"number","minimum":-1e12,"maximum":1e12},"minItems":12,"maxItems":12},
+    "time":{"type":"object","properties":{"numerator":{"type":"integer","minimum":-(2**53-1),"maximum":2**53-1},"denominator":{"type":"integer","minimum":1,"maximum":2**53-1}},"required":["numerator","denominator"],"additionalProperties":False}})
 PARAMETER_VALUE={"oneOf":[{"type":"object","properties":{"kind":{"const":kind},"value":schema},"required":["kind","value"],"additionalProperties":False} for kind,schema in PARAMETER_TYPES.items()]}
 PATH=r"-?[0-9]+:-?[0-9]+:-?[0-9]+(?:/-?[0-9]+:-?[0-9]+:-?[0-9]+){0,15}"
 ARG={"plugin_family":{"type":"integer","enum":[0,1],"description":"0=object, 1=material"},"plugin_index":{"type":"integer","minimum":0,"maximum":65535},
@@ -135,12 +138,21 @@ class ExternalSession:
         if k=="bool":return type(v) is bool
         if k=="int32":return type(v) is int and -(2**31)<=v<2**31
         if k=="real":return type(v) in (int,float) and abs(v)<=1e12 and math.isfinite(v)
-        if k=="vector":return type(v) is list and len(v)==3 and all(type(x) in (int,float) and abs(x)<=1e12 and math.isfinite(x) for x in v)
+        if k=="int64":return type(v) is str and re.fullmatch(r"-?(0|[1-9][0-9]{0,18})",v) is not None and -(2**63)<=int(v)<2**63
+        if k=="time":return type(v) is dict and set(v)=={"numerator","denominator"} and valid_time(TimeArgument(v["numerator"],v["denominator"]))
+        if k in ("vector","matrix"):return type(v) is list and len(v)==(3 if k=="vector" else 12) and all(type(x) in (int,float) and abs(x)<=1e12 and math.isfinite(x) for x in v)
         if k=="text":text_bytes(v);return True
         return False
+    @staticmethod
+    def encode_parameter(item):
+        k,v=item["kind"],item["value"]
+        if k=="real":return float(v)
+        if k=="int64":return Int64Argument(int(v))
+        if k=="time":return TimeArgument(v["numerator"],v["denominator"])
+        return v
     def invoke(self,ident,args):
         ident,args=self.prepare(ident,args);row=self.rows[ident]
-        values=[(float(v["value"]) if v["kind"]=="real" else v["value"]) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
+        values=[self.encode_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
         status,result=self.worker.exchange_contextual(ident,self.receiver(row,args["receiver_id"]),values)
         if status!="verified":return {"status":status}
         codec=row["result_type"]
@@ -152,7 +164,9 @@ class ExternalSession:
                 value={"path":path,"label":label}
             else:raise RuntimeError("native description receipt")
         elif codec=="parameter_value":
-            if len(result)==3 and all(type(v) is float for v in result):value={"kind":"vector","value":result}
+            if len(result) in (3,12) and all(type(v) is float for v in result):value={"kind":"vector" if len(result)==3 else "matrix","value":result}
+            elif len(result)==1 and type(result[0]) is Int64Argument:value={"kind":"int64","value":str(result[0].value)}
+            elif len(result)==1 and type(result[0]) is TimeArgument:value={"kind":"time","value":{"numerator":result[0].numerator,"denominator":result[0].denominator}}
             elif len(result)==1 and type(result[0]) in (bool,int,float,str):
                 value={"kind":{bool:"bool",int:"int32",float:"real",str:"text"}[type(result[0])],"value":result[0]}
             else:raise RuntimeError("native parameter receipt")

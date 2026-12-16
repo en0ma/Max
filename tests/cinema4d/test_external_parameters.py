@@ -28,3 +28,21 @@ class ExternalParameterTests(unittest.TestCase):
             with self.assertRaises(ValueError):call("parameter_set",bad)
         s.evaluated=True
         with self.assertRaises(ValueError):call("parameter_set",[path,{"kind":"real","value":20},0])
+
+    def test_extended_parameter_values(self):
+        from host.cinema4d.native_wire import TimeArgument,Int64Argument,encode_request,decode_result,RESULT_HEADER
+        import struct
+        self.assertTrue(ExternalSession.valid_parameter({"kind":"int64","value":"9223372036854775807"}))
+        self.assertFalse(ExternalSession.valid_parameter({"kind":"int64","value":"9223372036854775808"}))
+        self.assertTrue(ExternalSession.valid_parameter({"kind":"matrix","value":[0]*12}))
+        self.assertFalse(ExternalSession.valid_parameter({"kind":"time","value":{"numerator":1,"denominator":0}}))
+        value={"kind":"time","value":{"numerator":1,"denominator":24}}
+        self.assertTrue(ExternalSession.valid_parameter(value))
+        self.assertEqual(ExternalSession.encode_parameter(value),TimeArgument(1,24))
+        self.assertEqual(ExternalSession.encode_parameter({"kind":"int64","value":"-9223372036854775808"}),Int64Argument(-(2**63)))
+        ident="ob:"+"a"*32
+        req=encode_request(1,ident,1,[TimeArgument(1,24)])
+        self.assertEqual(req[32:],struct.pack("<B2d",11,1,24))
+        header=RESULT_HEADER.pack(b"OR03",1,bytes.fromhex(ident[3:]),1,0,11)
+        self.assertEqual(decode_result(req,header+struct.pack("<2d",1,24)),[TimeArgument(1,24)])
+        with self.assertRaises(ValueError):decode_result(req,header+struct.pack("<2d",1,0))

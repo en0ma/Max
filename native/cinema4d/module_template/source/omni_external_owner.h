@@ -316,7 +316,12 @@ public:
                 const auto v=std::get<double>(r.arguments[0]);
                 if(v<0||v>3600||(evaluated()&&!near(v,BaseTime(evaluated_frame+1,evaluation_fps).Get())))return Status::invalid_arguments;
                 graphs.invalidate();
-                doc->SetTime(BaseTime(v));
+                const auto fps=doc->GetFps();
+                const auto frame=std::round(v*fps);
+                // BaseTime(seconds) uses a 1000 denominator. Preserve exact
+                // timeline frame fractions, including 1/24 and 1/30.
+                if(fps>0&&near(v,frame/fps))doc->SetTime(BaseTime(frame,fps));
+                else doc->SetTime(BaseTime(v));
                 if(!near(doc->GetTime().Get(),v))return Status::failed;
                 out=VoidValue{};return Status::ok;
             }

@@ -23,7 +23,11 @@ class ParameterOwner {
     }
     static bool supported(Int32 dtype){
         return dtype==DTYPE_BOOL||dtype==DTYPE_LONG||dtype==DTYPE_REAL||
-               dtype==DTYPE_VECTOR||dtype==DTYPE_COLOR||dtype==DTYPE_STRING;
+               dtype==DTYPE_VECTOR||dtype==DTYPE_COLOR||dtype==DTYPE_STRING||dtype==DTYPE_MATRIX||dtype==DTYPE_TIME;
+    }
+    static native_call::MatrixValue matrix_value(const Matrix& m){
+        const auto& o=m.off;const auto& a=m.sqmat.v1;const auto& b=m.sqmat.v2;const auto& c=m.sqmat.v3;
+        return {o.x,o.y,o.z,a.x,a.y,a.z,b.x,b.y,b.z,c.x,c.y,c.z};
     }
     static bool scalar_result(Int32 dtype,const GeData& value,Result& out){
         if(dtype==DTYPE_BOOL&&value.GetType()==DA_LONG){
@@ -33,6 +37,20 @@ class ParameterOwner {
         }
         if(dtype==DTYPE_LONG&&value.GetType()==DA_LONG){
             out=std::array<std::int32_t,1>{value.GetInt32()};return true;
+        }
+        if(dtype==DTYPE_LONG&&value.GetType()==DA_LLONG){
+            out=native_call::Int64Value{value.GetInt64()};return true;
+        }
+        if(dtype==DTYPE_TIME&&value.GetType()==DA_TIME){
+            const auto& t=value.GetTime();
+            native_call::TimeValue v{t.GetNumerator(),t.GetDenominator()};
+            if(!native_call::valid_time(v))return false;
+            out=v;return true;
+        }
+        if(dtype==DTYPE_MATRIX&&value.GetType()==DA_MATRIX){
+            const auto v=matrix_value(value.GetMatrix());
+            for(auto x:v)if(!std::isfinite(x))return false;
+            out=v;return true;
         }
         if(dtype==DTYPE_REAL&&value.GetType()==DA_REAL&&std::isfinite(value.GetFloat())){
             out=std::array<double,1>{value.GetFloat()};return true;
@@ -53,6 +71,14 @@ class ParameterOwner {
     }
     static bool same(Int32 dtype,const GeData& a,const GeData& b){
         if(a.GetType()!=b.GetType())return false;
+        if(dtype==DTYPE_LONG&&a.GetType()==DA_LLONG)return a.GetInt64()==b.GetInt64();
+        if(dtype==DTYPE_TIME)return a.GetType()==DA_TIME&&a.GetTime()==b.GetTime();
+        if(dtype==DTYPE_MATRIX){
+            if(a.GetType()!=DA_MATRIX)return false;
+            const auto x=matrix_value(a.GetMatrix());const auto y=matrix_value(b.GetMatrix());
+            for(std::size_t i=0;i<x.size();++i)if(!near(x[i],y[i]))return false;
+            return true;
+        }
         if(dtype==DTYPE_BOOL||dtype==DTYPE_LONG)return a.GetType()==DA_LONG&&a.GetInt32()==b.GetInt32();
         if(dtype==DTYPE_REAL)return a.GetType()==DA_REAL&&near(a.GetFloat(),b.GetFloat());
         if(dtype==DTYPE_VECTOR||dtype==DTYPE_COLOR)return a.GetType()==DA_VECTOR&&equal_vector(copied(a.GetVector()),copied(b.GetVector()));
@@ -65,6 +91,20 @@ class ParameterOwner {
         }
         if(dtype==DTYPE_LONG&&valid_arg<std::int32_t>(scalar)){
             result=GeData(std::get<std::int32_t>(scalar));return true;
+        }
+        if(dtype==DTYPE_LONG&&valid_arg<native_call::Int64Value>(scalar)){
+            result.SetInt64(std::get<native_call::Int64Value>(scalar).value);return true;
+        }
+        if(dtype==DTYPE_TIME&&valid_arg<native_call::TimeValue>(scalar)){
+            const auto t=std::get<native_call::TimeValue>(scalar);
+            result.SetBaseTime(BaseTime(t.numerator,t.denominator));return true;
+        }
+        if(dtype==DTYPE_MATRIX&&valid_arg<native_call::MatrixValue>(scalar)){
+            const auto v=std::get<native_call::MatrixValue>(scalar);
+            for(auto x:v)if(std::abs(x)>1e12)return false;
+            Matrix m;m.off=Vector(v[0],v[1],v[2]);
+            m.sqmat.v1=Vector(v[3],v[4],v[5]);m.sqmat.v2=Vector(v[6],v[7],v[8]);m.sqmat.v3=Vector(v[9],v[10],v[11]);
+            result.SetMatrix(m);return true;
         }
         if(dtype==DTYPE_REAL&&valid_arg<double>(scalar)){
             const auto value=std::get<double>(scalar);
@@ -174,7 +214,7 @@ public:
         const auto* editable=metadata.GetDataPointer(DESC_EDITABLE);
         if((editable&&(editable->GetType()!=DA_LONG||!editable->GetInt32()))||
            !e->node->GetEnabling(id,before,DESCFLAGS_ENABLE::NONE,&metadata)||
-           !to_data(dtype,r.arguments[1],desired)||edits.size()>=256)return Status::invalid_arguments;
+           !to_data(dtype,r.arguments[1],desired)||desired.GetType()!=before.GetType()||edits.size()>=256)return Status::invalid_arguments;
         auto* document=e->node->GetDocument();
         if(!document)return Status::invalid_receiver;
         graphs.invalidate();

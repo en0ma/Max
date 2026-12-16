@@ -20,6 +20,13 @@ using MatrixValue = std::array<double,12>;
 // Distinct types prevent implicit integer-to-resource/Boolean conversion.
 struct ResourceValue { std::uint32_t id=0; };
 struct Int64Value { std::int64_t value=0; };
+struct TimeValue { double numerator=0,denominator=1; };
+inline bool valid_time(const TimeValue& t){
+    constexpr double limit=9007199254740991.0;
+    return std::isfinite(t.numerator)&&std::isfinite(t.denominator)&&
+        std::abs(t.numerator)<=limit&&t.denominator>=1&&t.denominator<=limit&&
+        std::floor(t.numerator)==t.numerator&&std::floor(t.denominator)==t.denominator;
+}
 struct ResourceArray {
     static constexpr std::size_t limit=16;
     std::array<std::uint32_t,limit> ids{};
@@ -41,9 +48,9 @@ inline bool valid_text(const TextValue& text) {
     for(unsigned char c:text.value)if(c<32||c>126)return false;
     return true;
 }
-using Scalar = std::variant<std::int32_t,double,VectorValue,MatrixValue,bool,ResourceValue,TextValue,NullValue,Int64Value,ResourceArray>;
+using Scalar = std::variant<std::int32_t,double,VectorValue,MatrixValue,bool,ResourceValue,TextValue,NullValue,Int64Value,ResourceArray,TimeValue>;
 using Result = std::variant<std::monostate,std::array<std::int32_t,1>,
-    std::array<double,1>,std::array<double,3>,std::array<double,12>,bool,ResourceValue,TextValue,VoidValue,Int64Value,ResourceArray>;
+    std::array<double,1>,std::array<double,3>,std::array<double,12>,bool,ResourceValue,TextValue,VoidValue,Int64Value,ResourceArray,TimeValue>;
 template<class T> inline constexpr bool numeric_result =
     std::is_same_v<T,std::array<std::int32_t,1>> || std::is_same_v<T,std::array<double,1>> ||
     std::is_same_v<T,VectorValue> || std::is_same_v<T,MatrixValue>;
@@ -62,6 +69,7 @@ inline bool valid_arg(const Scalar& value) {
     if constexpr (std::is_same_v<T,ResourceValue>) return item->id!=0;
     if constexpr (std::is_same_v<T,TextValue>) return valid_text(*item);
     if constexpr (std::is_same_v<T,ResourceArray>) return valid_resources(*item);
+    if constexpr (std::is_same_v<T,TimeValue>) return valid_time(*item);
     if constexpr (std::is_same_v<T,VectorValue> || std::is_same_v<T,MatrixValue>)
         for(const auto component:*item) if(!std::isfinite(component)) return false;
     return true;

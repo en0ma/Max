@@ -23,6 +23,16 @@ class Int64Argument:
     value:int
 
 @dataclass(frozen=True)
+class TimeArgument:
+    numerator:int
+    denominator:int
+
+def valid_time(value):
+    return (type(value) is TimeArgument and type(value.numerator) is int and
+            type(value.denominator) is int and abs(value.numerator)<=2**53-1 and
+            1<=value.denominator<=2**53-1)
+
+@dataclass(frozen=True)
 class ResourceArrayArgument:
     ids:tuple
 
@@ -46,6 +56,8 @@ def encode_request(sequence,signature,receiver,arguments):
         elif type(value) is ResourceArgument and uint32(value.id):parts.append(struct.pack("<BI",6,value.id))
         elif type(value) is Int64Argument and type(value.value) is int and -(2**63)<=value.value<2**63:
             parts.append(struct.pack("<Bq",9,value.value))
+        elif valid_time(value):
+            parts.append(struct.pack("<B2d",11,value.numerator,value.denominator))
         elif type(value) is ResourceArrayArgument and type(value.ids) is tuple and len(value.ids)<=16 and all(uint32(i) for i in value.ids):
             parts.append(struct.pack("<BB"+"I"*len(value.ids),10,len(value.ids),*value.ids))
         elif type(value) is str:
@@ -90,6 +102,13 @@ def decode_result(request,response):
     if tag==9:
         if len(payload)!=8:raise ValueError("invalid native Int64")
         return [Int64Argument(struct.unpack("<q",payload)[0])]
+    if tag==11:
+        if len(payload)!=16:raise ValueError("invalid native BaseTime")
+        n,d=struct.unpack("<2d",payload)
+        if not all(math.isfinite(x) and x.is_integer() for x in (n,d)):raise ValueError("invalid native BaseTime fraction")
+        value=TimeArgument(int(n),int(d))
+        if not valid_time(value):raise ValueError("invalid native BaseTime bounds")
+        return [value]
     if tag==10:
         if not payload or payload[0]>16 or len(payload)!=1+4*payload[0]:raise ValueError("invalid native resource array")
         ids=struct.unpack_from("<"+"I"*payload[0],payload,1)
