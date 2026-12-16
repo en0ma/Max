@@ -121,7 +121,31 @@ class NativeJob:
         return {"cursor":cursor,"complete":cursor==len(self.plan),"checkpoint":prior,
                 "results":results,"uncertain":cursor<len(self.plan) and self.pending_path(cursor).exists()}
 
+    @contextmanager
+    def exclusive(self):
+        # An OS lock is released on process exit, unlike the durable pending
+        # marker. Recovery cannot race a still-active controller.
+        path=self.root/"controller.lock"
+        if path.is_symlink():raise ValueError("invalid job controller lock")
+        with path.open("a+b") as stream:
+            if stream.tell()==0:stream.write(b"0");stream.flush()
+            stream.seek(0)
+            import os
+            if os.name=="nt":
+                import msvcrt
+                msvcrt.locking(stream.fileno(),msvcrt.LK_NBLCK,1)
+                try:yield
+                finally:stream.seek(0);msvcrt.locking(stream.fileno(),msvcrt.LK_UNLCK,1)
+            else:
+                import fcntl
+                fcntl.flock(stream.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+                try:yield
+                finally:fcntl.flock(stream.fileno(),fcntl.LOCK_UN)
+
     def advance(self,expected_cursor,execute):
+        with self.exclusive():return self._advance(expected_cursor,execute)
+
+    def _advance(self,expected_cursor,execute):
         # Exclusive marker remains after failure or process crash. Never
         # infer that a missing result means a mutation did not execute.
         status=self.status()
@@ -153,9 +177,10 @@ class NativeJob:
         The next launch starts from the prior verified checkpoint, never
         from the possibly mutated live process. Preserve the failure record.
         """
-        status=self.status()
-        if expected_cursor!=status["cursor"] or not status["uncertain"]:raise ValueError("no uncertain native job stage")
-        self.pending_path(expected_cursor).rename(self.root/("abandoned-"+str(expected_cursor)+"-"+secrets.token_hex(8)+".json"))
+        with self.exclusive():
+            status=self.status()
+            if expected_cursor!=status["cursor"] or not status["uncertain"]:raise ValueError("no uncertain native job stage")
+            self.pending_path(expected_cursor).rename(self.root/("abandoned-"+str(expected_cursor)+"-"+secrets.token_hex(8)+".json"))
 
 class LocalTools:
     def __init__(self):self.functions={}

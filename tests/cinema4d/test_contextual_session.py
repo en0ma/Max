@@ -33,3 +33,14 @@ class ContextualTest(unittest.TestCase):
         with self.assertRaises(ValueError):call("ExecutePasses",worker.namespace+":document",[None,True,True,True,1])
         self.assertTrue(call("ExecutePasses",worker.namespace+":document",[None,True,True,True,0]))
         self.assertTrue(s.discovery_writes_uncheckpointed)
+
+    def test_native_factory_argument_scope(self):
+        worker=Worker();s=ContextualSession(worker)
+        alloc=next(r for r in s.rows.values() if "::Alloc(" in r["signature"])
+        insert=next(r for r in s.rows.values() if "::InsertObject(" in r["signature"])
+        receiver=worker.namespace+":document"
+        owned=s.invoke(alloc["id"],{"receiver_id":receiver,"arguments":[5159]})["result"]["value"]
+        args={"receiver_id":receiver,"arguments":[owned,worker.namespace+":root",None,False,True]}
+        s.invoke(insert["id"],args)
+        self.assertEqual(worker.last[2][:2],[ResourceArgument(0x80000001),ResourceArgument(0x7ffffffe)])
+        with self.assertRaises(ValueError):s.prepare(insert["id"],{"receiver_id":receiver,"arguments":[worker.namespace+":1",worker.namespace+":root",None,False,True]})

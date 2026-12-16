@@ -156,6 +156,7 @@ inline bool run_native_worker(const std::string& workspace) {
             std::string raw,result;
             if(!read(request,raw,max_frame)||!supported(raw,seq))return false;
             const auto op=raw.compare(0,4,"OB01")==0?word(raw,8):0;
+            if(op==10&&!context.checkpointable())return false;
             native_artifacts::State candidate;
             if(op==33 && !undo_active && !native_artifacts::observe(owned.doc,seq,candidate))return false;
             if(!exchange(owned.doc,nonce,raw,result,resume&&seq==start+1,&context))return false;

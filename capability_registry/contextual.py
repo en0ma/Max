@@ -63,6 +63,9 @@ SPECS = [
     "args": [],
     "result": "int32"
   }
+, {"method":"alloc_object","signature":"BaseObject::Alloc(Int32) static -> BaseObject*","receiver":"document","effect":"write","args":["int32"],"result":"resource"},
+{"method":"get_first_object","signature":"BaseDocument::GetFirstObject() const -> BaseObject*","receiver":"document","effect":"read","args":[],"result":"resource"},
+{"method":"insert_object","signature":"BaseDocument::InsertObject(BaseObject*,BaseObject*,BaseObject*,Bool,Bool) -> void","receiver":"document","effect":"write","args":["owned_object","object_ref","null","bool","bool"],"result":"resource"}
 ]
 def rows():
     return [{"id":key_for(s["signature"]),"name":s["signature"],"signature":s["signature"],
