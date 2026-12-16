@@ -68,21 +68,18 @@ inline bool settings(const Command& command,const native_call::RealBuffer& value
     }
     return true;
 }
-// Registered resource descriptions are metadata evidence, not authority to
-// execute a tool. Only project settings already named in public policies.
-// LoadDescription by command ID can legitimately be unavailable for commands
-// without a registered description, even if SendModelingCommand supports them.
-inline Status describe(const typed_wire::Request& r,Result& out){
-    if(r.receiver!=document_receiver)return Status::invalid_receiver;
-    if(r.count!=1||!valid_arg<TextValue>(r.arguments[0])||!GeIsMainThread())return Status::invalid_arguments;
-    const auto* command=find_command(std::get<TextValue>(r.arguments[0]).value);
-    if(!command)return Status::invalid_arguments;
+// Query the registered tool atom first, allowing its native description
+// provider to contribute runtime metadata. A command without a tool atom
+// can still have a registered resource description, or no description at all.
+// Neither discovery source alone grants authority to execute arbitrary IDs.
+inline Status resolve_description(const Command* command,native_call::IndexBuffer& result){
+    if(!command||!GeIsMainThread())return Status::invalid_arguments;
     omni::DescriptionGuard guard;
     if(!guard.desc)return Status::failed;
-    native_call::IndexBuffer result;
-    if(!guard.desc->LoadDescription(command->id)){
-        result.values.push_back(0);
-        out=std::move(result);return Status::ok;
+    const auto* plugin=FindPlugin(command->id,PLUGINTYPE::TOOL);
+    const bool runtime=plugin&&plugin->GetDescription(guard.desc,DESCFLAGS_DESC::NONE);
+    if(!runtime&&!guard.desc->LoadDescription(command->id)){
+        result.values.push_back(0);return Status::ok;
     }
     guard.cursor=guard.desc->BrowseInit();
     if(!guard.cursor)return Status::failed;
@@ -90,7 +87,7 @@ inline Status describe(const typed_wire::Request& r,Result& out){
     // explicit editability (-1 unknown), cycle verification (-1 not applicable
     // or missing, 0 mismatch, 1 all reviewed choices declared).
     result.values.assign(1+4*command->count,-1);
-    result.values[0]=1;
+    result.values[0]=runtime?2:1;
     for(std::size_t i=0;i<command->count;++i)result.values[1+4*i]=0;
     const BaseContainer* info=nullptr;
     DescID id;
@@ -122,7 +119,28 @@ inline Status describe(const typed_wire::Request& r,Result& out){
             }
         }
     }
-    out=std::move(result);return Status::ok;
+    return Status::ok;
+}
+inline Status describe(const typed_wire::Request& r,Result& out){
+    if(r.receiver!=document_receiver)return Status::invalid_receiver;
+    if(r.count!=1||!valid_arg<TextValue>(r.arguments[0]))return Status::invalid_arguments;
+    native_call::IndexBuffer result;
+    const auto status=resolve_description(find_command(std::get<TextValue>(r.arguments[0]).value),result);
+    if(status==Status::ok)out=std::move(result);
+    return status;
+}
+// Do not guess native types when live evidence explicitly contradicts
+// a generated binding. Missing descriptions are not treated as mismatches:
+// public SendModelingCommand parameters may be programmatic-only.
+inline bool resolved_settings(const Command& command){
+    if(!command.count)return true;
+    native_call::IndexBuffer metadata;
+    if(resolve_description(&command,metadata)!=Status::ok||metadata.values.empty())return false;
+    if(metadata.values[0]==0)return true;
+    for(std::size_t i=0;i<command.count;++i){
+        if(metadata.values[1+4*i]==2||metadata.values[4+4*i]==0)return false;
+    }
+    return true;
 }
 inline bool geometry(PolygonObject* mesh,std::vector<double>& out){
     if(!mesh||mesh->GetPointCount()<3||mesh->GetPolygonCount()<1)return false;
@@ -488,7 +506,8 @@ public:
             if(!tag_verifier.prepare(mesh,selected_faces,mode==1))return Status::invalid_arguments;
         }
         BaseContainer options;
-        if(!settings(*command,std::get<native_call::RealBuffer>(r.arguments[3]),options))return Status::invalid_arguments;
+        if(!settings(*command,std::get<native_call::RealBuffer>(r.arguments[3]),options)||
+           !resolved_settings(*command))return Status::invalid_arguments;
         std::vector<double> path_topology,path_tags;
         std::vector<const BaseTag*> path_members;
         std::vector<maxon::String> path_names;

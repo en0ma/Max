@@ -54,7 +54,7 @@ RESULT={"plugin_type":{"type":["integer","null"]},"description":{"oneOf":[{"type
         "real_buffer":{"type":"array","items":{"type":"number"},"maxItems":4096},
         "index_buffer":{"type":"array","items":{"type":"integer","minimum":0,"maximum":65535},"maxItems":4096}}
 
-RESULT["modeling_description"]={"type":"object","properties":{"registered_description_loaded":{"type":"boolean"},"settings":{"type":"array","items":{"type":"object","properties":{"symbol":{"type":"string"},"type_status":{"enum":["missing","matches","mismatch"]},"hidden":{"type":["boolean","null"]},"editable":{"type":["boolean","null"]},"choices_match":{"type":["boolean","null"]}},"required":["symbol","type_status","hidden","editable","choices_match"],"additionalProperties":False}}},"required":["registered_description_loaded","settings"],"additionalProperties":False}
+RESULT["modeling_description"]={"type":"object","properties":{"registered_description_loaded":{"type":"boolean"},"description_source":{"enum":["tool_plugin","registered_resource"]},"settings":{"type":"array","items":{"type":"object","properties":{"symbol":{"type":"string"},"type_status":{"enum":["missing","matches","mismatch"]},"hidden":{"type":["boolean","null"]},"editable":{"type":["boolean","null"]},"choices_match":{"type":["boolean","null"]}},"required":["symbol","type_status","hidden","editable","choices_match"],"additionalProperties":False}}},"required":["registered_description_loaded","settings"],"additionalProperties":False}
 
 class ExternalSession:
     def __init__(self,worker):
@@ -113,7 +113,7 @@ class ExternalSession:
                 row["verification_scope"]="Exact geometry dimensions, finite coordinates and valid triangle/quad indices; independent scene reopen after insertion"
             if row["method"]=="modeling_description":
                 row["native_command_policies"]=COMMANDS
-                row["result_projection"]="Registered description metadata for reviewed public settings; missing description/type/choice evidence does not grant or deny command execution"
+                row["result_projection"]="Runtime tool-plugin description with registered-resource fallback for reviewed public settings; contradictory native type/enum evidence blocks execution"
             if row["method"]=="modeling_command":
                 row["native_command_policies"]=COMMANDS
                 row["native_enum_choices"]=ENUM_VALUES
@@ -306,13 +306,13 @@ class ExternalSession:
             data=result[0].values
             settings=COMMANDS[args["arguments"][0]]["settings"]
             if data==(0,):value={"registered_description_loaded":False,"settings":[]}
-            elif len(data)==1+4*len(settings) and data[0]==1:
+            elif len(data)==1+4*len(settings) and data[0] in (1,2):
                 observed=[]
                 for i,(symbol,kind,lo,hi) in enumerate(settings):
                     state,hidden,editable,choices=data[1+4*i:5+4*i]
                     if state not in (0,1,2) or any(v not in (-1,0,1) for v in (hidden,editable,choices)) or (state==0 and (hidden,editable,choices)!=(-1,-1,-1)) or (state!=0 and hidden==-1) or (kind!="enum" and choices!=-1):raise RuntimeError("invalid native modeling description metadata")
                     observed.append({"symbol":symbol,"type_status":("missing","matches","mismatch")[state],"hidden":None if hidden==-1 else bool(hidden),"editable":None if editable==-1 else bool(editable),"choices_match":None if choices==-1 else bool(choices)})
-                value={"registered_description_loaded":True,"settings":observed}
+                value={"registered_description_loaded":True,"description_source":"tool_plugin" if data[0]==2 else "registered_resource","settings":observed}
             else:raise RuntimeError("native modeling description shape")
         elif codec in ("real_buffer","index_buffer"):
             width={"mesh_point_slice":3,"mesh_face_slice":4,"mesh_group_slice":1}[row["method"]]

@@ -189,7 +189,8 @@ Status convert(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r
     const auto& indices=std::get<native_call::IndexBuffer>(r.arguments[2]).values;
     if(split?(mode!=1||indices.empty()):(mode!=0||!indices.empty()))return Status::invalid_arguments;
     BaseContainer options;
-    if(!settings(*command,std::get<native_call::RealBuffer>(r.arguments[3]),options))return Status::invalid_arguments;
+    if(!settings(*command,std::get<native_call::RealBuffer>(r.arguments[3]),options)||
+       !resolved_settings(*command))return Status::invalid_arguments;
     const auto* entry=scope.get(r.receiver);
     if(!entry||!entry->object)return Status::invalid_receiver;
     auto* source=entry->object;
