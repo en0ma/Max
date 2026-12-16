@@ -260,7 +260,7 @@ class AgentJobs:
                     "begin_edit_transaction","commit_edit_transaction","rollback_edit_transaction")}
                 if not {"capability:"+ident for ident in transaction_ids}<=self.permissions:
                     raise ValueError("job transaction not permitted")
-            if names & {"evaluate_geometry","sample_evaluated_geometry","sample_sequential_geometry","sample_sequential_geometry_warmup","sample_joint_pose","observe_mograph_clones","render_frames"} and any(self.rows[c["capability_id"]]["effect"]=="write" for c in stage):
+            if names & {"evaluate_geometry","sample_evaluated_geometry","sample_sequential_geometry","sample_joint_pose","observe_mograph_clones","render_frames"} and any(self.rows[c["capability_id"]]["effect"]=="write" for c in stage):
                 raise ValueError("evaluation requires a read-only stage")
         if len(encoded(stages))>MAX_JOURNAL//2: raise ValueError("plan size limit")
         key=secrets.token_hex(16)

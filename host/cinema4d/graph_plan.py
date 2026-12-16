@@ -17,13 +17,13 @@ def compile_plan(rule,before,steps):
     edges={tuple(pair) for pair in before["edges"]}
     if len(nodes)!=len(before["nodes"]) or len(edges)!=len(before["edges"]):
         raise Rejected("ambiguous graph state")
-    paths=set();ids=set();ports={}
+    paths=set();ports={}
     for token,row in vocabulary.items():
         if (type(token) is not str or type(row) is not dict or set(row)!={"id","path","asset","ports","removable"} or
-            any(type(row[k]) is not str or not row[k] for k in ("id","path","asset")) or row["path"] in paths or row["id"] in ids or
+            any(type(row[k]) is not str or not row[k] for k in ("id","path","asset")) or row["path"] in paths or
             type(row["removable"]) is not bool or type(row["ports"]) is not dict or len(row["ports"])>128):
             raise Rejected("invalid local graph vocabulary")
-        paths.add(row["path"]);ids.add(row["id"])
+        paths.add(row["path"])
         for path,direction in row["ports"].items():
             if type(path) is not str or not path or path in ports or direction not in ("input","output"):
                 raise Rejected("invalid local graph port")
@@ -38,11 +38,9 @@ def compile_plan(rule,before,steps):
         permitted.add((src,dst))
     compiled=[]
     for step in steps:
-        if type(step) is not dict:raise Rejected("invalid graph step")
         op=step.get("op")
         if op in ("add","remove"):
             if set(step)!={"op","node"}:raise Rejected("invalid graph node step")
-            if type(step["node"]) is not str:raise Rejected("invalid graph node token")
             row=vocabulary.get(step["node"])
             if row is None:raise Rejected("unreviewed graph node")
             path=row["path"]
@@ -58,21 +56,14 @@ def compile_plan(rule,before,steps):
                 if any(a in row["ports"] or b in row["ports"] for a,b in edges):
                     raise Rejected("connected graph node cannot be removed")
                 del nodes[path];compiled.append({"op":"remove","path":path})
-        elif op in ("connect","replace_input","disconnect"):
-            if set(step)!={"op","source","target"} or any(type(step[k]) is not str for k in ("source","target")):
-                raise Rejected("invalid graph connection step")
+        elif op in ("connect","replace_input"):
+            if set(step)!={"op","source","target"}:raise Rejected("invalid graph connection step")
             pair=(step["source"],step["target"])
-            if pair not in permitted:raise Rejected("unreviewed graph connection")
-            if op!="disconnect" and pair in edges:raise Rejected("duplicate graph connection")
+            if pair not in permitted or pair in edges:raise Rejected("unreviewed or duplicate graph connection")
             for endpoint in pair:
                 path,asset,_=ports[endpoint]
                 if nodes.get(path)!=asset:raise Rejected("graph endpoint absent or wrong asset")
             incoming={e for e in edges if e[1]==pair[1]}
-            if op=="disconnect":
-                # The SDK removes input wires as a group. Only admit an
-                # exact single incoming edge so no foreign wire is removed.
-                if incoming!={pair}:raise Rejected("disconnect requires one exact reviewed input edge")
-                edges.remove(pair);compiled.append(dict(step));continue
             if incoming:
                 if op!="replace_input" or not incoming<=permitted:
                     raise Rejected("unreviewed existing input connection")

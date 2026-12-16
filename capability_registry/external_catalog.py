@@ -14,8 +14,7 @@ def graph_step(op,**fields):
 GRAPH_STEPS={"type":"array","minItems":1,"maxItems":32,"items":{"anyOf":[
     graph_step("add",node=IDENT),graph_step("remove",node=IDENT),
     graph_step("connect",source=GRAPH_PATH,target=GRAPH_PATH),
-    graph_step("replace_input",source=GRAPH_PATH,target=GRAPH_PATH),
-    graph_step("disconnect",source=GRAPH_PATH,target=GRAPH_PATH)]}}
+    graph_step("replace_input",source=GRAPH_PATH,target=GRAPH_PATH)]}}
 SCHEMAS={
     "discover_sdk_methods":("read",{"receiver_id":IDENT},"Discover installed reviewed native SDK signatures supported by a scoped receiver."),
     "get_attached_resources":("read",{"owner_id":IDENT,"factory":IDENT},"Read the reviewed state of attached resources under a durable object or material owner."),
@@ -25,7 +24,6 @@ SCHEMAS={
     "search_scene":("read",{"query":{"type":"string","maxLength":128},"offset":{"type":"integer","minimum":0,"maximum":4096},"limit":{"type":"integer","minimum":1,"maximum":128}},"Search objects by name or type with stable handles, hierarchy and a bounded page."),
     "evaluate_geometry":("read",{"object_id":IDENT,"frame":{"type":"integer","minimum":-100000,"maximum":100000}},"Evaluate a disposable document clone at a frame and inspect actual generator/deformer point geometry, local bounds and topology counts."),
     "sample_sequential_geometry":("read",{"object_id":IDENT,"first":{"type":"integer","minimum":-100000,"maximum":100000},"last":{"type":"integer","minimum":-100000,"maximum":100000}},"Evaluate up to sixteen consecutive frames twice on separate document clones, comparing bounded geometry and transform fingerprints; not solver or bake certification."),
-    "sample_sequential_geometry_warmup":("read",{"object_id":IDENT,"warmup_first":{"type":"integer","minimum":-100000,"maximum":100000},"first":{"type":"integer","minimum":-100000,"maximum":100000},"last":{"type":"integer","minimum":-100000,"maximum":100000}},"Evaluate two sequential clone passes with up to sixteen explicit warm-up frames before up to sixteen sampled frames; compare observations, not solver or bake certification."),
     "sample_evaluated_geometry":("read",{"object_id":IDENT,"frames":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"integer","minimum":-100000,"maximum":100000}}},"Sample ordered frames on independent disposable document clones; return compact geometry fingerprints and evaluated source transforms, not simulation replay."),
     "inspect_resource_relationships":("read",{"object_id":{"type":"string","maxLength":80},"offset":{"type":"integer","minimum":0,"maximum":16384},"limit":{"type":"integer","minimum":1,"maximum":128}},"Inspect paginated scoped object-parent and texture-material links; an empty object ID selects the whole scene. Coverage is explicitly partial."),
     "sample_joint_pose":("read",{"object_id":IDENT,"frames":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"integer","minimum":-100000,"maximum":100000}}},"Evaluate a bounded joint-only hierarchy at ordered frames on independent clones, returning scoped joints and evaluated world matrices."),
@@ -60,7 +58,7 @@ SCHEMAS={
     "inspect_node_material":("read",{"material_id":IDENT},"Inspect nodes in known Standard and Redshift material spaces."),
     "get_reviewed_graph":("read",{"material_id":IDENT,"graph":IDENT},"Read nodes and explicit connections of a locally reviewed graph space."),
     "edit_reviewed_graph":("write",{"material_id":IDENT,"graph":IDENT,"recipe":IDENT},"Apply a locally installed graph topology recipe with exact before/after graph checks."),
-    "edit_native_graph":("write",{"material_id":IDENT,"graph":IDENT,"steps":GRAPH_STEPS},"Compose native node additions, removals and reviewed port connections/disconnections from the locally installed graph vocabulary; verify the exact resulting topology."),
+    "edit_native_graph":("write",{"material_id":IDENT,"graph":IDENT,"steps":GRAPH_STEPS},"Compose native node additions, removals and port connections from the locally installed graph vocabulary; verify the exact resulting topology."),
     "get_node_port":("read",{"material_id":IDENT,"port":IDENT},"Read a locally reviewed numeric node port."),
     "set_node_port":("write",{"material_id":IDENT,"port":IDENT,"value":{"type":"number"}},"Change a locally reviewed numeric node port default."),
     "inspect_description":("read",{"object_id":IDENT},"Discover visible SDK description paths and stable property IDs for a scoped object or material; no property value is read."),
