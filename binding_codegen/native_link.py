@@ -35,9 +35,12 @@ def stage(archive,evidence,source):
     original=source.read_text(encoding="utf-8-sig")
     if header.exists() or include in original:raise ValueError("link probe already staged")
     code=render_batch(selected).replace('extern "C" int ob_batch_', 'extern "C" __declspec(dllexport) int ob_batch_')
-    header.write_text(code,encoding="utf-8")
+    from binding_codegen.discovery_dispatch import generate
+    dispatch,compatible=generate(selected)
+    header.write_text(code+"\n"+dispatch,encoding="utf-8")
     source.write_text(original+"\n"+include+"\n",encoding="utf-8")
     return {"archive_sha256":archive_hash,"runtime_enabled":False,
+            "dispatch_candidates":compatible,
             "exports":[{"id":row["id"],"signature":row["signature"],"symbol":"ob_batch_"+row["id"][3:]} for row in selected]}
 
 def inspect_exports(staged,export_text,binary_sha256):
@@ -54,7 +57,7 @@ def inspect_exports(staged,export_text,binary_sha256):
     if actual-{r["symbol"] for r in expected}:raise ValueError("unexpected batch exports")
     return {"report":{"evidence":"real_sdk_discovery_link_exports","archive_sha256":staged["archive_sha256"],
         "binary_sha256":binary_sha256,"expected":len(expected),"verified":sum(r["status"]=="linked_export" for r in results),
-        "runtime_enabled":False},"results":results}
+        "runtime_enabled":False,"typed_dispatch_candidates":len(staged.get("dispatch_candidates",[]))},"results":results}
 
 def main():
     p=argparse.ArgumentParser();sub=p.add_subparsers(dest="command",required=True)

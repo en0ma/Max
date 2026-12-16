@@ -73,3 +73,23 @@ class NativeBatchTests(unittest.TestCase):
             merge_link_evidence(registry,linked)
             self.assertEqual(registry["capabilities"][0]["best_evidence"],"linked_export")
             self.assertFalse(registry["capabilities"][0]["runtime_enabled"])
+
+    def test_discovery_dispatch_generated_without_method_handlers(self):
+        from binding_codegen.discovery_dispatch import generate
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"sdk.zip"
+            with zipfile.ZipFile(path,"w") as z:
+                z.writestr("cinema.framework/source/fixture.h",
+                    "struct BaseObject { Vector GetPosition() const; Int32 GetValue(Int32 i) const; Bool IsReady() const; void SetValue(Float v); };")
+            rows,_=plan(path)
+            code,supported=generate(rows)
+            self.assertEqual(len(supported),2)
+            self.assertEqual({r["components"] for r in supported},{1,3})
+            for row in supported:
+                self.assertIn('{"'+row["id"]+'", &omni::native_call::Binding<',code)
+                self.assertIn(row["symbol"]+"::"+row["symbol"],code)
+            self.assertEqual(code,generate(list(reversed(rows)))[0])
+            self.assertNotIn("SetValue",code)
+            self.assertNotIn("IsReady",code)
+            with self.assertRaises(ValueError):generate([rows[0],rows[0]])
+            self.assertEqual(generate([])[1],[])
