@@ -14,7 +14,6 @@ class DiscoverySessionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);archive=root/"sdk.zip";plugin=root/"fixture.xdl64"
             plugin.write_bytes(b"fixture binary")
-            sdk=hashlib.sha256(archive.read_bytes()).hexdigest() if archive.exists() else None
             with zipfile.ZipFile(archive,"w") as z:
                 z.writestr("cinema.framework/source/fixture.h","struct PointObject { Vector GetReviewedPoint(Int32 i) const; };")
             sdk=hashlib.sha256(archive.read_bytes()).hexdigest();binary=hashlib.sha256(plugin.read_bytes()).hexdigest()
