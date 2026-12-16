@@ -43,5 +43,11 @@ int main(){
     assert(!selection.prepare(input,{true}));
     assert(!selection.match({{0,1,2,2},{0,2,3,3}}));
     assert(!selection.prepare({{0,1,2,3},{2,3,0,1}},{true,false}));
+    // Face attribution has no request-buffer-size cap.
+    std::vector<Face> large,triangulated;
+    for(std::int32_t i=0;i<5000;++i){const auto p=4*i;large.push_back({p,p+1,p+2,p+3});
+        triangulated.push_back({p,p+1,p+2,p+2});triangulated.push_back({p,p+2,p+3,p+3});}
+    assert(selection.prepare(large,std::vector<bool>(large.size(),true)));
+    assert(selection.match(triangulated,complete)&&complete.size()==10000);
 }
 

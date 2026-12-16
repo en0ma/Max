@@ -21,7 +21,8 @@ public:
         if(mode==3){
             if(!neighbor.Init(mesh->GetPointCount(),mesh->GetPolygonR(),mesh->GetPolygonCount(),nullptr))return false;
             count=neighbor.GetEdgeCount();
-            if(count<1||count>16384)return false;
+            // Half-edge IDs are encoded as 4*face+side in the existing wire domain.
+            if(count<1||mesh->GetPolygonCount()>16384||count>65536)return false;
             representatives.assign(static_cast<std::size_t>(count),-1);
             const auto* polys=mesh->GetPolygonR();
             for(Int32 i=0;i<mesh->GetPolygonCount();++i){
@@ -39,7 +40,7 @@ public:
             temporary=BaseSelect::Alloc();
             if(!temporary)return false;
         }
-        if(count<1||count>16384)return false;
+        if(count<1||count>65536)return false;
         desired.assign(static_cast<std::size_t>(count),false);
         for(auto index:indices){
             Int32 item=index;

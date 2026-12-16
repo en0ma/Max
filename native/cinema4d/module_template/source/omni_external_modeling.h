@@ -449,7 +449,9 @@ public:
            (mode!=0&&indices.empty()&&command->post!=Post::selection_inverse)||
            (command->post==Post::weld&&indices.size()<2))return Status::invalid_arguments;
         auto* mesh=static_cast<PolygonObject*>(entry->object);
-        if(mesh->GetDocument()!=doc||mesh->GetPointCount()>4096||mesh->GetPolygonCount()>4096)return Status::invalid_arguments;
+        // Admission is governed by geometry()/snapshot capacity, not the request
+        // buffer length. All-mode commands need no component index payload.
+        if(mesh->GetDocument()!=doc)return Status::invalid_arguments;
         std::vector<double> before;
         const bool tagged=mesh->GetFirstTag()!=nullptr;
         TaggedTriangulation tag_verifier;

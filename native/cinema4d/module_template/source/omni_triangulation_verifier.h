@@ -22,7 +22,7 @@ class Verifier {
 public:
     bool prepare(const std::vector<Face>& before){
         candidates.clear();quads.clear();
-        if(before.empty()||before.size()>4096)return false;
+        if(before.empty())return false;
         for(std::size_t i=0;i<before.size();++i){
             const auto& face=before[i];
             const bool quad=face[2]!=face[3];
@@ -99,7 +99,7 @@ class SelectionVerifier {
 public:
     bool prepare(const std::vector<Face>& before,const std::vector<bool>& selected){
         ready=false;unchanged.clear();triangle_sources.clear();originals.clear();triangle_count=0;
-        if(before.empty()||before.size()>4096||selected.size()!=before.size())return false;
+        if(before.empty()||selected.size()!=before.size())return false;
         originals=before;
         std::vector<Face> triangulated;
         std::vector<Face> original_quads;
