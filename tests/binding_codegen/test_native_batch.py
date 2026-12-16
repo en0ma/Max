@@ -34,7 +34,7 @@ class NativeBatchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             archive=Path(tmp)/"sdk.zip"
             with zipfile.ZipFile(archive,"w") as z:
-                z.writestr("cinema.framework/source/fixture.h", """class BaseObject {
+                z.writestr("cinema.framework/source/fixture.h", """class CINEWARE_SINGLEINHERITANCE BaseObject {
 public:
 #if PLATFORM
 void Other();

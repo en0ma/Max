@@ -8,7 +8,7 @@ from collections import defaultdict
 from pathlib import PurePosixPath
 import re
 import zipfile
-from auto_discovery.synthesize import conditional_access_unknown,HEADER,IDENT,candidate_class,spelling,native_type
+from auto_discovery.synthesize import declaration_source,conditional_access_unknown,HEADER,IDENT,candidate_class,spelling,native_type
 from parameter_synthesis.synthesize import INPUTS,parse_arg
 
 FACTORY=re.compile(r"(?:Alloc|Create)[A-Za-z0-9_]*")
@@ -66,7 +66,7 @@ def discover(archive):
         for name in sorted(z.namelist()):
             path=PurePosixPath(name)
             if "cinema.framework" not in path.parts or path.suffix.lower() not in (".h",".hpp",".hxx",".inl"):continue
-            raw=z.read(name)
+            raw=declaration_source(z.read(name))
             for row in records(raw,parser.parse(raw).root_node,name):
                 groups[(row["class"],row["method"],tuple(row["args"]))].append(row)
     return [rows[0] for _,rows in sorted(groups.items()) if len(rows)==1],sum(len(rows)>1 for rows in groups.values())

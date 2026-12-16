@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import zipfile
 
-from auto_discovery.synthesize import conditional_access_unknown,IDENT, TYPES, NAME, HEADER, spelling, result_declarator, native_type, candidate_class, class_priority
+from auto_discovery.synthesize import declaration_source,conditional_access_unknown,IDENT, TYPES, NAME, HEADER, spelling, result_declarator, native_type, candidate_class, class_priority
 
 MUTATION_NAME=re.compile(r"^Set[A-Za-z0-9_]+$")
 INPUTS = {
@@ -130,7 +130,7 @@ def discover(archive):
             path=PurePosixPath(name)
             if "cinema.framework" not in path.parts or path.suffix.lower() not in (".h",".hpp",".hxx",".inl"):
                 continue
-            raw=z.read(name)
+            raw=declaration_source(z.read(name))
             for r in records(raw,parser.parse(raw).root_node,name):
                 grouped[key(r)].append(r)
     # Different argument signatures are valid overload candidates; duplicate

@@ -74,6 +74,18 @@ def candidate_class(raw,node,name):
         parent=parent.parent
     return True
 
+# Maxon's SDK uses compiler-specific inheritance annotation macros between
+# class/struct and the identifier. Strip only this known declaration token
+# for syntax analysis, preserving byte offsets, line provenance and names.
+# The original SDK header and exact C++ member-pointer trial are unchanged.
+CLASS_ANNOTATION=re.compile(rb"\b(?:class|struct)[ \t]+(CINEWARE_(?:SINGLE|MULTIPLE|VIRTUAL)INHERITANCE)(?=[ \t]+[A-Za-z_])")
+def declaration_source(raw):
+    clean=bytearray(raw)
+    for match in CLASS_ANNOTATION.finditer(raw):
+        start,end=match.span(1)
+        clean[start:end]=b" "*(end-start)
+    return bytes(clean)
+
 def conditional_access_unknown(node):
     pending=list(node.named_children)
     while pending:
@@ -144,7 +156,7 @@ def discover(archive):
             path=PurePosixPath(name)
             if "cinema.framework" not in path.parts or path.suffix.lower() not in (".h",".hpp",".hxx",".inl"):
                 continue
-            raw=z.read(name)
+            raw=declaration_source(z.read(name))
             for row in class_records(raw,parser.parse(raw).root_node,name):
                 found[(row["class"],row["method"])].append(row)
     # Ambiguous declarations (including preprocessor alternatives) are excluded.
