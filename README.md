@@ -29,7 +29,7 @@ The project is independent of Maxon. It uses public, supported SDK interfaces an
 
 | Principle | Consequence |
 | --- | --- |
-| **Native first** | A native SDK signature or property is the agent's primary unit of execution; generate binding families rather than inventing feature-specific commands. Use compiled C++ where supported and reviewed Python SDK bindings where appropriate. |
+| **Native first** | A native SDK signature or property is the agent's primary unit of execution; generate binding families rather than inventing feature-specific commands. The target runtime executes exclusively through the compiled C++ plugin. Legacy Python SDK paths are reference/acceptance fixtures during migration. |
 | **Evidence before exposure** | A discovered declaration, compiled wrapper, linked symbol and successful host operation are distinct facts. |
 | **Explicit semantics** | Routes must have reviewed effects, typed contracts, permissions and compatible host context. |
 | **Owner-thread execution** | Host scene objects never cross the worker boundary as raw pointers. |
@@ -426,3 +426,15 @@ Trusted embeddings can compose the documented graph and document-evaluation sign
 The existing C++ discovery/batch compiler also recognizes public static allocation candidates returning their own class pointer when an unambiguous matching static Free(T*&) declaration exists. Exact factory/release pointer types and the existing detached RAII guard are compiled in the same object/link evidence pipeline. The generated disposable probe does not expose a raw pointer or install a runtime route. The pair is an ownership hypothesis, not permission to call an arbitrary allocator; general C++ owner admission and transfer verification still require review.
 
 Reviewed direct owned-object and owned-material constructors/factories may also transfer exactly one detached native allocation into the document and return its durable opaque identity. The interpreter independently reconciles all prior SDK object/material identities against the actual membership, checks the predicted topology, and does not recycle allocated IDs after rollback. Reviewed reorder policies must predict the exact topology and preserve the full existing membership. Nested resources still expire on mutation; arbitrary deletion/reference remapping and unreviewed ownership remain outside this family.
+
+### C++-only runtime migration (current direction)
+
+The supported target is one Cinema 4D execution engine: the native C++ plugin. Ordinary external Python remains for SDK indexing, code generation, MCP transport and test orchestration, not scene execution. The new opt-in native-only entry point is `python -m host.cinema4d.native_mcp`. It launches an explicitly authorized installed Commandline.exe with the compiled module and a private local workspace, receives the native startup receipt, and uses the existing four MCP tools and managed signature/wire dispatcher. The plugin creates its own isolated document on the Cinema 4D main thread, reads bounded native frames directly, and emits correlated receipts. It does not use c4dpy, Python SDK imports, scene-name request carriers, or a Python fallback. This is a single-document acceptance-only process; the trusted launcher must use an exclusive OS-protected workspace and compatible licensed installation. No login or activation is performed.
+
+Example MCP stdio process (provide real local paths):
+
+```text
+python -m host.cinema4d.native_mcp --commandline "C:\\...\\Commandline.exe" --module "C:\\...\\plugin" --catalog "C:\\...\\scene-catalog.json" --archive "C:\\...\\sdk.zip" --workspace "C:\\...\\private-workspace"
+```
+
+Native-only catalog excludes save/reopen and PNG preview until their independent artifact verification is implemented in C++; it does not pretend that the former Python-hosted operations succeeded. The older c4dpy-driven acceptance, external editor, graph/evaluation policies and independent observation code are retained as reference implementations and tests, not dependencies of this new entry point. Native graph, simulation, generalized factories, document import/save/resume, render artifacts and cumulative acceptance must be ported and independently verified before deleting those reference implementations. The native CLI startup and owner-thread behavior need licensed verification on the actual host. This is an explicit migration increment, not completion of all public SDK parity.

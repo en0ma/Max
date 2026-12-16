@@ -910,16 +910,15 @@ inline native_call::Status typed_discovery_write(BaseDocument* doc,BaseObject* r
     return Status::ok;
 }
 #endif
-inline bool persistent_scene_command(BaseDocument* doc) {
+// Shared native owner entrypoint. The old command carrier is only an
+// adapter; the native-only worker does not encode requests in scene names.
+inline bool persistent_scene_exchange(BaseDocument* doc,const std::string& input,std::string& response_text) {
+    response_text.clear();
     if(!doc || !GeIsMainThread()) return false;
     auto* root=doc->GetFirstObject();
     if(!root || root->GetType()!=Onull || root->GetNext()) return false;
     const std::string normal_prefix="OmniBridge Session Challenge ";
     const std::string resume_prefix="OmniBridge Resume Challenge ";
-    std::array<maxon::Char,512> bytes{};
-    auto converted=root->GetName().GetCStringBlock(maxon::Block<maxon::Char>(bytes.data(),static_cast<maxon::Int>(bytes.size())));
-    if(converted==maxon::FAILED || converted.GetValue()<0 || converted.GetValue()>=static_cast<maxon::Int>(bytes.size())) return false;
-    const std::string input(bytes.data(),static_cast<std::size_t>(converted.GetValue()));
     const bool resume=input.compare(0,resume_prefix.size(),resume_prefix)==0;
     const auto& prefix=resume?resume_prefix:normal_prefix;
     const auto offset=prefix.size()+33;
@@ -976,10 +975,7 @@ inline bool persistent_scene_command(BaseDocument* doc) {
         for(std::size_t i=0;i<response.size;++i) {
             const auto b=response.bytes[i];reply+=hex[b>>4];reply+=hex[b&15];
         }
-        maxon::String receipt;
-        if(receipt.SetCString(reply.c_str())==maxon::FAILED) { sessions.retire(*slot); return false; }
-        root->SetName(receipt);
-        if(root->GetName()!=receipt) { sessions.retire(*slot); return false; }
+        response_text=std::move(reply);
         return true;
     }
     const signature_wire::ReadPolicy* direct=nullptr;
@@ -1024,8 +1020,22 @@ inline bool persistent_scene_command(BaseDocument* doc) {
     for(std::size_t i=0;i<payload.size;++i) {
         const auto b=payload.bytes[i]; reply+=hex[b>>4]; reply+=hex[b&15];
     }
+    response_text=std::move(reply);
+    return true;
+}
+// Legacy command adapter retained solely for the historical acceptance
+// harness. Native transport calls persistent_scene_exchange directly.
+inline bool persistent_scene_command(BaseDocument* doc) {
+    if(!doc || !GeIsMainThread()) return false;
+    auto* root=doc->GetFirstObject();
+    if(!root) return false;
+    std::array<maxon::Char,512> bytes{};
+    auto converted=root->GetName().GetCStringBlock(maxon::Block<maxon::Char>(bytes.data(),static_cast<maxon::Int>(bytes.size())));
+    if(converted==maxon::FAILED || converted.GetValue()<0 || converted.GetValue()>=static_cast<maxon::Int>(bytes.size())) return false;
+    std::string response_text;
+    if(!persistent_scene_exchange(doc,std::string(bytes.data(),static_cast<std::size_t>(converted.GetValue())),response_text)) return false;
     maxon::String receipt;
-    if(receipt.SetCString(reply.c_str())==maxon::FAILED) return false;
+    if(receipt.SetCString(response_text.c_str())==maxon::FAILED) return false;
     root->SetName(receipt);
     if(root->GetName()!=receipt) return false;
     GePrint(maxon::String("OmniBridge: persistent native operation completed"));

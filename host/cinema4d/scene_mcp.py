@@ -49,12 +49,18 @@ def transaction_after(active,op):
         raise Rejected("invalid transaction operation")
     return True if op==33 else False if op in (34,35) else active
 
-def register(server,session,manifest=None,*,start_sequence=0,namespace=None,discovery=None):
+def register(server,session,manifest=None,*,start_sequence=0,namespace=None,discovery=None,enabled_opcodes=None):
     if type(start_sequence) is not int or not 0<=start_sequence<RPC["SCENE_MAX"]:
         raise ValueError("invalid starting sequence")
     rows=lab_catalog(manifest)
     generated_routes(rows)
-    rows=rows+composition_catalog(rows)
+    compositions=composition_catalog(rows)
+    if enabled_opcodes is not None:
+        if not set(enabled_opcodes)<={r["opcode"] for r in rows}:raise ValueError("unknown native operation")
+        rows=[r for r in rows if r["opcode"] in enabled_opcodes]
+        allowed={r["id"] for r in rows}
+        compositions=[r for r in compositions if all(s["capability_id"] in allowed for s in r["steps"])]
+    rows=rows+compositions
     by_id={row["id"]:row for row in rows}
     models={ident:compile_models(row) for ident,row in by_id.items()}
     namespace=namespace or secrets.token_hex(16)
