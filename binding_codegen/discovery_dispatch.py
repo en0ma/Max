@@ -17,6 +17,7 @@ for _type in tuple(COMPOUND_TYPES):
 RESULT_TYPES={("std::int32_t",1),("double",1),("double",3),("double",12)}
 
 def describe(row):
+    if row["family"]=="factory":return None # ownership is not a copied-value reader
     src=row["source"]
     cls,method,ret=src["class"],src["method"],src["return"]
     if row["family"]=="zero":

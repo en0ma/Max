@@ -241,3 +241,52 @@ int main() {
                 str(source),"-o",str(binary)],capture_output=True,text=True,timeout=60)
             self.assertEqual(proc.returncode,0,proc.stderr)
             subprocess.run([str(binary)],check=True,timeout=10)
+
+    def test_static_factory_candidates_compile_with_exact_release_and_no_runtime_route(self):
+        import shutil
+        import subprocess
+        from capability_registry.binding_discovery import candidates
+        from binding_codegen.discovery_dispatch import generate,generate_mutations
+        if not shutil.which("g++"):self.skipTest("C++ compiler required")
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);archive=root/"sdk.zip"
+            with zipfile.ZipFile(archive,"w") as z:
+                z.writestr("cinema.framework/source/fixture.h",
+                    "struct Fixture { static Fixture* Alloc(Int32 n); static void Free(Fixture*& ptr); }; struct Unpaired { static Unpaired* Alloc(Int32 n); };")
+            rows,_=plan(archive)
+            self.assertEqual(len(rows),1)
+            row=rows[0];self.assertEqual(row["family"],"factory")
+            self.assertEqual(row["signature"],"Fixture::Alloc(Int32) static -> Fixture*")
+            self.assertEqual(generate(rows)[1],[])
+            self.assertEqual(generate_mutations(rows)[1],[])
+            proposal=candidates(archive)[0][0]
+            self.assertEqual(proposal["id"],row["id"])
+            self.assertFalse(proposal["runtime_enabled"])
+            self.assertEqual(proposal["binding_schema"]["result"]["ownership"],"detached_owned_hypothesis")
+            (root/"c4d.h").write_text("""
+#pragma once
+#include <cstdint>
+namespace cinema {
+using Int32=std::int32_t;
+struct Fixture {
+    inline static int live=0;
+    static Fixture* Alloc(Int32 n) {if(n<0)return nullptr; ++live;return new Fixture();}
+    static void Free(Fixture*& ptr) {delete ptr;ptr=nullptr;--live;}
+};
+}
+""")
+            source=root/"main.cpp";token=row["id"][3:]
+            source.write_text(render_batch(rows)+"""
+#include <cassert>
+int main() {
+    assert(ob_batch_TOKEN::ob_batch_TOKEN(3)==1);
+    assert(cinema::Fixture::live==0);
+    assert(ob_batch_TOKEN::ob_batch_TOKEN(-1)==0);
+}
+""".replace("TOKEN",token))
+            include=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source"
+            binary=root/"fixture"
+            proc=subprocess.run(["g++","-std=c++20","-Wall","-Wextra","-Werror","-I",str(root),"-I",str(include),
+                str(source),"-o",str(binary)],capture_output=True,text=True,timeout=60)
+            self.assertEqual(proc.returncode,0,proc.stderr)
+            subprocess.run([str(binary)],check=True,timeout=10)

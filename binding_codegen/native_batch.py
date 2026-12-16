@@ -13,22 +13,26 @@ import tempfile
 from capability_registry.registry import key_for,signature
 from auto_discovery.synthesize import HEADER,discover as discover_zero,generate as generate_zero
 from parameter_synthesis.synthesize import discover as discover_args,schema,generate as generate_args
+from binding_codegen.factory_candidates import discover as discover_factories,schema as factory_schema,generate as generate_factory
 
 def plan(archive):
     rows={}
     zero,zamb=discover_zero(archive)
     args,aamb=discover_args(archive)
-    for family,items in (("zero",zero),("args",args)):
+    factories,famb=discover_factories(archive)
+    for family,items in (("zero",zero),("args",args),("factory",factories)):
         for source in items:
-            sig=signature(source["class"],source["method"],source["return"],()) if family=="zero" else schema(source)["native_signature"]
+            sig=(signature(source["class"],source["method"],source["return"],()) if family=="zero"
+                 else (factory_schema if family=="factory" else schema)(source)["native_signature"])
             ident=key_for(sig)
             if ident in rows:raise ValueError("duplicate signature")
             rows[ident]={"id":ident,"signature":sig,"family":family,"source":source}
-    return [rows[k] for k in sorted(rows)],{"zero":zamb,"parameterized":aamb}
+    return [rows[k] for k in sorted(rows)],{"zero":zamb,"parameterized":aamb,"factory":famb}
 
 def render_batch(rows):
     if not rows or len({r["id"] for r in rows})!=len(rows):raise ValueError("invalid batch")
     output=[HEADER]
+    if any(r["family"]=="factory" for r in rows):output.append('#include "omni_owned_resource.h"\n')
     for row in rows:
         src=row["source"]
         if row["family"]=="zero":
@@ -36,6 +40,8 @@ def render_batch(rows):
             code=generate_zero(src);symbol="ob_auto_"+src["class"]+"_"+src["method"]
         elif row["family"]=="args":
             desc=schema(src);sig=desc["native_signature"];code=generate_args(src);symbol=desc["id"]
+        elif row["family"]=="factory":
+            sig=factory_schema(src)["native_signature"];code=generate_factory(src);symbol="ob_batch_"+row["id"][3:]
         else:raise ValueError("invalid family")
         if row["signature"]!=sig or row["id"]!=key_for(sig) or not code.startswith(HEADER):
             raise ValueError("signature mismatch")
@@ -88,8 +94,9 @@ def main():
         root=Path(tmp)
         def compiler(code,attempt):
             source=root/(str(attempt)+".cpp");obj=source.with_suffix(".obj")
+            native_include=Path(__file__).resolve().parents[1]/"native/cinema4d/module_template/source"
             source.write_text(code,encoding="utf-8")
-            proc=subprocess.run(["cl.exe",*flags,"/c",str(source),"/Fo"+str(obj)],
+            proc=subprocess.run(["cl.exe",*flags,"/I"+str(native_include),"/c",str(source),"/Fo"+str(obj)],
                 cwd=a.project.resolve().parent,capture_output=True,text=True,errors="replace",timeout=120)
             ok=proc.returncode==0 and obj.is_file()
             return ok,"object_compiled" if ok else classify(proc.stdout+"\n"+proc.stderr)

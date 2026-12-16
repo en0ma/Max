@@ -8,6 +8,7 @@ from capability_registry.registry import key_for,signature
 def candidates(archive):
     from auto_discovery.synthesize import discover as zero_discover,TYPES
     from parameter_synthesis.synthesize import discover as parameter_discover,schema
+    from binding_codegen.factory_candidates import discover as factory_discover,schema as factory_schema
     zero,zero_ambiguous=zero_discover(archive)
     parameterized,parameter_ambiguous=parameter_discover(archive)
     rows={}
@@ -28,8 +29,12 @@ def candidates(archive):
         add(desc["native_signature"],{"receiver_type":row["class"],"effect":desc["effect"],"parameters":desc["parameters"],
              "result":desc["result"],"requirements":desc["requirements"],
              "generator":"automatic_mutation_candidate" if desc["effect"]=="write" else "automatic_parameterized"},row)
+    factories,factory_ambiguous=factory_discover(archive)
+    for row in factories:
+        desc=factory_schema(row)
+        add(desc["native_signature"],{k:v for k,v in desc.items() if k!="native_signature"},row)
     return [rows[key] for key in sorted(rows)],{"zero_argument_ambiguous":zero_ambiguous,
-        "parameterized_ambiguous":parameter_ambiguous}
+        "parameterized_ambiguous":parameter_ambiguous,"factory_ambiguous":factory_ambiguous}
 
 def merge(registry,proposals):
     """Attach generated schemas to existing canonical signature records."""

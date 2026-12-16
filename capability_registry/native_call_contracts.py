@@ -51,7 +51,7 @@ def compile_calls(policy):
             effect not in ("read","write") or type(review) is not str or not TOKEN.fullmatch(review)):
             raise ValueError("unsupported native call contract")
         if effect=="read":
-            if journal is not None or call_kind!="instance" or reference(result,"owned") or result=="void":
+            if journal is not None or call_kind=="constructor" or reference(result,"owned") or result=="void":
                 raise ValueError("native read effect/lifetime")
         elif type(journal) is not str or not TOKEN.fullmatch(journal):
             raise ValueError("native write requires durable journal")
