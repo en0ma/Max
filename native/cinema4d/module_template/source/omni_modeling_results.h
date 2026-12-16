@@ -1,4 +1,14 @@
 #pragma once
+#if __has_include("description/oinstance.h")
+#include "description/oinstance.h"
+#else
+#include "c4d_objects/description/oinstance.h"
+#endif
+#if __has_include("description/osplinedeformer.h")
+#include "description/osplinedeformer.h"
+#else
+#include "c4d_objects/description/osplinedeformer.h"
+#endif
 namespace omni::external::modeling {
 // Make Editable may consume its input. Current State to Object may build
 // caches and return native polygon clones. Both run on a self-contained
@@ -66,9 +76,8 @@ inline bool split_faces(const PolygonObject* mesh,const std::vector<std::int32_t
     std::sort(out.begin(),out.end());
     return true;
 }
-// Only documented, self-contained static geometry families. Never clone
-// arbitrary link-dependent generators or solver state into a scratch document.
-// The same recursive policy is used for primitive, SDS and Boolean operands.
+// Reviewed static deformer families share the same native dependency traversal.
+// Arbitrary unreviewed plugins and solver state remain outside admission.
 inline bool static_deformer(BaseObject* node){
     if(!node||node->GetDown()||node->GetFirstTag()||node->GetFirstCTrack()||node->GetFirstShader())return false;
     switch(node->GetType()){
@@ -76,59 +85,94 @@ inline bool static_deformer(BaseObject* node){
         default:return false;
     }
 }
+// Follow native dependency links by logical document identity. A document
+// clone retains the real dependency context and native alias translation;
+// never replace a linked generator with home-grown evaluation.
 class ClosedSource {
-    std::vector<const BaseObject*> seen;
-    std::size_t polygon_points=0;
-    std::size_t polygon_faces=0;
-    bool enter(BaseObject* node,unsigned depth){
-        if(!node||depth>=8||seen.size()>=32||std::find(seen.begin(),seen.end(),node)!=seen.end())return false;
-        seen.push_back(node);return true;
+    struct Link {std::uint32_t source;Int32 parameter;std::uint32_t target;};
+    BaseDocument* doc;
+    const Scope& scope;
+    std::vector<Link> links;
+    std::vector<const BaseObject*> active;
+    std::vector<const BaseObject*> complete;
+    static const BaseList2D* parameter_link(BaseObject* node,Int32 parameter,BaseDocument* owner){
+        GeData data;
+        DescID id;id.PushId(DescLevel(parameter));
+        if(!node->GetParameter(id,data,DESCFLAGS_GET::NONE)||data.GetType()!=DA_ALIASLINK)return nullptr;
+        return data.GetLink(owner);
     }
-    bool deformers(BaseObject* node,unsigned depth){
-        std::size_t count=0;
-        BaseObject* prev=nullptr;
+    static bool ordinary_instance(BaseObject* node){
+        GeData data;
+        DescID id;id.PushId(DescLevel(INSTANCEOBJECT_RENDERINSTANCE_MODE));
+        return node->GetParameter(id,data,DESCFLAGS_GET::NONE)&&data.GetType()==DA_LONG&&
+            data.GetInt32()==INSTANCEOBJECT_RENDERINSTANCE_MODE_NONE;
+    }
+    bool follow(BaseObject* node,Int32 parameter,unsigned depth,bool spline){
+        const auto owner=scope.identity(node);
+        const auto target=scope.identity(parameter_link(node,parameter,doc));
+        const auto* entry=scope.get(target);
+        if(!owner||!entry||!entry->object||(spline&&entry->object->GetType()!=Ospline))return false;
+        links.push_back({owner,parameter,target});
+        return visit(entry->object,depth+1);
+    }
+    bool children(BaseObject* node,unsigned depth,bool deformers_only,std::size_t& count){
+        BaseObject* previous=nullptr;
         for(auto* child=node->GetDown();child;child=child->GetNext()){
-            if(++count>8||child->GetUp()!=node||child->GetPred()!=prev||
-               !enter(child,depth+1)||!static_deformer(child))return false;
-            prev=child;
+            if(child->GetUp()!=node||child->GetPred()!=previous)return false;
+            if(deformers_only&&!static_deformer(child)&&child->GetType()!=Osplinedeformer)return false;
+            if(!visit(child,depth+1))return false;
+            previous=child;++count;
         }
         return true;
     }
-    bool geometry(BaseObject* node,unsigned depth){
-        if(!enter(node,depth)||!convertible_tags(node))return false;
+    bool visit(BaseObject* node,unsigned depth){
+        if(!node||depth>64||node->GetDocument()!=doc||!scope.identity(node)||
+           std::find(active.begin(),active.end(),node)!=active.end())return false;
+        if(std::find(complete.begin(),complete.end(),node)!=complete.end())return true;
+        if(!convertible_tags(node))return false;
+        active.push_back(node);
+        struct Pop{std::vector<const BaseObject*>& stack;~Pop(){stack.pop_back();}} pop{active};
         const auto type=node->GetType();
-        if(primitive_source(type)||type==Opolygon){
-            if(type==Opolygon){
-                auto* mesh=static_cast<PolygonObject*>(node);
-                const auto points=mesh->GetPointCount();
-                const auto faces=mesh->GetPolygonCount();
-                if(points<3||faces<1||points>65536||faces>65536)return false;
-                polygon_points+=static_cast<std::size_t>(points);
-                polygon_faces+=static_cast<std::size_t>(faces);
-                if(polygon_points>65536||polygon_faces>65536)return false;
-            }
-            return deformers(node,depth);
-        }
-        if((type!=Osds&&type!=Oboole&&type!=Obooleangenerator&&type!=Onull)||node->GetFirstTag())return false;
         std::size_t count=0;
-        BaseObject* prev=nullptr;
-        for(auto* child=node->GetDown();child;child=child->GetNext()){
-            if(++count>16||child->GetUp()!=node||child->GetPred()!=prev||!geometry(child,depth+1))return false;
-            prev=child;
+        bool valid=false;
+        if(static_deformer(node))valid=true;
+        else if(type==Osplinedeformer){
+            valid=!node->GetDown()&&!node->GetFirstTag()&&
+                follow(node,SPLINEDEFORMEROBJECT_ORIGINAL_SPLINE,depth,true)&&
+                follow(node,SPLINEDEFORMEROBJECT_MODIFY_SPLINE,depth,true);
+        }else if(type==Oinstance){
+            valid=!node->GetDown()&&!node->GetFirstTag()&&ordinary_instance(node)&&
+                follow(node,INSTANCEOBJECT_LINK,depth,false);
+        }else if(type==Ospline){
+            valid=!node->GetDown()&&!node->GetFirstTag()&&static_cast<SplineObject*>(node)->GetPointCount()>1;
+        }else if(primitive_source(type)||type==Opolygon){
+            if(type==Opolygon){
+                const auto* mesh=static_cast<PolygonObject*>(node);
+                if(mesh->GetPointCount()<3||mesh->GetPolygonCount()<1)return false;
+            }
+            valid=children(node,depth,true,count);
+        }else if((type==Osds||type==Oboole||type==Obooleangenerator||type==Onull)&&!node->GetFirstTag()){
+            valid=children(node,depth,false,count)&&
+                (type==Osds?count==1:(type==Oboole||type==Obooleangenerator)?count==2:count>=1);
         }
-        if(type==Osds)return count==1;
-        if(type==Oboole||type==Obooleangenerator)return count==2;
-        return count>=1;
+        if(valid)complete.push_back(node);
+        return valid;
     }
 public:
-    bool accepts(BaseObject* source){return geometry(source,0);}
+    ClosedSource(BaseDocument* owner,const Scope& members):doc(owner),scope(members){}
+    bool accepts(BaseObject* source){return source&&source->GetType()!=Ospline&&
+        source->GetType()!=Osplinedeformer&&!static_deformer(source)&&visit(source,0);}
+    bool linked()const{return !links.empty();}
+    bool verify(BaseDocument* owner,const Scope& members)const{
+        for(const auto& link:links){
+            const auto* entry=members.get(link.source);
+            if(!entry||!entry->object||entry->object->GetDocument()!=owner||
+               members.identity(parameter_link(entry->object,link.parameter,owner))!=link.target)return false;
+            if(entry->object->GetType()==Oinstance&&!ordinary_instance(entry->object))return false;
+        }
+        return true;
+    }
 };
-inline bool convertible_source(BaseObject* source,bool evaluated){
-    if(!source||!convertible_tags(source))return false;
-    if(!evaluated)return primitive_source(source->GetType())&&!source->GetDown();
-    ClosedSource dependency;
-    return dependency.accepts(source);
-}
 template<class Invalidate>
 Status convert(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r,
                Result& out,StructureOwner& structure,Invalidate invalidate){
@@ -153,23 +197,41 @@ Status convert(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r
     Int32 joined_points=0;
     Int32 joined_faces=0;
     if(source->GetDocument()!=doc)return Status::invalid_arguments;
+    ClosedSource dependency(doc,scope);
     std::vector<FaceCoordinates> selected_faces;
     if(split){
         if(source->GetType()!=Opolygon||!editable(static_cast<PolygonObject*>(source)))return Status::invalid_arguments;
         auto* mesh=static_cast<PolygonObject*>(source);
         ComponentSelection selection(mesh,1);
         if(!selection.prepare(indices)||!split_faces(mesh,indices,selected_faces))return Status::invalid_arguments;
-    }else if(!(join?join_source(source,joined_points,joined_faces):convertible_source(source,evaluated)))return Status::invalid_arguments;
+    }else if(!(join?join_source(source,joined_points,joined_faces):
+        evaluated?dependency.accepts(source):(convertible_tags(source)&&primitive_source(source->GetType())&&!source->GetDown())))return Status::invalid_arguments;
     Observation before;
     if(!before.collect(doc,scope))return Status::invalid_arguments;
-    AutoAlloc<BaseDocument> scratch;
-    if(!scratch)return Status::failed;
-    scratch->SetFps(doc->GetFps());
-    scratch->SetTime(doc->GetTime());
-    auto* clone=static_cast<BaseObject*>(source->GetClone(COPYFLAGS::NONE,nullptr));
-    if(!clone)return Status::failed;
-    scratch->InsertObject(clone,nullptr,nullptr);
-    if(clone->GetDocument()!=scratch)return Status::failed;
+    struct Scratch {BaseDocument* doc=nullptr;~Scratch(){if(doc)BaseDocument::Free(doc);}} owned_scratch;
+    BaseObject* clone=nullptr;
+    if(evaluated&&dependency.linked()){
+        owned_scratch.doc=static_cast<BaseDocument*>(doc->GetClone(COPYFLAGS::NONE,nullptr));
+        if(owned_scratch.doc==doc){owned_scratch.doc=nullptr;return Status::failed;}
+        if(!owned_scratch.doc)return Status::failed;
+        Scope copied_scope;Observation copied_state;
+        if(!copied_scope.collect(owned_scratch.doc)||!copied_scope.align(scope)||
+           !copied_state.collect(owned_scratch.doc,copied_scope)||!before.equal(copied_state)||
+           !dependency.verify(owned_scratch.doc,copied_scope))return Status::failed;
+        const auto* copied_entry=copied_scope.get(r.receiver);
+        if(!copied_entry||!copied_entry->object)return Status::failed;
+        clone=copied_entry->object;
+    }else{
+        owned_scratch.doc=BaseDocument::Alloc();
+        if(!owned_scratch.doc)return Status::failed;
+        owned_scratch.doc->SetFps(doc->GetFps());
+        owned_scratch.doc->SetTime(doc->GetTime());
+        clone=static_cast<BaseObject*>(source->GetClone(COPYFLAGS::NONE,nullptr));
+        if(!clone)return Status::failed;
+        owned_scratch.doc->InsertObject(clone,nullptr,nullptr);
+    }
+    auto* scratch=owned_scratch.doc;
+    if(!clone||clone==source||clone->GetDocument()!=scratch)return Status::failed;
     if(split){
         ComponentSelection selection(static_cast<PolygonObject*>(clone),1);
         if(!selection.prepare(indices)||!selection.apply())return Status::failed;
@@ -233,7 +295,7 @@ Status convert(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r
     if(!output.capture(result))return Status::failed;
     Scope live;
     Observation current;
-    if(!live.collect(doc,&scope)||!scope.same_members(live)||!current.collect(doc,live)||!before.equal(current))return Status::failed;
+    if(!live.collect(doc,&scope)||!scope.same_members(live)||!current.collect(doc,live)||!before.equal(current)||!dependency.verify(doc,live))return Status::failed;
     return structure.adopt_geometry(std::move(owned),out);
 }
 }

@@ -32,7 +32,7 @@ class TaggedTriangulation {
     static bool faces(PolygonObject* mesh,std::vector<triangulation::Face>& out){
         const auto count=mesh->GetPolygonCount();
         const auto* polygons=mesh->GetPolygonR();
-        if(count<1||count>8192||!polygons)return false;
+        if(count<1||count>65536||!polygons)return false;
         for(Int32 i=0;i<count;++i)out.push_back({polygons[i].a,polygons[i].b,polygons[i].c,polygons[i].d});
         return true;
     }

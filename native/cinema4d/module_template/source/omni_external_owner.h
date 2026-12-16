@@ -161,6 +161,34 @@ struct Observation {
         return true;
     }
     static bool observe_mesh(BaseObject* object,std::vector<double>& out,std::size_t& budget){
+        if(object->GetType()==Ospline){
+            const auto* spline=static_cast<const SplineObject*>(object);
+            const auto count=spline->GetPointCount();
+            const auto segments=spline->GetSegmentCount();
+            const auto tangents=spline->GetTangentCount();
+            if(count<0||segments<0||tangents<0)return false;
+            const std::size_t size=5+3ull*count+2ull*segments+6ull*tangents;
+            if(size>budget)return false;
+            const auto* points=spline->GetPointR();
+            const auto* segment=spline->GetSegmentR();
+            const auto* tangent=spline->GetTangentR();
+            if((count&&!points)||(segments&&!segment)||(tangents&&!tangent))return false;
+            budget-=size;
+            out.insert(out.end(),{static_cast<double>(count),static_cast<double>(segments),static_cast<double>(tangents),
+                static_cast<double>(spline->GetInterpolationType()),spline->IsClosed()?1.0:0.0});
+            for(Int32 i=0;i<count;++i)for(auto v:copied(points[i])){if(!std::isfinite(v))return false;out.push_back(v);}
+            std::size_t total=0;
+            for(Int32 i=0;i<segments;++i){
+                if(segment[i].cnt<0)return false;
+                total+=static_cast<std::size_t>(segment[i].cnt);
+                if(total>static_cast<std::size_t>(count))return false;
+                out.push_back(segment[i].cnt);out.push_back(segment[i].closed?1.0:0.0);
+            }
+            if(segments&&total!=static_cast<std::size_t>(count))return false;
+            for(Int32 i=0;i<tangents;++i)for(const auto& v:{tangent[i].vl,tangent[i].vr})
+                for(auto x:copied(v)){if(!std::isfinite(x))return false;out.push_back(x);}
+            return true;
+        }
         if(object->GetType()!=Opolygon)return true;
         const auto* mesh=static_cast<const PolygonObject*>(object);
         const auto count=mesh->GetPointCount();
