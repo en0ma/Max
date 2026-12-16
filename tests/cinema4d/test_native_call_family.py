@@ -65,7 +65,6 @@ class NativeCallTests(unittest.TestCase):
             guard=lambda doc,obj,args:True
             def graph_state(doc,obj):return {"nodes":sorted(obj.graph.nodes),"edges":getattr(obj.graph,"edges",[])}
             def add_expected(before,args):return {**before,"nodes":sorted(before["nodes"]+[args[0]])}
-            def connect_expected(before,args):return {**before,"edges":["existing","second"]}
             def tag_topology(editor,obj,args,before):
                 objects,materials=before;out=list(objects)
                 index=next(i for i,(node,_) in enumerate(__import__("host.cinema4d.external_document",fromlist=["inventory"]).inventory(editor.doc)[0]) if node==obj)
@@ -89,7 +88,7 @@ class NativeCallTests(unittest.TestCase):
             journals={"graph":{"observe":graph_state},"tag":{"observe":lambda doc,obj:[t.GetType() for t in obj.GetTags()]},
                       "time":{"observe":lambda doc,obj:obj.time.Get()}}
             options={"rules":{},"native_call_policy":rows,"resource_rules":{"native_call_reviews":reviews,"native_call_journals":journals}}
-            with patch.dict("sys.modules",{"maxon":maxon}),patch.object(Material,"GetNodeMaterialReference",lambda self:self.node_material,create=True),patch.object(Doc,"GetTime",lambda self:self.time,create=True):
+            with patch.dict("sys.modules",{"maxon":maxon}),patch.object(Material,"GetNodeMaterialReference",lambda self:self.node_material,create=True),patch.object(Doc,"GetTime",lambda self:self.time,create=True),patch.object(Doc,"SetTime",lambda self,value:setattr(self,"time",value)),patch.object(Doc,"ExecutePasses",lambda self,*args:True):
                 editor=ExternalEditor.open(c4d,source,root/"out",**options)
                 identity=("a"*64,"fixture","b"*64);owner=ExternalOwner(editor,identity)
                 def call(name,**args):return owner.invoke(editor.by_name[name],args)
@@ -123,3 +122,18 @@ class NativeCallTests(unittest.TestCase):
                 call("begin_edit_transaction");direct("SetTime",did,3.0);call("rollback_edit_transaction")
                 self.assertEqual(direct("GetTime",did)["value"],2)
                 owner.close()
+
+    def test_documented_policies_compile_as_direct_signatures_only(self):
+        from host.cinema4d.native_review_policies import graph_signatures,evaluation_signatures,compose_policies
+        from capability_registry.external_catalog import contracts
+        c4d=api();c4d.BUILDFLAGS_NONE=0
+        with patch.dict("sys.modules",{"maxon":SimpleNamespace()}):
+            options=compose_policies(graph_signatures("fixture.space",["fixture.asset"],revision="v1"),
+                evaluation_signatures(c4d,revision="v1"))
+        rows=contracts(call_policy=options["native_call_policy"])
+        extensions=[row for row in rows if row.get("native_call_family")]
+        self.assertEqual(len(extensions),len(options["native_call_policy"]))
+        self.assertTrue(all(row["kind"]=="native_signature" and row["runtime_enabled"] is False for row in extensions))
+        self.assertEqual(next(r for r in extensions if r["method"]=="Connect")["arguments"],["resource:graph_node"])
+        self.assertEqual(next(r for r in extensions if r["method"]=="ExecutePasses")["arguments"],["null","boolean","boolean","boolean","integer"])
+        self.assertEqual(len({r["id"] for r in extensions}),len(extensions))
