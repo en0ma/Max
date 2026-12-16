@@ -1,0 +1,89 @@
+"""Bounded typed OB03 reader transport for a trusted native owner embedding."""
+import math
+import re
+import struct
+from threading import get_ident
+
+ID=re.compile(r"ob:[0-9a-f]{32}")
+RESOURCE=re.compile(r"[a-f0-9]{32}:[1-9][0-9]{0,9}")
+HEADER=struct.Struct("<4sI16sIB3x")
+RESULT_HEADER=struct.Struct("<4sI16sIBB2x")
+MAX_ARGS=6
+MAX_REQUEST=32+25*MAX_ARGS
+MAX_RESPONSE=32+96
+
+def uint32(v):
+    return type(v) is int and 1<=v<=0xffffffff
+
+def floating(v):
+    return type(v) in (int,float) and abs(v)<=1.7976931348623157e308 and math.isfinite(v)
+
+def encode_request(sequence,signature,receiver,arguments):
+    if not uint32(sequence) or not uint32(receiver) or type(signature) is not str or not ID.fullmatch(signature):
+        raise ValueError("invalid typed request identity")
+    if type(arguments) not in (tuple,list) or len(arguments)>MAX_ARGS:raise ValueError("typed argument limit")
+    parts=[HEADER.pack(b"OB03",sequence,bytes.fromhex(signature[3:]),receiver,len(arguments))]
+    for value in arguments:
+        if type(value) is int and -(2**31)<=value<2**31:parts.append(struct.pack("<Bi",1,value))
+        elif type(value) is float and floating(value):parts.append(struct.pack("<Bd",2,value))
+        elif type(value) in (list,tuple) and len(value)==3 and all(floating(v) for v in value):
+            parts.append(struct.pack("<B3d",3,*value))
+        else:raise ValueError("unsupported typed argument")
+    return b"".join(parts)
+
+def decode_result(request,response):
+    if type(request) is not bytes or not 32<=len(request)<=MAX_REQUEST or request[:4]!=b"OB03":
+        raise ValueError("invalid typed request")
+    if type(response) is not bytes or not 32<=len(response)<=MAX_RESPONSE:
+        raise ValueError("typed result size")
+    magic,seq,ident,receiver,status,tag=RESULT_HEADER.unpack_from(response)
+    _,expected_seq,expected_id,expected_receiver,_=HEADER.unpack_from(request)
+    if (magic!=b"OR03" or (seq,ident,receiver)!=(expected_seq,expected_id,expected_receiver)
+        or response[30:32]!=b"\0\0" or status>4):
+        raise ValueError("typed result correlation")
+    if status:
+        if tag or len(response)!=32:raise ValueError("invalid typed rejection")
+        raise RuntimeError("native typed call rejected: "+str(status))
+    fmt={1:"<i",2:"<d",3:"<3d",4:"<12d"}.get(tag)
+    if fmt is None or len(response)!=32+struct.calcsize(fmt):raise ValueError("invalid typed result codec")
+    values=struct.unpack_from(fmt,response,32)
+    if any(type(v) is float and not math.isfinite(v) for v in values):raise ValueError("nonfinite typed result")
+    return list(values)
+
+class WireReadBackend:
+    """Connect the admission compiler to an authenticated, owner-bound exchange.
+
+    Typed argument kinds are supplied by the admitted binding descriptor, not
+    by a remote caller. The local guard must verify membership and contextual
+    constraints. The exchange must independently enforce owner-side policy.
+    """
+    def __init__(self,namespace,bindings,guard,exchange):
+        if not re.fullmatch(r"[a-f0-9]{32}",namespace) or not callable(guard) or not callable(exchange):
+            raise ValueError("invalid typed backend")
+        self.namespace=namespace;self.owner=get_ident();self.sequence=0
+        self.bindings={row["id"]:tuple(row["arguments"]) for row in bindings}
+        if len(self.bindings)!=len(bindings):raise ValueError("duplicate typed route")
+        self.guard=guard;self.exchange=exchange;self.failed=False
+    def validate(self,kind,resource,signature,args):
+        if get_ident()!=self.owner or self.failed:return False
+        if (signature not in self.bindings or type(resource) is not str or not RESOURCE.fullmatch(resource)
+            or not resource.startswith(self.namespace+":") or not uint32(int(resource.split(":")[1]))
+            or len(args)!=len(self.bindings[signature])):return False
+        return self.guard(kind,resource,signature,args) is True
+    def read(self,signature,resource,args):
+        if get_ident()!=self.owner or self.failed:raise RuntimeError("typed backend unavailable")
+        if type(resource) is not str or not RESOURCE.fullmatch(resource) or not resource.startswith(self.namespace+":"):
+            raise ValueError("foreign native resource")
+        kinds=self.bindings[signature]
+        if len(kinds)!=len(args):raise ValueError("typed argument arity")
+        converted=[]
+        for kind,value in zip(kinds,args):
+            if kind=="std::int32_t" and type(value) is int and -(2**31)<=value<2**31:converted.append(value)
+            elif kind=="double" and floating(value):converted.append(float(value))
+            else:raise ValueError("invalid native argument codec")
+        self.sequence+=1
+        request=encode_request(self.sequence,signature,int(resource.split(":")[1]),converted)
+        try:return decode_result(request,self.exchange(request))
+        except Exception:
+            self.failed=True
+            raise

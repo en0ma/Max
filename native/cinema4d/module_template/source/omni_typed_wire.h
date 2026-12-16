@@ -1,0 +1,111 @@
+#pragma once
+#include "omni_native_call.h"
+#include <bit>
+#include <limits>
+namespace omni::typed_wire {
+// Bounded OB03 reader envelope. Addresses use a complete Genome ID and
+// an owner-scoped integer, never a native pointer. This codec grants no authority.
+constexpr std::size_t header_size=32,max_args=6,max_request=header_size+max_args*25,max_response=header_size+96;
+enum class Tag : std::uint8_t { none=0,i32=1,f64=2,vector=3,matrix=4 };
+static_assert(sizeof(double)==8 && std::numeric_limits<double>::is_iec559);
+struct Request {
+    std::uint32_t sequence=0,receiver=0;
+    std::array<char,35> id{};
+    std::array<native_call::Scalar,max_args> arguments{};
+    std::size_t count=0;
+    std::string_view identity() const {return {id.data(),id.size()};}
+};
+struct Response { std::array<std::uint8_t,max_response> bytes{}; std::size_t size=0; };
+inline std::uint32_t u32(std::span<const std::uint8_t> b,std::size_t p) {
+    std::uint32_t n=0;for(std::size_t i=0;i<4;++i)n|=std::uint32_t(b[p+i])<<(8*i);return n;
+}
+inline double f64(std::span<const std::uint8_t> b,std::size_t p) {
+    std::uint64_t n=0;for(std::size_t i=0;i<8;++i)n|=std::uint64_t(b[p+i])<<(8*i);return std::bit_cast<double>(n);
+}
+inline void put(std::span<std::uint8_t> b,std::size_t p,std::uint64_t n,std::size_t count) {
+    for(std::size_t i=0;i<count;++i)b[p+i]=static_cast<std::uint8_t>(n>>(8*i));
+}
+inline bool decode(std::span<const std::uint8_t> bytes,Request& out) {
+    out={};
+    if(bytes.size()<header_size || bytes.size()>max_request || u32(bytes,0)!=0x3330424f ||
+       bytes[29]||bytes[30]||bytes[31]||bytes[28]>max_args) return false;
+    Request candidate{};
+    candidate.sequence=u32(bytes,4);candidate.receiver=u32(bytes,24);candidate.count=bytes[28];
+    if(!candidate.sequence || !candidate.receiver) return false;
+    candidate.id[0]='o';candidate.id[1]='b';candidate.id[2]=':';
+    constexpr char hex[]="0123456789abcdef";
+    for(std::size_t i=0;i<16;++i) {
+        candidate.id[3+2*i]=hex[bytes[8+i]>>4];candidate.id[4+2*i]=hex[bytes[8+i]&15];
+    }
+    std::size_t p=header_size;
+    for(std::size_t i=0;i<candidate.count;++i) {
+        if(p>=bytes.size())return false;
+        const auto tag=static_cast<Tag>(bytes[p++]);
+        if(tag==Tag::i32) {
+            if(bytes.size()-p<4)return false;
+            candidate.arguments[i]=std::bit_cast<std::int32_t>(u32(bytes,p));p+=4;
+        } else if(tag==Tag::f64) {
+            if(bytes.size()-p<8)return false;
+            const auto v=f64(bytes,p);if(!std::isfinite(v))return false;
+            candidate.arguments[i]=v;p+=8;
+        } else if(tag==Tag::vector) {
+            if(bytes.size()-p<24)return false;
+            native_call::VectorValue value{};
+            for(auto& v:value) {v=f64(bytes,p);p+=8;if(!std::isfinite(v))return false;}
+            candidate.arguments[i]=value;
+        } else return false;
+    }
+    if(p!=bytes.size())return false;
+    out=candidate;return true;
+}
+inline std::uint8_t status_code(native_call::Status status) {
+    switch(status) {
+    case native_call::Status::ok:return 0;
+    case native_call::Status::unknown_signature:return 1;
+    case native_call::Status::invalid_receiver:return 2;
+    case native_call::Status::invalid_arguments:return 3;
+    default:return 4;
+    }
+}
+inline bool encode(std::span<const std::uint8_t> original,native_call::Status status,
+                   const native_call::Result& result,Response& response) {
+    response={};
+    Request validated;
+    if(!decode(original,validated))return false;
+    Response out{};
+    auto bytes=std::span<std::uint8_t>(out.bytes);
+    put(bytes,0,0x3330524f,4); // OR03
+    std::copy(original.begin()+4,original.begin()+28,bytes.begin()+4);
+    bytes[28]=status_code(status);out.size=header_size;
+    if(status!=native_call::Status::ok) {response=out;return true;}
+    bool valid=std::visit([&](const auto& value) {
+        using T=std::decay_t<decltype(value)>;
+        if constexpr(std::is_same_v<T,std::monostate>)return false;
+        else if constexpr(std::is_same_v<T,std::array<std::int32_t,1>>) {
+            bytes[29]=static_cast<std::uint8_t>(Tag::i32);
+            put(bytes,header_size,std::bit_cast<std::uint32_t>(value[0]),4);out.size+=4;return true;
+        } else {
+            constexpr auto n=std::tuple_size_v<T>;
+            bytes[29]=static_cast<std::uint8_t>(n==1?Tag::f64:n==3?Tag::vector:Tag::matrix);
+            for(auto item:value) {
+                if(!std::isfinite(item))return false;
+                put(bytes,out.size,std::bit_cast<std::uint64_t>(item),8);out.size+=8;
+            }
+            return true;
+        }
+    },result);
+    if(!valid)return false;
+    response=out;return true;
+}
+// Trusted owner callback receives the decoded, pointer-free request. It
+// must authorize the signature, check sequence/receiver scope and resolve
+// receiver before invoking the generated table. No generic remote endpoint.
+template<class Owner>
+inline bool exchange(std::span<const std::uint8_t> bytes,Owner owner,Response& response) {
+    response={};Request request;
+    if(!decode(bytes,request))return false;
+    native_call::Result result{};
+    const auto status=owner(request,result);
+    return encode(bytes,status,result,response);
+}
+}

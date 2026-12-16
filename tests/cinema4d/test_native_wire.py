@@ -1,0 +1,36 @@
+import struct
+import unittest
+from host.cinema4d.native_wire import encode_request,decode_result,WireReadBackend,HEADER,RESULT_HEADER
+
+class NativeWireTests(unittest.TestCase):
+    def test_typed_frames_and_correlation(self):
+        ident="ob:"+"ab"+"00"*15
+        raw=encode_request(7,ident,42,[-5,1.25])
+        self.assertEqual(raw.hex(),"4f42303307000000ab"+"00"*15+"2a0000000200000001fbffffff02000000000000f43f")
+        head=RESULT_HEADER.pack(b"OR03",7,bytes.fromhex(ident[3:]),42,0,3)
+        response=head+struct.pack("<3d",1,2,3)
+        self.assertEqual(decode_result(raw,response),[1.,2.,3.])
+        for bad in (response[:-1],response+b"0",response[:4]+b"\0"*4+response[8:],head+struct.pack("<3d",1,2,float("nan"))):
+            with self.assertRaises(ValueError):decode_result(raw,bad)
+        with self.assertRaises(RuntimeError):decode_result(raw,RESULT_HEADER.pack(b"OR03",7,bytes.fromhex(ident[3:]),42,2,0))
+        for v in (True,2**31,float("inf"),[0,1,False]):
+            with self.assertRaises(ValueError):encode_request(1,ident,1,[v])
+
+    def test_owner_bound_backend(self):
+        ident="ob:"+"b"*32;namespace="a"*32
+        calls=[]
+        def exchange(raw):
+            calls.append(raw)
+            _,seq,signature,receiver,count=HEADER.unpack_from(raw)
+            self.assertEqual(count,2)
+            self.assertEqual(struct.unpack_from("<BiBd",raw,32),(1,2,2,3.0))
+            return RESULT_HEADER.pack(b"OR03",seq,signature,receiver,0,1)+struct.pack("<i",5)
+        backend=WireReadBackend(namespace,[{"id":ident,"arguments":["std::int32_t","double"]}],
+            lambda kind,resource,signature,args:resource==namespace+":7",exchange)
+        self.assertFalse(backend.validate("BaseObject","c"*32+":7",ident,(2,3)))
+        self.assertTrue(backend.validate("BaseObject",namespace+":7",ident,(2,3)))
+        self.assertEqual(backend.read(ident,namespace+":7",(2,3)),[5])
+        self.assertEqual(len(calls),1)
+        backend.exchange=lambda raw:b"bad"
+        with self.assertRaises(ValueError):backend.read(ident,namespace+":7",(2,3))
+        self.assertFalse(backend.validate("BaseObject",namespace+":7",ident,(2,3)))
