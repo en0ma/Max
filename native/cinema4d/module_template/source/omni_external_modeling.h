@@ -19,6 +19,11 @@
 #include "c4d_objects/description/toolpointweld.h"
 #include "c4d_objects/description/tooledgecut.h"
 #endif
+#if __has_include("description/toolbridge.h")
+#include "description/toolbridge.h"
+#else
+#include "c4d_objects/description/toolbridge.h"
+#endif
 #include "omni_generated_modeling.h"
 #include "omni_modeling_selection.h"
 #include "omni_tagged_triangulation.h"
@@ -193,6 +198,80 @@ inline bool position_editable(PolygonObject* mesh){
         if(++seen>16||(tag->GetType()!=Tuvw&&tag->GetType()!=Tphong)||tag->GetFirstCTrack()||tag->GetFirstShader())return false;
     return true;
 }
+// A first same-mesh bridge uses two disjoint quad faces. The native tool
+// supplies the side polygons; the observer checks the original faces,
+// original points and each edge of the two source rings independently.
+struct BridgePolicy {
+    using Face=triangulation::Face;
+    using Edge=std::array<Int32,2>;
+    std::vector<Face> original;
+    Face start{};
+    Face end{};
+    static Edge edge(Int32 a,Int32 b){return {std::min(a,b),std::max(a,b)};}
+    static bool contains(const Face& f,Int32 p){return std::find(f.begin(),f.end(),p)!=f.end();}
+    static Face canonical(Face f){
+        if(f[2]==f[3]){
+            const auto tri=triangulation::oriented({f[0],f[1],f[2]});
+            return {tri[0],tri[1],tri[2],tri[2]};
+        }
+        return triangulation::oriented_quad(f);
+    }
+    bool prepare(PolygonObject* mesh,const std::vector<std::int32_t>& indices){
+        if(indices.size()!=2||indices[0]==indices[1])return false;
+        const auto count=mesh->GetPolygonCount();
+        const auto* faces=mesh->GetPolygonR();
+        if(!faces||indices[0]<0||indices[1]<0||indices[0]>=count||indices[1]>=count)return false;
+        for(Int32 i=0;i<count;++i){
+            const auto& f=faces[i];original.push_back(canonical({f.a,f.b,f.c,f.d}));
+        }
+        start=original[indices[0]];end=original[indices[1]];
+        for(const auto& f:{start,end}){
+            for(std::size_t i=0;i<4;++i)for(std::size_t j=0;j<i;++j)if(f[i]==f[j])return false;
+        }
+        for(auto p:start)if(contains(end,p))return false;
+        // Only isolated source faces: no already-shared boundary edges.
+        for(Int32 i=0;i<count;++i){
+            if(i==indices[0]||i==indices[1])continue;
+            for(auto p:original[i])if(contains(start,p)||contains(end,p))return false;
+        }
+        std::sort(original.begin(),original.end());
+        return std::adjacent_find(original.begin(),original.end())==original.end();
+    }
+    bool verify(PolygonObject* mesh,const std::vector<double>& before,const std::vector<double>& after)const{
+        if(before.size()<2||after.size()<2||after[0]!=before[0]||after[1]!=before[1]+4)return false;
+        const auto point_end=2+3*static_cast<std::size_t>(before[0]);
+        if(!std::equal(before.begin()+2,before.begin()+point_end,after.begin()+2))return false;
+        const auto* faces=mesh->GetPolygonR();
+        if(!faces)return false;
+        std::vector<Face> actual;
+        for(Int32 i=0;i<mesh->GetPolygonCount();++i){
+            const auto& f=faces[i];actual.push_back(canonical({f.a,f.b,f.c,f.d}));
+        }
+        std::sort(actual.begin(),actual.end());
+        if(!std::includes(actual.begin(),actual.end(),original.begin(),original.end()))return false;
+        std::vector<Face> sides;
+        std::set_difference(actual.begin(),actual.end(),original.begin(),original.end(),std::back_inserter(sides));
+        if(sides.size()!=4)return false;
+        std::vector<Edge> a_edges,b_edges,cross;
+        for(const auto& face:sides){
+            unsigned a=0,b=0;
+            for(std::size_t i=0;i<4;++i){
+                for(std::size_t j=0;j<i;++j)if(face[i]==face[j])return false;
+                a+=contains(start,face[i]);b+=contains(end,face[i]);
+                const auto p=face[i],q=face[(i+1)%4];
+                if(contains(start,p)&&contains(start,q))a_edges.push_back(edge(p,q));
+                else if(contains(end,p)&&contains(end,q))b_edges.push_back(edge(p,q));
+                else cross.push_back(edge(p,q));
+            }
+            if(a!=2||b!=2)return false;
+        }
+        auto boundary=[](const Face& f){std::vector<Edge> edges;for(std::size_t i=0;i<4;++i)edges.push_back(edge(f[i],f[(i+1)%4]));std::sort(edges.begin(),edges.end());return edges;};
+        std::sort(a_edges.begin(),a_edges.end());std::sort(b_edges.begin(),b_edges.end());std::sort(cross.begin(),cross.end());
+        if(a_edges!=boundary(start)||b_edges!=boundary(end)||cross.size()!=8)return false;
+        for(std::size_t i=0;i<8;i+=2)if(cross[i]!=cross[i+1]||(i&&cross[i]==cross[i-1]))return false;
+        return true;
+    }
+};
 inline bool postcondition(const Command& command,PolygonObject* mesh,
     const std::vector<double>& before,const std::vector<double>& after,Int32 split_quads,Int32 previous_triangles){
     if(before.size()<2||after.size()<2)return false;
@@ -410,6 +489,16 @@ public:
         }
         BaseContainer options;
         if(!settings(*command,std::get<native_call::RealBuffer>(r.arguments[3]),options))return Status::invalid_arguments;
+        BridgePolicy bridge;
+        if(command->post==Post::bridge){
+            if(!bridge.prepare(mesh,indices))return Status::invalid_arguments;
+            // Public Bridge operands are native object links and element
+            // indices. The owner resolves both links to this same live mesh.
+            options.SetLink(MDATA_BRIDGE_OBJINDEX1,mesh);
+            options.SetLink(MDATA_BRIDGE_OBJINDEX2,mesh);
+            options.SetInt32(MDATA_BRIDGE_ELEMENT1,indices[0]);
+            options.SetInt32(MDATA_BRIDGE_ELEMENT2,indices[1]);
+        }
         auto prior=std::find_if(edits.begin(),edits.end(),[&](const Edit& e){return e.id==r.receiver;});
         if(prior==edits.end()&&edits.size()>=64)return Status::invalid_arguments;
         ModelingCommandData data;
@@ -444,7 +533,9 @@ public:
                     }else if(exact_tag_triangles){if(!tag_verifier.verify(mesh))return false;}
                     else if(phong_growth){if(!phong.verify(mesh))return false;}
                     else if(!editable(mesh))return false;
-                    if(!postcondition(*command,mesh,before,after,split_quads,previous_triangles))return false;
+                    if(command->post==Post::bridge){
+                        if(!bridge.verify(mesh,before,after))return false;
+                    }else if(!postcondition(*command,mesh,before,after,split_quads,previous_triangles))return false;
                 }
                 if(command->post==Post::triangles&&!tagged){
                     const auto* polygons=mesh->GetPolygonR();

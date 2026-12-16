@@ -91,6 +91,14 @@ COMMANDS={
         ("MDATA_EDGECUT_CREATENGONS","bool",0,0),
         ("MDATA_EDGECUT_NGONMODE","enum",0,0),
     ),"post":"point_growth"},
+    "ID_MODELING_BRIDGE_TOOL":{"modes":("polygon",),"settings":(
+        ("MDATA_BRIDGE_SUBDIVISION","int",0,0),
+        ("MDATA_BRIDGE_KEEP_POLYGONS","bool",1,1),
+        ("MDATA_BRIDGE_RESTRICT","bool",0,0),
+        ("MDATA_BRIDGE_USE_SMART_BRIDGE","bool",0,0),
+        ("MDATA_BRIDGE_REVERSE","bool",0,0),
+        ("MDATA_BRIDGE_SPIN_STEPS","int",0,0),
+    ),"post":"bridge"},
     "MCOMMAND_OPTIMIZE":{"modes":("all",),"settings":(
         ("MDATA_OPTIMIZE_TOLERANCE","real",0,100),
         ("MDATA_OPTIMIZE_POINTS","bool",0,1),
@@ -108,6 +116,7 @@ def request(command,mode,selection,settings):
     if (mode=="all" and selection) or (mode!="all" and not selection and row["post"]!="selection_inverse"):
         raise ValueError("explicit component selection required")
     if row["post"]=="weld" and len(selection)<2:raise ValueError("weld needs at least two distinct points")
+    if row["post"]=="bridge" and len(selection)!=2:raise ValueError("bridge requires two ordered distinct polygon indices")
     if type(settings) is not dict or set(settings)!={s[0] for s in row["settings"]}:
         raise ValueError("explicit public modeling settings required")
     values=[]
@@ -128,7 +137,7 @@ def generated_header():
     lines=["#pragma once","// Generated from capability_registry/modeling_commands.py.",
            "namespace omni::external::modeling {",
            "enum class SettingKind { boolean, integer, real, choice };",
-           "enum class Post { triangles, growth, non_growth, selection_inverse, shrink, detached_polygon, weld, point_growth, ngon_merge };",
+           "enum class Post { triangles, growth, non_growth, selection_inverse, shrink, detached_polygon, weld, point_growth, ngon_merge, bridge };",
            "struct Setting { Int32 id; SettingKind kind; double lo; double hi; std::array<Int32,4> choices{}; };",
            "struct Command { std::string_view name; Int32 id; bool all; bool polygon; bool point; bool edge; Post post; std::size_t count; std::array<Setting,24> settings; };",
            "inline constexpr Command commands[]={"]

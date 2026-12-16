@@ -278,3 +278,16 @@ class ModelingTests(unittest.TestCase):
         self.assertEqual(s.invoke(ident,args)["result"]["value"],[1])
         self.assertEqual(w.last[1],[ "MCOMMAND_SELECTINVERSE",4,IndexBufferArgument((0,)),RealBufferArgument(())])
         with self.assertRaises(ValueError):request("MCOMMAND_DELETE","ngon",[0],{})
+
+    def test_bridge_uses_ordered_native_face_operands(self):
+        w=Worker();s=ExternalSession(w)
+        ident=next(r["id"] for r in s.rows.values() if r["method"]=="modeling_command")
+        settings={"MDATA_BRIDGE_SUBDIVISION":0,"MDATA_BRIDGE_KEEP_POLYGONS":True,
+                  "MDATA_BRIDGE_RESTRICT":False,"MDATA_BRIDGE_USE_SMART_BRIDGE":False,
+                  "MDATA_BRIDGE_REVERSE":False,"MDATA_BRIDGE_SPIN_STEPS":0}
+        args={"receiver_id":w.namespace+":e1","arguments":["ID_MODELING_BRIDGE_TOOL","polygon",[3,1],settings]}
+        self.assertTrue(s.invoke(ident,args)["result"]["value"])
+        self.assertEqual(w.last[1],["ID_MODELING_BRIDGE_TOOL",1,IndexBufferArgument((3,1)),RealBufferArgument((0.,1.,0.,0.,0.,0.))])
+        for selection in ([0],[1,1],[0,1,2]):
+            with self.assertRaises(ValueError):request("ID_MODELING_BRIDGE_TOOL","polygon",selection,settings)
+        with self.assertRaises(ValueError):request("ID_MODELING_BRIDGE_TOOL","polygon",[0,1],{**settings,"MDATA_BRIDGE_KEEP_POLYGONS":False})
