@@ -103,9 +103,15 @@ def run_native(args):
                 if verified:
                     args.proof={"execution_backend":"native_cpp","host_version":identity[1],
                                 "scene_sha256":worker.scene["sha256"],"scene_bytes":path.stat().st_size}
+        if verified:
+            from host.cinema4d.native_external_acceptance import run_external
+            args.proof["managed_verified"]=True
+            args.proof["external_verified"]=False
+            args.proof["external"]=run_external(args,path,identity)
+            args.proof["external_verified"]=True
     finally:
         config.write_bytes(original)
-    return verified and config.read_bytes()==original
+    return verified and args.proof.get("external_verified") is True and config.read_bytes()==original
 
 def main():
     parser=argparse.ArgumentParser()
@@ -128,7 +134,7 @@ def main():
         parser.error("matching native build required")
     args.proof={}
     ok,report=authorize(args.mode,args.commercial_license,args.start_trial,account,env,lambda:run_native(args))
-    if report["runtime_verified"]:report["native_proof"]=args.proof
+    if args.proof:report["native_proof"]=args.proof
     print(json.dumps(report,indent=2))
     Path("native-license-summary.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
     return 0 if ok else 1
