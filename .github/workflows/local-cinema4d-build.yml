@@ -188,7 +188,12 @@ jobs:
           # Stage into the disposable build only, after baseline binary was cached.
           $main = Join-Path $work 'modules/omnibridge_probe/source/main.cpp'
           $staged = Join-Path $out 'staged-exports.private.json'
-          python -m binding_codegen.native_link stage --archive $env:C4D_SDK_ARCHIVE --evidence (Join-Path $out 'batch-evidence.private.json') --source $main --out $staged
+          # Compile the optional native owner branch without admitting any
+          # discovered method. Only explicit local reviews may add routes.
+          $emptyPolicy = Join-Path $out 'empty-owner-policy.private.json'
+          @{schema_version=1; archive_sha256=$env:EXPECTED_SDK_SHA256.ToLowerInvariant(); reviews=@()} |
+            ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 $emptyPolicy
+          python -m binding_codegen.native_link stage --archive $env:C4D_SDK_ARCHIVE --evidence (Join-Path $out 'batch-evidence.private.json') --source $main --out $staged --owner-manifest $emptyPolicy
           if ($LASTEXITCODE -ne 0) { throw 'Discovery wrapper staging failed' }
           cmake --build $build --config Release --target omnibridge_probe --parallel 2
           if ($LASTEXITCODE -ne 0) { throw 'Disposable discovery link failed' }

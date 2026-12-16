@@ -130,3 +130,68 @@ class NativeBatchTests(unittest.TestCase):
             self.assertTrue(linked["owner_policy_verified"])
             self.assertEqual(linked["owner_reviews"],reviews)
 
+
+    def test_generated_owner_header_compiles_and_guards_real_wrapper(self):
+        import hashlib
+        import shutil
+        import subprocess
+        if not shutil.which("g++"):self.skipTest("C++ compiler required")
+        from binding_codegen.native_link import stage
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);archive=root/"sdk.zip"
+            with zipfile.ZipFile(archive,"w") as z:
+                z.writestr("cinema.framework/source/fixture.h","struct PointObject { Vector GetReviewedPoint(Int32 i) const; };")
+            sha=hashlib.sha256(archive.read_bytes()).hexdigest()
+            rows,_=plan(archive);row=rows[0]
+            results,_=compile_plan(rows,lambda code,attempt:(True,"ok"))
+            evidence={"report":{"evidence":"real_sdk_batch_object_compilation","archive_sha256":sha,
+                "selected":1,"counts":{"object_compiled":1},"linked":False,"runtime_enabled":False},"results":results}
+            review={"id":row["id"],"signature":row["signature"],"review_id":"fixture",
+                "argument_bounds":[[0,8]],"result_bounds":[-10,10],"guard":"point_index"}
+            manifest={"schema_version":1,"archive_sha256":sha,"reviews":[review]}
+            (root/"c4d.h").write_text("""
+#pragma once
+#include <cstdint>
+namespace cinema {
+using Int32=std::int32_t;
+struct Vector {double x,y,z;};
+struct BaseObject {};
+struct PointObject {
+    Vector GetReviewedPoint(Int32 i) const {return {double(i),2,3};}
+};
+struct PolygonObject {};
+struct BaseDocument {};
+struct BaseTime {};
+struct BaseContainer {};
+}
+""")
+            source=root/"main.cpp";source.write_text("// fixture")
+            staged=stage(archive,evidence,source,manifest)
+            source.write_text("""
+#define __declspec(x)
+#include "omni_discovery_owner.h"
+#include <cassert>
+int main() {
+    using namespace omni;
+    const auto& policy=ob_discovered::policies[0];
+    typed_wire::Request request{};
+    request.count=1;request.arguments[0]=std::int32_t(2);
+    assert(discovery_owner::arguments(policy,request,4,0));
+    cinema::PointObject object;
+    ob_discovered::Receivers receiver{static_cast<const cinema::PointObject*>(&object)};
+    native_call::Result result;
+    assert(ob_discovered::invoke(policy.id,receiver,
+        std::span<const native_call::Scalar>(request.arguments.data(),request.count),result)==native_call::Status::ok);
+    assert(discovery_owner::result(policy,result));
+    assert((std::get<std::array<double,3>>(result)[0]==2));
+    request.arguments[0]=std::int32_t(4);
+    assert(!discovery_owner::arguments(policy,request,4,0));
+}
+""")
+            include=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source"
+            binary=root/"fixture"
+            proc=subprocess.run(["g++","-std=c++20","-Wall","-Wextra","-Werror","-I",str(root),"-I",str(include),
+                str(source),"-o",str(binary)],capture_output=True,text=True,timeout=60)
+            self.assertEqual(proc.returncode,0,proc.stderr)
+            subprocess.run([str(binary)],check=True,timeout=10)
+            self.assertTrue(staged["owner_policy_sha256"])
