@@ -30,6 +30,27 @@ class NativeBatchTests(unittest.TestCase):
             with self.assertRaises(ValueError):render_batch([rows[0],rows[0]])
             with self.assertRaises(ValueError):render_batch([{**rows[0],"signature":"wrong"}])
 
+    def test_required_acceptance_signature_selection(self):
+        from binding_codegen.discovery_acceptance import GETTER,SETTER,prelink
+        from binding_codegen.native_batch import select_window
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"sdk.zip"
+            with zipfile.ZipFile(path,"w") as z:
+                z.writestr("cinema.framework/source/fixture.h",
+                    "struct BaseObject { Vector GetFrozenPos() const; void SetFrozenPos(const Vector& v); Int32 GetCount() const; };")
+            rows,_=plan(path)
+            manifest=prelink(path)
+            self.assertEqual({r["signature"] for r in manifest["reviews"]},{GETTER,SETTER})
+            other=next(r for r in rows if r["signature"] not in {GETTER,SETTER})
+            selected=select_window(rows,[other],[GETTER,SETTER])
+            self.assertEqual(selected,rows)
+            self.assertEqual(select_window(rows,rows,[GETTER,SETTER]),rows)
+            with self.assertRaises(ValueError):select_window(rows,[],["absent"])
+            with self.assertRaises(ValueError):select_window(rows,[],[GETTER,GETTER])
+            with zipfile.ZipFile(path,"w") as z:
+                z.writestr("cinema.framework/source/fixture.h","struct BaseObject { Vector GetFrozenPos() const; };")
+            with self.assertRaises(ValueError):prelink(path)
+
     def test_evidence_joins_exact_archive_without_admission(self):
         from capability_registry.binding_discovery import candidates,merge,merge_batch_evidence
         with tempfile.TemporaryDirectory() as tmp:
