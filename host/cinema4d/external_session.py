@@ -8,7 +8,7 @@ from capability_registry.scene_catalog import SCENE_LIMIT
 from host.cinema4d.contextual_session import DOCUMENT
 
 PARAMETER_TYPES={"bool":{"type":"boolean"},"int32":{"type":"integer","minimum":-2147483648,"maximum":2147483647},"real":{"type":"number","minimum":-1e12,"maximum":1e12},"vector":{"type":"array","items":{"type":"number","minimum":-1e12,"maximum":1e12},"minItems":3,"maxItems":3},"text":{"type":"string","maxLength":94}}
-PARAMETER_TYPES.update({"int64":{"type":"string","pattern":"^-?(0|[1-9][0-9]{0,18})$"},
+PARAMETER_TYPES.update({"link":{"type":["string","null"]},"int64":{"type":"string","pattern":"^-?(0|[1-9][0-9]{0,18})$"},
     "matrix":{"type":"array","items":{"type":"number","minimum":-1e12,"maximum":1e12},"minItems":12,"maxItems":12},
     "time":{"type":"object","properties":{"numerator":{"type":"integer","minimum":-(2**53-1),"maximum":2**53-1},"denominator":{"type":"integer","minimum":1,"maximum":2**53-1}},"required":["numerator","denominator"],"additionalProperties":False}})
 PARAMETER_VALUE={"oneOf":[{"type":"object","properties":{"kind":{"const":kind},"value":schema},"required":["kind","value"],"additionalProperties":False} for kind,schema in PARAMETER_TYPES.items()]}
@@ -125,7 +125,9 @@ class ExternalSession:
             elif k=="description_index":valid=type(v) is int and 0<=v<512
             elif k=="none_flags":valid=type(v) is int and v==0
             elif k=="desc_path":valid=type(v) is str and len(v)<=94 and re.fullmatch(PATH,v) is not None
-            elif k=="parameter_value":valid=self.valid_parameter(v)
+            elif k=="parameter_value":
+                valid=self.valid_parameter(v)
+                if valid and v["kind"]=="link" and v["value"] is not None:self.receiver({"receiver":"element"},v["value"])
             elif k=="true":valid=v is True
             elif k=="false":valid=v is False
             elif k=="null":valid=v is None
@@ -148,6 +150,7 @@ class ExternalSession:
         if type(item) is not dict or set(item)!={"kind","value"}:return False
         k,v=item["kind"],item["value"]
         if k=="bool":return type(v) is bool
+        if k=="link":return v is None or (type(v) is str and re.fullmatch(r"[a-f0-9]{32}:e[1-9][0-9]{0,3}",v) is not None)
         if k=="int32":return type(v) is int and -(2**31)<=v<2**31
         if k=="real":return type(v) in (int,float) and abs(v)<=1e12 and math.isfinite(v)
         if k=="int64":return type(v) is str and re.fullmatch(r"-?(0|[1-9][0-9]{0,18})",v) is not None and -(2**63)<=int(v)<2**63
@@ -164,7 +167,7 @@ class ExternalSession:
         return v
     def invoke(self,ident,args):
         ident,args=self.prepare(ident,args);row=self.rows[ident]
-        values=[self.encode_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"tag"},v)) if k=="tag_or_null" and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
+        values=[(ResourceArgument(self.receiver({"receiver":"element"},v["value"])) if v["value"] is not None else None) if k=="parameter_value" and v["kind"]=="link" else self.encode_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"tag"},v)) if k=="tag_or_null" and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
         status,result=self.worker.exchange_contextual(ident,self.receiver(row,args["receiver_id"]),values)
         if status!="verified":return {"status":status}
         codec=row["result_type"]
@@ -177,6 +180,10 @@ class ExternalSession:
             else:raise RuntimeError("native description receipt")
         elif codec=="parameter_value":
             if len(result) in (3,12) and all(type(v) is float for v in result):value={"kind":"vector" if len(result)==3 else "matrix","value":result}
+            elif len(result)==1 and type(result[0]) is ResourceArgument:
+                n=result[0].id
+                if not 0<=n<=9999:raise RuntimeError("invalid parameter link identity")
+                value={"kind":"link","value":self.namespace+":e"+str(n) if n else None}
             elif len(result)==1 and type(result[0]) is Int64Argument:value={"kind":"int64","value":str(result[0].value)}
             elif len(result)==1 and type(result[0]) is TimeArgument:value={"kind":"time","value":{"numerator":result[0].numerator,"denominator":result[0].denominator}}
             elif len(result)==1 and type(result[0]) in (bool,int,float,str):

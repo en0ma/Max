@@ -7,6 +7,7 @@ class ParameterOwner {
         std::string path;
         GeData value;
         Int32 dtype=0;
+        std::uint32_t link_target=0;
     };
     std::vector<Edit> edits;
     static std::string path_for(const DescID& id){
@@ -23,13 +24,19 @@ class ParameterOwner {
     }
     static bool supported(Int32 dtype){
         return dtype==DTYPE_BOOL||dtype==DTYPE_LONG||dtype==DTYPE_REAL||
-               dtype==DTYPE_VECTOR||dtype==DTYPE_COLOR||dtype==DTYPE_STRING||dtype==DTYPE_MATRIX||dtype==DTYPE_TIME;
+               dtype==DTYPE_VECTOR||dtype==DTYPE_COLOR||dtype==DTYPE_STRING||dtype==DTYPE_MATRIX||dtype==DTYPE_TIME||dtype==DTYPE_BASELISTLINK;
     }
     static native_call::MatrixValue matrix_value(const Matrix& m){
         const auto& o=m.off;const auto& a=m.sqmat.v1;const auto& b=m.sqmat.v2;const auto& c=m.sqmat.v3;
         return {o.x,o.y,o.z,a.x,a.y,a.z,b.x,b.y,b.z,c.x,c.y,c.z};
     }
-    static bool scalar_result(Int32 dtype,const GeData& value,Result& out){
+    static bool scalar_result(Int32 dtype,const GeData& value,Result& out,const Scope& scope,const BaseDocument* doc){
+        if(dtype==DTYPE_BASELISTLINK&&value.GetType()==DA_ALIASLINK&&doc){
+            const auto* target=value.GetLink(doc);
+            const auto id=scope.identity(target);
+            if(target&&!id)return false;
+            out=ResourceValue{id};return true;
+        }
         if(dtype==DTYPE_BOOL&&value.GetType()==DA_LONG){
             const auto actual=value.GetInt32();
             if(actual!=0&&actual!=1)return false;
@@ -85,7 +92,14 @@ class ParameterOwner {
         if(dtype==DTYPE_STRING)return a.GetType()==DA_STRING&&a.GetString()==b.GetString();
         return false;
     }
-    static bool to_data(Int32 dtype,const native_call::Scalar& scalar,GeData& result){
+    static bool to_data(Int32 dtype,const native_call::Scalar& scalar,GeData& result,const Scope& scope){
+        if(dtype==DTYPE_BASELISTLINK){
+            if(valid_arg<native_call::NullValue>(scalar)){result.SetBaseList2D(nullptr);return true;}
+            if(!valid_arg<ResourceValue>(scalar))return false;
+            const auto* target=scope.get(std::get<ResourceValue>(scalar).id);
+            if(!target)return false;
+            result.SetBaseList2D(target->node);return true;
+        }
         if(dtype==DTYPE_BOOL&&valid_arg<bool>(scalar)){
             result=GeData(static_cast<Int32>(std::get<bool>(scalar)));return true;
         }
@@ -178,7 +192,7 @@ class ParameterOwner {
     }
 public:
     static Status describe_tag(BaseTag* tag,const typed_wire::Request& r,Result& out){return describe(tag,r,out,tag->GetType()==Trigidbody);}
-    bool references(std::uint32_t id)const{for(const auto& e:edits)if(e.receiver==id)return true;return false;}
+    bool references(std::uint32_t id)const{for(const auto& e:edits)if(e.receiver==id||(id&&e.link_target==id))return true;return false;}
     bool verify(const Scope& scope)const{
         for(const auto& edit:edits){
             const auto* e=scope.get(edit.receiver);
@@ -187,7 +201,13 @@ public:
             Int32 dtype=0;
             GeData actual;
             if(!e||resolve(e->node,edit.path,id,metadata,dtype)!=Lookup::found||dtype!=edit.dtype||
-               !e->node->GetParameter(id,actual,DESCFLAGS_GET::NONE)||!same(dtype,edit.value,actual))return false;
+               !e->node->GetParameter(id,actual,DESCFLAGS_GET::NONE))return false;
+            if(dtype==DTYPE_BASELISTLINK){
+                if(actual.GetType()!=DA_ALIASLINK||!e->node->GetDocument())return false;
+                const auto* target=actual.GetLink(e->node->GetDocument());
+                if(edit.link_target){const auto* expected=scope.get(edit.link_target);if(!expected||target!=expected->node)return false;}
+                else if(target)return false;
+            }else if(!same(dtype,edit.value,actual))return false;
         }
         return true;
     }
@@ -209,13 +229,13 @@ public:
         GeData before;
         if(!e->node->GetParameter(id,before,DESCFLAGS_GET::NONE))return Status::failed;
         Result copied_value;
-        if(!scalar_result(dtype,before,copied_value))return Status::invalid_arguments;
+        if(!scalar_result(dtype,before,copied_value,scope,e->node->GetDocument()))return Status::invalid_arguments;
         if(!write){out=std::move(copied_value);return Status::ok;}
         GeData desired;
         const auto* editable=metadata.GetDataPointer(DESC_EDITABLE);
         if((editable&&(editable->GetType()!=DA_LONG||!editable->GetInt32()))||
            !e->node->GetEnabling(id,before,DESCFLAGS_ENABLE::NONE,&metadata)||
-           !to_data(dtype,r.arguments[1],desired)||desired.GetType()!=before.GetType()||edits.size()>=256)return Status::invalid_arguments;
+           !to_data(dtype,r.arguments[1],desired,scope)||desired.GetType()!=before.GetType()||edits.size()>=256)return Status::invalid_arguments;
         auto* document=e->node->GetDocument();
         if(!document)return Status::invalid_receiver;
         graphs.invalidate();
@@ -230,11 +250,20 @@ public:
         Int32 current_dtype=0;
         GeData actual;
         if(!target||resolve(target->node,path,current_id,current_metadata,current_dtype)!=Lookup::found||current_dtype!=dtype||
-           !target->node->GetParameter(current_id,actual,DESCFLAGS_GET::NONE)||!same(dtype,desired,actual))return Status::failed;
+           !target->node->GetParameter(current_id,actual,DESCFLAGS_GET::NONE))return Status::failed;
+        std::uint32_t link_target=0;
+        if(dtype==DTYPE_BASELISTLINK){
+            if(actual.GetType()!=DA_ALIASLINK)return Status::failed;
+            const auto* desired_node=desired.GetLink(document);
+            const auto* actual_node=actual.GetLink(document);
+            if(desired_node!=actual_node)return Status::failed;
+            link_target=live.identity(actual_node);
+            if(actual_node&&!link_target)return Status::failed;
+        }else if(!same(dtype,desired,actual))return Status::failed;
         for(auto& edit:edits)if(edit.receiver==r.receiver&&edit.path==path){
-            edit.value=actual;edit.dtype=dtype;out=true;return Status::ok;
+            edit.value=dtype==DTYPE_BASELISTLINK?GeData():actual;edit.dtype=dtype;edit.link_target=link_target;out=true;return Status::ok;
         }
-        edits.push_back({r.receiver,path,actual,dtype});
+        edits.push_back({r.receiver,path,dtype==DTYPE_BASELISTLINK?GeData():actual,dtype,link_target});
         out=true;return Status::ok;
     }
 };
