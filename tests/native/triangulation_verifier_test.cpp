@@ -14,4 +14,26 @@ int main(){
     assert(!v.match({{0,1,2,2},{0,1,2,2},{4,5,6,6}},mapped));
     assert(!v.prepare({{0,1,2,3},{0,1,2,2}}));
     assert(!v.prepare({{0,1,1,3}}));
+
+    SelectionVerifier selection;
+    const std::vector<Face> input{{0,1,2,3},{4,5,6,7},{8,9,10,10}};
+    assert(selection.prepare(input,{true,false,false}));
+    assert(selection.match({{2,3,0,0},{6,7,4,5},{1,2,0,0},{9,10,8,8}}));
+    assert(selection.match({{0,1,3,3},{1,2,3,3},{4,5,6,7},{8,9,10,10}}));
+    // Counts alone match, but a nonselected face, winding, or native
+    // diagonal has changed in a way the declared operation cannot admit.
+    assert(!selection.match({{0,1,3,3},{1,2,3,3},{4,7,6,5},{8,9,10,10}}));
+    assert(!selection.match({{0,1,3,3},{1,2,3,3},{4,5,6,8},{8,9,10,10}}));
+    assert(!selection.match({{0,1,3,3},{1,2,3,3},{4,5,6,7},{8,10,9,9}}));
+    assert(!selection.match({{0,1,2,2},{0,1,3,3},{4,5,6,7},{8,9,10,10}}));
+    assert(!selection.match({{0,1,2,3},{4,5,6,6},{4,6,7,7},{8,9,10,10}}));
+    assert(selection.prepare({{0,1,2,3}},{false}));
+    assert(selection.match({{3,0,1,2}}));
+    assert(!selection.match({{0,3,2,1}}));
+    assert(selection.prepare({{0,1,2,3}},{true}));
+    assert(selection.match({{0,1,2,2},{0,2,3,3}}));
+    assert(!selection.prepare(input,{true}));
+    assert(!selection.match({{0,1,2,2},{0,2,3,3}}));
+    assert(!selection.prepare({{0,1,2,3},{2,3,0,1}},{true,false}));
 }
+

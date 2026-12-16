@@ -78,4 +78,58 @@ public:
         return true;
     }
 };
+
+// Selection-aware observation. Reuse the same triangle attribution for all
+// existing triangles and selected quads, while independently checking the
+// exact oriented quads which the native command must leave unmodified.
+// A quad is normalized only by cyclic rotation, never by reversing winding.
+inline Face oriented_quad(Face face){
+    std::rotate(face.begin(),std::min_element(face.begin(),face.end()),face.end());
+    return face;
+}
+class SelectionVerifier {
+    Verifier triangles;
+    std::vector<Face> unchanged;
+    std::size_t triangle_count=0;
+    bool ready=false;
+public:
+    bool prepare(const std::vector<Face>& before,const std::vector<bool>& selected){
+        ready=false;unchanged.clear();triangle_count=0;
+        if(before.empty()||before.size()>4096||selected.size()!=before.size())return false;
+        std::vector<Face> triangulated;
+        std::vector<Face> original_quads;
+        for(std::size_t i=0;i<before.size();++i){
+            const auto& face=before[i];
+            const bool quad=face[2]!=face[3];
+            const unsigned size=quad?4:3;
+            for(unsigned a=0;a<size;++a){
+                if(face[a]<0)return false;
+                for(unsigned b=0;b<a;++b)if(face[a]==face[b])return false;
+            }
+            if(quad)original_quads.push_back(oriented_quad(face));
+            if(quad&&!selected[i])unchanged.push_back(oriented_quad(face));
+            else{
+                triangulated.push_back(face);
+                triangle_count+=quad?2:1;
+            }
+        }
+        std::sort(original_quads.begin(),original_quads.end());
+        if(std::adjacent_find(original_quads.begin(),original_quads.end())!=original_quads.end())return false;
+        std::sort(unchanged.begin(),unchanged.end());
+        if(!triangulated.empty()&&!triangles.prepare(triangulated))return false;
+        ready=true;return true;
+    }
+    bool match(const std::vector<Face>& after)const{
+        if(!ready||after.size()!=triangle_count+unchanged.size())return false;
+        std::vector<Face> actual_triangles,actual_quads;
+        for(const auto& face:after){
+            if(face[2]==face[3])actual_triangles.push_back(face);
+            else actual_quads.push_back(oriented_quad(face));
+        }
+        std::sort(actual_quads.begin(),actual_quads.end());
+        if(actual_quads!=unchanged||actual_triangles.size()!=triangle_count)return false;
+        std::vector<Mapping> mapped;
+        return actual_triangles.empty()||triangles.match(actual_triangles,mapped);
+    }
+};
 }

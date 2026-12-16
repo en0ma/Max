@@ -298,12 +298,22 @@ public:
         if(!selection.prepare(indices)||(command->post==Post::selection_inverse&&!selection.can_return_inverse()))return Status::invalid_arguments;
         Int32 split_quads=0;
         Int32 previous_triangles=0;
+        triangulation::SelectionVerifier face_verifier;
         if(command->post==Post::triangles){
             const auto* polys=mesh->GetPolygonR();
+            if(!polys)return Status::invalid_arguments;
+            std::vector<triangulation::Face> source_faces;
+            std::vector<bool> selected_faces;
             for(Int32 i=0;i<face_count;++i){
+                const bool selected=mode==0||selection.selected(i);
                 if(polys[i].c==polys[i].d)++previous_triangles;
-                else if(mode==0||selection.selected(i))++split_quads;
+                else if(selected)++split_quads;
+                if(!tagged){
+                    source_faces.push_back({polys[i].a,polys[i].b,polys[i].c,polys[i].d});
+                    selected_faces.push_back(selected);
+                }
             }
+            if(!tagged&&!face_verifier.prepare(source_faces,selected_faces))return Status::invalid_arguments;
         }
         BaseContainer options;
         if(!settings(*command,std::get<native_call::RealBuffer>(r.arguments[3]),options))return Status::invalid_arguments;
@@ -332,6 +342,14 @@ public:
                 if(data.result&&data.result->GetCount()!=0)return false;
                 std::vector<double> after;
                 if(!(tagged?tag_verifier.verify(mesh):editable(mesh))||!geometry(mesh,after)||!postcondition(*command,mesh,before,after,split_quads,previous_triangles))return false;
+                if(command->post==Post::triangles&&!tagged){
+                    const auto* polygons=mesh->GetPolygonR();
+                    const auto count=mesh->GetPolygonCount();
+                    if(!polygons||count<1||count>8192)return false;
+                    std::vector<triangulation::Face> actual;
+                    for(Int32 i=0;i<count;++i)actual.push_back({polygons[i].a,polygons[i].b,polygons[i].c,polygons[i].d});
+                    if(!face_verifier.match(actual))return false;
+                }
                 if(command->post==Post::selection_inverse&&!selection.observe(true,&selected_result))return false;
                 std::vector<double> topology;
                 std::size_t budget=262144;
