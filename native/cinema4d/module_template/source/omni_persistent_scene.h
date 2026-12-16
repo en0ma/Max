@@ -746,10 +746,10 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
 // A generated receiver variant contains only SDK classes that were actually
 // compiled. This helper makes an absent alternative a rejected receiver,
 // not a requirement to add dummy alternatives to every generated build.
-template<class Variant,class Pointer>
-bool assign_discovered_receiver(Variant& receiver,Pointer pointer){
+template<class Pointer,class... Types>
+bool assign_discovered_receiver(std::variant<Types...>& receiver,Pointer pointer){
     if(!pointer)return false;
-    if constexpr([]<class... T>(std::variant<T...>*){return (std::is_same_v<Pointer,T>||...);}(static_cast<Variant*>(nullptr))){receiver=pointer;return true;}
+    if constexpr((std::is_same_v<Pointer,Types>||...)){receiver=pointer;return true;}
     else return false;
 }
 inline native_call::Status typed_scene_read(BaseDocument* doc,BaseObject* root,

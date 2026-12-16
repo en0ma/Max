@@ -2,8 +2,8 @@
 // Shared, bounded native value observation. Tokens are integers small enough
 // that the managed snapshot's tolerance cannot conceal a one-token change.
 // No native addresses, object memory dumps, or opaque plugin bytes.
-#include "omni_cinema_parameters.h"
-#include "customgui_inexclude.h"
+#include "omni_native_call.h"
+// The embedding supplies the Cinema SDK declarations and convert_text.
 #include <bit>
 #include <vector>
 #include <cmath>
@@ -11,6 +11,11 @@
 namespace omni::gedata_observation {
 struct Snapshot {
     std::vector<double> tokens;
+    std::vector<std::uint32_t> references;
+    bool reference(std::uint32_t id){
+        if(!id||references.size()>=1024||!add(id))return false;
+        references.push_back(id);return true;
+    }
     bool add(double v){
         if(!std::isfinite(v)||tokens.size()>=4096)return false;
         tokens.push_back(v);return true;
@@ -69,7 +74,7 @@ bool value(const GeData& data,const BaseDocument* doc,Resolve resolve,Snapshot& 
             if(!doc)return false;
             const auto* target=data.GetLink(doc);
             const auto id=target?resolve(target):0;
-            return id&&out.add(id);
+            return out.reference(id);
         }
         case CUSTOMDATATYPE_INEXCLUDE_LIST:{
             if(!doc)return false;
@@ -80,7 +85,7 @@ bool value(const GeData& data,const BaseDocument* doc,Resolve resolve,Snapshot& 
             for(Int32 i=0;i<count;++i){
                 const auto* target=list->ObjectFromIndex(doc,i);
                 const auto id=target?resolve(target):0;
-                if(!id||!out.add(id)||!out.add(list->GetFlags(i))||
+                if(!out.reference(id)||!out.add(list->GetFlags(i))||
                    !container(list->GetData(i),doc,resolve,out,depth+1))return false;
             }
             return true;

@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 #include "omni_curve_observation.h"
+#include "customgui_inexclude.h"
+#include "omni_cinema_parameters.h"
 #include "omni_gedata_observation.h"
 
 namespace omni::native_artifacts {
