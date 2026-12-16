@@ -42,7 +42,7 @@ class ExternalOwner:
                 row.get("local_review_id","external.lab.v1"),scope,frozenset(),acceptance_only=True))
             handlers[route_id]=Handler(validate,execute,verify,recovery=recovery)
         self.dispatcher=Dispatcher(Linker(inventory,routes,acceptance_mode=True),handlers,
-            session_budget=4096,max_bytes=2*1024*1024,max_array=16384)
+            session_budget=4096,max_bytes=2*1024*1024,max_array=16384,max_depth=12)
         self.dispatcher.open_session(self.session,lambda:Context(sdk,host,binary,self.session,scope,permissions,True))
         self.count=0
     def invoke(self,ident,args):

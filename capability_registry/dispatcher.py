@@ -23,8 +23,8 @@ def _pairs(pairs):
         out[k]=v
     return out
 def _constant(_): raise ProtocolError("nonfinite")
-def check_value(v,depth=0,*,max_array=128):
-    if depth>8: raise ProtocolError("depth_limit")
+def check_value(v,depth=0,*,max_array=128,max_depth=8):
+    if depth>max_depth: raise ProtocolError("depth_limit")
     if v is None or type(v) is bool: return
     if type(v) is int:
         if not -(2**63)<=v<2**63: raise ProtocolError("integer_range")
@@ -34,12 +34,12 @@ def check_value(v,depth=0,*,max_array=128):
         if len(v.encode("utf-8"))>4096: raise ProtocolError("string_limit")
     elif type(v) is list:
         if len(v)>max_array: raise ProtocolError("array_limit")
-        for item in v: check_value(item,depth+1,max_array=max_array)
+        for item in v: check_value(item,depth+1,max_array=max_array,max_depth=max_depth)
     elif type(v) is dict:
         if len(v)>64: raise ProtocolError("object_limit")
         for k,item in v.items():
             if type(k) is not str: raise ProtocolError("invalid_key")
-            check_value(k,depth+1,max_array=max_array); check_value(item,depth+1,max_array=max_array)
+            check_value(k,depth+1,max_array=max_array,max_depth=max_depth); check_value(item,depth+1,max_array=max_array,max_depth=max_depth)
     else: raise ProtocolError("unsupported_type")
 
 @dataclass(frozen=True)
@@ -48,11 +48,11 @@ class Request:
     capability: str
     effect: str
     arguments_json: str
-def parse_request(raw,*,max_bytes=MAX_BYTES,max_array=128):
+def parse_request(raw,*,max_bytes=MAX_BYTES,max_array=128,max_depth=8):
     if not isinstance(raw,bytes) or len(raw)>max_bytes: raise ProtocolError("message_limit")
     try:
         obj=json.loads(raw.decode("utf-8"),object_pairs_hook=_pairs,parse_constant=_constant)
-        check_value(obj,max_array=max_array)
+        check_value(obj,max_array=max_array,max_depth=max_depth)
     except (UnicodeError, ValueError, RecursionError, OverflowError) as exc:
         raise ProtocolError("invalid_json") from exc
     if type(obj) is not dict or set(obj)!={"id","capability","effect","arguments"}:
@@ -85,10 +85,11 @@ class Dispatcher:
     submit() can be called by trusted transport threads. No callbacks under lock.
     Session IDs are internal transport-bound keys, NOT authentication tokens.
     """
-    def __init__(self,linker,handlers,capacity=32,session_budget=1024,*,max_bytes=MAX_BYTES,max_array=128):
+    def __init__(self,linker,handlers,capacity=32,session_budget=1024,*,max_bytes=MAX_BYTES,max_array=128,max_depth=8):
         if not 1<=capacity<=256 or not 1<=session_budget<=4096: raise ValueError("limits")
         if not 1<=max_bytes<=2*1024*1024 or not 1<=max_array<=16384: raise ValueError("message limits")
-        self.max_bytes=max_bytes; self.max_array=max_array
+        if type(max_depth) is not int or not 8<=max_depth<=12:raise ValueError("message depth limit")
+        self.max_bytes=max_bytes; self.max_array=max_array; self.max_depth=max_depth
         self.owner=get_ident()
         self.linker=linker
         self.handlers=dict(handlers)
@@ -123,7 +124,7 @@ class Dispatcher:
     @staticmethod
     def _response(r,status,**extra): return {"id":r.id,"status":status,**extra}
     def submit(self,session_id,raw):
-        r=parse_request(raw,max_bytes=self.max_bytes,max_array=self.max_array)
+        r=parse_request(raw,max_bytes=self.max_bytes,max_array=self.max_array,max_depth=self.max_depth)
         f=Future()
         reason=None
         with self.lock:
@@ -175,7 +176,7 @@ class Dispatcher:
         try:
             result=h.execute(args)
             if not h.verify(args,result): raise RuntimeError("verification_failed")
-            check_value(result,max_array=self.max_array)
+            check_value(result,max_array=self.max_array,max_depth=self.max_depth)
             encoded=json.dumps(result,allow_nan=False).encode("utf-8")
             if len(encoded)>self.max_bytes: raise ProtocolError("result_limit")
             if h.recovery: s.uncertain=False
