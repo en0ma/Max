@@ -28,8 +28,12 @@ def encode_request(sequence,signature,receiver,arguments):
         elif type(value) is float and floating(value):parts.append(struct.pack("<Bd",2,value))
         elif type(value) in (list,tuple) and len(value)==3 and all(floating(v) for v in value):
             parts.append(struct.pack("<B3d",3,*value))
+        elif type(value) in (list,tuple) and len(value)==12 and all(floating(v) for v in value):
+            parts.append(struct.pack("<B12d",4,*value))
         else:raise ValueError("unsupported typed argument")
-    return b"".join(parts)
+    raw=b"".join(parts)
+    if len(raw)>MAX_REQUEST:raise ValueError("typed request byte budget")
+    return raw
 
 def decode_result(request,response):
     if type(request) is not bytes or not 32<=len(request)<=MAX_REQUEST or request[:4]!=b"OB03":

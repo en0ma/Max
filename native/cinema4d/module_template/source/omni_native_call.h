@@ -15,7 +15,8 @@
 
 namespace omni::native_call {
 using VectorValue = std::array<double,3>;
-using Scalar = std::variant<std::int32_t,double,VectorValue>;
+using MatrixValue = std::array<double,12>;
+using Scalar = std::variant<std::int32_t,double,VectorValue,MatrixValue>;
 using Result = std::variant<std::monostate,std::array<std::int32_t,1>,
     std::array<double,1>,std::array<double,3>,std::array<double,12>>;
 enum class Status { ok, unknown_signature, invalid_receiver, invalid_arguments, failed };
@@ -30,7 +31,7 @@ inline bool valid_arg(const Scalar& value) {
     const auto* item=std::get_if<T>(&value);
     if(!item) return false;
     if constexpr (std::is_same_v<T,double>) return std::isfinite(*item);
-    if constexpr (std::is_same_v<T,VectorValue>)
+    if constexpr (std::is_same_v<T,VectorValue> || std::is_same_v<T,MatrixValue>)
         for(const auto component:*item) if(!std::isfinite(component)) return false;
     return true;
 }

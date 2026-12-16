@@ -96,3 +96,11 @@ class NativeWireTests(unittest.TestCase):
             self.assertEqual(RPC["scene_response"](raw,managed_response(raw,native,response,RPC)),(0,wire))
             with self.assertRaises(ValueError):
                 managed_response(raw,native,head+struct.pack("<3d",values[0]+1,values[1],values[2]),RPC)
+
+    def test_matrix_argument_budget(self):
+        ident="ob:"+"a"*32
+        matrix=list(range(12))
+        raw=encode_request(1,ident,1,[matrix])
+        self.assertEqual(struct.unpack_from("<B12d",raw,32),(4,*matrix))
+        with self.assertRaises(ValueError):encode_request(1,ident,1,[matrix,matrix])
+        with self.assertRaises(ValueError):encode_request(1,ident,1,[[0]*11+[float("nan")]])

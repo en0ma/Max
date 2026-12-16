@@ -10,6 +10,10 @@ from capability_registry.registry import key_for,signature
 # Reuse existing typed ABI. Other families remain explicitly unsupported.
 RECEIVERS=("BaseObject","PointObject","PolygonObject","BaseDocument","BaseTime","BaseContainer")
 ARG_TYPES={"Int32":"std::int32_t","Float":"double","Float64":"double"}
+# Compound wrappers use a separate adapter family to expand copied values.
+COMPOUND_TYPES={**ARG_TYPES,"Vector":"omni::native_call::VectorValue","Matrix":"omni::native_call::MatrixValue"}
+for _type in tuple(COMPOUND_TYPES):
+    COMPOUND_TYPES["const "+_type+"&"]=COMPOUND_TYPES[_type]
 RESULT_TYPES={("std::int32_t",1),("double",1),("double",3),("double",12)}
 
 def describe(row):
@@ -50,5 +54,51 @@ def generate(rows):
         'inline omni::native_call::Status invoke(std::string_view id,const Receivers& receiver,',
         '    std::span<const omni::native_call::Scalar> args,omni::native_call::Result& result) {',
         '    return omni::native_call::dispatch(std::span<const Route>(routes),id,receiver,args,result);',
+        '}','}'])
+    return "\n".join(lines)+"\n",supported
+
+
+def describe_mutation(row):
+    """Derive a typed void-setter adapter, not a runtime authorization."""
+    src=row["source"]
+    if row["family"]!="args":return None
+    desc=schema(src);sig=desc["native_signature"]
+    if row["id"]!=key_for(sig) or row["signature"]!=sig:raise ValueError("candidate identity mismatch")
+    if desc["effect"]!="write" or src["class"] not in RECEIVERS or any(a not in COMPOUND_TYPES for a in src["args"]):
+        return None
+    return {"id":row["id"],"signature":sig,"receiver":src["class"],
+            "arguments":[COMPOUND_TYPES[a] for a in src["args"]],
+            "symbol":"ob_batch_"+row["id"][3:],"effect":"write","runtime_enabled":False}
+
+def generate_mutations(rows):
+    supported=[];seen=set()
+    for row in rows:
+        if row["id"] in seen:raise ValueError("duplicate mutation candidate")
+        seen.add(row["id"])
+        desc=describe_mutation(row)
+        if desc is not None:supported.append(desc)
+    supported.sort(key=lambda r:r["id"])
+    lines=['#include "omni_native_call.h"','namespace ob_discovered_mutation {',
+        'using Receivers = std::variant<'+', '.join("cinema::"+cls+"*" for cls in RECEIVERS)+'>;',
+        'using Route = omni::native_call::WriteRoute<Receivers>;']
+    for row in supported:
+        token=row["id"][3:];symbol=row["symbol"]
+        declarations=[];arguments=[]
+        for i,kind in enumerate(row["arguments"]):
+            name="a"+str(i)
+            declarations.append(kind+" "+name)
+            count=3 if kind.endswith("VectorValue") else 12 if kind.endswith("MatrixValue") else 1
+            arguments.extend([name] if count==1 else [f"{name}[{j}]" for j in range(count)])
+        lines.append(f'inline bool invoke_{token}(cinema::{row["receiver"]}* self, '+", ".join(declarations)+') {')
+        lines.append(f'    return {symbol}::{symbol}(self, '+", ".join(arguments)+')!=0;')
+        lines.append('}')
+    lines.append(f'inline constexpr std::array<Route,{len(supported)}> routes = {{{{')
+    for row in supported:
+        args=", ".join(["invoke_"+row["id"][3:],"cinema::"+row["receiver"],*row["arguments"]])
+        lines.append(f'    {{"{row["id"]}", &omni::native_call::WriteBinding<{args}>::invoke<Receivers>}},')
+    lines.extend(['}};',
+        'inline omni::native_call::Status invoke(std::string_view id,const Receivers& receiver,',
+        '    std::span<const omni::native_call::Scalar> args) {',
+        '    return omni::native_call::dispatch_write(std::span<const Route>(routes),id,receiver,args);',
         '}','}'])
     return "\n".join(lines)+"\n",supported

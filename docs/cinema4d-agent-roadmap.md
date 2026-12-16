@@ -279,3 +279,7 @@ The existing three reviewed native transform setters now use OB03 vector argumen
 ### P1: shared native allocation ownership handoff
 
 Object (including polygon/spline), material and texture-tag allocation now use a common detached-to-host ownership transfer helper. It verifies insertion against the actual owner hierarchy/material membership after transfer and distinguishes missing allocation from uncertain membership. An uncertain transfer never frees an SDK-owned pointer or returns a usable handle; the isolated session is quarantined by the existing uncertain-result path. The generic fixture checks verified and uncertain handoffs and prevents double-free. This consolidates existing native allocation families; arbitrary discovered factories and stable identities for every resource family are still not admitted.
+
+### P2/P3: generated compound mutation dispatch
+
+OB03 now accepts copied 12-component matrix arguments in addition to vectors and scalars, within the existing total frame byte budget. The discovery linker generates a separate typed mutation table for compatible void setters, automatically adapting scalar, vector and matrix inputs to the flattened compiled wrapper ABI. The compiled fixture exercises real generated scalar-plus-vector and matrix setters, rejects nonfinite inputs and decodes a matrix frame. These tables are staged in disposable builds, not yet installed as owner-authorized mutations. Pairing each reviewed setter with a valid independent observer and undo policy remains necessary before admission.

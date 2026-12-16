@@ -53,6 +53,11 @@ inline bool decode(std::span<const std::uint8_t> bytes,Request& out) {
             native_call::VectorValue value{};
             for(auto& v:value) {v=f64(bytes,p);p+=8;if(!std::isfinite(v))return false;}
             candidate.arguments[i]=value;
+        } else if(tag==Tag::matrix) {
+            if(bytes.size()-p<96)return false;
+            native_call::MatrixValue value{};
+            for(auto& v:value) {v=f64(bytes,p);p+=8;if(!std::isfinite(v))return false;}
+            candidate.arguments[i]=value;
         } else return false;
     }
     if(p!=bytes.size())return false;

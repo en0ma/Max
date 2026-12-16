@@ -35,8 +35,9 @@ def stage(archive,evidence,source,owner_manifest=None):
     original=source.read_text(encoding="utf-8-sig")
     if header.exists() or include in original:raise ValueError("link probe already staged")
     code=render_batch(selected).replace('extern "C" int ob_batch_', 'extern "C" __declspec(dllexport) int ob_batch_')
-    from binding_codegen.discovery_dispatch import generate
+    from binding_codegen.discovery_dispatch import generate,generate_mutations
     dispatch,compatible=generate(selected)
+    mutations,write_candidates=generate_mutations(selected)
     owner_header=source.with_name("omni_discovery_owner.h")
     owner_code=None;reviews=[];owner_digest=None
     if owner_header.exists():raise ValueError("owner policy already staged")
@@ -44,11 +45,11 @@ def stage(archive,evidence,source,owner_manifest=None):
         from binding_codegen.discovery_owner import generate as generate_owner,policy_digest
         owner_code,reviews=generate_owner(compatible,owner_manifest,archive_hash)
         owner_digest=policy_digest(archive_hash,reviews)
-    header.write_text("#pragma once\n"+code+"\n"+dispatch,encoding="utf-8")
+    header.write_text("#pragma once\n"+code+"\n"+dispatch+"\n"+mutations,encoding="utf-8")
     if owner_code is not None:owner_header.write_text(owner_code,encoding="utf-8")
     source.write_text(original+"\n"+include+"\n",encoding="utf-8")
     return {"archive_sha256":archive_hash,"runtime_enabled":False,"owner_reviews":reviews,"owner_policy_sha256":owner_digest,
-            "dispatch_candidates":compatible,
+            "dispatch_candidates":compatible,"mutation_candidates":write_candidates,
             "exports":[{"id":row["id"],"signature":row["signature"],"symbol":"ob_batch_"+row["id"][3:]} for row in selected]}
 
 def inspect_exports(staged,export_text,binary_sha256):
