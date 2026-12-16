@@ -37,6 +37,28 @@ inline bool valid_resources(const ResourceArray& value) {
     for(std::size_t i=0;i<value.count;++i)if(!value.ids[i])return false;
     return true;
 }
+// Ordered linked-resource data, with exact integer metadata. No native
+// pointer or generic opaque custom-data blob crosses the transport.
+struct FlaggedLinks {
+    static constexpr std::size_t limit=8;
+    std::size_t count=0;
+    std::int32_t flag_count=0,default_flags=0;
+    std::array<std::uint32_t,limit> ids{};
+    std::array<std::int32_t,limit> flags{};
+};
+inline bool valid_links(const FlaggedLinks& v) {
+    if(v.count>v.ids.size()||v.flag_count<0||v.flag_count>32)return false;
+    for(std::size_t i=0;i<v.count;++i){
+        if(!v.ids[i])return false;
+        for(std::size_t j=0;j<i;++j)if(v.ids[i]==v.ids[j])return false;
+    }
+    return true;
+}
+inline bool same_links(const FlaggedLinks& a,const FlaggedLinks& b) {
+    if(!valid_links(a)||!valid_links(b)||a.count!=b.count||a.flag_count!=b.flag_count||a.default_flags!=b.default_flags)return false;
+    for(std::size_t i=0;i<a.count;++i)if(a.ids[i]!=b.ids[i]||a.flags[i]!=b.flags[i])return false;
+    return true;
+}
 struct NullValue {};
 struct VoidValue {};
 struct TextValue {
@@ -71,9 +93,9 @@ inline bool valid_utf8(const Utf8Value& text) {
     }
     return true;
 }
-using Scalar = std::variant<std::int32_t,double,VectorValue,MatrixValue,bool,ResourceValue,TextValue,NullValue,Int64Value,ResourceArray,TimeValue,Utf8Value>;
+using Scalar = std::variant<std::int32_t,double,VectorValue,MatrixValue,bool,ResourceValue,TextValue,NullValue,Int64Value,ResourceArray,TimeValue,Utf8Value,FlaggedLinks>;
 using Result = std::variant<std::monostate,std::array<std::int32_t,1>,
-    std::array<double,1>,std::array<double,3>,std::array<double,12>,bool,ResourceValue,TextValue,VoidValue,Int64Value,ResourceArray,TimeValue,Utf8Value>;
+    std::array<double,1>,std::array<double,3>,std::array<double,12>,bool,ResourceValue,TextValue,VoidValue,Int64Value,ResourceArray,TimeValue,Utf8Value,FlaggedLinks>;
 template<class T> inline constexpr bool numeric_result =
     std::is_same_v<T,std::array<std::int32_t,1>> || std::is_same_v<T,std::array<double,1>> ||
     std::is_same_v<T,VectorValue> || std::is_same_v<T,MatrixValue>;
@@ -94,6 +116,7 @@ inline bool valid_arg(const Scalar& value) {
     if constexpr (std::is_same_v<T,Utf8Value>) return valid_utf8(*item);
     if constexpr (std::is_same_v<T,ResourceArray>) return valid_resources(*item);
     if constexpr (std::is_same_v<T,TimeValue>) return valid_time(*item);
+    if constexpr (std::is_same_v<T,FlaggedLinks>) return valid_links(*item);
     if constexpr (std::is_same_v<T,VectorValue> || std::is_same_v<T,MatrixValue>)
         for(const auto component:*item) if(!std::isfinite(component)) return false;
     return true;

@@ -69,5 +69,13 @@ int main(){
     assert(out.bytes[29]==7&&out.size==43);
     assert(owner_exchange(raw,[](const Request&,Result& result){result=VoidValue{};return Status::ok;},out));
     assert(out.bytes[29]==8&&out.size==32);
+    omni::native_call::FlaggedLinks links;links.count=2;links.flag_count=3;links.default_flags=1;
+    links.ids[0]=2;links.ids[1]=3;links.flags[0]=5;links.flags[1]=-1;
+    assert(omni::native_call::valid_links(links));
+    assert(owner_exchange(raw,[&](const Request&,Result& result){result=links;return Status::ok;},out));
+    assert(out.bytes[29]==13&&valid_result_payload(std::span<const std::uint8_t>(out.bytes.data(),out.size)));
+    std::size_t offset=32;omni::native_call::FlaggedLinks roundtrip;
+    assert(read_links(std::span<const std::uint8_t>(out.bytes.data(),out.size),offset,roundtrip)&&omni::native_call::same_links(links,roundtrip));
+    roundtrip.ids[1]=2;assert(!omni::native_call::valid_links(roundtrip));
     raw[33]=2;assert(!decode(raw,request));
 }

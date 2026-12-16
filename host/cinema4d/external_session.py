@@ -2,7 +2,7 @@
 import math
 import re
 from capability_registry.external import rows
-from host.cinema4d.native_wire import ResourceArgument,ResourceArrayArgument,Int64Argument,TimeArgument,Utf8Argument,valid_time,text_bytes,utf8_bytes
+from host.cinema4d.native_wire import ResourceArgument,ResourceArrayArgument,Int64Argument,TimeArgument,Utf8Argument,FlaggedLinksArgument,valid_time,text_bytes,utf8_bytes
 from host.cinema4d.native_checkpoints import digest
 from capability_registry.scene_catalog import SCENE_LIMIT
 from host.cinema4d.contextual_session import DOCUMENT
@@ -11,6 +11,13 @@ PARAMETER_TYPES={"bool":{"type":"boolean"},"int32":{"type":"integer","minimum":-
 PARAMETER_TYPES.update({"link":{"type":["string","null"]},"int64":{"type":"string","pattern":"^-?(0|[1-9][0-9]{0,18})$"},
     "matrix":{"type":"array","items":{"type":"number","minimum":-1e12,"maximum":1e12},"minItems":12,"maxItems":12},
     "time":{"type":"object","properties":{"numerator":{"type":"integer","minimum":-(2**53-1),"maximum":2**53-1},"denominator":{"type":"integer","minimum":1,"maximum":2**53-1}},"required":["numerator","denominator"],"additionalProperties":False}})
+PARAMETER_TYPES["flagged_links"]={"type":"object","properties":{
+    "flag_count":{"type":"integer","minimum":0,"maximum":32},
+    "default_flags":{"type":"integer","minimum":-2147483648,"maximum":2147483647},
+    "items":{"type":"array","maxItems":8,"items":{"type":"object","properties":{
+        "receiver_id":{"type":"string"},"flags":{"type":"integer","minimum":-2147483648,"maximum":2147483647}},
+        "required":["receiver_id","flags"],"additionalProperties":False}}},
+    "required":["flag_count","default_flags","items"],"additionalProperties":False}
 PARAMETER_VALUE={"oneOf":[{"type":"object","properties":{"kind":{"const":kind},"value":schema},"required":["kind","value"],"additionalProperties":False} for kind,schema in PARAMETER_TYPES.items()]}
 PATH=r"-?[0-9]+:-?[0-9]+:-?[0-9]+(?:/-?[0-9]+:-?[0-9]+:-?[0-9]+){0,15}"
 ARG={"description_message":{"type":"string","const":"MSG_DESCRIPTION_COMMAND"},"plugin_family":{"type":"integer","enum":[0,1,2,3],"description":"0=object, 1=material, 2=tag, 3=shader"},"plugin_index":{"type":"integer","minimum":0,"maximum":65535},
@@ -146,6 +153,8 @@ class ExternalSession:
             elif k=="parameter_value":
                 valid=self.valid_parameter(v)
                 if valid and v["kind"]=="link" and v["value"] is not None:self.receiver({"receiver":"element"},v["value"])
+                if valid and v["kind"]=="flagged_links":
+                    for item in v["value"]["items"]:self.receiver({"receiver":"object"},item["receiver_id"])
             elif k=="true":valid=v is True
             elif k=="false":valid=v is False
             elif k=="null":valid=v is None
@@ -167,6 +176,14 @@ class ExternalSession:
     def valid_parameter(item):
         if type(item) is not dict or set(item)!={"kind","value"}:return False
         k,v=item["kind"],item["value"]
+        if k=="flagged_links":
+            if type(v) is not dict or set(v)!={"flag_count","default_flags","items"}:return False
+            if type(v["flag_count"]) is not int or not 0<=v["flag_count"]<=32 or type(v["default_flags"]) is not int or not -(2**31)<=v["default_flags"]<2**31:return False
+            items=v["items"]
+            if type(items) is not list or len(items)>8:return False
+            if not all(type(x) is dict and set(x)=={"receiver_id","flags"} and type(x["receiver_id"]) is str and
+                re.fullmatch(r"[a-f0-9]{32}:e[1-9][0-9]{0,3}",x["receiver_id"]) and type(x["flags"]) is int and -(2**31)<=x["flags"]<2**31 for x in items):return False
+            return len({x["receiver_id"] for x in items})==len(items)
         if k=="bool":return type(v) is bool
         if k=="link":return v is None or (type(v) is str and re.fullmatch(r"[a-f0-9]{32}:e[1-9][0-9]{0,3}",v) is not None)
         if k=="int32":return type(v) is int and -(2**31)<=v<2**31
@@ -184,9 +201,16 @@ class ExternalSession:
         if k=="int64":return Int64Argument(int(v))
         if k=="time":return TimeArgument(v["numerator"],v["denominator"])
         return v
+    def encode_scoped_parameter(self,item):
+        k,v=item["kind"],item["value"]
+        if k=="flagged_links":
+            return FlaggedLinksArgument(v["flag_count"],v["default_flags"],
+                tuple((self.receiver({"receiver":"object"},x["receiver_id"]),x["flags"]) for x in v["items"]))
+        if k=="link":return ResourceArgument(self.receiver({"receiver":"element"},v)) if v is not None else None
+        return self.encode_parameter(item)
     def invoke(self,ident,args):
         ident,args=self.prepare(ident,args);row=self.rows[ident]
-        values=[(ResourceArgument(self.receiver({"receiver":"element"},v["value"])) if v["value"] is not None else None) if k=="parameter_value" and v["kind"]=="link" else self.encode_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"tag"},v)) if k=="tag_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"shader"},v)) if k in ("shader_or_null","shader_ref") and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
+        values=[self.encode_scoped_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"tag"},v)) if k=="tag_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"shader"},v)) if k in ("shader_or_null","shader_ref") and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
         status,result=self.worker.exchange_contextual(ident,self.receiver(row,args["receiver_id"]),values)
         if status!="verified":return {"status":status}
         codec=row["result_type"]
@@ -203,6 +227,11 @@ class ExternalSession:
                 n=result[0].id
                 if not 0<=n<=9999:raise RuntimeError("invalid parameter link identity")
                 value={"kind":"link","value":self.namespace+":e"+str(n) if n else None}
+            elif len(result)==1 and type(result[0]) is FlaggedLinksArgument:
+                links=result[0]
+                if any(not 1<=n<=9999 for n,_ in links.items):raise RuntimeError("invalid flagged link identity")
+                value={"kind":"flagged_links","value":{"flag_count":links.flag_count,"default_flags":links.default_flags,
+                    "items":[{"receiver_id":self.namespace+":e"+str(n),"flags":flags} for n,flags in links.items]}}
             elif len(result)==1 and type(result[0]) is Int64Argument:value={"kind":"int64","value":str(result[0].value)}
             elif len(result)==1 and type(result[0]) is Utf8Argument:value={"kind":"text","value":result[0].value}
             elif len(result)==1 and type(result[0]) is TimeArgument:value={"kind":"time","value":{"numerator":result[0].numerator,"denominator":result[0].denominator}}

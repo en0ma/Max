@@ -63,3 +63,23 @@ class ExternalParameterTests(unittest.TestCase):
             with self.assertRaises(ValueError):encode_request(1,ident,1,[Utf8Argument(value)])
         with self.assertRaises(ValueError):encode_request(1,ident,1,[item["value"]])
         with self.assertRaises(ValueError):decode_result(raw,header+b"\x02\x00\xc0\x80")
+
+    def test_flagged_link_codec(self):
+        from host.cinema4d.native_wire import FlaggedLinksArgument,encode_request,decode_result,RESULT_HEADER
+        import struct
+        ns="a"*32
+        item={"kind":"flagged_links","value":{"flag_count":3,"default_flags":1,"items":[{"receiver_id":ns+":e2","flags":5}]}}
+        s=ExternalSession(Worker())
+        self.assertTrue(s.valid_parameter(item))
+        arg=s.encode_scoped_parameter(item)
+        self.assertEqual(arg,FlaggedLinksArgument(3,1,((2,5),)))
+        ident="ob:"+"c"*32
+        raw=encode_request(1,ident,1,[arg])
+        payload=struct.pack("<BiiIi",1,3,1,2,5)
+        self.assertEqual(raw[32:],b"\x0d"+payload)
+        header=RESULT_HEADER.pack(b"OR03",1,bytes.fromhex(ident[3:]),1,0,13)
+        self.assertEqual(decode_result(raw,header+payload),[arg])
+        with self.assertRaises(ValueError):decode_result(raw,header+payload[:-1])
+        with self.assertRaises(ValueError):encode_request(1,ident,1,[FlaggedLinksArgument(3,1,((2,1),(2,2)))])
+        item["value"]["items"][0]["receiver_id"]="b"*32+":e2"
+        with self.assertRaises(ValueError):s.encode_scoped_parameter(item)

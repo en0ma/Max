@@ -68,3 +68,5 @@ The compiler now generates borrowed-result binding candidates from declared SDK 
 Generic reviewed copied-value reads accept bounded scalar/compound argument sequences, including exact signed Int64 decimal values. Authored GeData strings use a distinct validated UTF-8 wire tag; ASCII SDK paths/identifiers remain unchanged. Nonstructural mutation review and journal still cover the existing numeric setter families only.
 
 Shared hierarchical membership paths now re-resolve borrowed list leases through live ancestor chains. Native nested shader insertion/navigation uses canonical signatures; authored snapshots include nested shader parent order, polygon topology and frozen transforms. Other SDK-owned resource families still require explicit reviewed resolvers.
+
+A distinct flagged-link custom-data codec joins the common typed wire and GeData path. Ordered IDs, flags and metadata are copied and verified independently on reopen, with deletion guards for referenced resources. Full arbitrary custom containers and unrestricted link-list membership edits remain outside the verified scope.

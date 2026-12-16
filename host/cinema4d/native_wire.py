@@ -45,6 +45,20 @@ def utf8_bytes(value):
     return raw
 
 @dataclass(frozen=True)
+class FlaggedLinksArgument:
+    flag_count:int
+    default_flags:int
+    items:tuple
+
+def valid_flagged_links(v):
+    return (type(v) is FlaggedLinksArgument and type(v.flag_count) is int and 0<=v.flag_count<=32 and
+        type(v.default_flags) is int and -(2**31)<=v.default_flags<2**31 and
+        type(v.items) is tuple and len(v.items)<=8 and
+        all(type(item) is tuple and len(item)==2 and uint32(item[0]) and
+            type(item[1]) is int and -(2**31)<=item[1]<2**31 for item in v.items) and
+        len({item[0] for item in v.items})==len(v.items))
+
+@dataclass(frozen=True)
 class ResourceArrayArgument:
     ids:tuple
 
@@ -70,6 +84,9 @@ def encode_request(sequence,signature,receiver,arguments):
             parts.append(struct.pack("<Bq",9,value.value))
         elif valid_time(value):
             parts.append(struct.pack("<B2d",11,value.numerator,value.denominator))
+        elif valid_flagged_links(value):
+            parts.append(struct.pack("<BBii",13,len(value.items),value.flag_count,value.default_flags)+
+                b"".join(struct.pack("<Ii",ident,flags) for ident,flags in value.items))
         elif type(value) is ResourceArrayArgument and type(value.ids) is tuple and len(value.ids)<=16 and all(uint32(i) for i in value.ids):
             parts.append(struct.pack("<BB"+"I"*len(value.ids),10,len(value.ids),*value.ids))
         elif type(value) is Utf8Argument:
@@ -128,6 +145,12 @@ def decode_result(request,response):
         if not all(math.isfinite(x) and x.is_integer() for x in (n,d)):raise ValueError("invalid native BaseTime fraction")
         value=TimeArgument(int(n),int(d))
         if not valid_time(value):raise ValueError("invalid native BaseTime bounds")
+        return [value]
+    if tag==13:
+        if len(payload)<9 or payload[0]>8 or len(payload)!=9+8*payload[0]:raise ValueError("invalid flagged link result")
+        _,count,default=struct.unpack_from("<Bii",payload)
+        value=FlaggedLinksArgument(count,default,tuple(struct.iter_unpack("<Ii",payload[9:])))
+        if not valid_flagged_links(value):raise ValueError("invalid flagged link metadata")
         return [value]
     if tag==10:
         if not payload or payload[0]>16 or len(payload)!=1+4*payload[0]:raise ValueError("invalid native resource array")

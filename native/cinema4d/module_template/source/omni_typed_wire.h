@@ -6,7 +6,7 @@ namespace omni::typed_wire {
 // Bounded OB03 typed invocation envelope. Addresses use a complete Genome ID and
 // an owner-scoped integer, never a native pointer. This codec grants no authority.
 constexpr std::size_t header_size=32,max_args=6,max_request=header_size+max_args*25,max_response=header_size+96;
-enum class Tag : std::uint8_t { none=0,i32=1,f64=2,vector=3,matrix=4,boolean=5,resource=6,text=7,empty=8,i64=9,resources=10,time=11,utf8=12 };
+enum class Tag : std::uint8_t { none=0,i32=1,f64=2,vector=3,matrix=4,boolean=5,resource=6,text=7,empty=8,i64=9,resources=10,time=11,utf8=12,flagged_links=13 };
 static_assert(sizeof(double)==8 && std::numeric_limits<double>::is_iec559);
 struct Request {
     std::uint32_t sequence=0,receiver=0;
@@ -24,6 +24,18 @@ inline double f64(std::span<const std::uint8_t> b,std::size_t p) {
 }
 inline void put(std::span<std::uint8_t> b,std::size_t p,std::uint64_t n,std::size_t count) {
     for(std::size_t i=0;i<count;++i)b[p+i]=static_cast<std::uint8_t>(n>>(8*i));
+}
+inline bool read_links(std::span<const std::uint8_t> bytes,std::size_t& p,native_call::FlaggedLinks& value) {
+    if(p>bytes.size()||bytes.size()-p<9)return false;
+    value.count=bytes[p++];
+    if(value.count>value.limit||bytes.size()-p<8+8*value.count)return false;
+    value.flag_count=std::bit_cast<std::int32_t>(u32(bytes,p));p+=4;
+    value.default_flags=std::bit_cast<std::int32_t>(u32(bytes,p));p+=4;
+    for(std::size_t i=0;i<value.count;++i){
+        value.ids[i]=u32(bytes,p);p+=4;
+        value.flags[i]=std::bit_cast<std::int32_t>(u32(bytes,p));p+=4;
+    }
+    return native_call::valid_links(value);
 }
 inline bool decode(std::span<const std::uint8_t> bytes,Request& out) {
     out={};
@@ -90,6 +102,10 @@ inline bool decode(std::span<const std::uint8_t> bytes,Request& out) {
             native_call::TimeValue value{f64(bytes,p),f64(bytes,p+8)};
             if(!native_call::valid_time(value))return false;
             candidate.arguments[i]=value;p+=16;
+        } else if(tag==Tag::flagged_links) {
+            native_call::FlaggedLinks value;
+            if(!read_links(bytes,p,value))return false;
+            candidate.arguments[i]=value;
         } else if(tag==Tag::resources) {
             if(bytes.size()-p<1)return false;
             native_call::ResourceArray value;
@@ -153,6 +169,17 @@ inline bool encode(std::span<const std::uint8_t> original,native_call::Status st
             put(bytes,out.size,std::bit_cast<std::uint64_t>(value.numerator),8);
             put(bytes,out.size+8,std::bit_cast<std::uint64_t>(value.denominator),8);
             out.size+=16;return true;
+        } else if constexpr(std::is_same_v<T,native_call::FlaggedLinks>) {
+            if(!native_call::valid_links(value))return false;
+            bytes[29]=static_cast<std::uint8_t>(Tag::flagged_links);
+            bytes[out.size++]=static_cast<std::uint8_t>(value.count);
+            put(bytes,out.size,std::bit_cast<std::uint32_t>(value.flag_count),4);out.size+=4;
+            put(bytes,out.size,std::bit_cast<std::uint32_t>(value.default_flags),4);out.size+=4;
+            for(std::size_t i=0;i<value.count;++i){
+                put(bytes,out.size,value.ids[i],4);out.size+=4;
+                put(bytes,out.size,std::bit_cast<std::uint32_t>(value.flags[i]),4);out.size+=4;
+            }
+            return true;
         } else if constexpr(std::is_same_v<T,native_call::ResourceArray>) {
             if(!native_call::valid_resources(value))return false;
             bytes[29]=static_cast<std::uint8_t>(Tag::resources);
@@ -185,6 +212,10 @@ inline bool valid_result_payload(std::span<const std::uint8_t> bytes) {
         case Tag::empty:return n==0;
         case Tag::i64:return n==8;
         case Tag::time:return n==16&&native_call::valid_time({f64(bytes,header_size),f64(bytes,header_size+8)});
+        case Tag::flagged_links:{
+            std::size_t p=header_size;native_call::FlaggedLinks value;
+            return read_links(bytes,p,value)&&p==bytes.size();
+        }
         case Tag::resources:{
             if(n<1)return false;
             const std::size_t count=bytes[header_size];
