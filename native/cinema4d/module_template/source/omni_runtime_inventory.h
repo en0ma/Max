@@ -4,6 +4,7 @@
 #include "omni_graph_build_config.h"
 #if OMNI_COMMAND_REGISTRY_AVAILABLE
 #include "maxon/commandbase.h"
+#include "omni_public_command_declarations.h"
 #endif
 #include <unordered_set>
 #include <vector>
@@ -72,15 +73,25 @@ inline bool collect(const std::string& nonce,std::string& receipt){
     receipt+="I "+std::to_string(static_cast<int>(proof))+"\n";
 #if OMNI_COMMAND_REGISTRY_AVAILABLE
     std::size_t modern=0;
+    std::size_t matched=0;
     bool modern_complete=true;
     for(const auto& entry:maxon::CommandClasses::GetEntriesWithId()){
-        (void)entry;
         if(modern>=visit_limit){modern_complete=false;break;}
         ++modern;
+        const auto id=convert_text(entry.GetKey().ToString());
+        if(id.kind!=ValueKind::text)continue;
+        const std::string_view key(id.text.data(),id.text_size);
+        for(const auto& declaration:public_commands::declarations){
+            if(declaration.id!=key)continue;
+            receipt+="D "+text_token(text_value(declaration.name.data(),declaration.name.size()))+" "+text_token(id)+"\n";
+            ++matched;
+            break;
+        }
+        if(receipt.size()>byte_limit)return false;
     }
-    receipt+="M "+std::to_string(modern)+" "+(modern_complete?"1":"0")+"\n";
+    receipt+="M "+std::to_string(modern)+" "+(modern_complete?"1":"0")+" "+std::to_string(matched)+"\n";
 #else
-    receipt+="M -1 0\n";
+    receipt+="M -1 0 0\n";
 #endif
     receipt+="END\n";
     return receipt.size()<=byte_limit;

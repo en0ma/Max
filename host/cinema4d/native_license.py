@@ -92,6 +92,12 @@ def run_native(args):
     try:
         config.write_bytes(updated+b"\r\ng_licenseModel=LICENSEMODEL::MAXONAPP\r\ng_disableConsoleOutput=false\r\n")
         with launch(args) as (worker,manifest,identity):
+            inventory_summary=None
+            if getattr(args,"runtime_inventory",False):
+                inventory_summary=worker.runtime_inventory["summary"]
+                if not inventory_summary["commands"] or not inventory_summary["reflection_members"]:
+                    raise RuntimeError("empty public runtime inventory")
+                args.proof["runtime_inventory"]=inventory_summary
             result=rpc_lab.run_exchange(worker.execute,sys.executable,
                 mcp_info={"host":"Cinema 4D","version":identity[1],"pid":worker.process.pid},
                 scene=True,scene_catalog=manifest,scene_identity=identity,preview_bytes=lambda:worker.preview)
@@ -103,6 +109,7 @@ def run_native(args):
                 if verified:
                     args.proof={"execution_backend":"native_cpp","host_version":identity[1],
                                 "scene_sha256":worker.scene["sha256"],"scene_bytes":path.stat().st_size}
+                    if inventory_summary is not None:args.proof["runtime_inventory"]=inventory_summary
         if verified:
             from host.cinema4d.native_external_acceptance import run_external
             args.proof["managed_verified"]=True
@@ -125,6 +132,7 @@ def main():
     parser.add_argument("--start-trial",action="store_true")
     parser.add_argument("--confirm-authorized-host",action="store_true")
     parser.add_argument("--startup-timeout",type=int,default=600)
+    parser.add_argument("--runtime-inventory",action="store_true")
     parser.add_argument("--discovery-object-evidence",type=Path)
     parser.add_argument("--discovery-link-evidence",type=Path)
     args=parser.parse_args()

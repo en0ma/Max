@@ -251,7 +251,7 @@ class NativeMcpTests(unittest.TestCase):
         from threading import RLock
         ns="a"*32
         raw=(f"OBI1 {ns} 2027000\nC 123 537562646976696465 -\n"
-             "P 3 1 0 0 1\nR 5 1 1 1 1 1 1 0\nI 1\nM -1 0\nEND\n").encode()
+             "P 3 1 0 0 1\nR 5 1 1 1 1 1 1 0\nI 1\nM -1 0 0\nEND\n").encode()
         inventory=parse(raw,ns,"2027000")
         self.assertEqual(inventory["summary"]["public_reflection_probe"],"unavailable")
         key="observed:classic-command:123"
@@ -270,3 +270,16 @@ class NativeMcpTests(unittest.TestCase):
         description=tools.functions["describe_capability"](key)
         self.assertEqual(description.input_schema,{"not":{}})
         with self.assertRaises(ValueError):tools.functions["invoke_capability"](key,{})
+
+    def test_modern_command_observation_requires_native_declared_match_counts(self):
+        from host.cinema4d.runtime_inventory import parse
+        ns="a"*32
+        ident="net.maxon.command.fixture"
+        raw=(f"OBI1 {ns} 2027000\nP 0 0 0 0 1\nR 0 1 0 0 0 0 0 0\nI 1\n"
+             f"D {'FIXTURE'.encode().hex()} {ident.encode().hex()}\nM 2 1 1\nEND\n").encode()
+        inventory=parse(raw,ns,"2027000")
+        row=next(iter(inventory["rows"].values()))
+        self.assertEqual(row["public_registry_id"],ident)
+        self.assertFalse(row["invocable"])
+        self.assertEqual(inventory["summary"]["modern_declared_matches"],1)
+        with self.assertRaises(ValueError):parse(raw.replace(b"M 2 1 1",b"M 2 1 0"),ns,"2027000")

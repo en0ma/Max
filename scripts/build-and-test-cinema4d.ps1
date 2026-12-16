@@ -61,6 +61,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Generated native header drift' }
     python -m binding_codegen.scene_headers --destination (Join-Path $module 'source')
     if ($LASTEXITCODE -ne 0) { throw 'Native header generation failed' }
+    python -m binding_codegen.public_command_declarations --archive $zip --out (Join-Path $module 'source/omni_public_command_declarations.h')
+    if ($LASTEXITCODE -ne 0) { throw 'Public command declaration generation failed' }
 } finally { Pop-Location }
 foreach ($file in @('source/main.cpp','project/CMakeLists.txt')) {
     $path = Join-Path $module $file

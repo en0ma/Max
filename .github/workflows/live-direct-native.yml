@@ -140,7 +140,7 @@ jobs:
           $mode = if ($env:METHOD -eq 'trial_native') { 'trial' } else { 'commercial' }
           $extra = @()
           if ($env:START_TRIAL -eq 'true') { $extra += '--start-trial' }
-          python -m host.cinema4d.native_license --mode $mode --commercial-license $env:LICENSE_ID --commandline $env:OMNI_COMMANDLINE --module (Join-Path $env:OMNI_BUILD 'plugins') --catalog (Join-Path $env:OMNI_BUILD 'scene-catalog.json') --archive $env:C4D_SDK_ARCHIVE --workspace $env:OMNI_BUILD --startup-timeout $env:STARTUP_TIMEOUT --confirm-authorized-host --discovery-object-evidence (Join-Path $env:OMNI_BUILD 'discovery/batch-evidence.private.json') --discovery-link-evidence (Join-Path $env:OMNI_BUILD 'discovery/link-evidence.private.json') @extra
+          python -m host.cinema4d.native_license --mode $mode --commercial-license $env:LICENSE_ID --commandline $env:OMNI_COMMANDLINE --module (Join-Path $env:OMNI_BUILD 'plugins') --catalog (Join-Path $env:OMNI_BUILD 'scene-catalog.json') --archive $env:C4D_SDK_ARCHIVE --workspace $env:OMNI_BUILD --startup-timeout $env:STARTUP_TIMEOUT --confirm-authorized-host --runtime-inventory --discovery-object-evidence (Join-Path $env:OMNI_BUILD 'discovery/batch-evidence.private.json') --discovery-link-evidence (Join-Path $env:OMNI_BUILD 'discovery/link-evidence.private.json') @extra
           if ($LASTEXITCODE -ne 0) { throw 'Licensed native runtime acceptance failed' }
       - uses: actions/upload-artifact@v4
         if: always()
