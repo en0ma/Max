@@ -10,7 +10,7 @@ import math
 import re
 from pathlib import Path
 from binding_codegen.native_batch import plan
-from binding_codegen.discovery_dispatch import describe
+from binding_codegen.discovery_dispatch import describe,describe_mutation
 from capability_registry.binding_discovery import candidates,merge,merge_batch_evidence,merge_link_evidence
 from capability_registry.dispatcher import Handler
 from capability_registry.linker import Route
@@ -31,6 +31,12 @@ def bounds(pair,kind):
 
 def inside(value,kind,limit):
     return scalar(value,kind) and limit[0]<=value<=limit[1]
+
+def argument_inside(value,kind,limit):
+    if kind in ("omni::native_call::VectorValue","omni::native_call::MatrixValue"):
+        count=3 if kind.endswith("VectorValue") else 12
+        return type(value) is list and len(value)==count and all(inside(v,"double",limit) for v in value)
+    return inside(value,kind,limit)
 
 def compile_admission(archive,object_evidence,link_evidence,reviews,identity,*,namespace,backend,observer):
     """Return inventory, acceptance routes and handlers; never auto-enable production.
@@ -61,44 +67,75 @@ def compile_admission(archive,object_evidence,link_evidence,reviews,identity,*,n
     rows=[];routes=[];handlers={};seen=set()
     def handler(binding,limits,outlimit):
         ident=binding["id"];kind=binding["receiver"];argtypes=binding["arguments"];outtype=binding["result_type"];count=binding["components"]
+        write=binding.get("effect")=="write"
         def validate(args):
             if set(args)!={"receiver_id","arguments"}:return False
             receiver,values=args["receiver_id"],args["arguments"]
             if (type(receiver) is not str or not RESOURCE.fullmatch(receiver) or not receiver.startswith(namespace+":")
                 or type(values) is not list or len(values)!=len(argtypes)
-                or not all(inside(v,t,b) for v,t,b in zip(values,argtypes,limits))):return False
+                or not all(argument_inside(v,t,b) for v,t,b in zip(values,argtypes,limits))):return False
             return backend.validate(kind,receiver,ident,tuple(values)) is True
         def checked(values):
             if type(values) not in (tuple,list) or len(values)!=count or not all(inside(v,outtype,outlimit) for v in values):
                 raise ValueError("native result codec mismatch")
             return list(values)
         def execute(args):
-            return {"value":checked(backend.read(ident,args["receiver_id"],tuple(args["arguments"])))}
+            function=backend.write if write else backend.read
+            return {"value":checked(function(ident,args["receiver_id"],tuple(args["arguments"])))}
+        def equal(a,b):
+            if outtype=="std::int32_t":return a==b
+            return all(math.isclose(x,y,rel_tol=1e-12,abs_tol=1e-12) for x,y in zip(a,b))
         def verify(args,result):
-            actual=checked(observer(ident,args["receiver_id"],tuple(args["arguments"])))
+            actual=checked(observer(binding["readback_id"] if write else ident,args["receiver_id"],
+                                    () if write else tuple(args["arguments"])))
             value=result["value"]
-            if outtype=="std::int32_t":return actual==value
-            return all(math.isclose(a,b,rel_tol=1e-12,abs_tol=1e-12) for a,b in zip(actual,value))
+            if write:
+                requested=args["arguments"][0]
+                wanted=checked(requested if type(requested) is list else [requested])
+                if not equal(wanted,value):return False
+            return equal(actual,value)
         return Handler(validate,execute,verify)
     for review in items:
-        if type(review) is not dict or set(review)!={"id","signature","review_id","argument_bounds","result_bounds"}:
+        fields={"id","signature","review_id","argument_bounds","result_bounds"}
+        if type(review) is not dict or set(review) not in (fields,fields|{"readback_id"}):
             raise ValueError("invalid native review")
         ident=review["id"]
         if type(ident) is not str or ident in seen or ident not in linked or ident not in available:
             raise ValueError("unlinked or duplicate native review")
-        binding=describe(available[ident])
+        write="readback_id" in review
+        if write:
+            from binding_codegen.discovery_owner import policy_digest
+            from capability_registry.native_mutation_review import describe_review
+            from capability_registry.scene_catalog import contracts
+            installed=link_evidence.get("owner_reviews",[])
+            if (link_evidence.get("owner_policy_verified") is not True or
+                link_evidence.get("owner_policy_sha256")!=policy_digest(sdk,installed) or
+                not callable(getattr(backend,"write",None))):
+                raise ValueError("compiled native mutation policy required")
+            getter=review["readback_id"]
+            if type(getter) is not str or getter not in linked or getter not in available:
+                raise ValueError("linked native mutation readback required")
+            mutation=describe_mutation(available[ident]);readback=describe(available[getter])
+            policy=describe_review({**review,"guard":"value_write"},
+                {ident:mutation} if mutation else {},{getter:readback} if readback else {},
+                {r["id"] for r in contracts()})
+            if sum(row==policy for row in installed)!=1:raise ValueError("native mutation review differs from compiled policy")
+            binding={**mutation,**policy,"effect":"write"}
+        else:binding=describe(available[ident])
         if (binding is None or binding["signature"]!=review["signature"] or type(review["review_id"]) is not str
             or not REVIEW.fullmatch(review["review_id"])):
             raise ValueError("unsupported or mismatched native review")
         seen.add(ident)
         limits=review["argument_bounds"]
         if type(limits) is not list or len(limits)!=len(binding["arguments"]):raise ValueError("argument bounds mismatch")
-        limits=tuple(bounds(pair,t) for pair,t in zip(limits,binding["arguments"]))
+        limits=tuple(bounds(pair,"double" if t.endswith(("VectorValue","MatrixValue")) else t)
+                     for pair,t in zip(limits,binding["arguments"]))
         outlimit=bounds(review["result_bounds"],binding["result_type"])
         rid="discovery.acceptance:"+ident
-        rows.append({**binding,"effect":"read","runtime_enabled":False,"execution_strategy":"generated_cpp",
+        effect="write" if write else "read"
+        rows.append({**binding,"effect":effect,"runtime_enabled":False,"execution_strategy":"generated_cpp",
             "review_id":review["review_id"],"argument_bounds":[list(b) for b in limits],"result_bounds":list(outlimit)})
-        routes.append(Route(ident,rid,"generated_cpp","read",sdk,host,binary,"",review["review_id"],SCOPE,
+        routes.append(Route(ident,rid,"generated_cpp",effect,sdk,host,binary,"",review["review_id"],SCOPE,
                             frozenset(),acceptance_only=True))
         handlers[rid]=handler(binding,limits,outlimit)
     rows.sort(key=lambda r:r["id"]);routes.sort(key=lambda r:r.capability)

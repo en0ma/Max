@@ -75,3 +75,63 @@ class NativeAdmissionTests(unittest.TestCase):
             self.assertEqual(call(2)["status"],"state_uncertain")
             self.assertEqual(call(2)["status"],"session_quarantined")
             self.assertEqual(backend.calls,2)
+
+    def test_installed_setter_requires_linked_readback_and_write_permission(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);archive=root/"sdk.zip"
+            with zipfile.ZipFile(archive,"w") as z:
+                z.writestr("cinema.framework/source/fixture.h",
+                    "struct BaseObject { Vector GetReviewedVector() const; void SetReviewedVector(const Vector& v); };")
+            sdk=hashlib.sha256(archive.read_bytes()).hexdigest();binary="b"*64
+            rows,_=plan(archive)
+            results,_=compile_plan(rows,lambda code,attempt:(True,"ok"))
+            objects={"report":{"evidence":"real_sdk_batch_object_compilation","archive_sha256":sdk,
+                "selected":2,"counts":{"object_compiled":2},"linked":False,"runtime_enabled":False},"results":results}
+            writer=next(r for r in rows if "::SetReviewedVector(" in r["signature"])
+            getter=next(r for r in rows if "::GetReviewedVector(" in r["signature"])
+            ident=writer["id"]
+            review={"id":ident,"signature":writer["signature"],"review_id":"local-setter-review",
+                "argument_bounds":[[-10,10]],"result_bounds":[-20,20],"readback_id":getter["id"]}
+            source=root/"main.cpp";source.write_text("// fixture")
+            staged=stage(archive,objects,source,{"schema_version":1,"archive_sha256":sdk,"reviews":[{**review,"guard":"value_write"}]})
+            exports="\n".join(f" {i+1} 0 00001000 {row['symbol']}" for i,row in enumerate(staged["exports"]))
+            exports+="\n 99 0 00001000 ob_owner_"+staged["owner_policy_sha256"]
+            linked=inspect_exports(staged,exports,binary)
+            namespace="a"*32;receiver=namespace+":1"
+            class Backend:
+                state=[0,0,0];calls=0
+                def validate(self,kind,resource,signature,args):return kind=="BaseObject" and resource==receiver
+                def read(self,*args):raise AssertionError("setter cannot use read")
+                def write(self,signature,resource,args):
+                    self.calls+=1;self.state=list(args[0]);return self.state
+            backend=Backend();mismatch=False
+            def observe(signature,resource,args):
+                self.assertEqual((signature,resource,args),(getter["id"],receiver,()))
+                return [0,0,0] if mismatch else backend.state
+            manifest={"schema_version":1,"archive_sha256":sdk,"binary_sha256":binary,"host_build":"fixture","reviews":[review]}
+            def admit(evidence=linked,data=manifest):
+                return compile_admission(archive,objects,evidence,data,(sdk,"fixture",binary),
+                    namespace=namespace,backend=backend,observer=observe)
+            inventory,routes,handlers=admit()
+            self.assertEqual(routes[0].effect,"write")
+            with self.assertRaises(ValueError):admit({**linked,"owner_policy_verified":False})
+            with self.assertRaises(ValueError):admit(data={**manifest,"reviews":[{**review,"argument_bounds":[[-9,9]]}]})
+            context=Context(sdk,"fixture",binary,"session",SCOPE,frozenset({"capability:"+ident,"effect:read"}),True)
+            dispatcher=Dispatcher(Linker(inventory,routes,acceptance_mode=True),handlers)
+            dispatcher.open_session("session",lambda:context)
+            counter=0
+            def call(value):
+                nonlocal counter
+                counter+=1
+                f=dispatcher.submit("session",json.dumps({"id":str(counter),"capability":ident,"effect":"write",
+                    "arguments":{"receiver_id":receiver,"arguments":[value]}}).encode())
+                dispatcher.pump()
+                return f.result()
+            self.assertEqual(call([1,2,3])["status"],"no_verified_route")
+            context=replace(context,permissions=frozenset({"capability:"+ident,"effect:write"}))
+            self.assertEqual(call([11,2,3])["status"],"invalid_arguments")
+            self.assertEqual(backend.calls,0)
+            self.assertEqual(call([1,2,3])["result"],{"value":[1,2,3]})
+            mismatch=True
+            self.assertEqual(call([2,3,4])["status"],"state_uncertain")
+            self.assertEqual(call([3,4,5])["status"],"session_quarantined")

@@ -9,8 +9,11 @@ from threading import get_ident
 def schemas(row):
     fields=[]
     for kind,limits in zip(row["arguments"],row["argument_bounds"]):
-        fields.append({"type":"integer" if kind=="std::int32_t" else "number",
-                       "minimum":limits[0],"maximum":limits[1]})
+        field={"type":"integer" if kind=="std::int32_t" else "number","minimum":limits[0],"maximum":limits[1]}
+        if kind.endswith(("VectorValue","MatrixValue")):
+            count=3 if kind.endswith("VectorValue") else 12
+            field={"type":"array","items":field,"minItems":count,"maxItems":count}
+        fields.append(field)
     output={"type":"integer" if row["result_type"]=="std::int32_t" else "number",
             "minimum":row["result_bounds"][0],"maximum":row["result_bounds"][1]}
     return ({"type":"object","properties":{"receiver_id":{"type":"string","pattern":"^[a-f0-9]{32}:[1-9][0-9]{0,9}$"},

@@ -10,7 +10,7 @@ from pathlib import Path
 from threading import get_ident
 from binding_codegen.discovery_owner import policy_digest
 from binding_codegen.native_batch import plan
-from binding_codegen.discovery_dispatch import describe
+from binding_codegen.discovery_dispatch import describe,describe_mutation
 from capability_registry.native_admission import compile_admission,SCOPE
 from capability_registry.linker import Context,Linker
 from capability_registry.dispatcher import Dispatcher
@@ -33,10 +33,11 @@ class DiscoverySession:
         selected=manifest["reviews"]
         for review in selected:
             row=by_id.get(review["id"])
-            if row is None or review!={key:row[key] for key in FIELDS}:
+            fields=(*FIELDS,"readback_id") if row is not None and row.get("guard")=="value_write" else FIELDS
+            if row is None or review!={key:row[key] for key in fields}:
                 raise ValueError("host review differs from compiled owner policy")
         available={r["id"]:r for r in plan(archive)[0]}
-        bindings=[describe(available[r["id"]]) for r in selected]
+        bindings=[(describe_mutation if "readback_id" in r else describe)(available[r["id"]]) for r in selected]
         self.scene=scene;self.owner=get_ident();self.closed=False
         self.namespace=scene.nonce
         def guard(kind,resource,signature,args):
@@ -51,6 +52,8 @@ class DiscoverySession:
             if kind=="PolygonObject" and row["kind"]!=7:return False
             if kind not in ("BaseObject","PointObject","PolygonObject"):return False
             rule=by_id[signature]["guard"]
+            if rule=="value_write":
+                return len(args)==1 and obj.GetDown() is None and not obj.GetTags() and not obj.GetCTracks()
             if rule=="none":return not args
             if len(args)!=1 or type(args[0]) is not int or args[0]<0:return False
             if rule=="point_index":return args[0]<obj.GetPointCount()
@@ -60,20 +63,20 @@ class DiscoverySession:
         self.inventory,routes,handlers=compile_admission(archive,object_evidence,link_evidence,manifest,identity,
             namespace=self.namespace,backend=self.backend,observer=observer)
         permitted=frozenset(permissions)
-        allowed={"effect:read"}|{"capability:"+r["id"] for r in self.inventory["capabilities"]}
+        allowed={"effect:"+r["effect"] for r in self.inventory["capabilities"]}|{"capability:"+r["id"] for r in self.inventory["capabilities"]}|{"effect:read"}
         if not permitted<=allowed:raise ValueError("unknown discovery permission")
         self.dispatcher=Dispatcher(Linker(self.inventory,routes,acceptance_mode=True),handlers)
         self.context=Context(sdk,host,binary,self.namespace,SCOPE,permitted,True)
         self.dispatcher.open_session(self.namespace,lambda:self.context)
         self.counter=0
         self.rows={r["id"]:r for r in self.inventory["capabilities"] if
-            self.dispatcher.linker.resolve(r["id"],self.context).status=="resolved"}
+            self.dispatcher.linker.resolve(r["id"],self.context,r["effect"]).status=="resolved"}
     def prepare(self,signature,arguments):
         """Owner-thread, side-effect-free validation for MCP batch preflight."""
         if get_ident()!=self.owner or self.closed or self.scene.closed:raise RuntimeError("discovery session unavailable")
         if type(signature) is not str or signature not in self.rows or type(arguments) is not dict:
             raise ValueError("unknown or unauthorized discovery signature")
-        decision=self.dispatcher.linker.resolve(signature,self.context)
+        decision=self.dispatcher.linker.resolve(signature,self.context,self.rows[signature]["effect"])
         if decision.status!="resolved" or not self.dispatcher.handlers[decision.route_id].validate(arguments):
             raise ValueError("discovery arguments rejected")
         return signature,arguments
@@ -87,7 +90,8 @@ class DiscoverySession:
         if get_ident()!=self.owner or self.closed or self.scene.closed:raise RuntimeError("discovery session unavailable")
         self.reserve(1)
         self.counter+=1
-        request={"id":"native-"+str(self.counter),"capability":signature,"effect":"read",
+        row=next((r for r in self.inventory["capabilities"] if r["id"]==signature),None)
+        request={"id":"native-"+str(self.counter),"capability":signature,"effect":row["effect"] if row else "read",
                  "arguments":{"receiver_id":receiver_id,"arguments":arguments}}
         future=self.dispatcher.submit(self.namespace,json.dumps(request,allow_nan=False).encode("utf-8"))
         self.dispatcher.pump(1)

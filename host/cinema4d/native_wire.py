@@ -85,6 +85,8 @@ class WireReadBackend:
         for kind,value in zip(kinds,args):
             if kind=="std::int32_t" and type(value) is int and -(2**31)<=value<2**31:converted.append(value)
             elif kind=="double" and floating(value):converted.append(float(value))
+            elif kind in ("omni::native_call::VectorValue","omni::native_call::MatrixValue") and type(value) is list and len(value)==(3 if kind.endswith("VectorValue") else 12) and all(floating(v) for v in value):
+                converted.append([float(v) for v in value])
             else:raise ValueError("invalid native argument codec")
         self.sequence+=1
         request=encode_request(self.sequence,signature,int(resource.split(":")[1]),converted)
@@ -92,6 +94,9 @@ class WireReadBackend:
         except Exception:
             self.failed=True
             raise
+    def write(self,signature,resource,args):
+        # The admitted owner policy, not the wire codec, chooses the effect.
+        return self.read(signature,resource,args)
 
 
 def managed_request(raw,rpc):
