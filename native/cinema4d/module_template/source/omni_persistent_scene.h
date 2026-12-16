@@ -115,7 +115,77 @@ struct SceneTransaction {
     }
     bool changed() const { return journal.changed(); }
 };
-inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wire::Request& f,SceneTransaction& transaction,wire::NumericPayload& payload) {
+// One owner policy interpreter for reviewed zero-argument native readers.
+// The exact signature, receiver family and codec are generated data; no
+// operation number is used to choose the SDK method.
+inline wire::Response direct_scene_read(BaseDocument* doc,BaseObject* root,const SceneNodes& tree,
+    const signature_wire::ReadPolicy& policy,const wire::Request& f,wire::NumericPayload& payload) {
+    using wire::Code;
+    using namespace signature_wire;
+    const auto seq=wire::read_u32(f,4),id=wire::read_u32(f,12);
+    auto reply=[&](Code code,std::array<std::uint32_t,3> values={}) {return wire::response(seq,code,values);};
+    if(wire::read_u32(f,16)||wire::read_u32(f,20)||wire::read_u32(f,24)||
+       wire::read_u32(f,28)||wire::read_u32(f,32)) return reply(Code::invalid);
+    const BaseObject* object=nullptr;
+    ob_native::Receivers receiver{static_cast<const BaseObject*>(nullptr)};
+    if(policy.receiver==ReceiverKind::document) {
+        if(id) return reply(Code::invalid);
+        receiver=static_cast<const BaseDocument*>(doc);
+    } else {
+        if(!id) return reply(Code::invalid);
+        if(!tree.contains(id)) return reply(Code::stale);
+        auto* node=tree.nodes[id-1];
+        object=node;
+        const auto kind=scene_kind(node);
+        if(policy.kind_mask && (kind>=32 || !(policy.kind_mask&(std::uint32_t{1}<<kind)))) return reply(Code::invalid);
+        switch(policy.receiver) {
+        case ReceiverKind::object: receiver=object; break;
+        case ReceiverKind::point: receiver=static_cast<const PointObject*>(object); break;
+        case ReceiverKind::polygon: receiver=static_cast<const PolygonObject*>(object); break;
+        default: return reply(Code::uncertain);
+        }
+    }
+    if(policy.result==ResultKind::borrowed) {
+        if(!object) return reply(Code::uncertain);
+        std::uint32_t target_id=0;
+        auto resolve=[&](const BaseObject* target,std::uint32_t& scoped) {
+            if(target==root) { scoped=0; return true; }
+            scoped=tree.identity(target);
+            return scoped && scoped!=id;
+        };
+        if(!ob_native::read_borrowed(policy.signature,object,resolve,target_id)) return reply(Code::uncertain);
+        return reply(Code::ok,{target_id,0,0});
+    }
+    omni::native_call::Result result;
+    if(omni::native_call::dispatch(std::span<const ob_native::Route>(ob_native::routes),policy.signature,receiver,{},result)!=omni::native_call::Status::ok)
+        return reply(Code::uncertain);
+    if(policy.result==ResultKind::integer) {
+        const auto* v=std::get_if<std::array<std::int32_t,1>>(&result);
+        if(!v || (*v)[0]<policy.minimum || (*v)[0]>policy.maximum || (*v)[0]<0) return reply(Code::uncertain);
+        return reply(Code::ok,{static_cast<std::uint32_t>((*v)[0]),0,0});
+    }
+    if(policy.result==ResultKind::vector) {
+        const auto* v=std::get_if<std::array<double,3>>(&result);
+        std::array<std::uint32_t,3> encoded{};
+        const SceneVectorCodec codec{static_cast<std::uint32_t>(policy.minimum),static_cast<std::uint32_t>(policy.maximum),policy.bias,policy.factor};
+        if(!v || !encode_scene_vector(codec,*v,encoded)) return reply(Code::uncertain);
+        return reply(Code::ok,encoded);
+    }
+    if(policy.result==ResultKind::numeric) {
+        const auto* v=std::get_if<std::array<double,12>>(&result);
+        if(!v || policy.count!=v->size()) return reply(Code::uncertain);
+        for(auto value:*v) if(!std::isfinite(value) || value<policy.minimum || value>policy.maximum) return reply(Code::uncertain);
+        static_assert(sizeof(double)==8 && std::numeric_limits<double>::is_iec559);
+        payload.size=v->size()*8;
+        for(std::size_t i=0;i<v->size();++i) {
+            const auto bits=std::bit_cast<std::uint64_t>((*v)[i]);
+            for(std::size_t j=0;j<8;++j) payload.bytes[i*8+j]=static_cast<std::uint8_t>(bits>>(8*j));
+        }
+        return reply(Code::ok,{policy.count,0,0});
+    }
+    return reply(Code::uncertain);
+}
+inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wire::Request& f,SceneTransaction& transaction,wire::NumericPayload& payload,const signature_wire::ReadPolicy* direct=nullptr) {
     using wire::Code;
     const auto seq=wire::read_u32(f,4),op=wire::read_u32(f,8),id=wire::read_u32(f,12);
     const auto x=wire::read_u32(f,16),y=wire::read_u32(f,20),z=wire::read_u32(f,24);
@@ -127,6 +197,7 @@ inline wire::Response scene_dispatch(BaseDocument* doc,BaseObject* root,const wi
     if(!tree.visit(root->GetDown(),0,0) || !tree.precedes(seq)) return reply(Code::uncertain);
     SceneMaterials materials;
     if(!materials.collect(doc,seq,tree)) return reply(Code::uncertain);
+    if(direct) return direct_scene_read(doc,root,tree,*direct,f,payload);
     if(op==33 || op==34 || op==35) {
         if(id||x||y||z||index) return reply(Code::invalid);
         if(op==33) {
@@ -611,10 +682,13 @@ inline bool persistent_scene_command(BaseDocument* doc) {
         }
         return true;
     };
+    const signature_wire::ReadPolicy* direct=nullptr;
     if(input.size()==offset+80) {
         signature_wire::Request native{};
-        if(!parse(native) || !signature_wire::decode(native,signature_wire::managed_routes,batch.frames[0]))
+        const signature_wire::Route* selected=nullptr;
+        if(!parse(native) || !signature_wire::decode(native,signature_wire::managed_routes,batch.frames[0],&selected))
             return false;
+        direct=signature_wire::read_policy(signature_wire::direct_reads,selected->id);
     } else if(!parse(batch.frames[0])) return false;
     // The trusted host verifies the managed checkpoint before a resume.
     // The native side independently checks sequence, ownership and topology.
@@ -632,7 +706,7 @@ inline bool persistent_scene_command(BaseDocument* doc) {
     auto execute=[&](const wire::Batch& in) {
         wire::BatchResult out;
         if(in.count!=1) return out;
-        out.frames[0]=scene_dispatch(doc,root,in.frames[0],transaction,out.payloads[0]);
+        out.frames[0]=scene_dispatch(doc,root,in.frames[0],transaction,out.payloads[0],direct);
         out.count=1; out.completed=true;
         return out;
     };

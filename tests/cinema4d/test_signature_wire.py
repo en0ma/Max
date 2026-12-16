@@ -27,3 +27,13 @@ class SignatureWireTests(unittest.TestCase):
         self.assertEqual(count,19)
         raw=rpc.scene_request(1,4,2)
         self.assertEqual(rpc.native_signature_request(raw),raw)
+
+    def test_direct_reads_are_generated_from_reviewed_signatures(self):
+        from capability_registry.scene_catalog import TRANSACTION_READS
+        header=signature_routes_header()
+        rows=[row for row in contracts() if row["execution_strategy"]=="generated_cpp" and row["effect"]=="read"
+              and row.get("native_numeric_read",{}).get("receiver","object")=="object"]
+        self.assertEqual(len(rows),13)
+        self.assertTrue(all(row["opcode"] in TRANSACTION_READS for row in rows))
+        for row in rows:
+            self.assertIn('{"'+row["id"][3:]+'","'+row["native_readback_signature"]+'"',header)

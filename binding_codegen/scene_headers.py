@@ -6,13 +6,33 @@ from pathlib import Path
 from binding_codegen.typed import scene_header, scalar_parameter_header, transaction_policy_header
 
 def signature_routes_header():
-    from capability_registry.scene_catalog import contracts
+    from capability_registry.scene_catalog import contracts,vector_codec
     from capability_registry.genome import generated_routes
     rows=sorted(generated_routes(contracts()).values(),key=lambda row:row["opcode"])
     lines=["#pragma once","// Generated from canonical managed SDK identities; do not edit.",
            '#include "omni_signature_wire.h"',"namespace omni::signature_wire {",
            "inline constexpr Route managed_routes[] = {"]
     lines.extend(f'    {{"{row["id"][3:]}", {row["opcode"]}}},' for row in rows)
+    lines.extend(["};","inline constexpr ReadPolicy direct_reads[] = {"])
+    for row in rows:
+        if row["effect"]!="read":continue
+        receiver="object";mask=0;count=0;lo=hi=bias=0;factor=1
+        if "native_resource_read" in row:
+            result="borrowed"
+        elif "native_scalar_read" in row:
+            meta=row["native_scalar_read"]
+            receiver={"PointObject":"point","PolygonObject":"polygon","BaseDocument":"document"}[meta["receiver"]]
+            mask=sum(1<<k for k in (meta["kinds"] or []))
+            result="integer";count=1;lo=meta["minimum"];hi=meta["maximum"]
+        elif "native_numeric_read" in row:
+            meta=row["native_numeric_read"]
+            if meta["receiver"]!="object":continue
+            result="numeric";count=meta["count"];lo=meta["minimum"];hi=meta["maximum"]
+        else:
+            _,codec=vector_codec(row)
+            result="vector";count=3;bias=codec["bias"];factor=codec["factor"]
+            lo=codec["minimum"]+bias;hi=codec["maximum"]+bias
+        lines.append(f'    {{"{row["id"][3:]}","{row["native_readback_signature"]}", ReceiverKind::{receiver}, ResultKind::{result}, {mask}, {count}, {lo}, {hi}, {bias}, {factor}}},')
     return "\n".join(lines+["};","}",""])
 
 def sources():
