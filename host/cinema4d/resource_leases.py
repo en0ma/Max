@@ -5,6 +5,7 @@ are *leases*: no raw pointer crosses the boundary, and no lease survives a
 write, document swap or session close. Reacquire from the owning resource.
 """
 from dataclasses import dataclass
+import secrets
 MAX_LEASES=4096
 
 @dataclass(frozen=True)
@@ -18,6 +19,9 @@ class Lease:
 class ResourceLeases:
     def __init__(self,editor):
         self.editor=editor;self.next_id=1;self.rows={}
+        # A checkpoint can restore the same durable namespace. Never reuse
+        # a lease identity from an earlier editor instance.
+        self.epoch=secrets.token_hex(8)
     def invalidate(self):
         self.rows.clear()
     def _children(self,owner,kind):
@@ -46,6 +50,8 @@ class ResourceLeases:
                 child=getattr(owner,"GetDown",None)
                 if callable(child):shaders(child())
         elif kind=="track":
+            value_category=getattr(self.editor.c4d,"CTRACK_CATEGORY_VALUE",None)
+            if value_category is None or owner.GetTrackCategory()!=value_category:return out
             curve=owner.GetCurve()
             if curve is not None:add("curve",curve)
         elif kind=="curve":
@@ -83,7 +89,7 @@ class ResourceLeases:
             if found:ident=found[0]
             else:
                 if len(self.rows)>=MAX_LEASES or self.next_id>0xffffffff:raise Rejected("nested lease budget")
-                ident=self.editor.namespace+":r"+str(self.next_id);self.next_id+=1
+                ident=self.editor.namespace+":r"+self.epoch+"-"+str(self.next_id);self.next_id+=1
                 self.rows[ident]=Lease(owner_id,family,ordinal,node,self.editor.doc)
             name=getattr(node,"GetName",None);native_type=getattr(node,"GetType",None)
             entry={"resource_id":ident,"owner_id":owner_id,"family":family,"lifetime":"until_next_write"}

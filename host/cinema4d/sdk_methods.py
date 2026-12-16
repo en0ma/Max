@@ -22,6 +22,7 @@ def supports(editor,obj,material,row):
     if kind=="node":return True
     if kind=="material":return material
     if material:return False
+    if kind in ("tag","shader","track","curve","key"):return False
     if kind=="object":return True
     cls=getattr(editor.c4d,{"point":"PointObject","polygon":"PolygonObject","spline":"SplineObject"}[kind],None)
     return isinstance(cls,type) and isinstance(obj,cls)

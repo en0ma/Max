@@ -1098,8 +1098,6 @@ class ExternalEditorTests(unittest.TestCase):
             self.assertEqual(loaded.GetFps(),30)
             self.assertEqual(loaded.root.child.GetPoint(0).x,.125)
 
-if __name__=="__main__":unittest.main()
-
     def test_nested_sdk_resource_leases_revoke_on_write(self):
         from host.cinema4d.external_owner import ExternalOwner
         with tempfile.TemporaryDirectory() as tmp:
@@ -1127,3 +1125,5 @@ if __name__=="__main__":unittest.main()
             with self.assertRaises(Rejected):call("sdk.node.GetName",receiver_id=fresh)
             self.assertNotEqual(leases(material)[0]["resource_id"],fresh)
             owner.close()
+
+if __name__=="__main__":unittest.main()
