@@ -80,9 +80,19 @@ def compile_plan(rows,compiler,*,batch_size=16,max_attempts=128):
     for i in range(0,len(rows),batch_size):visit(rows[i:i+batch_size])
     return [{"id":r["id"],"signature":r["signature"],"status":results[r["id"]]} for r in rows],attempts
 
+def select_window(rows,window,required):
+    if len(required)!=len(set(required)):raise ValueError("duplicate required signature")
+    available={r["signature"]:r for r in rows}
+    if any(s not in available for s in required):raise ValueError("required signature not discovered")
+    selected={r["id"]:r for r in window}
+    for s in required:selected[available[s]["id"]]=available[s]
+    if not 1<=len(selected)<=4096:raise ValueError("invalid candidate window")
+    return [selected[k] for k in sorted(selected)]
+
 def main():
     p=argparse.ArgumentParser()
     for name in ("archive","build","project","out"):p.add_argument("--"+name,type=Path,required=True)
+    p.add_argument("--include-signature",action="append",default=[],help="Explicit reviewed signature required in this compile window")
     p.add_argument("--offset",type=int,default=0)
     p.add_argument("--limit",type=int,default=32)
     p.add_argument("--batch-size",type=int,default=8)
@@ -92,8 +102,8 @@ def main():
     a.out.mkdir(parents=True,exist_ok=True)
     from sdk_compiler.msvc_verify import trace_command,windows_args,reusable_flags,classify
     with a.archive.open("rb") as source:archive_hash=hashlib.file_digest(source,"sha256").hexdigest()
-    rows,exclusions=plan(a.archive);selected=rows[a.offset:a.offset+a.limit]
-    if not selected:raise ValueError("empty candidate window")
+    rows,exclusions=plan(a.archive);window=rows[a.offset:a.offset+a.limit]
+    selected=select_window(rows,window,a.include_signature)
     _,command=trace_command(a.build);flags=reusable_flags(windows_args(command))
     if not any(x.upper().startswith("/I") for x in flags):raise RuntimeError("missing compiler include flags")
     with tempfile.TemporaryDirectory() as tmp:
@@ -109,10 +119,11 @@ def main():
         results,attempts=compile_plan(selected,compiler,batch_size=a.batch_size,max_attempts=a.max_attempts)
     counts=dict(Counter(r["status"] for r in results))
     report={"evidence":"real_sdk_batch_object_compilation","archive_sha256":archive_hash,"discovered":len(rows),
-        "offset":a.offset,"selected":len(selected),"next_offset":a.offset+len(selected),
+        "offset":a.offset,"selected":len(selected),"next_offset":a.offset+len(window),
         "compiler_processes":attempts,"counts":counts,"exclusions":exclusions,"linked":False,"runtime_enabled":False}
     (a.out/"batch-evidence.private.json").write_text(json.dumps({"report":report,"results":results},indent=2),encoding="utf-8")
     (a.out/"batch-summary.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
     print(json.dumps(report,indent=2))
-    if not counts.get("object_compiled"):raise SystemExit(1)
+    required=set(a.include_signature)
+    if not counts.get("object_compiled") or any(r["signature"] in required and r["status"]!="object_compiled" for r in results):raise SystemExit(1)
 if __name__=="__main__":main()

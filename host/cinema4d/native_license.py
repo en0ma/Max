@@ -109,6 +109,9 @@ def run_native(args):
             args.proof["external_verified"]=False
             args.proof["external"]=run_external(args,path,identity)
             args.proof["external_verified"]=True
+            if getattr(args,"discovery_object_evidence",None):
+                from host.cinema4d.native_generated_acceptance import run_generated
+                args.proof["generated"]=run_generated(args,identity)
     finally:
         config.write_bytes(original)
     return verified and args.proof.get("external_verified") is True and config.read_bytes()==original
@@ -122,7 +125,13 @@ def main():
     parser.add_argument("--start-trial",action="store_true")
     parser.add_argument("--confirm-authorized-host",action="store_true")
     parser.add_argument("--startup-timeout",type=int,default=600)
+    parser.add_argument("--discovery-object-evidence",type=Path)
+    parser.add_argument("--discovery-link-evidence",type=Path)
     args=parser.parse_args()
+    if bool(args.discovery_object_evidence)!=bool(args.discovery_link_evidence):parser.error("paired discovery evidence required")
+    if args.discovery_object_evidence:
+        from host.cinema4d.native_discovery_session import read_evidence
+        read_evidence(args.discovery_object_evidence);read_evidence(args.discovery_link_evidence)
     account=tuple(os.environ.pop(k,"") for k in ("MAXON_EMAIL","MAXON_PASSWORD"))
     env=os.environ.copy()
     if not args.confirm_authorized_host or not MX1.is_file() or not 1<=args.startup_timeout<=1800:
