@@ -115,3 +115,26 @@ class DiscoverySessionTests(unittest.TestCase):
             manager.close_discovery_mcp(key)
             self.assertNotIn(key,manager.sessions)
             self.assertEqual(killed,[scene.doc])
+
+            # Combined catalog and shared native sequence across managed and
+            # discovered calls, without adding tool names.
+            scene=ManagedScene();mismatch=False
+            manager.sessions[key]=(scene,SceneOwner(scene.execute,None,manager.identity,start_sequence=scene.seq))
+            server=Server()
+            combined=manager.bind_combined_mcp(key,server,archive,objects,linked,manifest,plugin_file=plugin,
+                observer=observer,permissions={"effect:read","capability:"+ident})
+            listed=server.tools["search_capabilities"]().capabilities
+            inspect=next(r["id"] for r in listed if r.get("name")=="inspect_object")
+            self.assertIn(ident,{r["id"] for r in listed})
+            from host.cinema4d.scene_mcp import BatchItem
+            managed={"capability_id":inspect,"arguments":{"object_id":resource}}
+            batch=server.tools["invoke_batch"]([BatchItem(**managed),BatchItem(**call(1)),BatchItem(**managed)])
+            self.assertTrue(batch.structuredContent["completed"],batch.structuredContent)
+            self.assertEqual(scene.seq,12)
+            self.assertEqual(combined.backend.sequence,12)
+            self.assertEqual(manager.sessions[key][1].start_sequence,11)
+            with self.assertRaises(ValueError):
+                server.tools["invoke_batch"]([BatchItem(**managed),BatchItem(**call(4))])
+            self.assertEqual(scene.seq,12)
+            combined.close()
+

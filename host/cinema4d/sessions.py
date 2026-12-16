@@ -186,17 +186,20 @@ class SceneSessions:
     def _execute(self,key,raw):
         scene,owner=self.sessions[key]
         return owner.execute(raw)
-    def bind_mcp(self,key,server):
+    def bind_mcp(self,key,server,*,discovery=None):
         """One local trusted MCP binding; use only on the document owner thread."""
         self._check()
         if key in self.bound: raise ValueError("session already bound")
         if key in self.external_editors:
+            if discovery is not None:raise ValueError("managed discovery requires managed scene")
             from host.cinema4d.external_editor import register
             register(server,self.external_editors[key],self.external_owners[key])
             self.bound.add(key)
             return
         scene,owner=self.sessions[key]
-        if owner.closed or scene.transaction is not None: raise ValueError("invalid binding context")
+        if owner.closed or scene.closed or scene.transaction is not None: raise ValueError("invalid binding context")
+        if discovery is not None and (discovery.scene is not scene or discovery.closed or discovery.namespace!=key):
+            raise ValueError("invalid combined discovery context")
         from host.cinema4d.scene_mcp import register
         from threading import RLock
         manager=self
@@ -205,6 +208,8 @@ class SceneSessions:
             def exchange(self,raw):
                 manager._check()
                 response=manager._execute(key,raw)
+                if discovery is not None:
+                    discovery.backend.sequence=scene.seq
                 op=rpc.scene_validate(raw,scene.seq)
                 status,result=rpc.scene_response(raw,response)
                 image=None
@@ -213,9 +218,37 @@ class SceneSessions:
                     image=read_png(scene.preview_path)
                     if png_bytes_receipt(image,result[0],result[1])!=scene.preview: raise RuntimeError("preview changed")
                 return response,image
-            def close(self): pass
-        register(server,Transport(),self.manifest,start_sequence=scene.seq,namespace=key)
+            def invoke_discovery(self,signature,args):
+                manager._check()
+                if discovery is None or scene.closed or scene.transaction is not None:
+                    raise ValueError("discovery unavailable")
+                before=scene.seq
+                result=discovery.invoke(signature,args["receiver_id"],args["arguments"])
+                if scene.closed or scene.seq!=before:
+                    _,prior=manager.sessions[key]
+                    prior.dispatcher.close_session(prior.session);prior.closed=True
+                    if not scene.closed:
+                        from host.cinema4d.scene_owner import SceneOwner
+                        manager.sessions[key]=(scene,SceneOwner(scene.execute,manager.manifest,manager.identity,start_sequence=scene.seq))
+                return result
+            def close(self):
+                if discovery is not None:discovery.close()
+        register(server,Transport(),self.manifest,start_sequence=scene.seq,namespace=key,discovery=discovery)
         self.bound.add(key)
+    def bind_combined_mcp(self,key,server,archive,object_evidence,link_evidence,manifest,*,plugin_file,observer,permissions):
+        """One generic MCP catalog over the managed and installed discovery routes."""
+        self._check()
+        if key in self.bound:raise ValueError("session already bound")
+        scene,owner=self.sessions[key]
+        if scene.closed or owner.closed or scene.transaction is not None:raise ValueError("invalid discovery binding context")
+        from host.cinema4d.discovery_session import DiscoverySession
+        discovery=DiscoverySession(scene,archive,object_evidence,link_evidence,manifest,self.identity,
+            plugin_file=plugin_file,observer=observer,permissions=permissions)
+        try:self.bind_mcp(key,server,discovery=discovery)
+        except Exception:
+            discovery.close()
+            raise
+        return discovery
     def bind_discovery_mcp(self,key,server,archive,object_evidence,link_evidence,manifest,*,plugin_file,observer,permissions):
         """Trusted local configuration; exclusive binding to one managed scene."""
         self._check()

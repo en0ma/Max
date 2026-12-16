@@ -49,7 +49,7 @@ def transaction_after(active,op):
         raise Rejected("invalid transaction operation")
     return True if op==33 else False if op in (34,35) else active
 
-def register(server,session,manifest=None,*,start_sequence=0,namespace=None):
+def register(server,session,manifest=None,*,start_sequence=0,namespace=None,discovery=None):
     if type(start_sequence) is not int or not 0<=start_sequence<RPC["SCENE_MAX"]:
         raise ValueError("invalid starting sequence")
     rows=lab_catalog(manifest)
@@ -60,6 +60,12 @@ def register(server,session,manifest=None,*,start_sequence=0,namespace=None):
     namespace=namespace or secrets.token_hex(16)
     if len(namespace)!=32 or any(c not in "0123456789abcdef" for c in namespace):
         raise ValueError("invalid session namespace")
+    discovered={} if discovery is None else discovery.rows
+    if set(discovered)&set(by_id):raise ValueError("duplicate installed native identity")
+    if discovery is not None:
+        if discovery.namespace!=namespace or discovery.scene.seq!=start_sequence or not callable(getattr(session,"invoke_discovery",None)):
+            raise ValueError("discovery binding context mismatch")
+        from host.cinema4d.discovery_mcp import schemas as discovered_schemas
     sequence=start_sequence
     closed=False
     transaction=False
@@ -125,6 +131,10 @@ def register(server,session,manifest=None,*,start_sequence=0,namespace=None):
         return row,frame
 
     def prepare(capability_id,arguments):
+        if capability_id in discovered:
+            if transaction:raise Rejected("discovery reads require no active transaction")
+            _,args=discovery.prepare(capability_id,arguments)
+            return discovered[capability_id],[(discovered[capability_id],None,None,args,[])]
         row=by_id.get(capability_id)
         if row is None: raise ValueError("unknown capability")
         if row.get("execution_strategy")!="composition":
@@ -157,11 +167,19 @@ def register(server,session,manifest=None,*,start_sequence=0,namespace=None):
         predicted=transaction
         next_seq=sequence
         flattened=[item for _,steps in prepared for item in steps]
-        if any(row["opcode"]==10 for row,_,_,_,_ in flattened[:-1]): raise ValueError("save must be last")
+        discovery_count=sum(row["id"] in discovered for row,_,_,_,_ in flattened)
+        if discovery_count:discovery.reserve(discovery_count)
+        if any(row.get("opcode")==10 for row,_,_,_,_ in flattened[:-1]): raise ValueError("save must be last")
         for outer,steps in prepared:
             if outer.get("requires_transaction") and not predicted:
                 raise Rejected("write composition requires active transaction")
             for row,frame,_,_,_ in steps:
+                if row["id"] in discovered:
+                    if predicted:raise Rejected("discovery read inside predicted transaction")
+                    discovery.reserve(1)
+                    next_seq+=1
+                    if next_seq+1>RPC["SCENE_MAX"]:raise ValueError("scene request budget reserved for cleanup")
+                    continue
                 op=row["opcode"]
                 predicted=transaction_after(predicted,op)
                 next_seq+=1
@@ -171,7 +189,25 @@ def register(server,session,manifest=None,*,start_sequence=0,namespace=None):
                     raise ValueError("scene request budget reserved for cleanup")
 
     def execute_prepared(prepared):
+        nonlocal sequence,closed
         row,steps=prepared
+        if row["id"] in discovered:
+            if closed or transaction:raise Rejected("discovery context unavailable")
+            args=steps[0][3]
+            try:discovery.prepare(row["id"],args)
+            except ValueError as exc:raise Rejected("discovery arguments rejected") from exc
+            try:
+                result=session.invoke_discovery(row["id"],args)
+                observed=discovery.scene.seq
+                if result["status"]=="verified" and observed==sequence+1:
+                    sequence=observed
+                    return result["result"],[]
+                if result["status"] in ("invalid_arguments","no_verified_route","unknown_capability") and observed==sequence:
+                    raise Rejected("discovery rejected")
+                raise RuntimeError("discovery execution uncertain")
+            except Rejected:raise
+            except Exception:
+                closed=True;session.close();raise
         results={}
         images=[]
         for native,frame,key,values,guards in steps:
@@ -285,13 +321,18 @@ def register(server,session,manifest=None,*,start_sequence=0,namespace=None):
     def search_capabilities(query:str="")->CatalogResult:
         """Search reviewed capabilities by name, description or SDK symbol."""
         if len(query)>128: raise ValueError("query too long")
-        if query in by_id:
-            return CatalogResult(capabilities=[by_id[query]])
+        if query in by_id or query in discovered:
+            return CatalogResult(capabilities=[(by_id if query in by_id else discovered)[query]])
         words=query.casefold().split()
-        return CatalogResult(capabilities=[r for r in rows if all(w in " ".join([r["name"],r["description"],*r["native_symbols"],*r.get("host_api_symbols",[])]).casefold() for w in words)])
+        return CatalogResult(capabilities=[r for r in rows if all(w in " ".join([r["name"],r["description"],*r["native_symbols"],*r.get("host_api_symbols",[])]).casefold() for w in words)]+
+            [r for r in discovered.values() if all(w in r["signature"].casefold() for w in words)])
     @server.tool()
     def describe_capability(capability_id:str)->DescriptionResult:
         """Return capability ID and schema compiled from the reviewed Genome wire contract."""
+        if capability_id in discovered:
+            row=discovered[capability_id]
+            inputs,outputs=discovered_schemas(row)
+            return DescriptionResult(capability=row,input_schema=inputs,output_schema=outputs)
         row=by_id.get(capability_id)
         if row is None: raise ValueError("unknown capability")
         inputs,outputs=models[capability_id]
