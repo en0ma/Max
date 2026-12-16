@@ -172,7 +172,10 @@ SPECS = [
 {"method":"get_fps","signature":"BaseDocument::GetFps() const -> Int32","receiver":"document","effect":"read","args":[],"result":"int32"},
 {"method":"evaluate","signature":"BaseDocument::ExecutePasses(BaseThread*,Bool,Bool,Bool,BUILDFLAGS) -> Bool","receiver":"document","effect":"write","args":["null","true","true","true","evaluation_flags"],"result":"bool"},
 {"method":"polygonize","signature":"BaseDocument::Polygonize(Bool) -> BaseDocument*","receiver":"document","effect":"write","args":["false"],"result":"bool"},
-{"method":"abs_pos","signature":"BaseObject::GetAbsPos() const -> Vector","receiver":"object","effect":"read","args":[],"result":"vector"}
+{"method":"abs_pos","signature":"BaseObject::GetAbsPos() const -> Vector","receiver":"object","effect":"read","args":[],"result":"vector"},
+{"method":"graph_create_empty","signature":"NodeMaterial::CreateEmptyGraph(const Id&) -> Result<void>","receiver":"material","effect":"write","args":["sdk_id"],"result":"void"},
+{"method":"graph_asset_at","signature":"NodesGraphModelInterface::GetSupportedAssets(const ValueReceiver<const AssetDescription&>&) -> Result<Bool>","receiver":"graph","effect":"read","args":["asset_index"],"result":"optional_text"},
+{"method":"graph_add_child","signature":"GraphModelInterface::AddChild(const Id&,const Id&,const DataDictionary&) -> Result<GraphNode>","receiver":"graph","effect":"write","args":["sdk_id","sdk_id","null"],"result":"resource"}
 ]
 
 def rows():

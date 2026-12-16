@@ -220,11 +220,12 @@ public:
         if(!scope.collect(doc)||!initial.same_members(scope))return Status::failed;
         const auto method=policy->method;
         if(evaluated()&&(method==Method::save_copy||method==Method::set_name||method==Method::set_pos||
-           method==Method::set_rot||method==Method::set_scale||method==Method::graph_set_real||method==Method::graph_connect))return Status::invalid_arguments;
+           method==Method::set_rot||method==Method::set_scale||method==Method::graph_set_real||method==Method::graph_connect||method==Method::graph_create_empty||method==Method::graph_add_child))return Status::invalid_arguments;
         if(method==Method::get_graph||method==Method::graph_root||method==Method::graph_id||method==Method::graph_kind||
            method==Method::graph_find||method==Method::graph_ports||method==Method::graph_get_real||method==Method::graph_set_real||
            method==Method::graph_child_at||method==Method::graph_connectable||method==Method::graph_connect||
-           method==Method::graph_wires)return graphs.invoke(scope,method,r,out);
+           method==Method::graph_wires||method==Method::graph_create_empty||method==Method::graph_asset_at||
+           method==Method::graph_add_child)return graphs.invoke(scope,method,r,out);
         const bool document=method==Method::first_object||method==Method::first_material||
             method==Method::save_copy||method==Method::get_time||method==Method::set_time||method==Method::get_fps||
             method==Method::evaluate||method==Method::polygonize;

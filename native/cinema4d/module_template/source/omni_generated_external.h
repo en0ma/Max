@@ -2,7 +2,7 @@
 // Generated from capability_registry/external.py.
 #include <string_view>
 namespace omni::external {
-enum class Method { first_object, first_material, down, next_object, up, next_material, get_type, get_name, set_name, get_pos, set_pos, get_rot, set_rot, get_scale, set_scale, save_copy, get_time, set_time, get_graph, graph_root, graph_id, graph_kind, graph_find, graph_ports, graph_get_real, graph_set_real, graph_child_at, graph_connectable, graph_connect, graph_wires, get_fps, evaluate, polygonize, abs_pos };
+enum class Method { first_object, first_material, down, next_object, up, next_material, get_type, get_name, set_name, get_pos, set_pos, get_rot, set_rot, get_scale, set_scale, save_copy, get_time, set_time, get_graph, graph_root, graph_id, graph_kind, graph_find, graph_ports, graph_get_real, graph_set_real, graph_child_at, graph_connectable, graph_connect, graph_wires, get_fps, evaluate, polygonize, abs_pos, graph_create_empty, graph_asset_at, graph_add_child };
 struct Policy { std::string_view id; Method method; };
 inline constexpr Policy policies[]={
     {"ob:5b9a6f2df8545144839665e645f79965",Method::first_object},
@@ -39,6 +39,9 @@ inline constexpr Policy policies[]={
     {"ob:a0ea563de29170188073508fe90b57ce",Method::evaluate},
     {"ob:1ced141ae79d87c4bbf670f830bc2ab0",Method::polygonize},
     {"ob:035c43ee7fbe15df7bd1aaf7b11ebea9",Method::abs_pos},
+    {"ob:eabf075f860f5de37fbc1f2473246b89",Method::graph_create_empty},
+    {"ob:27b186d2ffcd6c2eafa15096388c9cec",Method::graph_asset_at},
+    {"ob:c1b0625aa7141b8b7a629def076ba0e3",Method::graph_add_child},
 };
 inline const Policy* find(std::string_view id) {for(const auto& p:policies)if(p.id==id)return &p;return nullptr;}
 }

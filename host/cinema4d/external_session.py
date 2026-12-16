@@ -14,8 +14,10 @@ ARG={"text":{"type":"string","maxLength":94,"pattern":"^[ -~]*$"},"true":{"type"
      "port_dir":{"type":"integer","enum":[0,1],"description":"0=input, 1=output"},
      "graph_ref":{"type":"string"},"wire_mode":{"type":"integer","const":0,"description":"SDK default value wire"},
      "false":{"type":"boolean","const":False},"null":{"type":"null"},
-     "evaluation_flags":{"type":"integer","enum":[0,1],"description":"0=NONE, 1=INTERNALRENDERER"}}
-RESULT={"text":{"type":"string"},"int32":{"type":"integer"},"resource":{"type":["string","null"]},
+     "evaluation_flags":{"type":"integer","enum":[0,1],"description":"0=NONE, 1=INTERNALRENDERER"},
+     "sdk_id":{"type":"string","minLength":1,"maxLength":94,"pattern":"^[A-Za-z0-9._@-]+$"},
+     "asset_index":{"type":"integer","minimum":0,"maximum":65535}}
+RESULT={"optional_text":{"type":["string","null"]},"text":{"type":"string"},"int32":{"type":"integer"},"resource":{"type":["string","null"]},
         "void":{"type":"null"},"vector":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
         "seconds":{"type":"number"},"real":{"type":"number"},"bool":{"type":"boolean"}}
 
@@ -44,8 +46,10 @@ class ExternalSession:
                 row["verification_scope"]="static polygonized copy: polygon points/indices, hierarchy, transforms and names; not live solver state"
                 row["result_projection"]="artifact receipt for a native-owned polygonized document, not a pointer"
             if row["method"]=="evaluate":row["execution_constraint"]="start at frame 0, advance sequentially; at most frame 240; authored save disabled after evaluation"
+            if row["method"]=="graph_asset_at":row["result_projection"]="asset ID at zero-based native callback index; null at end"
+            if row["method"]=="graph_add_child":row["execution_constraint"]="supported asset ID, explicit child ID, null for empty native DataDictionary; all prior graph leases expire"
             if row["method"]=="graph_child_at":row["result_projection"]="zero-based child selected by native callback; null at end"
-            if row["method"] in ("graph_set_real","graph_connect"):row["transaction"]="native begin/commit; readback; leases expire"
+            if row["method"] in ("graph_set_real","graph_connect","graph_add_child"):row["transaction"]="native begin/commit; readback; leases expire"
             if row["method"]=="graph_wires":row["result_projection"]="SDK value wire mode, not the full Wires struct"
             self.rows[row["id"]]=row
     @property
@@ -68,13 +72,15 @@ class ExternalSession:
         row=self.rows.get(ident)
         if self.closed or row is None or type(args) is not dict or set(args)!={"receiver_id","arguments"}:raise ValueError("external call fields")
         self.receiver(row,args["receiver_id"])
-        if self.evaluated and row["method"] in ("save_copy","set_name","set_pos","set_rot","set_scale","graph_set_real","graph_connect"):
+        if self.evaluated and row["method"] in ("save_copy","set_name","set_pos","set_rot","set_scale","graph_set_real","graph_connect","graph_create_empty","graph_add_child"):
             raise ValueError("evaluated document cannot be saved as authored state")
         if row["method"]=="polygonize" and not self.evaluated:raise ValueError("evaluation required before polygonized export")
         values=args["arguments"]
         if type(values) is not list or len(values)!=len(row["arguments"]):raise ValueError("external argument arity")
         for k,v in zip(row["arguments"],values):
             if k=="text":text_bytes(v);valid=True
+            elif k=="sdk_id":valid=type(v) is str and len(v)<=94 and re.fullmatch(r"[A-Za-z0-9._@-]+",v) is not None
+            elif k=="asset_index":valid=type(v) is int and 0<=v<65536
             elif k=="true":valid=v is True
             elif k=="false":valid=v is False
             elif k=="null":valid=v is None
@@ -94,14 +100,14 @@ class ExternalSession:
         status,result=self.worker.exchange_contextual(ident,self.receiver(row,args["receiver_id"]),values)
         if status!="verified":return {"status":status}
         codec=row["result_type"]
-        if codec=="void" and not result:value=None
+        if codec in ("void","optional_text") and not result:value=None
         elif codec=="vector" and len(result)==3 and all(type(v) is float for v in result):value=result
         elif len(result)==1:
             value=result[0]
             if codec=="resource":
                 if type(value) is not ResourceArgument or not (0<=value.id<=1024 or 0x80000000<value.id<=0xffffffff):raise RuntimeError("external resource receipt")
                 value=(self.namespace+(":g" if value.id>0x80000000 else ":e")+str(value.id)) if value.id else None
-            elif type(value) is not {"text":str,"int32":int,"seconds":float,"real":float,"bool":bool}[codec]:raise RuntimeError("external result codec")
+            elif type(value) is not {"text":str,"optional_text":str,"int32":int,"seconds":float,"real":float,"bool":bool}[codec]:raise RuntimeError("external result codec")
         else:raise RuntimeError("external result arity")
         out={"value":value}
         if row["method"]=="evaluate":

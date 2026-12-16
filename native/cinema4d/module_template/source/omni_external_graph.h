@@ -25,6 +25,18 @@ class GraphOwner {
         maxon::NodePath target;
         maxon::Wires wires;
     };
+    struct CreatedGraph {
+        std::uint32_t material=0;
+        std::string space;
+    };
+    struct CreatedNode {
+        std::uint32_t material=0;
+        std::string space;
+        maxon::NodePath path;
+        maxon::IdAndVersion asset;
+    };
+    std::vector<CreatedGraph> created_graphs;
+    std::vector<CreatedNode> created_nodes;
     std::vector<Lease> leases;
     std::vector<Edit> edits;
     std::vector<Connection> connections;
@@ -49,6 +61,21 @@ class GraphOwner {
         Lease lease=parent;lease.model=false;lease.node=node;
         return issue(std::move(lease),out);
     }
+    static bool valid_id(const std::string& value){
+        if(value.empty())return false;
+        for(unsigned char c:value)
+            if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='.'||c=='_'||c=='-'||c=='@'))return false;
+        return true;
+    }
+    static bool first_asset(maxon::nodes::NodesGraphModelRef& graph,const maxon::GraphNode& node,maxon::IdAndVersion& asset){
+        bool found=false;
+        auto result=graph.GetAllAssetIds(node,[&](const maxon::IdAndVersion& value)->maxon::Result<maxon::Bool>{
+            asset=value;
+            found=true;
+            return false;
+        });
+        return result!=maxon::FAILED&&found;
+    }
     static bool explicit_value_wire(const maxon::Wires& wires){
         return wires.value==maxon::WIRE_MODE::NORMAL||wires.value==maxon::WIRE_MODE::MIN||wires.value==maxon::WIRE_MODE::MAX;
     }
@@ -70,6 +97,18 @@ class GraphOwner {
 public:
     void invalidate(){leases.clear();}
     bool verify(const Scope& scope)const{
+        for(const auto& entry:created_graphs){
+            maxon::nodes::NodesGraphModelRef graph;
+            if(!lookup(scope,entry.material,entry.space,graph)||!graph.GetViewRoot().IsValid())return false;
+        }
+        for(const auto& entry:created_nodes){
+            maxon::nodes::NodesGraphModelRef graph;
+            if(!lookup(scope,entry.material,entry.space,graph))return false;
+            const auto node=graph.GetNode(entry.path);
+            maxon::IdAndVersion actual;
+            if(!node.IsValid()||node.GetKind()!=maxon::NODE_KIND::NODE||
+                !first_asset(graph,node,actual)||actual!=entry.asset)return false;
+        }
         for(const auto& edit:edits){
             maxon::nodes::NodesGraphModelRef graph;
             if(!lookup(scope,edit.material,edit.space,graph))return false;
@@ -89,6 +128,22 @@ public:
         return true;
     }
     Status invoke(const Scope& scope,Method method,const typed_wire::Request& r,Result& out){
+        if(method==Method::graph_create_empty){
+            const auto* e=scope.get(r.receiver);
+            if(!e||!e->material)return Status::invalid_receiver;
+            if(r.count!=1||!valid_arg<TextValue>(r.arguments[0])||created_graphs.size()>=64)return Status::invalid_arguments;
+            const auto space=std::get<TextValue>(r.arguments[0]).value;
+            if(!valid_id(space))return Status::invalid_arguments;
+            auto* material=static_cast<NodeMaterial*>(e->material);
+            const maxon::Id space_id(space.c_str());
+            if(material->HasSpace(space_id))return Status::invalid_arguments;
+            invalidate();
+            if(material->CreateEmptyGraph(space_id)==maxon::FAILED)return Status::failed;
+            maxon::nodes::NodesGraphModelRef graph;
+            if(!lookup(scope,r.receiver,space,graph)||!graph.GetViewRoot().IsValid())return Status::failed;
+            created_graphs.push_back({r.receiver,space});
+            out=VoidValue{};return Status::ok;
+        }
         if(method==Method::get_graph){
             if(r.count!=1||!valid_arg<TextValue>(r.arguments[0]))return Status::invalid_arguments;
             Lease lease;lease.material=r.receiver;lease.space=std::get<TextValue>(r.arguments[0]).value;lease.model=true;
@@ -101,6 +156,62 @@ public:
         Lease lease=*found;
         maxon::nodes::NodesGraphModelRef current;
         if(!lookup(scope,lease.material,lease.space,current)||current!=lease.graph)return Status::invalid_receiver;
+        if(method==Method::graph_asset_at){
+            if(!lease.model)return Status::invalid_receiver;
+            if(r.count!=1||!valid_arg<std::int32_t>(r.arguments[0]))return Status::invalid_arguments;
+            const auto index=std::get<std::int32_t>(r.arguments[0]);
+            if(index<0||index>=65536)return Status::invalid_arguments;
+            maxon::Id id;
+            Int32 i=0;
+            bool selected=false;
+            auto result=current.GetSupportedAssets([&](const maxon::AssetDescription& asset)->maxon::Result<maxon::Bool>{
+                if(i++!=index)return true;
+                id=asset.GetId();selected=true;return false;
+            });
+            if(result==maxon::FAILED)return Status::failed;
+            if(!selected){out=VoidValue{};return Status::ok;}
+            return text(id.ToString(),out);
+        }
+        if(method==Method::graph_add_child){
+            if(!lease.model)return Status::invalid_receiver;
+            if(r.count!=3||!valid_arg<TextValue>(r.arguments[0])||!valid_arg<TextValue>(r.arguments[1])||
+                !valid_arg<native_call::NullValue>(r.arguments[2])||current.IsReadOnly()||created_nodes.size()>=256)return Status::invalid_arguments;
+            const auto child=std::get<TextValue>(r.arguments[0]).value;
+            const auto asset=std::get<TextValue>(r.arguments[1]).value;
+            if(!valid_id(child)||!valid_id(asset))return Status::invalid_arguments;
+            const maxon::Id child_id(child.c_str());
+            const maxon::Id asset_id(asset.c_str());
+            auto root=current.GetViewRoot();
+            if(!root.IsValid())return Status::failed;
+            auto prior=root.FindChild(child_id);
+            if(prior==maxon::FAILED)return Status::failed;
+            if(prior.GetValue().IsValid())return Status::invalid_arguments;
+            bool supported=false;
+            auto available=current.GetSupportedAssets([&](const maxon::AssetDescription& candidate)->maxon::Result<maxon::Bool>{
+                if(candidate.GetId()!=asset_id)return true;
+                supported=true;return false;
+            });
+            if(available==maxon::FAILED)return Status::failed;
+            if(!supported)return Status::invalid_arguments;
+            auto tx=current.BeginTransaction();
+            if(tx==maxon::FAILED)return Status::failed;
+            auto added=current.AddChild(child_id,asset_id,maxon::DataDictionary::DefaultValue());
+            if(added==maxon::FAILED)return Status::failed;
+            auto node=added.GetValue();
+            if(!node.IsValid()||node.GetKind()!=maxon::NODE_KIND::NODE)return Status::failed;
+            const auto path=node.GetPath();
+            maxon::IdAndVersion identity;
+            if(!first_asset(current,node,identity)||identity.first!=asset_id)return Status::failed;
+            if(tx.GetValue().Commit()==maxon::FAILED)return Status::failed;
+            auto verified=current.GetNode(path);
+            auto found_child=current.GetViewRoot().FindChild(child_id);
+            maxon::IdAndVersion observed;
+            if(!verified.IsValid()||found_child==maxon::FAILED||found_child.GetValue()!=verified||
+                !first_asset(current,verified,observed)||observed!=identity)return Status::failed;
+            created_nodes.push_back({lease.material,lease.space,path,identity});
+            invalidate();
+            return issue_node(lease,verified,out);
+        }
         if(method==Method::graph_root){
             if(!lease.model)return Status::invalid_receiver;
             if(r.count)return Status::invalid_arguments;
