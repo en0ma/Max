@@ -11,6 +11,7 @@ class TaggedTriangulation {
         maxon::String name;
         std::vector<UV> uv;
         std::vector<bool> pins;
+        std::vector<double> weights;
         std::array<double,4> phong{};
     };
     triangulation::SelectionVerifier verifier;
@@ -58,6 +59,31 @@ class TaggedTriangulation {
                     UV corners{copied(uv.a),copied(uv.b),copied(uv.c),copied(uv.d)};
                     for(const auto& v:corners)if(!equal_vector(v,v))return false;
                     row.uv.push_back(corners);
+                }
+            }else if(row.type==Tnormal){
+                const auto* normal=static_cast<const NormalTag*>(tag);
+                const auto count=normal->GetDataCount();
+                if(count!=mesh->GetPolygonCount()||count<1||12ull*count>budget)return false;
+                budget-=12ull*count;
+                const auto handle=normal->GetDataAddressR();
+                if(!handle)return false;
+                for(Int32 i=0;i<count;++i){
+                    NormalStruct n;
+                    NormalTag::Get(handle,i,n);
+                    UV corners{copied(n.a),copied(n.b),copied(n.c),copied(n.d)};
+                    for(const auto& v:corners)if(!equal_vector(v,v))return false;
+                    row.uv.push_back(corners);
+                }
+            }else if(row.type==Tvertexmap){
+                const auto* weights=static_cast<const VertexMapTag*>(tag);
+                const auto count=weights->GetDataCount();
+                if(count!=mesh->GetPointCount()||count<1||static_cast<std::size_t>(count)>budget)return false;
+                budget-=static_cast<std::size_t>(count);
+                const auto* data=weights->GetDataAddressR();
+                if(!data)return false;
+                for(Int32 i=0;i<count;++i){
+                    if(!std::isfinite(data[i]))return false;
+                    row.weights.push_back(data[i]);
                 }
             }else if(row.type==Tphong){
                 std::size_t i=0;
@@ -116,8 +142,8 @@ public:
            !matches(mesh->GetEdgeS(),edge_s)||!matches(mesh->GetEdgeH(),edge_h)||!matches(mesh->GetPhongBreak(),breaks))return false;
         for(std::size_t t=0;t<before.size();++t){
             const auto& a=before[t];const auto& b=after[t];
-            if(a.type!=b.type||a.name!=b.name||a.phong!=b.phong)return false;
-            if(a.type!=Tuvw)continue;
+            if(a.type!=b.type||a.name!=b.name||a.phong!=b.phong||a.weights!=b.weights)return false;
+            if(a.type!=Tuvw&&a.type!=Tnormal)continue;
             if(b.uv.size()!=mapping.size())return false;
             for(std::size_t i=0;i<mapping.size();++i){
                 const auto& m=mapping[i];
@@ -129,9 +155,11 @@ public:
                 for(unsigned j=0;j<(target_tri?3u:4u);++j){
                     const auto k=m.corners[j];
                     if(!equal_vector(a.uv[m.face][k],b.uv[i][j]))return false;
-                    const bool source_pin=a.pins[4*m.face+k]||(source_tri&&k==2&&a.pins[4*m.face+3]);
-                    const bool target_pin=b.pins[4*i+j]||(target_tri&&j==2&&b.pins[4*i+3]);
-                    if(source_pin!=target_pin)return false;
+                    if(a.type==Tuvw){
+                        const bool source_pin=a.pins[4*m.face+k]||(source_tri&&k==2&&a.pins[4*m.face+3]);
+                        const bool target_pin=b.pins[4*i+j]||(target_tri&&j==2&&b.pins[4*i+3]);
+                        if(source_pin!=target_pin)return false;
+                    }
                 }
                 if(target_tri&&!equal_vector(b.uv[i][2],b.uv[i][3]))return false;
             }

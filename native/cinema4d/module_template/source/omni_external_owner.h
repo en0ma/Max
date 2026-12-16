@@ -202,6 +202,32 @@ struct Observation {
                         for(auto x:copied(v)){if(!std::isfinite(x))return false;out.push_back(x);}
                 }
                 if(!mesh_topology::selection(&uvw->GetPinSelection(),4*count,out,budget))return false;
+            }else if(tag->GetType()==Tnormal){
+                const auto* normal=static_cast<const NormalTag*>(tag);
+                const auto count=normal->GetDataCount();
+                if(count<0||count!=mesh->GetPolygonCount()||2+12ull*count>budget)return false;
+                budget-=2+12ull*count;
+                out.push_back(Tnormal);out.push_back(count);
+                const auto handle=normal->GetDataAddressR();
+                if(count&&!handle)return false;
+                for(Int32 i=0;i<count;++i){
+                    NormalStruct corners;
+                    NormalTag::Get(handle,i,corners);
+                    for(const auto& v:{corners.a,corners.b,corners.c,corners.d})
+                        for(auto x:copied(v)){if(!std::isfinite(x))return false;out.push_back(x);}
+                }
+            }else if(tag->GetType()==Tvertexmap){
+                const auto* weights=static_cast<const VertexMapTag*>(tag);
+                const auto count=weights->GetDataCount();
+                if(count<0||count!=mesh->GetPointCount()||2+static_cast<std::size_t>(count)>budget)return false;
+                budget-=2+static_cast<std::size_t>(count);
+                out.push_back(Tvertexmap);out.push_back(count);
+                const auto* data=weights->GetDataAddressR();
+                if(count&&!data)return false;
+                for(Int32 i=0;i<count;++i){
+                    if(!std::isfinite(data[i]))return false;
+                    out.push_back(data[i]);
+                }
             }else if(tag->GetType()==Tphong){
                 if(budget<5)return false;
                 budget-=5;out.push_back(Tphong);

@@ -195,7 +195,8 @@ inline bool position_editable(PolygonObject* mesh){
     if(!mesh||mesh->GetFirstCTrack()||mesh->GetFirstShader()||mesh->GetDown())return false;
     std::size_t seen=0;
     for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext())
-        if(++seen>16||(tag->GetType()!=Tuvw&&tag->GetType()!=Tphong)||tag->GetFirstCTrack()||tag->GetFirstShader())return false;
+        if(++seen>16||(tag->GetType()!=Tuvw&&tag->GetType()!=Tphong&&tag->GetType()!=Tnormal&&tag->GetType()!=Tvertexmap)||
+           tag->GetFirstCTrack()||tag->GetFirstShader())return false;
     return true;
 }
 // A first same-mesh bridge uses two disjoint quad faces. The native tool
