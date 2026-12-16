@@ -48,3 +48,5 @@ Graph construction candidates now include empty graph creation, native supported
 External parameters now have common native description traversal and GeData read/write codecs, exact description path resolution and edited-value save/reopen verification. Custom data, resource links, arbitrary structural mutation and broader plugin side-effect verification still need native policy and evidence.
 
 External authored-copy jobs now share the native stage controller and recovery lock, bind every checkpoint to its exact input and output bytes and native build identity, and require fresh process-scoped resource discovery. Solver state is not resumable; the checkpoint verifies the bounded external observer, not complete plugin-state equivalence.
+
+Shared value codecs now include signed Int64 and resource arrays with exact framing, size validation and no integer-to-handle conversion. Native methods accepting collection arguments still need receiver-specific ownership and verification policies.

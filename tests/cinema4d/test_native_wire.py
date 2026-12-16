@@ -122,3 +122,17 @@ class NativeWireTests(unittest.TestCase):
             with self.assertRaises(ValueError):decode_result(raw,bad)
         for bad in (ResourceArgument(0),"a"*95,"line\nfeed"):
             with self.assertRaises(ValueError):encode_request(3,ident,42,[bad])
+
+    def test_native_int64_and_resource_arrays_are_explicit_types(self):
+        from host.cinema4d.native_wire import Int64Argument,ResourceArrayArgument
+        ident="ob:"+"a"*32
+        args=[Int64Argument(-(2**63)),ResourceArrayArgument((0x80000001,0x80000002))]
+        raw=encode_request(9,ident,42,args)
+        self.assertEqual(raw[32:],struct.pack("<BqBBII",9,-(2**63),10,2,0x80000001,0x80000002))
+        def receipt(tag,payload):return RESULT_HEADER.pack(b"OR03",9,bytes.fromhex(ident[3:]),42,0,tag)+payload
+        self.assertEqual(decode_result(raw,receipt(9,struct.pack("<q",2**63-1))),[Int64Argument(2**63-1)])
+        self.assertEqual(decode_result(raw,receipt(10,struct.pack("<BII",2,1,2))),[ResourceArrayArgument((1,2))])
+        for bad in (Int64Argument(2**63),Int64Argument(True),ResourceArrayArgument((0,)),ResourceArrayArgument((1,)*17)):
+            with self.assertRaises(ValueError):encode_request(9,ident,42,[bad])
+        for bad in (receipt(9,b"0"),receipt(10,b"\x01"),receipt(10,struct.pack("<BI",1,0))):
+            with self.assertRaises(ValueError):decode_result(raw,bad)

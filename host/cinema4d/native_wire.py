@@ -18,6 +18,14 @@ MAX_TEXT=94
 class ResourceArgument:
     id:int
 
+@dataclass(frozen=True)
+class Int64Argument:
+    value:int
+
+@dataclass(frozen=True)
+class ResourceArrayArgument:
+    ids:tuple
+
 def text_bytes(value):
     if type(value) is not str or len(value)>MAX_TEXT or any(not 32<=ord(c)<=126 for c in value):raise ValueError("invalid native text")
     return value.encode("ascii")
@@ -36,6 +44,10 @@ def encode_request(sequence,signature,receiver,arguments):
     for value in arguments:
         if type(value) is bool:parts.append(struct.pack("<BB",5,int(value)))
         elif type(value) is ResourceArgument and uint32(value.id):parts.append(struct.pack("<BI",6,value.id))
+        elif type(value) is Int64Argument and type(value.value) is int and -(2**63)<=value.value<2**63:
+            parts.append(struct.pack("<Bq",9,value.value))
+        elif type(value) is ResourceArrayArgument and type(value.ids) is tuple and len(value.ids)<=16 and all(uint32(i) for i in value.ids):
+            parts.append(struct.pack("<BB"+"I"*len(value.ids),10,len(value.ids),*value.ids))
         elif type(value) is str:
             text=text_bytes(value);parts.append(struct.pack("<BH",7,len(text))+text)
         elif value is None:parts.append(b"\x08")
@@ -75,6 +87,14 @@ def decode_result(request,response):
         value=payload[2:].decode("ascii")
         text_bytes(value)
         return [value]
+    if tag==9:
+        if len(payload)!=8:raise ValueError("invalid native Int64")
+        return [Int64Argument(struct.unpack("<q",payload)[0])]
+    if tag==10:
+        if not payload or payload[0]>16 or len(payload)!=1+4*payload[0]:raise ValueError("invalid native resource array")
+        ids=struct.unpack_from("<"+"I"*payload[0],payload,1)
+        if not all(uint32(i) for i in ids):raise ValueError("null resource array member")
+        return [ResourceArrayArgument(ids)]
     if tag==8:
         if payload:raise ValueError("invalid native void result")
         return []

@@ -6,7 +6,7 @@ namespace omni::typed_wire {
 // Bounded OB03 typed invocation envelope. Addresses use a complete Genome ID and
 // an owner-scoped integer, never a native pointer. This codec grants no authority.
 constexpr std::size_t header_size=32,max_args=6,max_request=header_size+max_args*25,max_response=header_size+96;
-enum class Tag : std::uint8_t { none=0,i32=1,f64=2,vector=3,matrix=4,boolean=5,resource=6,text=7,empty=8 };
+enum class Tag : std::uint8_t { none=0,i32=1,f64=2,vector=3,matrix=4,boolean=5,resource=6,text=7,empty=8,i64=9,resources=10 };
 static_assert(sizeof(double)==8 && std::numeric_limits<double>::is_iec559);
 struct Request {
     std::uint32_t sequence=0,receiver=0;
@@ -71,6 +71,20 @@ inline bool decode(std::span<const std::uint8_t> bytes,Request& out) {
             native_call::TextValue value{std::string(reinterpret_cast<const char*>(bytes.data()+p),count)};
             if(!native_call::valid_text(value))return false;
             candidate.arguments[i]=std::move(value);p+=count;
+        } else if(tag==Tag::i64) {
+            if(bytes.size()-p<8)return false;
+            std::uint64_t n=0;
+            for(std::size_t j=0;j<8;++j)n|=std::uint64_t(bytes[p+j])<<(8*j);
+            p+=8;
+            candidate.arguments[i]=native_call::Int64Value{std::bit_cast<std::int64_t>(n)};
+        } else if(tag==Tag::resources) {
+            if(bytes.size()-p<1)return false;
+            native_call::ResourceArray value;
+            value.count=bytes[p++];
+            if(value.count>value.ids.size()||bytes.size()-p<4*value.count)return false;
+            for(std::size_t j=0;j<value.count;++j){value.ids[j]=u32(bytes,p);p+=4;}
+            if(!native_call::valid_resources(value))return false;
+            candidate.arguments[i]=value;
         } else if(tag==Tag::empty)candidate.arguments[i]=native_call::NullValue{};
         else return false;
     }
@@ -112,6 +126,15 @@ inline bool encode(std::span<const std::uint8_t> original,native_call::Status st
             bytes[29]=static_cast<std::uint8_t>(Tag::text);put(bytes,out.size,value.value.size(),2);out.size+=2;
             for(unsigned char c:value.value)bytes[out.size++]=c;
             return true;
+        } else if constexpr(std::is_same_v<T,native_call::Int64Value>) {
+            bytes[29]=static_cast<std::uint8_t>(Tag::i64);
+            put(bytes,out.size,std::bit_cast<std::uint64_t>(value.value),8);out.size+=8;return true;
+        } else if constexpr(std::is_same_v<T,native_call::ResourceArray>) {
+            if(!native_call::valid_resources(value))return false;
+            bytes[29]=static_cast<std::uint8_t>(Tag::resources);
+            bytes[out.size++]=static_cast<std::uint8_t>(value.count);
+            for(std::size_t i=0;i<value.count;++i){put(bytes,out.size,value.ids[i],4);out.size+=4;}
+            return true;
         } else if constexpr(std::is_same_v<T,native_call::VoidValue>) {
             bytes[29]=static_cast<std::uint8_t>(Tag::empty);return true;
         } else {
@@ -136,6 +159,14 @@ inline bool valid_result_payload(std::span<const std::uint8_t> bytes) {
         case Tag::i32: case Tag::resource:return n==4;
         case Tag::boolean:return n==1&&bytes[header_size]<=1;
         case Tag::empty:return n==0;
+        case Tag::i64:return n==8;
+        case Tag::resources:{
+            if(n<1)return false;
+            const std::size_t count=bytes[header_size];
+            if(count>native_call::ResourceArray::limit||n!=1+4*count)return false;
+            for(std::size_t i=0;i<count;++i)if(!u32(bytes,header_size+1+4*i))return false;
+            return true;
+        }
         case Tag::text:{
             if(n<2)return false;
             const std::size_t count=bytes[header_size]|(std::size_t(bytes[header_size+1])<<8);

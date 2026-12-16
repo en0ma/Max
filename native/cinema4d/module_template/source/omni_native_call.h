@@ -19,6 +19,17 @@ using VectorValue = std::array<double,3>;
 using MatrixValue = std::array<double,12>;
 // Distinct types prevent implicit integer-to-resource/Boolean conversion.
 struct ResourceValue { std::uint32_t id=0; };
+struct Int64Value { std::int64_t value=0; };
+struct ResourceArray {
+    static constexpr std::size_t limit=16;
+    std::array<std::uint32_t,limit> ids{};
+    std::size_t count=0;
+};
+inline bool valid_resources(const ResourceArray& value) {
+    if(value.count>value.ids.size())return false;
+    for(std::size_t i=0;i<value.count;++i)if(!value.ids[i])return false;
+    return true;
+}
 struct NullValue {};
 struct VoidValue {};
 struct TextValue {
@@ -30,9 +41,9 @@ inline bool valid_text(const TextValue& text) {
     for(unsigned char c:text.value)if(c<32||c>126)return false;
     return true;
 }
-using Scalar = std::variant<std::int32_t,double,VectorValue,MatrixValue,bool,ResourceValue,TextValue,NullValue>;
+using Scalar = std::variant<std::int32_t,double,VectorValue,MatrixValue,bool,ResourceValue,TextValue,NullValue,Int64Value,ResourceArray>;
 using Result = std::variant<std::monostate,std::array<std::int32_t,1>,
-    std::array<double,1>,std::array<double,3>,std::array<double,12>,bool,ResourceValue,TextValue,VoidValue>;
+    std::array<double,1>,std::array<double,3>,std::array<double,12>,bool,ResourceValue,TextValue,VoidValue,Int64Value,ResourceArray>;
 template<class T> inline constexpr bool numeric_result =
     std::is_same_v<T,std::array<std::int32_t,1>> || std::is_same_v<T,std::array<double,1>> ||
     std::is_same_v<T,VectorValue> || std::is_same_v<T,MatrixValue>;
@@ -50,6 +61,7 @@ inline bool valid_arg(const Scalar& value) {
     if constexpr (std::is_same_v<T,double>) return std::isfinite(*item);
     if constexpr (std::is_same_v<T,ResourceValue>) return item->id!=0;
     if constexpr (std::is_same_v<T,TextValue>) return valid_text(*item);
+    if constexpr (std::is_same_v<T,ResourceArray>) return valid_resources(*item);
     if constexpr (std::is_same_v<T,VectorValue> || std::is_same_v<T,MatrixValue>)
         for(const auto component:*item) if(!std::isfinite(component)) return false;
     return true;
