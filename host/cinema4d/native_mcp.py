@@ -6,6 +6,9 @@ The separately licensed Commandline.exe process loads the C++ plugin.
 This local acceptance path is not production admission.
 """
 import argparse
+from contextlib import contextmanager
+import json
+import sys
 import hashlib
 import os
 from pathlib import Path
@@ -89,7 +92,8 @@ class NativeProcess:
             if self.process.poll() is not None:return
             try:
                 if not self.failed:
-                    publish(self.directory/"stop",self.nonce.encode("ascii"))
+                    if not (self.directory/"closed").exists() and self.scene is None:
+                        publish(self.directory/"stop",self.nonce.encode("ascii"))
                     if self.wait("closed",128)!=("OBN1 "+self.nonce).encode("ascii"):
                         raise RuntimeError("native shutdown correlation")
                 # The vendor process can continue its own command-line
@@ -111,15 +115,10 @@ class Session:
         return result,self.worker.preview
     def close(self):self.worker.close()
 
-def main():
-    parser=argparse.ArgumentParser(description="Native-only isolated OmniBridge MCP lab")
-    parser.add_argument("--commandline",type=Path,required=True)
-    parser.add_argument("--module",type=Path,required=True)
-    parser.add_argument("--catalog",type=Path,required=True)
-    parser.add_argument("--archive",type=Path,required=True)
-    parser.add_argument("--workspace",type=Path,required=True)
-    args=parser.parse_args()
-    # No credential forwarding, no automatic activation, no c4dpy fallback.
+@contextmanager
+def launch(args):
+    # Trusted local invocation on a dedicated, already licensed host.
+    if not args.confirm_authorized_host:raise ValueError("explicit authorized host confirmation required")
     exe=args.commandline.resolve(strict=True)
     if exe.name.lower()!="commandline.exe" or not exe.is_file():raise ValueError("dedicated Commandline.exe required")
     module=args.module.resolve(strict=True)
@@ -129,9 +128,8 @@ def main():
     manifest=load_manifest(args.catalog,args.archive)
     workspace=args.workspace.resolve(strict=True)
     directory=workspace/("omni-"+secrets.token_hex(16))
-    directory.mkdir(mode=0o700)
-    # Narrow argv on Windows is supported only for ASCII workspace paths.
     if not str(directory).isascii():raise ValueError("ASCII native workspace required")
+    directory.mkdir(mode=0o700)
     env={**os.environ,"g_additionalModulePath":str(module)}
     with tempfile.TemporaryFile() as log:
         process=subprocess.Popen([str(exe),"-omnibridge-native-lab",str(directory)],env=env,
@@ -139,15 +137,36 @@ def main():
         worker=NativeProcess(directory,process)
         try:
             version=worker.ready()
-            # Build identity here is a local input hash, not proof that an
-            # installed binary passed the cumulative licensed acceptance.
-            identity=(manifest["sdk_archive_sha256"],version,binary_hash)
+            yield worker,manifest,(manifest["sdk_archive_sha256"],version,binary_hash)
+        finally:
+            worker.close()
+
+def main():
+    parser=argparse.ArgumentParser(description="Native-only isolated OmniBridge MCP lab")
+    parser.add_argument("--commandline",type=Path,required=True)
+    parser.add_argument("--module",type=Path,required=True)
+    parser.add_argument("--catalog",type=Path,required=True)
+    parser.add_argument("--archive",type=Path,required=True)
+    parser.add_argument("--workspace",type=Path,required=True)
+    parser.add_argument("--confirm-authorized-host",action="store_true")
+    parser.add_argument("--acceptance",action="store_true",help="Run existing managed MCP conformance instead of serving stdio")
+    args=parser.parse_args()
+    with launch(args) as (worker,manifest,identity):
+        if args.acceptance:
+            report=rpc.run_exchange(worker.execute,sys.executable,
+                mcp_info={"host":"Cinema 4D","version":identity[1],"pid":worker.process.pid},
+                scene=True,scene_catalog=manifest,scene_identity=identity,preview_bytes=lambda:worker.preview)
+            report["execution_backend"]="native_cpp"
+            report["scene"]=worker.scene
+            report["verified"]=bool(report.get("verified") and worker.scene)
+            (worker.directory/"acceptance.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
+            print(json.dumps(report))
+            if not report["verified"]:raise SystemExit(1)
+        else:
             from mcp.server.fastmcp import FastMCP
             from host.cinema4d.scene_mcp import register
             server=FastMCP("OmniBridge native-only acceptance")
             session=Session(worker,manifest,identity)
             register(server,session,manifest,namespace=worker.nonce,enabled_opcodes=enabled_opcodes(manifest))
             server.run(transport="stdio")
-        finally:
-            worker.close()
 if __name__=="__main__":main()

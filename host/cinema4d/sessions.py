@@ -82,21 +82,19 @@ class Checkpoints:
 class SceneSessions:
     def __init__(self,workspace,manifest,identity,plugin_id,*,capacity=8,scene_type=None):
         if type(capacity) is not int or not 1<=capacity<=8: raise ValueError("session capacity")
-        if scene_type is None:
-            from host.cinema4d.persistent_scene import LiveScene
-            scene_type=LiveScene
+        # Explicit protocol fixture/embedding only. Live SDK ownership
+        # belongs to the external native process, never to this manager.
+        if scene_type is None:raise ValueError("explicit protocol scene adapter required")
         self.owner=get_ident(); self.store=Checkpoints(workspace,identity)
         self.manifest=manifest; self.identity=identity; self.plugin_id=plugin_id
         self.capacity=capacity; self.scene_type=scene_type; self.sessions={}
         self.bound=set()
-        self.external_editors={}
-        self.external_owners={}
         self.discovery_sessions={}
     def _check(self):
         if get_ident()!=self.owner: raise RuntimeError("wrong owner thread")
     def open(self,checkpoint=None,*,discovery_persistence=None):
         self._check()
-        if len(self.sessions)+len(self.external_editors)>=self.capacity: raise ValueError("session capacity exhausted")
+        if len(self.sessions)>=self.capacity: raise ValueError("session capacity exhausted")
         from host.cinema4d.scene_owner import SceneOwner
         key=secrets.token_hex(16)
         scene_path,receipt_path,preview_path,_=self.store.paths(key)
@@ -110,75 +108,6 @@ class SceneSessions:
             raise ValueError("discovery checkpoint requires local persistence policy")
         scene=(self.scene_type(key,self.plugin_id,**kwargs) if data is None else
                self.scene_type.resume(key,self.plugin_id,data,**kwargs))
-        owner=SceneOwner(scene.execute,self.manifest,self.identity,start_sequence=scene.seq)
-        self.sessions[key]=(scene,owner)
-        return key
-    def open_external_editor(self,path,*,rules=None,node_rules=None,assets=None,resource_rules=None,description_read_types=(),native_reader_policy=(),native_writer_policy=(),native_call_policy=()):
-        self._check()
-        if len(self.sessions)+len(self.external_editors)>=self.capacity: raise ValueError("session capacity exhausted")
-        import c4d
-        from host.cinema4d.external_editor import ExternalEditor
-        editor=ExternalEditor.open(c4d,path,self.store.root,rules=rules,node_rules=node_rules,assets=assets,resource_rules=resource_rules,description_read_types=description_read_types,native_reader_policy=native_reader_policy,native_writer_policy=native_writer_policy,native_call_policy=native_call_policy)
-        from host.cinema4d.external_owner import ExternalOwner
-        self.external_owners[editor.namespace]=ExternalOwner(editor,self.identity)
-        self.external_editors[editor.namespace]=editor
-        return editor.namespace
-    def new_external_editor(self,*,fps=24,rules=None,node_rules=None,assets=None,resource_rules=None,description_read_types=(),native_reader_policy=(),native_writer_policy=(),native_call_policy=()):
-        self._check()
-        if len(self.sessions)+len(self.external_editors)>=self.capacity: raise ValueError("session capacity exhausted")
-        import c4d
-        from host.cinema4d.external_editor import ExternalEditor
-        from host.cinema4d.external_owner import ExternalOwner
-        from host.cinema4d.agent_jobs import primitive_factories
-        local_rules=primitive_factories(c4d) if resource_rules is None else resource_rules
-        editor=ExternalEditor.new(c4d,self.store.root,fps=fps,rules=rules,node_rules=node_rules,assets=assets,resource_rules=local_rules,description_read_types=description_read_types,native_reader_policy=native_reader_policy,native_writer_policy=native_writer_policy,native_call_policy=native_call_policy)
-        self.external_owners[editor.namespace]=ExternalOwner(editor,self.identity)
-        self.external_editors[editor.namespace]=editor
-        return editor.namespace
-    def external_editor(self,key):
-        self._check()
-        return self.external_editors[key]
-    def close_external_editor(self,key):
-        self._check()
-        self.external_editors[key].close()
-        self.external_owners.pop(key).close()
-        del self.external_editors[key]
-        self.bound.discard(key)
-    def agent_jobs(self,*,policy_revision,editor_options=None,permissions=None,principal="local"):
-        """Trusted job service using immutable external document checkpoints."""
-        self._check()
-        import c4d
-        from host.cinema4d.agent_jobs import ExternalCheckpoints,AgentJobs
-        checkpoints=ExternalCheckpoints(c4d,self.store.root/"agent-checkpoints",self.identity,
-            policy_revision=policy_revision,editor_options=editor_options)
-        return AgentJobs(checkpoints,permissions=permissions,principal=principal)
-    def bind_job_mcp(self,key,server,*,policy_revision,principal,permissions):
-        """Trusted embedding must authenticate and bind principal before use."""
-        self._check()
-        if key not in self.external_editors:raise ValueError("external document required")
-        editor=self.external_editors[key]
-        options={"rules":editor.rules,"node_rules":editor.node_rules,
-                 "resource_rules":editor.resource_rules,"description_read_types":editor.description_read_types,"native_reader_policy":editor.native_reader_policy,"native_writer_policy":editor.native_writer_policy,"native_call_policy":editor.native_call_policy,
-                 "assets":{token:path for token,(path,_) in editor.assets.items()}}
-        service=self.agent_jobs(policy_revision=policy_revision,editor_options=options,
-                                permissions=permissions,principal=principal)
-        from host.cinema4d.job_control import JobControl,register
-        control=JobControl(service,editor)
-        register(server,control)
-        return control
-    def inspect_external(self,path):
-        self._check()
-        import c4d
-        from host.cinema4d.external_document import inspect_external
-        return inspect_external(c4d,path)
-    def import_external(self,path):
-        self._check()
-        if len(self.sessions)+len(self.external_editors)>=self.capacity: raise ValueError("session capacity exhausted")
-        from host.cinema4d.scene_owner import SceneOwner
-        key=secrets.token_hex(16)
-        scene_path,receipt_path,preview_path,_=self.store.paths(key)
-        scene=self.scene_type.import_external(key,self.plugin_id,path,scene_path=scene_path,
-            receipt_path=receipt_path,preview_path=preview_path)
         owner=SceneOwner(scene.execute,self.manifest,self.identity,start_sequence=scene.seq)
         self.sessions[key]=(scene,owner)
         return key
@@ -203,12 +132,6 @@ class SceneSessions:
         """One local trusted MCP binding; use only on the document owner thread."""
         self._check()
         if key in self.bound: raise ValueError("session already bound")
-        if key in self.external_editors:
-            if discovery is not None:raise ValueError("managed discovery requires managed scene")
-            from host.cinema4d.external_editor import register
-            register(server,self.external_editors[key],self.external_owners[key])
-            self.bound.add(key)
-            return
         scene,owner=self.sessions[key]
         if owner.closed or scene.closed or scene.transaction is not None: raise ValueError("invalid binding context")
         if discovery is not None and (discovery.scene is not scene or discovery.closed or discovery.namespace!=key):
@@ -293,7 +216,7 @@ class SceneSessions:
         owner.dispatcher.close_session(owner.session)
         owner.closed=True
         if scene.closed or getattr(scene,"discovery_writes_uncheckpointed",False):
-            scene.c4d.documents.KillDocument(scene.doc)
+            scene.release()
             del self.sessions[key]
         else:
             from host.cinema4d.scene_owner import SceneOwner
@@ -318,74 +241,7 @@ class SceneSessions:
         scene,owner=self.sessions[key]
         if key in self.discovery_sessions:raise ValueError("close discovery binding first")
         if not scene.closed or scene.transaction is not None: raise ValueError("scene must be saved before retirement")
-        scene.c4d.documents.KillDocument(scene.doc)
+        scene.release()
         del self.sessions[key]
         self.bound.discard(key)
 
-def verify_managed_sessions(workspace,manifest,identity,plugin_id):
-    """Independent licensed conformance, separate from the 182-call fixture."""
-    sessions=SceneSessions(workspace,manifest,identity,plugin_id)
-    a,b=sessions.open(),sessions.open()
-    def invoke(key,op,*args):
-        seq=sessions.describe(key)["sequence"]+1
-        raw=rpc.scene_request(seq,op,*args)
-        status,result=rpc.scene_response(raw,sessions.execute(key,raw))
-        if status: raise RuntimeError("managed session operation rejected")
-        return result
-    if invoke(a,4,2)!=(1,2,0) or invoke(b,4,3)!=(1,3,0):
-        raise RuntimeError("independent allocation failed")
-    invoke(a,33)
-    invoke(a,5,1,10010,10020,10030)
-    if invoke(b,6,1)!=(10000,10000,10000): raise RuntimeError("cross-session mutation")
-    invoke(a,35)
-    if invoke(a,6,1)!=(10000,10000,10000): raise RuntimeError("session undo failed")
-    invoke(a,5,1,10011,10022,10033)
-    checkpoint=sessions.checkpoint(a)
-    before=sessions.describe(a)["sequence"]
-    sessions.retire(a)
-    resumed=sessions.open(checkpoint)
-    if resumed==a or sessions.describe(resumed)["sequence"]!=before:
-        raise RuntimeError("resumption sequence failed")
-    if invoke(resumed,6,1)!=(10011,10022,10033): raise RuntimeError("resumed transform mismatch")
-    next_id=sessions.describe(resumed)["sequence"]+1
-    if invoke(resumed,4,2)!=(next_id,2,0): raise RuntimeError("resumed allocation identity mismatch")
-    if invoke(b,9,1)!=(1,3,0): raise RuntimeError("other scene changed")
-    for key in (resumed,b):
-        sessions.checkpoint(key)
-        sessions.retire(key)
-    # Real external file, not a previously managed checkpoint.
-    import c4d
-    source=Path(workspace)/"external-source.c4d"
-    doc=c4d.documents.BaseDocument()
-    doc.SetFps(24)
-    obj=c4d.BaseObject(c4d.Ocube)
-    if obj is None: raise RuntimeError("external fixture allocation failed")
-    obj.SetName("Original cube")
-    obj.SetRelPos(c4d.Vector(11,22,33))
-    doc.InsertObject(obj)
-    if not c4d.documents.SaveDocument(doc,str(source),c4d.SAVEDOCUMENTFLAGS_DONTADDTORECENTLIST,c4d.FORMAT_C4DEXPORT):
-        raise RuntimeError("external fixture save failed")
-    sha=digest(source)
-    inspection=sessions.inspect_external(source)
-    if inspection["source_sha256"]!=sha or inspection["objects"][0]["name"]!="Original cube":
-        raise RuntimeError("external inspection mismatch")
-    imported=sessions.import_external(source)
-    info=sessions.describe(imported)
-    if info["objects"][0]["original_name"]!="Original cube" or invoke(imported,6,1)!=(10011,10022,10033):
-        raise RuntimeError("external import mismatch")
-    invoke(imported,5,1,10044,10055,10066)
-    sessions.checkpoint(imported)
-    sessions.retire(imported)
-    if digest(source)!=sha: raise RuntimeError("external source changed")
-    from host.cinema4d.session_broker import verify_network_sessions
-    network=verify_network_sessions(sessions)
-    from host.cinema4d.external_editor import verify_external_editor
-    external_editor=verify_external_editor(c4d,workspace)
-    from host.cinema4d.agent_jobs import verify_agent_jobs,verify_procedural_jobs,verify_joint_jobs,verify_mograph_jobs
-    agent_jobs=verify_agent_jobs(c4d,workspace,identity,render_previews=True)
-    procedural_jobs=verify_procedural_jobs(c4d,workspace,identity)
-    joint_jobs=verify_joint_jobs(c4d,workspace,identity)
-    mograph_jobs=verify_mograph_jobs(c4d,workspace,identity)
-    return {"verified":True,"interleaved_documents":2,"resumed":True,"monotonic_identity":True,
-            "undo_isolated":True,"external_import":True,"external_source_preserved":True,"network":network,
-            "external_editor":external_editor,"agent_jobs":agent_jobs,"procedural_jobs":procedural_jobs,"joint_jobs":joint_jobs,"mograph_jobs":mograph_jobs}

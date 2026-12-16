@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from host.cinema4d.sessions import Checkpoints,restore_expected,SceneSessions,verify_managed_sessions
+from host.cinema4d.sessions import Checkpoints,restore_expected,SceneSessions
 from host.cinema4d import rpc_lab as rpc
 import copy
 
@@ -10,13 +10,14 @@ class FixtureScene:
     def __init__(self,nonce,plugin_id,**kwargs):
         self.__dict__.update(kwargs)
         self.seq=0; self.closed=False; self.transaction=None; self.expected={}; self.materials={}
-        self.doc=object(); self.c4d=SimpleNamespace(documents=SimpleNamespace(KillDocument=lambda doc:None))
+        self.doc=object()
     @classmethod
     def resume(cls,nonce,plugin_id,checkpoint,**kwargs):
         s=cls(nonce,plugin_id,**kwargs)
         s.seq=checkpoint["sequence"]
         s.expected,s.materials=restore_expected(checkpoint)
         return s
+    def release(self):pass
     def edit_state(self): return self.expected,self.materials
     def execute(self,raw):
         op=rpc.scene_validate(raw,self.seq+1)

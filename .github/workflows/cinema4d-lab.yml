@@ -19,7 +19,7 @@ on:
         type: boolean
         default: true
       run_licensed_smoke:
-        description: Run c4dpy on a separately configured licensed self-hosted runner
+        description: Run native acceptance on an existing licensed runner
         type: boolean
         default: false
 permissions:
@@ -81,14 +81,14 @@ jobs:
           $p = Start-Process -FilePath $exe -ArgumentList @('--prefix', ('"' + $prefix + '"'), '--mode', 'unattended', '--unattendedmodeui', 'none') -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Installer returned $($p.ExitCode)" }
           Remove-Item $exe
-          $hostExe = Get-ChildItem $prefix -Recurse -Filter c4dpy.exe | Select-Object -First 1
-          if (-not $hostExe) { throw 'c4dpy.exe not found' }
+          $hostExe = Get-ChildItem $prefix -Recurse -Filter Commandline.exe | Select-Object -First 1
+          if (-not $hostExe) { throw 'Commandline.exe not found' }
           $sdk = Get-ChildItem $prefix -Recurse -Filter sdk.zip | Select-Object -First 1
           @{
             evidence = 'installation_only'
             installer_sha256 = $sha
-            c4dpy_file_version = $hostExe.VersionInfo.FileVersion
-            c4dpy_present = $true
+            commandline_file_version = $hostExe.VersionInfo.FileVersion
+            commandline_present = $true
             bundled_sdk_present = [bool]$sdk
             free_gb = [math]::Round((Get-PSDrive C).Free / 1GB,2)
           } | ConvertTo-Json | Set-Content install-report.json
@@ -403,25 +403,22 @@ jobs:
           path: native-output/
           if-no-files-found: error
   licensed-smoke:
-    if: github.event_name == 'workflow_dispatch' && inputs.run_licensed_smoke == true && github.event.repository.private == true
+    if: github.event_name == 'workflow_dispatch' && inputs.run_licensed_smoke == true && github.event.repository.private == true && github.actor == 'en0ma'
     runs-on: [self-hosted, Windows, X64, cinema4d-licensed]
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Test real host
+      - run: python -m pip install -r host/cinema4d/requirements-mcp.txt
+      - name: Run native-only acceptance
         shell: pwsh
         env:
-          C4DPY: ${{ vars.C4DPY_PATH }}
+          C4D_COMMANDLINE: ${{ vars.C4D_COMMANDLINE_PATH }}
+          C4D_MODULE: ${{ vars.C4D_MODULE_PATH }}
+          C4D_CATALOG: ${{ vars.C4D_SCENE_CATALOG_PATH }}
+          C4D_ARCHIVE: ${{ vars.C4D_SDK_ARCHIVE_PATH }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if (-not $env:C4DPY -or -not (Test-Path $env:C4DPY)) { throw 'Configure C4DPY_PATH on licensed runner' }
-          $env:OMNIBRIDGE_REPORT = Join-Path $pwd 'host-report.json'
-          & $env:C4DPY (Join-Path $pwd 'host/cinema4d/smoke.py')
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $env:OMNIBRIDGE_REPORT)) { throw 'Live host smoke failed' }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cinema4d-live-host-report
-          path: host-report.json
-          if-no-files-found: error
+          python -m host.cinema4d.native_mcp --commandline $env:C4D_COMMANDLINE --module $env:C4D_MODULE --catalog $env:C4D_CATALOG --archive $env:C4D_ARCHIVE --workspace $env:RUNNER_TEMP --confirm-authorized-host --acceptance
+          if ($LASTEXITCODE -ne 0) { throw 'Native-only acceptance failed' }

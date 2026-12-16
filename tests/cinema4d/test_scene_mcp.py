@@ -359,41 +359,6 @@ class SceneTests(unittest.TestCase):
             self.assertEqual(owner.dispatcher.linker.resolve(row["id"],ctx,row["effect"]).strategy,"dynamic_parameter")
         self.assertEqual(owner.execute(raw),rpc.RES.pack(rpc.MAGIC,1,0,3,3,1))
 
-    def test_independent_description_policy(self):
-        from types import SimpleNamespace
-        from host.cinema4d.persistent_scene import discover_reviewed_parameters
-        class Desc:
-            def __init__(self,ident,dtype): self.level=SimpleNamespace(id=ident,dtype=dtype)
-            def GetDepth(self): return 1
-            def __getitem__(self,i): return self.level
-        class Metadata:
-            def __init__(self,hidden=False,editable=None): self.hidden=hidden; self.editable=editable
-            def GetBool(self,key): return self.hidden
-            def GetData(self,key): return self.editable
-        c4d=SimpleNamespace(Osphere=3,PRIM_SPHERE_RAD=10,PRIM_SPHERE_SUB=11,
-                            DTYPE_REAL=1,DTYPE_LONG=2,DESCFLAGS_DESC_NONE=0,DESC_HIDE=3,DESC_EDITABLE=4)
-        specs={"radius":{"object_symbol":"Osphere","sdk_symbol":"PRIM_SPHERE_RAD","native_type":"Float","selector":1},
-               "segments":{"object_symbol":"Osphere","sdk_symbol":"PRIM_SPHERE_SUB","native_type":"Int32","selector":2}}
-        rows=[(Metadata(editable=False),Desc(10,1),None),(Metadata(),Desc(11,2),None),
-              (Metadata(),Desc(99,1),None)]
-        obj=SimpleNamespace(GetType=lambda:3,GetDescription=lambda flags:rows)
-        self.assertEqual(discover_reviewed_parameters(c4d,obj,specs),(3,2))
-        rows[0]=(Metadata(hidden=True),Desc(10,1),None)
-        self.assertEqual(discover_reviewed_parameters(c4d,obj,specs),(2,2))
-        rows.append(rows[1])
-        with self.assertRaises(RuntimeError): discover_reviewed_parameters(c4d,obj,specs)
-
-    def test_independent_nested_cube_components(self):
-        from types import SimpleNamespace
-        from host.cinema4d.persistent_scene import cube_dimension_components
-        api=SimpleNamespace(PRIM_CUBE_LEN=100,VECTOR_X=1,VECTOR_Y=2,VECTOR_Z=3,
-                            DescLevel=lambda x:x,DescID=lambda *args:args)
-        obj={(100,1):100.0,(100,2):200.0,(100,3):300.0}
-        self.assertEqual(cube_dimension_components(api,obj),(100,200,300))
-        for invalid in (float("nan"),-1,0,10001,10.5,True):
-            obj[(100,1)]=invalid
-            with self.assertRaises(RuntimeError): cube_dimension_components(api,obj)
-
     def test_boolean_parameter_wire_and_schema(self):
         from capability_registry.scene_catalog import contracts
         from capability_registry.scene_schema import compile_models

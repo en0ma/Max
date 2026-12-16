@@ -45,7 +45,7 @@ inline bool observe(BaseDocument* doc,std::uint32_t sequence,State& state) {
             ob_scene::ScalarParameter parameter{};
             if(!ob_scene::scalar_parameter(selector,parameter)||object->GetType()!=parameter.kind)continue;
             GeData value;
-            if(!object->GetParameter(ConstDescID(DescLevel(parameter.id)),value,DESCFLAGS_GET::NONE)||
+            if(!object->GetParameter(DescID::Create(DescLevel(parameter.id)),value,DESCFLAGS_GET::NONE)||
                value.GetType()!=(parameter.real?DA_REAL:DA_LONG)||
                !state.add(parameter.real?static_cast<double>(value.GetFloat()):static_cast<double>(value.GetInt32())))return false;
         }

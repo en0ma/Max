@@ -80,7 +80,7 @@ class DiscoverySessionTests(unittest.TestCase):
                 def __init__(self):
                     self.seq=9;self.closed=False;self.transaction=None
                     self.doc=object()
-                    self.c4d=SimpleNamespace(documents=SimpleNamespace(KillDocument=killed.append))
+                    self.release=lambda:killed.append(self.doc)
                 def execute(self,raw):
                     self.seq+=1
                     op=rpc.scene_validate(raw,self.seq)

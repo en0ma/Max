@@ -137,7 +137,7 @@ def city_response(raw,response):
 # Payload: id/type, three unsigned values, two reserved zeros.
 SCENE_CALLS=182
 SCENE_OBJECTS=10
-# Read the same reviewed catalog in the isolated c4dpy and client interpreters.
+# Read the same reviewed catalog in the external protocol interpreters.
 import runpy as _runpy
 _SCENE_CATALOG=_runpy.run_path(str(Path(__file__).resolve().parents[2]/"capability_registry"/"scene_catalog.py"))
 SCENE_MAX=_SCENE_CATALOG["SCENE_LIMIT"]
@@ -309,7 +309,7 @@ def run_exchange(executor,python,*,mcp_info=None,city=False,scene=False,scene_ca
             "client_exit_code":None,"client_stage":None,"client_error_type":None,
             "broker_stage":"listen","broker_error_type":None}
     if scene:
-        # c4dpy and isolated subprocess entrypoints do not guarantee repo sys.path.
+        # isolated subprocess entrypoints do not guarantee repo sys.path.
         root=str(Path(__file__).resolve().parents[2])
         if root not in sys.path: sys.path.insert(0,root)
         from host.cinema4d.scene_owner import SceneOwner
@@ -426,56 +426,6 @@ def run_exchange(executor,python,*,mcp_info=None,city=False,scene=False,scene_ca
             details=child_diagnostics(trace.read(8192))
             report.update({k:v for k,v in details.items() if v is not None})
     return report
-
-def run_live(*,mcp=False,city=False,scene=False):
-    import c4d
-    nonce=os.environ["OMNI_NATIVE_NONCE"]
-    if len(nonce)!=32 or any(ch not in "0123456789abcdef" for ch in nonce):
-        raise ValueError("invalid challenge")
-    plugin_id=int(os.environ["OMNI_PLUGIN_ID"])
-    if scene:
-        import runpy
-        manifest=_SCENE_CATALOG["load_manifest"](os.environ.get("OMNI_SCENE_CATALOG"),os.environ.get("C4D_SDK_ARCHIVE"))
-        import hashlib
-        binaries=list(Path(os.environ["OMNI_MODULE_PATH"]).rglob("omnibridge_probe*.xdl64"))
-        if len(binaries)!=1: raise ValueError("ambiguous module identity")
-        with binaries[0].open("rb") as f: binary_hash=hashlib.file_digest(f,"sha256").hexdigest()
-        identity=(manifest["sdk_archive_sha256"],str(c4d.GetC4DVersion()),binary_hash)
-        # Exercise real concurrent document and checkpoint resumption before
-        # the independent full-scene acceptance sequence.
-        from host.cinema4d.sessions import verify_managed_sessions
-        with tempfile.TemporaryDirectory(prefix="omni-managed-scenes-") as workspace:
-            managed=verify_managed_sessions(workspace,manifest,identity,plugin_id)
-        executor=runpy.run_path(str(Path(__file__).with_name("persistent_scene.py")))["LiveScene"](nonce,plugin_id)
-        from host.cinema4d.preview import read_png, png_bytes_receipt
-        def preview_bytes():
-            raw=read_png(os.environ["OMNI_PREVIEW_PNG"])
-            receipt=executor.preview
-            if receipt is None or png_bytes_receipt(raw,receipt["width"],receipt["height"])!=receipt: raise ValueError("preview changed")
-            return raw
-        report=run_exchange(executor.execute,os.environ["OMNI_RPC_CLIENT_PYTHON"],mcp_info={"host":"Cinema 4D","version":c4d.GetC4DVersion(),"pid":os.getpid()},scene=True,scene_catalog=manifest,scene_identity=identity,preview_bytes=preview_bytes)
-        report["managed_sessions"]=managed
-        return report
-    def execute(raw):
-        if city:
-            import runpy
-            return runpy.run_path(str(Path(__file__).with_name("city_scene.py")))["execute"](raw,nonce,plugin_id)
-        # No scene objects cross the thread boundary. This document is disposable.
-        doc=c4d.documents.BaseDocument()
-        cube=c4d.BaseObject(c4d.Ocube)
-        if cube is None: raise RuntimeError("cube allocation failed")
-        tag="OmniBridge RPC Challenge "+nonce+" "+raw.hex()
-        cube.SetName(tag)
-        doc.InsertObject(cube)
-        c4d.documents.InsertBaseDocument(doc)
-        c4d.CallCommand(plugin_id)
-        name=cube.GetName()
-        prefix="OmniBridge RPC Response "+nonce+" "
-        if not name.startswith(prefix) or len(name)!=len(prefix)+2*(len(raw)//REQ.size)*RES.size:
-            raise RuntimeError("missing native response")
-        return bytes.fromhex(name[len(prefix):])
-    info={"host":"Cinema 4D","version":c4d.GetC4DVersion(),"pid":os.getpid()} if mcp else None
-    return run_exchange(execute,os.environ["OMNI_RPC_CLIENT_PYTHON"],mcp_info=info,city=city)
 
 if __name__=="__main__" and sys.argv[1:]==["--client"]:
     try:

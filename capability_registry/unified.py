@@ -9,14 +9,13 @@ import hashlib
 import json
 from capability_registry.linker import ID
 from capability_registry.scene_catalog import contracts as managed_contracts
-from capability_registry.external_catalog import contracts as external_contracts
 from capability_registry.composition import composition_catalog
 
-def catalog(native=None,*,external=None):
+def catalog(native=None):
     native=managed_contracts() if native is None else native
     out=[]
     seen=set()
-    for scope,rows in (("managed",native+composition_catalog(native)),("external",external_contracts() if external is None else external)):
+    for scope,rows in (("managed",native+composition_catalog(native)),):
         for row in rows:
             if not ID.fullmatch(row["id"]) or row["id"] in seen or row.get("runtime_enabled") is not False:
                 raise ValueError("duplicate or enabled operational capability")
@@ -26,10 +25,10 @@ def catalog(native=None,*,external=None):
             contract.pop("syntax_symbols_observed",None)
             digest=hashlib.sha256(json.dumps(contract,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
             out.append({**copy.deepcopy(row),"document_mode":scope,"contract_sha256":digest,
-                        "execution_strategy":row.get("execution_strategy","sdk_python" if scope=="external" else "registered_command"),
+                        "execution_strategy":row.get("execution_strategy","registered_command"),
                         "runtime_enabled":False})
     return {"schema_version":2,"runtime_enabled":False,"capabilities":sorted(out,key=lambda r:r["id"])}
 
 def select(inventory,mode):
-    if mode not in ("managed","external"): raise ValueError("unknown document mode")
+    if mode!="managed": raise ValueError("unknown document mode")
     return [r for r in inventory["capabilities"] if r["document_mode"]==mode]

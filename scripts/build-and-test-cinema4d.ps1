@@ -17,8 +17,8 @@ if ($PluginId -notmatch '^[1-9][0-9]{0,8}$' -or
     $ModuleId -notmatch '^[a-z][a-z0-9]*(\.[a-z][a-z0-9_]*){2,}$') { throw 'Invalid or duplicate module/plugin identifiers' }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $app = (Resolve-Path -LiteralPath $Cinema4D).Path
-$exe = Join-Path $app 'c4dpy.exe'
-if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'c4dpy.exe not found' }
+$exe = Join-Path $app 'Commandline.exe'
+if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Commandline.exe not found' }
 if (-not $SdkArchive) {
     $archive = Get-ChildItem -LiteralPath $app -Recurse -File -Filter sdk.zip | Select-Object -First 1
     if (-not $archive) { throw 'Supply an official matching SDK archive with -SdkArchive' }
@@ -90,23 +90,17 @@ Copy-Item $binary.Directory.FullName (Join-Path $plugins 'omnibridge_probe') -Re
 } | ConvertTo-Json | Set-Content (Join-Path $work 'build-summary.json')
 Write-Host "Build output: $work"
 if ($BuildOnly) { return }
-$names = @('OMNI_C4DPY','OMNI_MODULE_PATH','OMNI_PLUGIN_ID','OMNI_AUTHORIZED_DEVICE')
-$saved = @{}
-foreach ($name in $names) { $saved[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
+# Native acceptance: generate the SDK-bound catalog with ordinary Python.
+$index = Join-Path $work 'syntax'
+$catalog = Join-Path $work 'scene-catalog.json'
+Push-Location $repo
 try {
-    $env:OMNI_C4DPY = $exe
-    $env:OMNI_MODULE_PATH = $plugins
-    $env:OMNI_PLUGIN_ID = $PluginId
-    $env:OMNI_AUTHORIZED_DEVICE = 'true'
-    Push-Location $repo
-    try {
-        python -m host.cinema4d.existing_host
-        $code = $LASTEXITCODE
-        if (Test-Path existing-host-summary.json) {
-            Move-Item existing-host-summary.json (Join-Path $work 'existing-host-summary.json') -Force
-        }
-        if ($code -ne 0) { throw 'Live integration did not pass; inspect existing-host-summary.json' }
-    } finally { Pop-Location }
-} finally {
-    foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name,$saved[$name],'Process') }
-}
+    python -m pip install --disable-pip-version-check -r host/cinema4d/requirements-mcp.txt tree-sitter==0.25.2 tree-sitter-cpp==0.23.4
+    if ($LASTEXITCODE -ne 0) { throw 'Tooling dependencies failed' }
+    python -m research_sdk.inventory --archive $zip --out $index
+    if ($LASTEXITCODE -ne 0) { throw 'SDK inventory failed' }
+    python -m capability_registry.scene_catalog --index (Join-Path $index 'syntax-index.private.json') --archive $zip --out $catalog
+    if ($LASTEXITCODE -ne 0) { throw 'SDK catalog failed' }
+    python -m host.cinema4d.native_mcp --commandline $exe --module $plugins --catalog $catalog --archive $zip --workspace $work --confirm-authorized-host --acceptance
+    if ($LASTEXITCODE -ne 0) { throw 'Native-only acceptance failed' }
+} finally { Pop-Location }

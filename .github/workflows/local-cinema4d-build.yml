@@ -84,8 +84,8 @@ jobs:
           $sha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
           $p = Start-Process -FilePath $exe -ArgumentList @('--prefix', ('"' + $prefix + '"'), '--mode', 'unattended', '--unattendedmodeui', 'none') -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Installer returned $($p.ExitCode)" }
-          $hostExe = Get-ChildItem $prefix -Recurse -Filter c4dpy.exe | Select-Object -First 1
-          if (-not $hostExe) { throw 'c4dpy.exe not found' }
+          $hostExe = Get-ChildItem $prefix -Recurse -Filter Commandline.exe | Select-Object -First 1
+          if (-not $hostExe) { throw 'Commandline.exe not found' }
           $sdk = Get-ChildItem $prefix -Recurse -Filter sdk.zip | Select-Object -First 1
           if (-not $sdk) { throw 'Bundled official SDK archive missing' }
           $sdkDigest = (Get-FileHash -LiteralPath $sdk.FullName -Algorithm SHA256).Hash
@@ -94,12 +94,12 @@ jobs:
             evidence = 'installation_only'
             installer_sha256 = $sha
             sdk_sha256 = $sdkDigest
-            c4dpy_file_version = $hostExe.VersionInfo.FileVersion
-            c4dpy_present = $true
+            commandline_file_version = $hostExe.VersionInfo.FileVersion
+            commandline_present = $true
             bundled_sdk_present = $true
             free_gb = [math]::Round((Get-PSDrive C).Free / 1GB,2)
           } | ConvertTo-Json | Set-Content install-report.json
-          "OMNI_C4DPY=$($hostExe.FullName)" >> $env:GITHUB_ENV
+          "OMNI_COMMANDLINE=$($hostExe.FullName)" >> $env:GITHUB_ENV
           "C4D_SDK_ARCHIVE=$($sdk.FullName)" >> $env:GITHUB_ENV
       - name: Save signed downloaded installer
         if: steps.installer_cache.outputs.cache-hit != 'true'
@@ -142,7 +142,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $out = Join-Path $env:RUNNER_TEMP 'local-omni-build'
-          ./scripts/build-and-test-cinema4d.ps1 -Cinema4D (Split-Path $env:OMNI_C4DPY) -SdkArchive $env:C4D_SDK_ARCHIVE -OutputDirectory $out -BuildOnly
+          ./scripts/build-and-test-cinema4d.ps1 -Cinema4D (Split-Path $env:OMNI_COMMANDLINE) -SdkArchive $env:C4D_SDK_ARCHIVE -OutputDirectory $out -BuildOnly
           $report = Get-Content (Join-Path $out 'build-summary.json') -Raw | ConvertFrom-Json
           $binaries = @(Get-ChildItem (Join-Path $out 'plugins') -Recurse -File -Filter 'omnibridge_probe*.xdl64')
           if ($binaries.Count -ne 1) { throw 'Expected exactly one compiled OmniBridge plugin' }
