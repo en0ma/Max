@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import zipfile
 
-from auto_discovery.synthesize import IDENT, TYPES, NAME, HEADER, spelling, result_declarator, native_type, candidate_class, class_priority
+from auto_discovery.synthesize import conditional_access_unknown,IDENT, TYPES, NAME, HEADER, spelling, result_declarator, native_type, candidate_class, class_priority
 
 MUTATION_NAME=re.compile(r"^Set[A-Za-z0-9_]+$")
 INPUTS = {
@@ -83,7 +83,7 @@ def records(raw,root,header):
                 access=spelling(raw,child).strip().rstrip(":")
                 continue
             if child.type.startswith("preproc_"):
-                access="unknown"
+                if conditional_access_unknown(child):access="unknown"
                 continue
             if child.type not in ("field_declaration","declaration","function_definition") or access!="public" or child.has_error:
                 continue

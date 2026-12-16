@@ -8,7 +8,7 @@ from collections import defaultdict
 from pathlib import PurePosixPath
 import re
 import zipfile
-from auto_discovery.synthesize import HEADER,IDENT,NAME,spelling,candidate_class,native_type
+from auto_discovery.synthesize import conditional_access_unknown,HEADER,IDENT,NAME,spelling,candidate_class,native_type
 from parameter_synthesis.synthesize import parse_arg
 from capability_registry.registry import key_for
 
@@ -33,7 +33,9 @@ def classes_and_rows(raw,root,header):
         for child in body.named_children:
             if child.type=="access_specifier":
                 access=spelling(raw,child).strip().rstrip(":");continue
-            if child.type.startswith("preproc_"):access="unknown";continue
+            if child.type.startswith("preproc_"):
+                if conditional_access_unknown(child):access="unknown"
+                continue
             if access!="public" or child.has_error or child.type not in ("field_declaration","declaration","function_definition"):continue
             if any(x.type in ("storage_class_specifier","attribute_declaration","attribute_specifier","explicit_function_specifier") for x in child.named_children):continue
             typ=child.child_by_field_name("type");decl=child.child_by_field_name("declarator")

@@ -26,7 +26,9 @@ def reviews():
 def prelink(archive):
     with archive.open("rb") as f:digest=hashlib.file_digest(f,"sha256").hexdigest()
     rows={r["signature"]:r for r in plan(archive)[0]}
-    if GETTER not in rows or SETTER not in rows:raise ValueError("acceptance SDK signatures absent")
+    if GETTER not in rows or SETTER not in rows:
+        missing=[s for s in (GETTER,SETTER) if s not in rows]
+        raise ValueError("acceptance SDK signatures absent: "+", ".join(missing))
     reader=describe(rows[GETTER]);writer=describe_mutation(rows[SETTER])
     if reader is None or writer is None:raise ValueError("acceptance SDK codecs absent")
     manifest={"schema_version":1,"archive_sha256":digest,"reviews":reviews()}

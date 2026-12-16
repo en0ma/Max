@@ -30,6 +30,28 @@ class NativeBatchTests(unittest.TestCase):
             with self.assertRaises(ValueError):render_batch([rows[0],rows[0]])
             with self.assertRaises(ValueError):render_batch([{**rows[0],"signature":"wrong"}])
 
+    def test_conditional_nonaccess_members_preserve_public_visibility(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive=Path(tmp)/"sdk.zip"
+            with zipfile.ZipFile(archive,"w") as z:
+                z.writestr("cinema.framework/source/fixture.h", """class BaseObject {
+public:
+#if PLATFORM
+void Other();
+#endif
+Vector GetFrozenPos() const;
+void SetFrozenPos(const Vector& v);
+#if PRIVATE
+private:
+#endif
+Int32 GetUncertain() const;
+public:
+Int32 GetCertain() const;
+};""")
+            rows,_=plan(archive)
+            methods={r["source"]["method"] for r in rows}
+            self.assertEqual(methods,{"GetFrozenPos","SetFrozenPos","GetCertain"})
+
     def test_required_acceptance_signature_selection(self):
         from binding_codegen.discovery_acceptance import GETTER,SETTER,prelink
         from binding_codegen.native_batch import select_window

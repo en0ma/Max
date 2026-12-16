@@ -74,6 +74,15 @@ def candidate_class(raw,node,name):
         parent=parent.parent
     return True
 
+def conditional_access_unknown(node):
+    pending=list(node.named_children)
+    while pending:
+        child=pending.pop()
+        if child.type=="access_specifier":return True
+        if child.type not in ("class_specifier","struct_specifier","union_specifier","function_definition"):
+            pending.extend(child.named_children)
+    return False
+
 def class_records(source,root,header):
     """Extract only direct, error-free members with visible access labels."""
     stack=[root]
@@ -96,7 +105,7 @@ def class_records(source,root,header):
                 access=spelling(source,child).strip().rstrip(":")
                 continue
             if child.type.startswith("preproc_"):
-                access="unknown"
+                if conditional_access_unknown(child):access="unknown"
                 continue
             if child.type not in ("field_declaration","declaration","function_definition"):
                 continue

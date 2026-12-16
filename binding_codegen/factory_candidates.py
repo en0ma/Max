@@ -8,7 +8,7 @@ from collections import defaultdict
 from pathlib import PurePosixPath
 import re
 import zipfile
-from auto_discovery.synthesize import HEADER,IDENT,candidate_class,spelling,native_type
+from auto_discovery.synthesize import conditional_access_unknown,HEADER,IDENT,candidate_class,spelling,native_type
 from parameter_synthesis.synthesize import INPUTS,parse_arg
 
 FACTORY=re.compile(r"(?:Alloc|Create)[A-Za-z0-9_]*")
@@ -26,7 +26,9 @@ def records(raw,root,header):
         for child in body.named_children:
             if child.type=="access_specifier":
                 access=spelling(raw,child).strip().rstrip(":");continue
-            if child.type.startswith("preproc_"):access="unknown";continue
+            if child.type.startswith("preproc_"):
+                if conditional_access_unknown(child):access="unknown"
+                continue
             if access!="public" or child.has_error or child.type not in ("field_declaration","declaration","function_definition"):continue
             static=[spelling(raw,x).strip() for x in child.named_children if x.type=="storage_class_specifier"]
             if static!=["static"]:continue
