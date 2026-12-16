@@ -72,3 +72,5 @@ Shared hierarchical membership paths now re-resolve borrowed list leases through
 A distinct flagged-link custom-data codec joins the common typed wire and GeData path. Ordered IDs, flags and metadata are copied and verified independently on reopen, with deletion guards for referenced resources. Full arbitrary custom containers and unrestricted link-list membership edits remain outside the verified scope.
 
 Generated borrowed object bindings now use reviewed managed receiver/result families and live-tree identity resolution. Shared animation observation compares numeric key values, exact times, tangents and interpolation on save/reopen, with bounded counts. Nonnumeric animation data needs a typed observer; no handwritten animation invocation route added.
+
+Generated material/BaseList2D managed resource resolution is installed through compiled review policies. Shared GeData observation handles bounded data-key payloads and recursively supported container/flagged link metadata. Unknown custom plugin values and unresolved links fail closed; structural edits to nonempty opaque entry data still require a reviewed codec.

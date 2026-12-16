@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 #include "omni_curve_observation.h"
+#include "omni_gedata_observation.h"
 
 namespace omni::native_artifacts {
 namespace fs=std::filesystem;
@@ -58,6 +59,19 @@ inline bool observe(BaseDocument* doc,std::uint32_t sequence,State& state) {
     if(!state.add(doc->GetTime().Get())||!state.add(static_cast<double>(tree.count))||
        !state.add(tree.identity(root->GetDown())))return false;
     std::size_t key_budget=8192;
+    std::size_t data_budget=65536;
+    auto resolve=[&](const BaseList2D* target){
+        for(std::uint32_t id=1;id<=tree.nodes.size();++id){
+            if(tree.contains(id)&&static_cast<const BaseList2D*>(tree.nodes[id-1])==target)return id;
+            if(materials.find(id)&&static_cast<const BaseList2D*>(materials.find(id))==target)return id;
+        }
+        return std::uint32_t{0};
+    };
+    auto observe_data=[&](const CKey* key,std::vector<double>& tokens){
+        gedata_observation::Snapshot snapshot;
+        if(!gedata_observation::value(key->GetGeData(),doc,resolve,snapshot)||snapshot.tokens.size()>data_budget)return false;
+        data_budget-=snapshot.tokens.size();tokens=std::move(snapshot.tokens);return true;
+    };
     for(std::uint32_t id=1;id<=tree.nodes.size();++id) {
         auto* object=tree.nodes[id-1];
         if(!object)continue;
@@ -94,11 +108,17 @@ inline bool observe(BaseDocument* doc,std::uint32_t sequence,State& state) {
             const DescID parameter=DescID::Create(DescLevel(PRIM_SPHERE_RAD,DTYPE_REAL,0));
             if(kind!=3||track!=object->FindCTrack(parameter)||track->GetNext())return false;
             curve_observation::Track observed;
-            if(!curve_observation::collect(track,observed,key_budget)||!observed.curve_present||observed.keys.size()>241||
+            if(!curve_observation::collect(track,observed,key_budget,observe_data)||!observed.curve_present||observed.keys.size()>241||
                !state.add(observed.category)||!state.add(observed.before)||!state.add(observed.after)||
                !state.add(observed.evaluation)||!state.add(static_cast<double>(observed.keys.size())))return false;
             for(const auto& key:observed.keys) {
-                if(!curve_observation::append_time(key.time,state)||!curve_observation::append_time(key.left,state)||
+                if(!curve_observation::append_time(key.time,state)||!state.add(key.data_key?1:0))return false;
+                if(key.data_key){
+                    if(!state.add(static_cast<double>(key.data.size())))return false;
+                    for(auto token:key.data)if(!state.add(token))return false;
+                    continue;
+                }
+                if(!curve_observation::append_time(key.left,state)||
                    !curve_observation::append_time(key.right,state)||
                    !state.add(key.value)||!state.add(key.left_value)||!state.add(key.right_value)||
                    !state.add(key.interpolation))return false;

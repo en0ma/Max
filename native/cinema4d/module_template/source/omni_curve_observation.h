@@ -29,8 +29,12 @@ struct Key {
     double left_value=0;
     double right_value=0;
     Int32 interpolation=0;
+    bool data_key=false;
+    std::vector<double> data;
     bool equal(const Key& other)const {
         const auto near=[](double a,double b){return std::isfinite(a)&&std::isfinite(b)&&std::abs(a-b)<=1e-7+1e-12*std::abs(a);};
+        if(data_key!=other.data_key)return false;
+        if(data_key)return time==other.time&&data==other.data;
         return time==other.time&&left==other.left&&right==other.right&&interpolation==other.interpolation&&
             near(value,other.value)&&near(left_value,other.left_value)&&near(right_value,other.right_value);
     }
@@ -49,7 +53,8 @@ struct Track {
         return true;
     }
 };
-inline bool collect(const CTrack* track,Track& out,std::size_t& budget){
+template<class ObserveData>
+inline bool collect(const CTrack* track,Track& out,std::size_t& budget,ObserveData observe_data){
     if(!track)return false;
     out={};
     out.category=track->GetTrackCategory();
@@ -63,13 +68,20 @@ inline bool collect(const CTrack* track,Track& out,std::size_t& budget){
     if(count<0||count>512||static_cast<std::size_t>(count)>budget)return false;
     // Data/plugin key payloads need their own exact codec. Do not project
     // them as numeric values and pretend that state was independently seen.
-    if(count&&out.category!=CTRACK_CATEGORY_VALUE)return false;
+    if(count&&out.category!=CTRACK_CATEGORY_VALUE&&out.category!=CTRACK_CATEGORY_DATA)return false;
     budget-=static_cast<std::size_t>(count);
     for(Int32 i=0;i<count;++i){
         const auto* key=curve->GetKey(i);
         if(!key)return false;
         Key row;
         row.time=key->GetTime();
+        if(!std::isfinite(row.time.Get()))return false;
+        if(out.category==CTRACK_CATEGORY_DATA){
+            row.data_key=true;
+            if(!observe_data(key,row.data)||row.data.empty()||row.data.size()>4096)return false;
+            out.keys.push_back(std::move(row));
+            continue;
+        }
         row.left=key->GetTimeLeft();
         row.right=key->GetTimeRight();
         row.value=key->GetValue();
@@ -80,5 +92,8 @@ inline bool collect(const CTrack* track,Track& out,std::size_t& budget){
         out.keys.push_back(std::move(row));
     }
     return true;
+}
+inline bool collect(const CTrack* track,Track& out,std::size_t& budget){
+    return collect(track,out,budget,[](const CKey*,std::vector<double>&){return false;});
 }
 }

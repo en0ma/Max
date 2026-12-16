@@ -13,6 +13,7 @@ struct BaseTime {
 };
 enum class CCURVE {CURVE};
 constexpr Int32 CTRACK_CATEGORY_VALUE=1;
+constexpr Int32 CTRACK_CATEGORY_DATA=2;
 struct CKey {
     BaseTime time{1,24};
     BaseTime left{-1,48};
@@ -61,6 +62,13 @@ int main(){
     assert(collect(&track,b,budget)&&!a.equal(b));
     track.category=7;
     assert(!collect(&track,b,budget));
+    track.category=CTRACK_CATEGORY_DATA;
+    budget=2;
+    assert(!collect(&track,b,budget));
+    budget=2;
+    assert(collect(&track,a,budget,[](const CKey*,std::vector<double>& out){out={1,65};return true;}));
+    assert(collect(&track,b,budget,[](const CKey*,std::vector<double>& out){out={1,66};return true;}));
+    assert(!a.equal(b));
     track.curve=nullptr;
     assert(collect(&track,b,budget)&&!b.curve_present);
     Sink first,second;

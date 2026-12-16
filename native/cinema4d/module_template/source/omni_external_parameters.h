@@ -11,6 +11,7 @@ class ParameterOwner {
         std::uint32_t link_target=0;
         native_call::FlaggedLinks links{};
         bool empty_link_data=false;
+        std::vector<double> link_snapshot;
     };
     std::vector<Edit> edits;
     static std::string path_for(const DescID& id){
@@ -51,6 +52,11 @@ class ParameterOwner {
         }
         return native_call::valid_links(out);
     }
+    static bool link_snapshot(const GeData& data,const Scope& scope,const BaseDocument* doc,std::vector<double>& out){
+        gedata_observation::Snapshot snapshot;
+        if(!gedata_observation::value(data,doc,[&](const BaseList2D* p){return scope.identity(p);},snapshot))return false;
+        out=std::move(snapshot.tokens);return true;
+    }
     static bool empty_link_data(const GeData& data){
         if(data.GetType()!=CUSTOMDATATYPE_INEXCLUDE_LIST)return false;
         const auto* list=data.GetCustomDataType<InExcludeData>();
@@ -82,6 +88,15 @@ class ParameterOwner {
             if(!target||!target->object)return false;
             if(same_members)list->SetFlags(static_cast<Int32>(i),wanted.flags[i]);
             else if(!list->InsertObject(target->node,wanted.flags[i]))return false;
+        }
+        if(same_members){
+            const auto* original=before.GetCustomDataType<InExcludeData>();
+            for(Int32 i=0;i<static_cast<Int32>(old.count);++i){
+                gedata_observation::Snapshot a,b;
+                auto resolve=[&](const BaseList2D* p){return scope.identity(p);};
+                if(!gedata_observation::container(original->GetData(i),doc,resolve,a)||
+                   !gedata_observation::container(list->GetData(i),doc,resolve,b)||a.tokens!=b.tokens)return false;
+            }
         }
         native_call::FlaggedLinks copied;
         return copy_links(desired,scope,doc,copied)&&native_call::same_links(wanted,copied)&&
@@ -288,6 +303,8 @@ public:
                 native_call::FlaggedLinks actual_links;
                 if(!copy_links(actual,scope,e->node->GetDocument(),actual_links)||!native_call::same_links(edit.links,actual_links)||
                    (edit.empty_link_data&&!empty_link_data(actual)))return false;
+                std::vector<double> observed;
+                if(!link_snapshot(actual,scope,e->node->GetDocument(),observed)||observed!=edit.link_snapshot)return false;
             }else if(!same(dtype,edit.value,actual))return false;
         }
         return true;
@@ -336,6 +353,7 @@ public:
            !target->node->GetParameter(current_id,actual,DESCFLAGS_GET::NONE))return Status::failed;
         std::uint32_t link_target=0;
         native_call::FlaggedLinks links;
+        std::vector<double> snapshot;
         if(dtype==DTYPE_BASELISTLINK){
             if(actual.GetType()!=DA_ALIASLINK)return Status::failed;
             const auto* desired_node=desired.GetLink(document);
@@ -346,12 +364,14 @@ public:
         }else if(dtype==CUSTOMDATATYPE_INEXCLUDE_LIST){
             if(!copy_links(actual,live,document,links)||!native_call::same_links(std::get<native_call::FlaggedLinks>(r.arguments[1]),links)||
                (empty_data&&!empty_link_data(actual)))return Status::failed;
+            std::vector<double> expected;
+            if(!link_snapshot(desired,live,document,expected)||!link_snapshot(actual,live,document,snapshot)||expected!=snapshot)return Status::failed;
         }else if(!same(dtype,desired,actual))return Status::failed;
         const bool linked=dtype==DTYPE_BASELISTLINK||dtype==CUSTOMDATATYPE_INEXCLUDE_LIST;
         for(auto& edit:edits)if(edit.receiver==r.receiver&&edit.path==path){
-            edit.value=linked?GeData():actual;edit.dtype=dtype;edit.link_target=link_target;edit.links=links;edit.empty_link_data=empty_data;out=true;return Status::ok;
+            edit.value=linked?GeData():actual;edit.dtype=dtype;edit.link_target=link_target;edit.links=links;edit.empty_link_data=empty_data;edit.link_snapshot=std::move(snapshot);out=true;return Status::ok;
         }
-        edits.push_back({r.receiver,path,linked?GeData():actual,dtype,link_target,links,empty_data});
+        edits.push_back({r.receiver,path,linked?GeData():actual,dtype,link_target,links,empty_data,std::move(snapshot)});
         out=true;return Status::ok;
     }
 };

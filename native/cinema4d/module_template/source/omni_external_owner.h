@@ -173,6 +173,13 @@ struct Observation {
     bool collect(BaseDocument* doc,const Scope& scope){
         rows.clear();std::size_t budget=262144;
         std::size_t key_budget=8192;
+        std::size_t data_budget=65536;
+        auto resolve=[&](const BaseList2D* p){return scope.identity(p);};
+        auto observe_data=[&](const CKey* key,std::vector<double>& tokens){
+            gedata_observation::Snapshot snapshot;
+            if(!gedata_observation::value(key->GetGeData(),doc,resolve,snapshot)||snapshot.tokens.size()>data_budget)return false;
+            data_budget-=snapshot.tokens.size();tokens=std::move(snapshot.tokens);return true;
+        };
         fps=doc->GetFps();seconds=doc->GetTime().Get();
         if(!std::isfinite(seconds)||fps<=0)return false;
         for(const auto& item:scope.entries){
@@ -193,7 +200,7 @@ struct Observation {
             for(auto* track=item.node->GetFirstCTrack();track;track=track->GetNext()){
                 if(row.track_ids.size()>=1024)return false;
                 curve_observation::Track observed;
-                if(!curve_observation::collect(track,observed,key_budget))return false;
+                if(!curve_observation::collect(track,observed,key_budget,observe_data))return false;
                 row.track_ids.push_back(track->GetDescriptionID());
                 row.tracks.push_back(std::move(observed));
             }
