@@ -243,6 +243,7 @@ public:
 #include "omni_external_structure.h"
 #include "omni_external_simulation.h"
 #include "omni_external_nested_lists.h"
+#include "omni_external_modeling.h"
 namespace omni::external {
 class Owner {
     BaseDocument* doc;
@@ -253,6 +254,7 @@ class Owner {
     StructureOwner structure;
     TagOwner tags;
     NestedLists nested;
+    modeling::Owner modeling_owner;
     bool cache_changed=false;
     bool ready=false;
     bool saved=false;
@@ -321,7 +323,7 @@ class Owner {
         if(saved||evaluated()||!cache_changed||!tags.baked()||structure.pending()||tags.pending()||nested.pending()||!tags.verify_caches(scope))return false;
         Observation before;
         Observation after;
-        if(!before.collect(doc,scope)||!graphs.verify(scope)||!parameters.verify(scope))return false;
+        if(!before.collect(doc,scope)||!graphs.verify(scope)||!parameters.verify(scope)||!modeling_owner.verify(scope))return false;
         const auto temp=directory/"cache-staged.c4d";
         const auto target=directory/"external-cached.c4d";
         if(fs::exists(temp)||fs::is_symlink(temp)||fs::exists(target)||fs::is_symlink(target))return false;
@@ -334,7 +336,7 @@ class Owner {
         Scope check;
         if(!check.collect(loaded)||!check.align(scope)||!after.collect(loaded,check)||!before.equal(after)||
             doc->GetMinTime()!=loaded->GetMinTime()||doc->GetMaxTime()!=loaded->GetMaxTime()||
-            !tags.verify_caches(check)||!graphs.verify(check)||!parameters.verify(check))return false;
+            !tags.verify_caches(check)||!graphs.verify(check)||!parameters.verify(check)||!modeling_owner.verify(check))return false;
         Scope live;
         if(!live.collect(doc,&scope)||!live.same_members(scope)||!tags.verify_caches(live))return false;
         std::vector<double> expected;
@@ -347,7 +349,7 @@ class Owner {
         Observation before;
         Observation after;
         Observation current;
-        if(saved||cache_changed||structure.pending()||tags.pending()||nested.pending()||!before.collect(doc,scope)||!graphs.verify(scope)||!parameters.verify(scope))return false;
+        if(saved||cache_changed||structure.pending()||tags.pending()||nested.pending()||!before.collect(doc,scope)||!graphs.verify(scope)||!parameters.verify(scope)||!modeling_owner.verify(scope))return false;
         const auto temp=directory/"external-staged.c4d";
         const auto target=directory/"external-result.c4d";
         if(fs::exists(temp)||fs::is_symlink(temp)||fs::exists(target)||fs::is_symlink(target))return false;
@@ -357,10 +359,10 @@ class Owner {
         auto* loaded=LoadDocument(path,SCENEFILTER::OBJECTS|SCENEFILTER::MATERIALS,nullptr);
         if(!loaded)return false;
         Scope reloaded;
-        const bool same=reloaded.collect(loaded)&&reloaded.align(scope)&&after.collect(loaded,reloaded)&&before.equal(after)&&graphs.verify(reloaded)&&parameters.verify(reloaded);
+        const bool same=reloaded.collect(loaded)&&reloaded.align(scope)&&after.collect(loaded,reloaded)&&before.equal(after)&&graphs.verify(reloaded)&&parameters.verify(reloaded)&&modeling_owner.verify(reloaded);
         BaseDocument::Free(loaded);
         Scope live;
-        if(!same||!live.collect(doc,&initial)||!initial.same_members(live)||!current.collect(doc,live)||!before.equal(current)||!graphs.verify(live)||!parameters.verify(live))return false;
+        if(!same||!live.collect(doc,&initial)||!initial.same_members(live)||!current.collect(doc,live)||!before.equal(current)||!graphs.verify(live)||!parameters.verify(live)||!modeling_owner.verify(live))return false;
         fs::rename(temp,target);saved=true;return true;
     }
 public:
@@ -368,7 +370,7 @@ public:
     bool valid()const{return ready;}
     bool complete()const{return saved;}
     Status invoke(const typed_wire::Request& r,Result& out){
-        if(!GeIsMainThread()||!ready||saved)return Status::failed;
+        if(!GeIsMainThread()||!ready||saved||!modeling_owner.valid())return Status::failed;
         const auto* policy=find(r.identity());
         Scope scope;
         if(!scope.collect(doc,&initial)||!initial.same_members(scope))return Status::failed;
@@ -398,6 +400,10 @@ public:
 #endif
         }
         const auto method=policy->method;
+        if(method==Method::modeling_command){
+            if(evaluated()||cache_changed||structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
+            return modeling_owner.invoke(doc,scope,r,out,[&]{graphs.invalidate();tags.invalidate();nested.invalidate();});
+        }
         if(NestedLists::factory_method(method)){
             if(evaluated()||cache_changed||structure.pending()||tags.pending())return Status::invalid_arguments;
             tags.invalidate();

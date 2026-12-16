@@ -2,7 +2,7 @@
 // Generated from capability_registry/external.py.
 #include <string_view>
 namespace omni::external {
-enum class Method { first_object, first_material, down, next_object, up, next_material, get_type, get_name, set_name, get_pos, set_pos, get_rot, set_rot, get_scale, set_scale, save_copy, get_time, set_time, get_graph, graph_root, graph_id, graph_kind, graph_find, graph_ports, graph_get_real, graph_set_real, graph_child_at, graph_connectable, graph_connect, graph_wires, get_fps, evaluate, polygonize, abs_pos, graph_create_empty, graph_asset_at, graph_add_child, description_at, parameter_get, parameter_set, graph_remove, graph_group, plugin_at, alloc_object, alloc_material, insert_object, insert_material, remove_element, free_object, free_material, first_tag, next_tag, cache_message, alloc_tag, insert_tag, free_tag, alloc_shader, free_shader, insert_shader, first_shader, next_shader, alloc_track, free_track, insert_track, first_track, next_track, track_description, shader_down, insert_under };
+enum class Method { first_object, first_material, down, next_object, up, next_material, get_type, get_name, set_name, get_pos, set_pos, get_rot, set_rot, get_scale, set_scale, save_copy, get_time, set_time, get_graph, graph_root, graph_id, graph_kind, graph_find, graph_ports, graph_get_real, graph_set_real, graph_child_at, graph_connectable, graph_connect, graph_wires, get_fps, evaluate, polygonize, abs_pos, graph_create_empty, graph_asset_at, graph_add_child, description_at, parameter_get, parameter_set, graph_remove, graph_group, plugin_at, alloc_object, alloc_material, insert_object, insert_material, remove_element, free_object, free_material, first_tag, next_tag, cache_message, alloc_tag, insert_tag, free_tag, alloc_shader, free_shader, insert_shader, first_shader, next_shader, alloc_track, free_track, insert_track, first_track, next_track, track_description, shader_down, insert_under, modeling_command };
 struct Policy { std::string_view id; Method method; };
 inline constexpr Policy policies[]={
     {"ob:5b9a6f2df8545144839665e645f79965",Method::first_object},
@@ -74,6 +74,7 @@ inline constexpr Policy policies[]={
     {"ob:2984d20d0a40bc166e9a4db0f8d87ffd",Method::track_description},
     {"ob:da9488770a09b3d5611b1444cb42c048",Method::shader_down},
     {"ob:9dcc1889f470b596abbb95a450d44681",Method::insert_under},
+    {"ob:b673c2f9e1e827defb769434e8ff0e24",Method::modeling_command},
 };
 inline const Policy* find(std::string_view id) {for(const auto& p:policies)if(p.id==id)return &p;return nullptr;}
 }

@@ -2,6 +2,8 @@
 import math
 import re
 from capability_registry.external import rows
+from capability_registry.modeling_commands import COMMANDS,request as modeling_request
+from host.cinema4d.native_wire import IndexBufferArgument,RealBufferArgument
 from host.cinema4d.native_wire import ResourceArgument,ResourceArrayArgument,Int64Argument,TimeArgument,Utf8Argument,FlaggedLinksArgument,valid_time,text_bytes,utf8_bytes
 from host.cinema4d.native_checkpoints import digest
 from capability_registry.scene_catalog import SCENE_LIMIT
@@ -35,6 +37,10 @@ ARG={"description_message":{"type":"string","const":"MSG_DESCRIPTION_COMMAND"},"
      "graph_array":{"type":"array","minItems":1,"maxItems":16,"uniqueItems":True,"items":{"type":"string"}},
      "description_index":{"type":"integer","minimum":0,"maximum":511},"none_flags":{"type":"integer","const":0},
      "desc_path":{"type":"string","maxLength":94,"pattern":"^"+PATH+"$"},"parameter_value":PARAMETER_VALUE}
+ARG.update({"modeling_symbol":{"type":"string","enum":list(COMMANDS)},
+    "modeling_mode":{"type":"string","enum":["all","polygon"]},
+    "modeling_selection":{"type":"array","items":{"type":"integer","minimum":0,"maximum":65535},"maxItems":4096,"uniqueItems":True},
+    "modeling_settings":{"type":"object","additionalProperties":{"type":["boolean","integer","number"]}}})
 RESULT={"plugin_type":{"type":["integer","null"]},"description":{"oneOf":[{"type":"null"},{"type":"object","properties":{"path":{"type":"string"},"label":{"type":"string"}},"required":["path","label"],"additionalProperties":False}]},
         "parameter_value":PARAMETER_VALUE,"optional_text":{"type":["string","null"]},"text":{"type":"string"},"int32":{"type":"integer"},"resource":{"type":["string","null"]},
         "void":{"type":"null"},"vector":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
@@ -84,6 +90,10 @@ class ExternalSession:
             if row["method"]=="graph_group":row["execution_constraint"]="selected live sibling nodes at any editable depth; journaled crossing wires require separate route verification"
             if row["method"]=="graph_remove":row["execution_constraint"]="editable nested node; subtree and affected journal entries removed; root is protected"
             if row["method"]=="graph_wires":row["result_projection"]="SDK value wire mode, not the full Wires struct"
+            if row["method"]=="modeling_command":
+                row["native_command_policies"]=COMMANDS
+                row["execution_constraint"]="In-place native modeling; static tagless triangle/quad polygon leaf; explicit selection and settings; fail closed on uncertain mutation"
+                row["verification_scope"]="Native geometry readback, command postconditions and independently reopened mesh comparison"
             self.rows[row["id"]]=row
     @property
     def seq(self):return self.worker.sequence
@@ -129,6 +139,9 @@ class ExternalSession:
         if row["method"]=="polygonize" and not self.evaluated:raise ValueError("evaluation required before polygonized export")
         values=args["arguments"]
         if type(values) is not list or len(values)!=len(row["arguments"]):raise ValueError("external argument arity")
+        if row["method"]=="modeling_command":
+            modeling_request(*values)
+            return ident,args
         for k,v in zip(row["arguments"],values):
             if k=="description_message":valid=type(v) is str and v=="MSG_DESCRIPTION_COMMAND"
             elif k=="text":text_bytes(v);valid=True
@@ -211,6 +224,9 @@ class ExternalSession:
     def invoke(self,ident,args):
         ident,args=self.prepare(ident,args);row=self.rows[ident]
         values=[self.encode_scoped_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"tag"},v)) if k=="tag_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"shader"},v)) if k in ("shader_or_null","shader_ref") and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
+        if row["method"]=="modeling_command":
+            command,mode,selection,settings=args["arguments"]
+            values=[command,0 if mode=="all" else 1,IndexBufferArgument(tuple(selection)),RealBufferArgument(tuple(modeling_request(command,mode,selection,settings)))]
         status,result=self.worker.exchange_contextual(ident,self.receiver(row,args["receiver_id"]),values)
         if status!="verified":return {"status":status}
         codec=row["result_type"]

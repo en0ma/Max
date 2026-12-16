@@ -207,7 +207,8 @@ SPECS = [
 {"method":"next_track","signature":"CTrack::GetNext() const -> CTrack*","receiver":"track","effect":"read","args":[],"result":"resource"},
 {"method":"track_description","signature":"CTrack::GetDescriptionID() const -> const DescID&","receiver":"track","effect":"read","args":[],"result":"text"},
 {"method":"shader_down","signature":"BaseShader::GetDown() -> BaseShader*","receiver":"shader","effect":"read","args":[],"result":"resource"},
-{"method":"insert_under","signature":"GeListNode::InsertUnder(GeListNode*) -> void","receiver":"detached_shader","effect":"write","args":["shader_ref"],"result":"resource"}
+{"method":"insert_under","signature":"GeListNode::InsertUnder(GeListNode*) -> void","receiver":"detached_shader","effect":"write","args":["shader_ref"],"result":"resource"},
+{"method":"modeling_command","signature":"SendModelingCommand(Int32,ModelingCommandData&) -> Bool","receiver":"object","effect":"write","args":["modeling_symbol","modeling_mode","modeling_selection","modeling_settings"],"result":"bool"}
 ]
 
 def rows():
