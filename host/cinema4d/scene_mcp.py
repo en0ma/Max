@@ -169,6 +169,10 @@ def register(server,session,manifest=None,*,start_sequence=0,namespace=None,disc
             prepared.append((native,frame,member["key"],values,member["runtime_guards"]))
         return row,prepared
 
+    def discovery_frames(row,args):
+        count=getattr(discovery,"frame_count",None)
+        return count(row["id"],args) if count else 1
+
     def preflight(prepared):
         """Validate known frames and all expanded transitions/budgets."""
         if closed: raise ValueError("scene closed")
@@ -181,11 +185,11 @@ def register(server,session,manifest=None,*,start_sequence=0,namespace=None,disc
         for outer,steps in prepared:
             if outer.get("requires_transaction") and not predicted:
                 raise Rejected("write composition requires active transaction")
-            for row,frame,_,_,_ in steps:
+            for row,frame,_,values,_ in steps:
                 if row["id"] in discovered:
                     if predicted:raise Rejected("discovery read inside predicted transaction")
                     discovery.reserve(1)
-                    next_seq+=1
+                    next_seq+=discovery_frames(row,values)
                     if next_seq+1>RPC["SCENE_MAX"]:raise ValueError("scene request budget reserved for cleanup")
                     continue
                 op=row["opcode"]
@@ -209,14 +213,15 @@ def register(server,session,manifest=None,*,start_sequence=0,namespace=None,disc
             try:discovery.prepare(row["id"],args)
             except ValueError as exc:raise Rejected("discovery arguments rejected") from exc
             try:
+                expected=sequence+discovery_frames(row,args)
                 result=session.invoke_discovery(row["id"],args)
                 observed=discovery.scene.seq
-                if result["status"]=="verified" and observed==sequence+1:
+                if result["status"]=="verified" and observed==expected:
                     sequence=observed
                     if row.get("terminal"):
                         closed=True;session.close()
                     return result["result"],[]
-                if result["status"] in ("invalid_arguments","no_verified_route","unknown_capability") and observed in (sequence,sequence+1):
+                if result["status"] in ("invalid_arguments","no_verified_route","unknown_capability") and sequence<=observed<=expected:
                     sequence=observed
                     raise Rejected("discovery rejected")
                 raise RuntimeError("discovery execution uncertain")

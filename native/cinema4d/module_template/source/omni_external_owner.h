@@ -367,6 +367,7 @@ class Owner {
     TagOwner tags;
     NestedLists nested;
     modeling::Owner modeling_owner;
+    modeling::MeshUpload upload;
     bool cache_changed=false;
     bool ready=false;
     bool saved=false;
@@ -484,6 +485,10 @@ public:
     Status invoke(const typed_wire::Request& r,Result& out){
         if(!GeIsMainThread()||!ready||saved||!modeling_owner.valid())return Status::failed;
         const auto* policy=find(r.identity());
+        if(upload.pending()&&(!policy||(policy->method!=Method::alloc_polygon&&policy->method!=Method::resize_polygon))){
+            upload.reset();
+            return Status::invalid_arguments;
+        }
         Scope scope;
         if(!scope.collect(doc,&initial)||!initial.same_members(scope))return Status::failed;
         if(!policy){
@@ -524,9 +529,24 @@ public:
             if(evaluated()||cache_changed||structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
             return modeling_owner.write_points(doc,scope,r,out,[&]{graphs.invalidate();tags.invalidate();nested.invalidate();});
         }
-        if(method==Method::resize_polygon){
-            if(evaluated()||cache_changed||structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
-            return modeling_owner.resize(doc,scope,r,out,[&]{graphs.invalidate();tags.invalidate();nested.invalidate();});
+        if(method==Method::alloc_polygon||method==Method::resize_polygon){
+            const auto* entry=scope.get(r.receiver);
+            const bool allocate=method==Method::alloc_polygon;
+            if(evaluated()||cache_changed||structure.pending()||tags.pending()||nested.pending()||
+               (allocate?r.receiver!=document_receiver:(!entry||!entry->object||entry->object->GetType()!=Opolygon))){
+                upload.reset();return Status::invalid_arguments;
+            }
+            modeling::MeshInput input;
+            const auto state=upload.accept(r,mesh_topology::observation_limit,input);
+            if(state==modeling::Upload::rejected)return Status::invalid_arguments;
+            if(state==modeling::Upload::pending){
+                out=std::array<std::int32_t,1>{static_cast<std::int32_t>(r.sequence)};
+                return Status::ok;
+            }
+            auto invalidate=[&]{graphs.invalidate();tags.invalidate();nested.invalidate();};
+            if(!allocate)return modeling_owner.resize(doc,scope,r,input,out,invalidate);
+            invalidate();
+            return structure.allocate_mesh(input,out);
         }
         if(method==Method::modeling_command){
             if(evaluated()||cache_changed||structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;

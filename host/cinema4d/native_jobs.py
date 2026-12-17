@@ -41,7 +41,12 @@ def refs(value,known,depth=0):
         else:
             for child in value.values():refs(child,known,depth+1)
     elif type(value) is list:
-        if len(value)>4096:raise ValueError("native job array budget")
+        if len(value)>4096:
+            # Large mesh buffers have no nested references. The aggregate
+            # serialized job budget and the method-specific codec still apply.
+            if len(value)>MAX_JSON//2 or any(type(x) not in (int,float) for x in value):
+                raise ValueError("native job array budget")
+            return
         for child in value:refs(child,known,depth+1)
 
 def resolve(value,results,document=None):

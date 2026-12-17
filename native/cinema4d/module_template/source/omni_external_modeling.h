@@ -376,16 +376,15 @@ public:
         return status;
     }
     template<class Invalidate>
-    Status resize(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r,Result& out,Invalidate invalidate){
+    Status resize(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r,const MeshInput& input,Result& out,Invalidate invalidate){
         if(poisoned||!GeIsMainThread())return Status::failed;
         const auto* entry=scope.get(r.receiver);
         if(!entry||!entry->object||entry->object->GetType()!=Opolygon)return Status::invalid_receiver;
         auto* mesh=static_cast<PolygonObject*>(entry->object);
-        MeshInput input;
         std::vector<double> before;
         // Require a clean component state for complete topology replacement;
         // callers must not silently discard hidden/selected or tagged data.
-        if(!input.parse(r)||mesh->GetDocument()!=doc||!editable(mesh)||!geometry(mesh,before)||!verify(scope)||
+        if(mesh->GetDocument()!=doc||!editable(mesh)||!geometry(mesh,before)||!verify(scope)||
            !mesh->GetPointS()||mesh->GetPointS()->GetCount()||!mesh->GetPolygonS()||mesh->GetPolygonS()->GetCount()||
            !mesh->GetEdgeS()||mesh->GetEdgeS()->GetCount()||!mesh->GetPointH()||mesh->GetPointH()->GetCount()||
            !mesh->GetPolygonH()||mesh->GetPolygonH()->GetCount()||!mesh->GetEdgeH()||mesh->GetEdgeH()->GetCount()||

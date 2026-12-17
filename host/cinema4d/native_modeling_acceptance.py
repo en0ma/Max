@@ -218,22 +218,29 @@ def run_face_edits(call,doc):
     return rows
 
 def run_large_selection(call,doc):
-    # One 32x32 grid fits in the original wire buffers. The SDK creates
-    # the larger mesh. Read all selected points and reuse them in one call.
-    points=[float(v) for y in range(33) for x in range(33) for v in (x,y,0)]
-    faces=[]
-    for y in range(32):
-        for x in range(32):
-            a=33*y+x
-            faces.extend((a,a+1,a+34,a+33))
-    owned=value(call,"alloc_polygon",doc,1089,1024,points,faces)
+    # Both allocation and replacement span multiple OB03 requests.
+    def grid(n):
+        points=[float(v) for y in range(n+1) for x in range(n+1) for v in (x,y,0)]
+        faces=[]
+        for y in range(n):
+            for x in range(n):
+                a=(n+1)*y+x
+                faces.extend((a,a+1,a+n+2,a+n+1))
+        return (n+1)**2,n*n,points,faces
+    owned=value(call,"alloc_polygon",doc,*grid(38))
     mesh=value(call,"insert_object",doc,owned,None,None,False,True)
     call("set_name",mesh,"Native large selection",True)
+    replacement=grid(40)
+    if value(call,"resize_polygon",mesh,*replacement) is not True:
+        raise RuntimeError("chunked mesh resize failed")
+    observed=observe_result(call,mesh)[0]
+    if observed["points"]!=replacement[2] or observed["polygons"]!=replacement[3]:
+        raise RuntimeError("chunked mesh readback mismatch")
     if value(call,"modeling_command",mesh,"MCOMMAND_SUBDIVIDE","all",[],{
             "MDATA_SUBDIVIDE_SUB":1,"MDATA_SUBDIVIDE_SIMPLESUB":1,"MDATA_SUBDIVIDE_HYPER":False}) is not True:
         raise RuntimeError("native selection fixture subdivision failed")
     count=value(call,"mesh_point_count",mesh)
-    if count!=4225 or value(call,"modeling_command",mesh,"MCOMMAND_SELECTINVERSE","point",[],{})!={"count":count,"mode":"point"}:
+    if count!=6561 or value(call,"modeling_command",mesh,"MCOMMAND_SELECTINVERSE","point",[],{})!={"count":count,"mode":"point"}:
         raise RuntimeError("unexpected native large selection count")
     for offset in range(0,count,4095):
         page=value(call,"mesh_selection_slice",mesh,"point",offset,4095)

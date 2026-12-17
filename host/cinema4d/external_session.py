@@ -48,10 +48,15 @@ PAGED_SELECTION = {"type":"object","properties":{
 ARG.update({"component_mode":COMPONENT,"selection_page_size":{"type":"integer","minimum":1,"maximum":BULK_LIMIT-1}})
 ARG.update({"mesh_offset":INDEX,"mesh_slice_count":{"type":"integer","minimum":1,"maximum":4096}})
 ARG.update({"mesh_write_coordinates":{"type":"array","minItems":3,"maxItems":4095,"items":{"type":"number","minimum":-1e7,"maximum":1e7}}})
-ARG.update({"mesh_points":{"type":"integer","minimum":3,"maximum":1365},
-    "mesh_faces":{"type":"integer","minimum":1,"maximum":1024},
-    "mesh_coordinates":{"type":"array","minItems":9,"maxItems":4095,"items":{"type":"number","minimum":-1e7,"maximum":1e7}},
-    "mesh_indices":{"type":"array","minItems":4,"maxItems":4096,"items":{"type":"integer","minimum":0,"maximum":1364}}})
+MESH_BUDGET = 2*1024*1024
+MAX_POINTS = (MESH_BUDGET-17)//3
+MAX_FACES = (MESH_BUDGET-20)//6
+POINTS_PER_FRAME = BULK_LIMIT//3
+FACES_PER_FRAME = BULK_LIMIT//4
+ARG.update({"mesh_points":{"type":"integer","minimum":3,"maximum":MAX_POINTS},
+    "mesh_faces":{"type":"integer","minimum":1,"maximum":MAX_FACES},
+    "mesh_coordinates":{"type":"array","minItems":9,"maxItems":3*MAX_POINTS,"items":{"type":"number","minimum":-1e7,"maximum":1e7}},
+    "mesh_indices":{"type":"array","minItems":4,"maxItems":4*MAX_FACES,"items":{"type":"integer","minimum":0,"maximum":MAX_POINTS-1}}})
 ARG.update({"modeling_symbol":{"type":"string","enum":list(COMMANDS)},
     "modeling_mode":{"type":"string","enum":["all",*COMPONENT_MODES]},
     "modeling_selection":{"oneOf":[SELECTION,{"const":"current"}]},
@@ -123,7 +128,8 @@ class ExternalSession:
                 row["execution_constraint"]="Use current point/face count before slicing; component indices expire when topology changes; no native pointers returned"
             if row["method"] in ("alloc_polygon","resize_polygon"):
                 row["native_symbols"]=["PolygonObject::Alloc" if row["method"]=="alloc_polygon" else "PolygonObject::ResizeObject","GetPointW","GetPolygonW","Message","GetPointR","GetPolygonR"]
-                row["result_projection"]="Complete counted point/triangle-quad buffers with native readback; allocation returns a detached lease"
+                row["result_projection"]="Complete point and triangle/quad buffers with automatic chunking. Allocation returns a detached lease."
+                row["execution_constraint"]="11 + 3*points + 6*faces <= 2097152. The host reserves all frames before upload. Resize requires a clean static mesh."
                 row["verification_scope"]="Exact geometry dimensions, finite coordinates and valid triangle/quad indices; independent scene reopen after insertion"
             if row["method"]=="modeling_description":
                 row["native_command_policies"]=COMMANDS
@@ -254,7 +260,7 @@ class ExternalSession:
         return [offset,RealBufferArgument(tuple(float(v) for v in values))]
     @staticmethod
     def mesh_values(points,faces,coordinates,indices):
-        if type(points) is not int or not 3<=points<=1365 or type(faces) is not int or not 1<=faces<=1024:
+        if type(points) is not int or points<3 or type(faces) is not int or faces<1 or 11+3*points+6*faces>MESH_BUDGET:
             raise ValueError("native mesh dimensions")
         if type(coordinates) is not list or len(coordinates)!=3*points or not all(type(v) in (int,float) and -1e7<=v<=1e7 and math.isfinite(v) for v in coordinates):
             raise ValueError("native mesh coordinate buffer")
@@ -263,7 +269,30 @@ class ExternalSession:
         for i in range(0,len(indices),4):
             a,b,c,d=indices[i:i+4]
             if len({a,b,c})!=3 or d in (a,b):raise ValueError("degenerate native polygon indices")
-        return [points,faces,RealBufferArgument(tuple(float(v) for v in coordinates)),IndexBufferArgument(tuple(indices))]
+    def frame_count(self,ident,args):
+        if self.rows[ident]["method"] not in ("alloc_polygon","resize_polygon"):return 1
+        points,faces=args["arguments"][:2]
+        return max((points+POINTS_PER_FRAME-1)//POINTS_PER_FRAME,(faces+FACES_PER_FRAME-1)//FACES_PER_FRAME)
+
+    def mesh_exchange(self,ident,receiver,args):
+        points,faces,coordinates,indices=args["arguments"]
+        frames=self.frame_count(ident,args)
+        if self.seq+frames>=SCENE_LIMIT:raise ValueError("insufficient native mesh upload budget")
+        for page in range(frames):
+            po=min(points,page*POINTS_PER_FRAME)
+            fo=min(faces,page*FACES_PER_FRAME)
+            xyz=coordinates[3*po:3*(po+POINTS_PER_FRAME)]
+            ids=indices[4*fo:4*(fo+FACES_PER_FRAME)]
+            values=[points,faces,RealBufferArgument(tuple(map(float,xyz))),IndexBufferArgument(tuple(ids))]
+            if frames>1:values.extend((po,fo))
+            expected=self.seq+1
+            status,result=self.worker.exchange_contextual(ident,receiver,values)
+            if status!="verified":return status,result
+            if self.seq!=expected:raise RuntimeError("native mesh sequence mismatch")
+            if page+1<frames and (len(result)!=1 or type(result[0]) is not int or result[0]!=expected):
+                raise RuntimeError("native mesh staging acknowledgement")
+        return status,result
+
     @staticmethod
     def valid_parameter(item):
         if type(item) is not dict or set(item)!={"kind","value"}:return False
@@ -313,8 +342,6 @@ class ExternalSession:
     def invoke(self,ident,args):
         ident,args=self.prepare(ident,args);row=self.rows[ident]
         values=[self.encode_scoped_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"tag"},v)) if k=="tag_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"shader"},v)) if k in ("shader_or_null","shader_ref") and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
-        if row["method"] in ("alloc_polygon","resize_polygon"):
-            values=self.mesh_values(*args["arguments"])
         if row["method"]=="mesh_point_write":
             values=self.point_write_values(*args["arguments"])
         if row["method"]=="modeling_command":
@@ -323,7 +350,11 @@ class ExternalSession:
             values=[command,("all",*COMPONENT_MODES).index(mode),indices,RealBufferArgument(tuple(modeling_request(command,mode,selection,settings)))]
         if row["method"]=="mesh_selection_slice":
             values[0]=1+COMPONENT_MODES.index(values[0])
-        status,result=self.worker.exchange_contextual(ident,self.receiver(row,args["receiver_id"]),values)
+        receiver=self.receiver(row,args["receiver_id"])
+        if row["method"] in ("alloc_polygon","resize_polygon"):
+            status,result=self.mesh_exchange(ident,receiver,args)
+        else:
+            status,result=self.worker.exchange_contextual(ident,receiver,values)
         if status!="verified":return {"status":status}
         codec=row["result_type"]
         if row["method"]=="modeling_command" and COMMANDS[args["arguments"][0]]["post"]=="detached_polygon":
