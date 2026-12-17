@@ -143,6 +143,49 @@ class AdvancedModelingTests(unittest.TestCase):
             with self.assertRaises(ValueError):allocate(xyz,"LINEAR")
         with self.assertRaises(ValueError):allocate([0]*6,"UNKNOWN")
 
+    def test_live_identifiers_across_receivers(self):
+        path="1000:19:0"
+        for field in ("CAMERA_FOCUS","LIGHT_BRIGHTNESS","PRIM_TEXT_TEXT","ID_BASEOBJECT_REL_POSITION"):
+            self.worker.reply=path+"|"+field
+            self.assertEqual(self.call("description_at",{"identifier_at":4095},0),{"path":path,"identifier":field})
+            self.assertEqual(self.worker.last,["identifier_at:4095",0])
+            self.assertEqual(self.call("description_at","ident:"+field,0)["path"],path)
+            self.assertEqual(self.worker.last,["ident:"+field,0])
+        self.worker.reply=path+"|"
+        self.assertIsNone(self.call("description_at",{"identifier_at":0},0)["identifier"])
+        for bad in ("ident:","ident:"+89*"x","ident:X|Y","ident:π",4096,True,
+                    {"identifier_at":False},{"identifier_at":4096},{"identifier_at":1,"other":1}):
+            with self.assertRaises(ValueError):self.call("description_at",bad,0)
+
+    def test_track_component_transport(self):
+        path="903:23:0"
+        self.worker.reply=ResourceArgument(0x70000001)
+        for index,component in enumerate("xyz"):
+            self.call("alloc_track",{"path":path,"component":component})
+            self.assertEqual(self.worker.last,[path,index])
+        for bad in ("",{},{"path":path},{"path":path,"component":"w"},{"path":"bad","component":"x"},
+                    {"path":path,"component":"y","extra":1}):
+            with self.assertRaises(ValueError):self.call("alloc_track",bad)
+
+    def test_spline_profiles(self):
+        self.worker.reply=ResourceArgument(0x40000001)
+        def allocate(profile,kind="BEZIER"):
+            return self.session.invoke(self.methods["alloc_spline"],{"receiver_id":self.worker.namespace+":document","arguments":[profile,kind]})
+        points=[0,0,0,10,0,0,0,10,0,20,0,0,30,0,0]
+        segments=[{"count":3,"closed":True},{"count":2,"closed":False}]
+        profile=dict(points=points,segments=segments,handles=list(range(30)))
+        allocate(profile)
+        self.assertEqual(self.worker.last,[RealBufferArgument(tuple(points)),"BEZIER",
+                         IndexBufferArgument((3,1,2,0)),RealBufferArgument(tuple(range(30)))])
+        allocate(dict(points=points[:9],segments=segments[:1]),"LINEAR")
+        self.assertEqual(self.worker.last[-1],IndexBufferArgument((3,1)))
+        allocate(dict(points=[0]*2046,segments=[{"count":682,"closed":True}],handles=[0]*4092))
+        with self.assertRaises(ValueError):allocate(profile,"LINEAR")
+        for change in (dict(segments=[]),dict(segments=segments[:1]),dict(extra=0),dict(handles=[0]*27),
+                       dict(handles=[0]*29+[math.inf]),dict(segments=[dict(count=5,closed=1)]),
+                       dict(segments=[dict(count=2,closed=True),segments[0]])):
+            with self.assertRaises(ValueError):allocate({**profile,**change})
+
     def test_kernel_operands_and_factory_names(self):
         self.assertTrue(self.call("mesh_create_ngon",[4,9,6,2,7]))
         self.assertEqual(self.worker.last,[IndexBufferArgument((4,9,6,2,7))])

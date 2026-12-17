@@ -16,6 +16,12 @@
 #include "c4d_objects/description/oremesh.h"
 #endif
 namespace omni::external::modeling {
+inline bool spline_primitive(Int32 type){
+#define OMNI_IS_SPLINE(id) if(type==id)return true;
+    OMNI_SPLINE_PRIMITIVES(OMNI_IS_SPLINE)
+#undef OMNI_IS_SPLINE
+    return false;
+}
 // Make Editable may consume its input. Current State to Object may build
 // caches and return native polygon clones. Both run on a self-contained
 // clone in a temporary document, never on the live source.
@@ -170,6 +176,10 @@ class ClosedSource {
         }else if(type==Oinstance){
             valid=!node->GetDown()&&!node->GetFirstTag()&&ordinary_instance(node)&&
                 follow(node,INSTANCEOBJECT_LINK,depth,false);
+        }else if(spline_primitive(type)){
+            valid=node->GetUp()&&!node->GetDown()&&!node->GetFirstTag()&&
+                (node->GetUp()->GetType()==Oextrude||node->GetUp()->GetType()==Olathe||
+                 node->GetUp()->GetType()==Osweep||node->GetUp()->GetType()==Oloft);
         }else if(type==Ospline){
             valid=!node->GetDown()&&!node->GetFirstTag()&&static_cast<SplineObject*>(node)->GetPointCount()>1;
         }else if(primitive_source(type)||type==Opolygon){
@@ -187,7 +197,7 @@ class ClosedSource {
             }
             valid=children(node,depth,false,count)&&count==1;
         }else if(type==Oloft||type==Olathe||type==Osweep||type==Oextrude){
-            for(auto* child=node->GetDown();child;child=child->GetNext())if(child->GetType()!=Ospline)return false;
+            for(auto* child=node->GetDown();child;child=child->GetNext())if(child->GetType()!=Ospline&&!spline_primitive(child->GetType()))return false;
             valid=children(node,depth,false,count)&&
                 (type==Oloft?count>=2:type==Osweep?(count==2||count==3):count==1);
         }else if(type==Osds||type==Oboole||type==Obooleangenerator||type==Onull||
@@ -200,7 +210,7 @@ class ClosedSource {
     }
 public:
     ClosedSource(BaseDocument* owner,const Scope& members):doc(owner),scope(members){}
-    bool accepts(BaseObject* source){return source&&source->GetType()!=Ospline&&
+    bool accepts(BaseObject* source){return source&&!spline_primitive(source->GetType())&&source->GetType()!=Ospline&&
         source->GetType()!=Osplinedeformer&&!deformer(source)&&visit(source,0);}
     bool linked()const{return !links.empty()||!guides.empty()||animated;}
     bool needs_animation()const{return animated;}

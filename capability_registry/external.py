@@ -1,8 +1,14 @@
 """External document native acceptance contracts. No automatic admission."""
 from capability_registry.registry import key_for
 
+SPLINE_PRIMITIVES=(
+    "Osplineprofile","Osplineflower","Osplinetext","Osplinenside","Ospline4side","Osplinecircle",
+    "Osplinearc","Osplinecissoid","Osplinecycloid","Osplinehelix","Osplinerectangle","Osplinestar","Osplinecogwheel",
+)
+
 OBJECT_TYPES=(
-    "Onull","Ocube","Osphere","Ocone","Ocylinder","Oplane","Otorus","Odisc","Otube","Opyramid",
+    *SPLINE_PRIMITIVES,
+    "Onull","Ocamera","Olight","Ocube","Osphere","Ocone","Ocylinder","Oplane","Otorus","Odisc","Otube","Opyramid",
     "Ocapsule","Oplatonic","Ooiltank","Osinglepoly","Oinstance","Osds","Oboole","Obooleangenerator",
     "Osymmetry","Osymmetrygenerator","Oremesh","Oarray","Oloft","Olathe","Osweep","Oextrude",
     "Obend","Obulge","Oshear","Otaper","Otwist","Osplinedeformer","Ospherify","Owrap","Omelt",
@@ -207,7 +213,7 @@ SPECS = [
 {"method":"insert_shader","signature":"BaseList2D::InsertShader(BaseShader*,BaseShader*) -> void","receiver":"element","effect":"write","args":["detached_ref","shader_or_null"],"result":"resource"},
 {"method":"first_shader","signature":"BaseList2D::GetFirstShader() const -> BaseShader*","receiver":"element","effect":"read","args":[],"result":"resource"},
 {"method":"next_shader","signature":"BaseShader::GetNext() -> BaseShader*","receiver":"shader","effect":"read","args":[],"result":"resource"},
-{"method":"alloc_track","signature":"CTrack::Alloc(BaseList2D*,const DescID&) static -> CTrack*","receiver":"element","effect":"write","args":["desc_path"],"result":"resource"},
+{"method":"alloc_track","signature":"CTrack::Alloc(BaseList2D*,const DescID&) static -> CTrack*","receiver":"element","effect":"write","args":["track_path"],"result":"resource"},
 {"method":"free_track","signature":"CTrack::Free(CTrack*&) static -> void","receiver":"document","effect":"write","args":["detached_ref"],"result":"void"},
 {"method":"insert_track","signature":"BaseList2D::InsertTrackSorted(CTrack*) -> void","receiver":"element","effect":"write","args":["detached_ref"],"result":"resource"},
 {"method":"first_track","signature":"BaseList2D::GetFirstCTrack() const -> const CTrack*","receiver":"element","effect":"read","args":[],"result":"resource"},
@@ -243,6 +249,7 @@ def rows():
 def generated_header():
     out="#pragma once\n// Generated from capability_registry/external.py.\n#include <string_view>\nnamespace omni::external {\nenum class Method { "
     out=out.replace("namespace omni::external", "#define OMNI_MODELING_OBJECT_TYPES(X) "+" ".join(f"X({name})" for name in OBJECT_TYPES)+"\nnamespace omni::external")
+    out=out.replace("namespace omni::external", "#define OMNI_SPLINE_PRIMITIVES(X) "+" ".join(f"X({name})" for name in SPLINE_PRIMITIVES)+"\nnamespace omni::external")
     out+=", ".join(s["method"] for s in SPECS)+" };\nstruct Policy { std::string_view id; Method method; };\ninline constexpr Policy policies[]={\n"
     for s in SPECS:
         out+='    {"'+key_for(s["signature"])+'",Method::'+s["method"]+'},\n'

@@ -1,6 +1,7 @@
 #pragma once
 // Generic native description/GeData adapters. Included after external Scope.
 #include "customgui_inexclude.h"
+#include "omni_description_selector.h"
 #if __has_include("description/oremesh.h")
 #include "description/oremesh.h"
 #include "description/obend.h"
@@ -238,7 +239,7 @@ class ParameterOwner {
         bool matched=false;
         std::size_t visited=0;
         while(guard.desc->GetNext(guard.cursor,&info,id,group)){
-            if(visited++>=512)return Lookup::failed;
+            if(visited++>=description_selector::limit)return Lookup::failed;
             if(path_for(id)!=path)continue;
             if(matched||!info)return Lookup::failed;
             matched=true;
@@ -254,16 +255,18 @@ class ParameterOwner {
         if(r.count!=2||!valid_arg<Int32>(r.arguments[1])||std::get<Int32>(r.arguments[1])!=0)return Status::invalid_arguments;
         Int32 index=-1;
         Int32 symbol=0;
+        description_selector::Query query;
         if(valid_arg<TextValue>(r.arguments[0])){
             const auto& name=std::get<TextValue>(r.arguments[0]).value;
             if(node->GetType()==Obend&&name=="BENDOBJECT_STRENGTH")symbol=BENDOBJECT_STRENGTH;
             else if(node->GetType()==Oremesh&&name=="ID_REMESH_GUIDE_SPLINES")symbol=ID_REMESH_GUIDE_SPLINES;
             else if(node->GetType()==Oremesh&&name=="ID_REMESHALGORITHM")symbol=ID_REMESHALGORITHM;
-            else return Status::invalid_arguments;
+            else if(!query.parse(name))return Status::invalid_arguments;
+            else index=query.index;
         }else{
             if(!valid_arg<Int32>(r.arguments[0]))return Status::invalid_arguments;
             index=std::get<Int32>(r.arguments[0]);
-            if(index<0||index>=512)return Status::invalid_arguments;
+            if(index<0||index>=description_selector::limit)return Status::invalid_arguments;
         }
         omni::DescriptionGuard guard;
         if(!guard.desc||!node->GetDescription(guard.desc,DESCFLAGS_DESC::NONE))return Status::failed;
@@ -274,20 +277,28 @@ class ParameterOwner {
         DescID group;
         Int32 visited=0;
         Int32 visible=0;
+        std::string match;
         while(guard.desc->GetNext(guard.cursor,&info,id,group)){
-            if(visited++>=512)return Status::failed;
+            if(visited++>=description_selector::limit)return Status::failed;
             if(!info||info->GetBool(DESC_HIDE)||id.GetDepth()<1||(!supported(id[id.GetDepth()-1].dtype)&&!(buttons&&id.GetDepth()==1&&id[0].dtype==DTYPE_BUTTON&&(id[0].id==RIGIDBODY_PBD_DO_CALCULATE||id[0].id==RIGIDBODY_PBD_DELCACHE))))continue;
             auto path=path_for(id);
             if(path.empty()||path.size()>=TextValue::max_size)continue;
-            if(index<0?(id.GetDepth()!=1||id[0].id!=symbol):visible++!=index)continue;
-            const auto label=omni::convert_text(info->GetString(DESC_NAME));
+            if(!query.ident.empty()){
+                const auto key=omni::convert_text(info->GetString(DESC_IDENT));
+                if(key.kind!=omni::ValueKind::text||std::string(key.text.data(),key.text_size)!=query.ident)continue;
+                if(!match.empty())return Status::invalid_arguments;
+            }else if(index<0?(id.GetDepth()!=1||id[0].id!=symbol):visible++!=index)continue;
+            const auto label=omni::convert_text(info->GetString(query.index>=0?DESC_IDENT:DESC_NAME));
             path+="|";
             if(label.kind==omni::ValueKind::text&&path.size()+label.text_size<=TextValue::max_size){
                 const TextValue text{std::string(label.text.data(),label.text_size)};
                 if(native_call::valid_text(text))path+=text.value;
             }
+            if(query.index>=0&&!description_selector::identifier(path.substr(path.find('|')+1)))path.resize(path.find('|')+1);
+            if(!query.ident.empty()){match=std::move(path);continue;}
             out=TextValue{std::move(path)};return Status::ok;
         }
+        if(!match.empty()){out=TextValue{std::move(match)};return Status::ok;}
         out=VoidValue{};return Status::ok;
     }
 public:
@@ -295,6 +306,34 @@ public:
     static bool track_description(BaseList2D* node,const std::string& path,DescID& id){
         BaseContainer metadata;Int32 dtype=0;
         return resolve(node,path,id,metadata,dtype)==Lookup::found&&metadata.GetInt32(DESC_ANIMATE)!=DESC_ANIMATE_OFF;
+    }
+    // Implicit vector channels are not necessarily returned by GetNext.
+    // Resolve the parent again and let the host complete the channel ID.
+    static bool component_track(BaseList2D* node,const std::string& path,Int32 axis,DescID& complete){
+        DescID parent;
+        if(axis<0||axis>2||!track_description(node,path,parent)||parent.GetDepth()!=1||
+           parent[0].dtype!=DTYPE_VECTOR)return false;
+        omni::DescriptionGuard guard;
+        AutoAlloc<AtomArray> objects;
+        if(!guard.desc||!objects||!node->GetDescription(guard.desc,DESCFLAGS_DESC::NONE))return false;
+        const Int32 axes[]={VECTOR_X,VECTOR_Y,VECTOR_Z};
+        DescID requested=parent;
+        requested.PushId(DescLevel(axes[axis]));
+        if(!guard.desc->CheckDescID(requested,objects,&complete)||complete.GetDepth()!=2||
+           complete[0].id!=parent[0].id||complete[0].dtype!=parent[0].dtype||
+           complete[0].creator!=parent[0].creator||complete[1].id!=axes[axis]||
+           complete[1].dtype!=DTYPE_REAL||path_for(complete).empty())return false;
+        GeData value;
+        return node->GetParameter(complete,value,DESCFLAGS_GET::NONE)&&value.GetType()==DA_REAL&&std::isfinite(value.GetFloat());
+    }
+    static bool real_track(BaseList2D* node,const DescID& id){
+        DescID live;
+        if(id.GetDepth()==1)return id[0].dtype==DTYPE_REAL&&track_description(node,path_for(id),live)&&live==id;
+        if(id.GetDepth()!=2||id[0].dtype!=DTYPE_VECTOR||id[1].dtype!=DTYPE_REAL)return false;
+        DescID parent;
+        parent.PushId(id[0]);
+        const Int32 axis=id[1].id==VECTOR_X?0:id[1].id==VECTOR_Y?1:id[1].id==VECTOR_Z?2:-1;
+        return component_track(node,path_for(parent),axis,live)&&live==id;
     }
     static Status describe_tag(BaseTag* tag,const typed_wire::Request& r,Result& out){return describe(tag,r,out,tag->GetType()==Trigidbody);}
     bool references(std::uint32_t id)const{

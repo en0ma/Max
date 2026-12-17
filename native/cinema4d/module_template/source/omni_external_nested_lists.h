@@ -151,9 +151,14 @@ public:
         auto* document=root->GetDocument();
         if(!document)return Status::invalid_receiver;
         if(m==Method::alloc_track){
-            if(pending()||r.count!=1||!valid_arg<TextValue>(r.arguments[0])||next_track_id>=0x7ffffffeu)return Status::invalid_arguments;
+            if(pending()||(r.count!=1&&r.count!=2)||!valid_arg<TextValue>(r.arguments[0])||next_track_id>=0x7ffffffeu)return Status::invalid_arguments;
             DescID path;
-            if(!ParameterOwner::track_description(root,std::get<TextValue>(r.arguments[0]).value,path)||root->FindCTrack(path))return Status::invalid_arguments;
+            const auto& requested=std::get<TextValue>(r.arguments[0]).value;
+            if(r.count==2){
+                if(!owner->object||!valid_arg<Int32>(r.arguments[1])||
+                   !ParameterOwner::component_track(root,requested,std::get<Int32>(r.arguments[1]),path))return Status::invalid_arguments;
+            }else if(!ParameterOwner::track_description(root,requested,path))return Status::invalid_arguments;
+            if(root->FindCTrack(path))return Status::invalid_arguments;
             graphs.invalidate();invalidate();
             track=OwnedResource<CTrack,release_track>(CTrack::Alloc(root,path));
             if(!track)return Status::invalid_arguments;
@@ -207,9 +212,7 @@ public:
         const auto value=std::get<double>(r.arguments[1]);
         auto* document=entry->object->GetDocument();
         if(!document||document->GetFps()<=0||frame<0||frame>1000000||!std::isfinite(value)||std::abs(value)>1e9||
-           id.GetDepth()!=1||id[0].dtype!=DTYPE_REAL||target->GetTrackCategory()!=CTRACK_CATEGORY_VALUE)return Status::invalid_arguments;
-        DescID resolved;
-        if(!ParameterOwner::track_description(entry->node,ParameterOwner::description_path(id),resolved)||resolved!=id)return Status::invalid_arguments;
+           target->GetTrackCategory()!=CTRACK_CATEGORY_VALUE||!ParameterOwner::real_track(entry->node,id))return Status::invalid_arguments;
         const BaseTime time(frame,document->GetFps());
         auto* curve=target->GetCurve();
         if(!curve||curve->GetKeyCount()>=512||curve->FindKey(time,nullptr,FINDANIM::EXACT))return Status::invalid_arguments;

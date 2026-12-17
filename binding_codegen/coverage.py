@@ -10,6 +10,7 @@ from capability_registry.binding_discovery import candidates,merge,merge_batch_e
 from research_sdk.inventory import inventory,framework
 from research_sdk.command_inventory import scan as command_inventory
 from research_sdk.modeling_descriptions import scan as modeling_inventory
+from research_sdk.property_inventory import scan as property_inventory
 
 def report(archive,object_evidence=(),link_evidence=()):
     with Path(archive).open("rb") as f:digest=hashlib.file_digest(f,"sha256").hexdigest()
@@ -62,6 +63,7 @@ def report(archive,object_evidence=(),link_evidence=()):
                 "scope":m["scope"],"name":m["name"],"reason":reason})
     command_summary,command_rows=command_inventory(archive)
     modeling_summary,modeling_rows=modeling_inventory(archive)
+    property_summary,property_rows=property_inventory(archive)
     from host.cinema4d.modeling_parity import inventory as parity_inventory
     parity=parity_inventory(r["symbol"] for r in command_rows if
         r["symbol"].startswith(("MCOMMAND_","ID_MODELING_")) and
@@ -69,7 +71,7 @@ def report(archive,object_evidence=(),link_evidence=()):
     policies=parity.pop("commands")
     parity["observed_candidates"]=sum(row["observed_in_headers"] for row in policies)
     parity["unbound_candidates"]=sum(not row["bound"] for row in policies)
-    summary={"modeling_parity":parity,"modeling_description_inventory":modeling_summary,"command_identifier_inventory":command_summary,"archive_sha256":digest,"evidence":"sdk_syntax_and_exact_candidate_receipts",
+    summary={"property_inventory":property_summary,"modeling_parity":parity,"modeling_description_inventory":modeling_summary,"command_identifier_inventory":command_summary,"archive_sha256":digest,"evidence":"sdk_syntax_and_exact_candidate_receipts",
         "syntax_method_observations":syntax["counts"].get("semantic_method_observations",0),
         "matched_syntax_observations":matched,"unmatched_syntax_observations":len(gaps),
         "unique_generated_signatures":len(generated),"candidate_exclusions":excluded,
@@ -78,7 +80,7 @@ def report(archive,object_evidence=(),link_evidence=()):
         "syntax_gap_reasons":dict(Counter(r["reason"] for r in gaps)),
         "runtime_verified_signatures":0,"runtime_coverage_measured":False,
         "denominator":"Unpreprocessed syntax observations may include duplicates, nonpublic declarations and inactive branches; not all Cinema 4D features."}
-    return summary,{"modeling_parity":policies,"candidates":generated,"unmatched_observations":gaps,"command_identifiers":command_rows,"modeling_descriptions":modeling_rows}
+    return summary,{"property_inventory":property_rows,"modeling_parity":policies,"candidates":generated,"unmatched_observations":gaps,"command_identifiers":command_rows,"modeling_descriptions":modeling_rows}
 
 def main():
     p=argparse.ArgumentParser()

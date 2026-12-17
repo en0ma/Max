@@ -147,6 +147,23 @@ Use `MCOMMAND_UVUNWRAP` and `MCOMMAND_UVWELDRELAX` on the whole mesh or an expli
 - For animated deformers, create a track with `alloc_track` and `insert_track` on an animatable scalar property such as `BENDOBJECT_STRENGTH`. Use `track_add_key` with a new integer frame and a finite real value. Reacquire the track after every insertion. Existing frame keys are protected. To evaluate the result, set the document time before Current State to Object. The clone executes animation and cache passes with expressions disabled. Only nonempty scalar real value tracks on reviewed deformers are admitted. The result is a static sample at the requested time. The source curves stay on the live document.
 - Insert or free each returned detached lease. Current State to Object can return a null/polygon hierarchy of at most 256 nodes and 32 levels. Multiple independent roots are grouped under one native null. The worker compares local and frozen transforms, topology, supported tags and ownership at transfer and reopen.
 
+### Composing native resources
+
+The names below refer to existing registry entries. Resolve their canonical IDs through discovery. Use the same external document copy throughout.
+
+- Allocate `Ocamera`, `Olight` or a [spline primitive](../capability_registry/external.py) with `alloc_object`, then transfer the detached lease with `insert_object`.
+- Pass `[{"identifier_at":0},0]` to `description_at` for the first visible supported path and SDK identifier. Advance the index up to 4095. A null result ends enumeration. A null identifier means the row has no representable public identifier. Numeric lookup still returns its label. The native scan budget includes hidden rows.
+- For a known resource name, use `["ident:ID_BASEOBJECT_REL_POSITION",0]`. Use the returned path with `parameter_get` and `parameter_set`. A name must match exactly one supported visible row. Resource availability depends on the receiver and its live description.
+- For a camera move, pass `{"path":"<returned vector path>","component":"x"}` as the single argument to `alloc_track`. Insert the lease with `insert_track`, then use `track_add_key` with an integer frame and finite value. Reacquire the track after each write using `first_track`, `next_track` and `track_description`. This supports real axes of top-level animatable object vectors. It does not expand the deformer evaluation policy.
+- For a profile with a cutout, pass the following arguments to `alloc_spline` and insert the returned lease under an Extrude generator. Each segment consumes consecutive points. Do not repeat a closing point.
+
+```json
+[{"points":[0,0,0,100,0,0,100,100,0,0,100,0,25,25,0,25,75,0,75,75,0,75,25,0],
+  "segments":[{"count":4,"closed":true},{"count":4,"closed":true}]},"LINEAR"]
+```
+
+For `BEZIER`, optional `handles` contains six numbers per point, the incoming and outgoing XYZ offsets relative to that point. Explicit handles support up to 682 points. Other profiles support up to 1,365 points. The original flat XYZ input remains valid.
+
 ### Modeling evidence and limits
 
 The [licensed workflow](../.github/workflows/live-direct-native.yml) runs [modeling acceptance](../host/cinema4d/native_modeling_acceptance.py) and [additional cases](../host/cinema4d/native_modeling_cases.py). Cases include all 36 command policies, a 6,561-point selection after multi-frame creation and resize, custom profiles, a target weld, an authored pentagon, projected UVs, a tagged seam and evaluated generators. Each run requires authorized Cinema 4D execution. The normal CI jobs test the codecs, observers and SDK build independently.

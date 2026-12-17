@@ -33,3 +33,23 @@ class CoverageTests(unittest.TestCase):
             self.assertEqual(len(details["unmatched_observations"]),2)
             receipt["report"]["archive_sha256"]="b"*64
             with self.assertRaises(ValueError):report(archive,[receipt])
+
+    def test_property_candidates_remain_private_and_unverified(self):
+        from research_sdk.property_inventory import scan
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            archive=Path(tmp)/"sdk.zip"
+            with zipfile.ZipFile(archive,"w") as z:
+                z.writestr("description/ocamera.res","CONTAINER Ocamera { GROUP OPTICS {\n REAL CAMERA_FOCUS {} /* LONG IGNORE {} */ } }")
+                z.writestr("description/olight.res",'CONTAINER Olight { COLOR LIGHT_COLOR {} BUTTON BAKE {} GRADIENT RAMP {} "REAL FAKE {}" }')
+                z.writestr("private/description/private.res","CONTAINER Private { REAL SECRET {} }")
+                z.writestr("description/other.res","CONTAINER Mismatch { REAL X {} }")
+                z.writestr("description/track.h","")
+            summary,details=scan(archive)
+            self.assertEqual(summary["next_gates"],{"resolve_live_description":2,"review_message_contract":1,"review_value_codec":1})
+            self.assertEqual(summary["headers_without_paired_resource"],1)
+            self.assertEqual(summary["skipped_resources"],1)
+            self.assertNotIn("CAMERA_FOCUS",json.dumps(summary))
+            self.assertEqual(details["declarations"][0]["line"],2)
+            self.assertTrue(all(not r["runtime_verified"] for r in details["declarations"]))
+            self.assertEqual(set(details["candidate_operations"]),{"description_at","parameter_get","parameter_set"})

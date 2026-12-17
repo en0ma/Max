@@ -25,6 +25,8 @@ PARAMETER_TYPES["flagged_links"]={"type":"object","properties":{
 PARAMETER_VALUE={"oneOf":[{"type":"object","properties":{"kind":{"const":kind},"value":schema},"required":["kind","value"],"additionalProperties":False} for kind,schema in PARAMETER_TYPES.items()]}
 PATH=r"-?[0-9]+:-?[0-9]+:-?[0-9]+(?:/-?[0-9]+:-?[0-9]+:-?[0-9]+){0,15}"
 MODELING_FIELDS=("BENDOBJECT_STRENGTH","ID_REMESH_GUIDE_SPLINES","ID_REMESHALGORITHM")
+IDENT=r"ident:[A-Za-z_][A-Za-z0-9_]{0,87}"
+DESCRIPTION_LIMIT=4096
 ARG={"key_frame":{"type":"integer","minimum":0,"maximum":1000000},"description_message":{"type":"string","const":"MSG_DESCRIPTION_COMMAND"},"plugin_family":{"type":"integer","enum":[0,1,2,3],"description":"0=object, 1=material, 2=tag, 3=shader"},"plugin_index":{"type":"integer","minimum":0,"maximum":65535},
      "object_type":{"oneOf":[{"type":"integer","minimum":1,"maximum":2147483647},{"type":"string","enum":list(OBJECT_TYPES)}]},
      "positive_int32":{"type":"integer","minimum":1,"maximum":2147483647},
@@ -39,7 +41,10 @@ ARG={"key_frame":{"type":"integer","minimum":0,"maximum":1000000},"description_m
      "sdk_id":{"type":"string","minLength":1,"maxLength":94,"pattern":"^[A-Za-z0-9._@-]+$"},
      "asset_index":{"type":"integer","minimum":0,"maximum":65535},
      "graph_array":{"type":"array","minItems":1,"maxItems":16,"uniqueItems":True,"items":{"type":"string"}},
-     "description_index":{"oneOf":[{"type":"integer","minimum":0,"maximum":511},{"type":"string","enum":list(MODELING_FIELDS)}]},"none_flags":{"type":"integer","const":0},
+     "description_index":{"oneOf":[{"type":"integer","minimum":0,"maximum":DESCRIPTION_LIMIT-1},{"type":"string","enum":list(MODELING_FIELDS)},
+         {"type":"string","pattern":"^"+IDENT+"$"},
+         {"type":"object","properties":{"identifier_at":{"type":"integer","minimum":0,"maximum":DESCRIPTION_LIMIT-1}},
+          "required":["identifier_at"],"additionalProperties":False}]},"none_flags":{"type":"integer","const":0},
      "desc_path":{"type":"string","maxLength":94,"pattern":"^"+PATH+"$"},"parameter_value":PARAMETER_VALUE}
 INDEX = {"type":"integer","minimum":0,"maximum":MAX_INDEX}
 COMPONENT = {"type":"string","enum":list(COMPONENT_MODES)}
@@ -47,6 +52,9 @@ SELECTION = {"type":"array","items":INDEX,"maxItems":BULK_LIMIT,"uniqueItems":Tr
 PAGED_SELECTION = {"type":"object","properties":{
     "count":{"type":"integer","minimum":BULK_LIMIT+1,"maximum":MAX_INDEX},"mode":COMPONENT},
     "required":["count","mode"],"additionalProperties":False}
+ARG["track_path"]={"oneOf":[ARG["desc_path"],{"type":"object","properties":{
+    "path":ARG["desc_path"],"component":{"type":"string","enum":["x","y","z"]}},
+    "required":["path","component"],"additionalProperties":False}]}
 ARG.update({"point_loop":{**SELECTION,"minItems":3},"component_mode":COMPONENT,"selection_page_size":{"type":"integer","minimum":1,"maximum":BULK_LIMIT-1}})
 PROJECTIONS=("TEXTURETAG_PROJECTION_FLAT","TEXTURETAG_PROJECTION_CUBIC",
              "TEXTURETAG_PROJECTION_CYLINDRICAL","TEXTURETAG_PROJECTION_SPHERICAL")
@@ -55,7 +63,14 @@ ARG.update({"texture_projection":{"type":"string","enum":list(PROJECTIONS)},
                                 "items":{"type":"number","minimum":1e-6,"maximum":1e7}}})
 ARG.update({"mesh_offset":INDEX,"mesh_slice_count":{"type":"integer","minimum":1,"maximum":4096}})
 SPLINE_TYPES=("LINEAR","CUBIC","AKIMA","BSPLINE","BEZIER")
-ARG.update({"spline_points":{"type":"array","minItems":6,"maxItems":4095,"items":{"type":"number","minimum":-1e7,"maximum":1e7}},
+SPLINE_XYZ={"type":"array","minItems":6,"maxItems":4095,"items":{"type":"number","minimum":-1e7,"maximum":1e7}}
+SPLINE_PROFILE={"type":"object","additionalProperties":False,"required":["points","segments"],
+    "properties":{"points":SPLINE_XYZ,
+        "segments":{"type":"array","minItems":1,"maxItems":682,"items":{
+            "type":"object","additionalProperties":False,"required":["count","closed"],
+            "properties":{"count":{"type":"integer","minimum":2,"maximum":1365},"closed":{"type":"boolean"}}}},
+        "handles":{**SPLINE_XYZ,"minItems":12,"maxItems":4092}}}
+ARG.update({"spline_points":{"oneOf":[SPLINE_XYZ,SPLINE_PROFILE]},
             "spline_type":{"type":"string","enum":list(SPLINE_TYPES)}})
 ARG.update({"mesh_write_coordinates":{"type":"array","minItems":3,"maxItems":4095,"items":{"type":"number","minimum":-1e7,"maximum":1e7}}})
 MESH_BUDGET = 2*1024*1024
@@ -121,10 +136,11 @@ class ExternalSession:
             if row["method"] in ("alloc_spline","alloc_polygon","alloc_object","alloc_material","alloc_tag","alloc_shader","alloc_track","remove_element"):row["ownership"]="detached resource; transfer or free before further edits"
             if row["method"] in ("insert_object","insert_material","insert_tag","insert_shader","insert_track","insert_under"):row["ownership_transfer_receipt"]=True
             if row["method"]=="description_at":row["native_symbols"]=list(MODELING_FIELDS)
+            if row["method"]=="alloc_track":row["execution_constraint"]="Pass the visible description path or {path, component} for an animatable vector axis x, y or z."
             if row["method"]=="track_add_key":
-                row["execution_constraint"]="Insert a new frame on a reviewed real deformer track. Existing keys are protected. Reacquire the track after each write."
+                row["execution_constraint"]="Insert a new frame on a real object track or a verified vector component. Existing keys are protected. Reacquire the track after each write."
                 row["result_projection"]="Native key value read back at the exact document frame"
-            if row["method"]=="description_at":row["result_projection"]="visible supported native description row at index; complete id:dtype:creator path and label; null at end"
+            if row["method"]=="description_at":row["result_projection"]="Visible supported path and label by index or ident:RESOURCE_NAME. Use {identifier_at: index} for the SDK identifier instead of the label. Null at end or if absent."
             if row["method"]=="parameter_get":row["result_projection"]="copied typed GeData value from exact currently visible description path"
             if row["method"]=="parameter_set":row["verification_scope"]="native enabling check, exact declared/runtime type, post-write readback and reopened value"
             if row["method"]=="graph_asset_at":row["result_projection"]="asset ID at zero-based native callback index; null at end"
@@ -138,7 +154,7 @@ class ExternalSession:
                 row["result_projection"]="Live selection count and up to 4095 selected indices from a zero-based selection offset. Read consecutive pages before any mutation."
                 row["execution_constraint"]="Use a component mode. Edge IDs are unique representative half-edges. N-gon groups must be wholly selected or unselected."
             if row["method"]=="alloc_spline":
-                row["execution_constraint"]="2 through 1365 flat XYZ triples followed by the SDK interpolation name. Insert the lease before linking a remesh guide."
+                row["execution_constraint"]="Flat XYZ triples or a profile with points and ordered segments covering every point. Closed segments need at least three points. Optional BEZIER handles are relative incoming then outgoing XYZ offsets per point (max 682 points). Insert the lease under a generator or before linking a guide."
                 row["native_symbols"]=["SPLINETYPE::"+key for key in SPLINE_TYPES]
             if row["method"]=="alloc_object":row["native_symbols"]=list(OBJECT_TYPES)
             if row["method"]=="mesh_create_ngon":
@@ -226,9 +242,7 @@ class ExternalSession:
         values=args["arguments"]
         if type(values) is not list or len(values)!=len(row["arguments"]):raise ValueError("external argument arity")
         if row["method"]=="alloc_spline":
-            xyz,kind=values
-            self.point_write_values(0,xyz)
-            if len(xyz)<6 or type(kind) is not str or kind not in SPLINE_TYPES:raise ValueError("invalid spline payload")
+            self.spline_values(*values)
             return ident,args
         if row["method"] in ("alloc_polygon","resize_polygon"):
             self.mesh_values(*values)
@@ -286,7 +300,14 @@ class ExternalSession:
                 if v is not None:self.receiver({"receiver":"element"},v)
                 valid=True
             elif k=="key_frame":valid=type(v) is int and 0<=v<=1000000
-            elif k=="description_index":valid=(type(v) is int and 0<=v<512) or (type(v) is str and v in MODELING_FIELDS)
+            elif k=="description_index":
+                valid=(type(v) is int and 0<=v<DESCRIPTION_LIMIT or
+                       type(v) is str and (v in MODELING_FIELDS or re.fullmatch(IDENT,v)) or
+                       type(v) is dict and v.keys()=={"identifier_at"} and type(v["identifier_at"]) is int and 0<=v["identifier_at"]<DESCRIPTION_LIMIT)
+            elif k=="track_path":
+                path=v.get("path") if type(v) is dict else v
+                valid=(type(path) is str and len(path)<=94 and re.fullmatch(PATH,path) and
+                       (type(v) is str or v.keys()=={"path","component"} and v["component"] in ("x","y","z")))
             elif k=="none_flags":valid=type(v) is int and v==0
             elif k=="desc_path":valid=type(v) is str and len(v)<=94 and re.fullmatch(PATH,v) is not None
             elif k=="parameter_value":
@@ -311,6 +332,33 @@ class ExternalSession:
             else:valid=type(v) is list and len(v)==3 and all(type(x) in (int,float) and abs(x)<=1e7 and math.isfinite(x) for x in v)
             if not valid:raise ValueError("external argument codec")
         return ident,args
+    @classmethod
+    def spline_values(cls,payload,kind):
+        if type(kind) is not str or kind not in SPLINE_TYPES:raise ValueError("invalid spline interpolation")
+        profile=type(payload) is dict
+        xyz=payload.get("points") if profile else payload
+        points=cls.point_write_values(0,xyz)[1]
+        if len(xyz)<6:raise ValueError("spline needs two points")
+        values=[points,kind]
+        if not profile:return values
+        segments=payload.get("segments")
+        if payload.keys()-{"points","segments","handles"} or type(segments) is not list or not 1<=len(segments)<=682:
+            raise ValueError("invalid spline profile")
+        layout=[]
+        for segment in segments:
+            if type(segment) is not dict or segment.keys()!={"count","closed"}:raise ValueError("invalid spline segment")
+            count,closed=segment["count"],segment["closed"]
+            if type(count) is not int or type(closed) is not bool or not 2+closed<=count<=1365:
+                raise ValueError("invalid spline segment size")
+            layout.extend((count,int(closed)))
+        if sum(layout[::2])*3!=len(xyz):raise ValueError("segments must cover all spline points")
+        values.append(IndexBufferArgument(tuple(layout)))
+        if "handles" in payload:
+            handles=cls.point_write_values(0,payload["handles"])[1]
+            if kind!="BEZIER" or len(handles.values)!=2*len(xyz):raise ValueError("expected two BEZIER handles per point")
+            values.append(handles)
+        return values
+
     @staticmethod
     def point_write_values(offset,values):
         if type(offset) is not int or not 0<=offset<=MAX_INDEX or type(values) is not list or not 3<=len(values)<=4095 or len(values)%3 or offset+len(values)//3>MAX_INDEX or not all(type(v) in (int,float) and -1e7<=v<=1e7 and math.isfinite(v) for v in values):
@@ -400,8 +448,12 @@ class ExternalSession:
     def invoke(self,ident,args):
         ident,args=self.prepare(ident,args);row=self.rows[ident]
         values=[self.encode_scoped_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"tag"},v)) if k=="tag_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"shader"},v)) if k in ("shader_or_null","shader_ref") and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
+        if row["method"]=="description_at" and type(values[0]) is dict:
+            values[0]="identifier_at:"+str(values[0]["identifier_at"])
+        if row["method"]=="alloc_track" and type(values[0]) is dict:
+            values=[values[0]["path"],"xyz".index(values[0]["component"])]
         if row["method"]=="alloc_spline":
-            values=[self.point_write_values(0,values[0])[1],values[1]]
+            values=self.spline_values(*values)
         if row["method"]=="mesh_create_ngon":
             values=[IndexBufferArgument(tuple(values[0]))]
         if row["method"]=="mesh_point_write":
@@ -462,7 +514,10 @@ class ExternalSession:
             elif len(result)==1 and type(result[0]) is str and "|" in result[0]:
                 path,label=result[0].split("|",1)
                 if not re.fullmatch(PATH,path):raise RuntimeError("native description path")
-                value={"path":path,"label":label}
+                if type(args["arguments"][0]) is dict:
+                    if label and not re.fullmatch(IDENT,"ident:"+label):raise RuntimeError("native description identifier")
+                    value={"path":path,"identifier":label or None}
+                else:value={"path":path,"label":label}
             else:raise RuntimeError("native description receipt")
         elif codec=="parameter_value":
             if len(result) in (3,12) and all(type(v) is float for v in result):value={"kind":"vector" if len(result)==3 else "matrix","value":result}

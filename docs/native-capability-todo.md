@@ -1,0 +1,30 @@
+# Native agent capability checklist
+
+The agent chooses the scene and composes public SDK operations. Keep one Application Genome, the four generic MCP tools, canonical signatures, typed transport, scoped ownership and the dedicated C++ owner. A checked box means the specified implementation and offline checks exist. SDK compilation, execution evidence and production admission are separate. This list tracks work that can proceed without a Cinema 4D license.
+
+## Decisions from PR 11
+
+Reviewed the 263 commits from `6d900cf` through `57b1471`. The persistent session and compositional work established identity, undo and readback. The earlier Python implementations of features such as rendering and rigging are historical. The native migration at `b723a22` and `1da6b61` changed what counts as current support. Reverts `398f372` and `d235a8a` rule out adding a separate runtime route per creative task. The generated receiver work at `0663806` and [public native parity decision](public-sdk-parity.md) at `890d32c` guide new work. The 36 modeling command policies are one family within this architecture.
+
+## Implemented in this pass
+
+- [x] Inventory public SDK description resource declarations across domains. Separate candidate codecs, buttons, unknown types and unpaired headers. Keep symbols and file locations in the private report. See [inventory tests](../tests/binding_codegen/test_coverage.py).
+- [x] Extend the existing GetDescription binding with exact public resource identifier lookup and reverse discovery on visible supported rows. Reject ambiguous names. Preserve numeric and reviewed symbol inputs. See [selector tests](../tests/native/description_selector_test.cpp).
+- [x] Add camera, light and 13 spline primitive symbols to the generated registered object factory. Admit static spline primitives as inputs to the existing Extrude, Lathe, Sweep and Loft conversion policies.
+- [x] Extend the spline buffer codec with closed profiles, multiple segments and explicit relative Bézier handles. Check the resulting native arrays before transfer. See [profile tests](../tests/native/spline_profile_test.cpp).
+- [x] Extend the existing track factory and key insertion path to object vector components. Complete the channel through CheckDescID and revalidate on key insertion. See [transport tests](../tests/cinema4d/test_advanced_modeling.py).
+
+## Open work in priority order
+
+1. [ ] **Property metadata**. Expose declared units, limits, cycle values, enablement and animation flags through bounded typed description projections. Test hidden, dynamic, conflicting and plugin-specific rows.
+2. [ ] **Shared bindings**. Use the private SDK coverage report to prioritize missing receiver resolvers, owned and borrowed arguments, compound returns and counted arrays. Add declaration, link and stale-lease fixtures for each family.
+3. [ ] **Animation**. Generalize existing curve observation to typed key enumeration, interpolation, tangent handles, exact subframe times and reversible replacement. Include color and non-object channels. Preserve untouched keys and reject stale leases.
+4. [ ] **Camera and lighting**. Resolve the document render view and active camera through scoped references. Verify switching and restoring camera links. Cover light inclusion lists, shader links and renderer-specific settings through general property codecs.
+5. [ ] **Modeling**. Extend counted reads and writes to spline segments and tangents on existing objects. Cover component and attribute editing on large tagged meshes. Review unbound public command candidates against documented operation and selection contracts.
+6. [ ] **Materials and nodes**. Extend graph value codecs beyond real defaults, graph asset discovery and transactional disconnect with exact port ownership and rollback.
+7. [ ] **Procedural scenes and rigging**. Generalize dependency traversal to effector and field lists, instance arrays, joints, weights and constraints. Test invalid cycles, shared references and remapping.
+8. [ ] **Simulation**. Extend public cache and time evaluation contracts beyond the existing rigid-body path. Keep authored state separate from evaluated snapshots.
+9. [ ] **Rendering and delivery**. Bind render settings, takes, multipass outputs and asset references to scoped document resources. Verify output containment and artifact manifests.
+10. [ ] **Persistence**. Expand checkpoint and reopen observation for new nested values and resource links. Test staged recovery after partial writes and multi-document isolation.
+
+For each change, update the relevant row with its exact scope and test path. Split partially finished rows. Report missing public contracts separately. The SDK coverage summary measures evidence and outstanding work, never a percentage of creative parity.

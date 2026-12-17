@@ -2,6 +2,8 @@
 
 The C++ plugin is the only SDK execution engine. External Python may handle discovery, generation, MCP and testing; it cannot call the Cinema 4D Python SDK. The older Python host implementations are available in Git history only. No capability is promoted from historical Python evidence.
 
+See the [active implementation checklist](native-capability-todo.md) for offline work and current gaps. The milestone notes below describe the migration over time.
+
 ## Current implementation
 
 - Native-only command-line worker with isolated owned document, correlated bounded native frames and the same four generic MCP tools.

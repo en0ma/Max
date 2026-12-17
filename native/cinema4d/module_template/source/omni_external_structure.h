@@ -2,6 +2,12 @@
 // Shared native allocation and ownership transfer for installed plugin types.
 // This owner runs only on the isolated external document's SDK thread.
 #include "omni_owned_resource.h"
+#include "omni_spline_profile.h"
+#if __has_include("description/ospline.h")
+#include "description/ospline.h"
+#else
+#include "c4d_objects/description/ospline.h"
+#endif
 #include "omni_detached_geometry.h"
 namespace omni::external {
 inline void release_object(BaseObject*& object){BaseObject::Free(object);}
@@ -73,7 +79,10 @@ public:
         if(m!=Method::remove_element&&r.receiver!=document_receiver)return Status::invalid_receiver;
         if(m==Method::plugin_at)return plugin_at(r,out);
         if(m==Method::alloc_spline){
-            if(pending()||r.count!=2||!valid_arg<native_call::RealBuffer>(r.arguments[0])||
+            if(pending()||r.count<2||r.count>4||
+               (r.count>=3&&!valid_arg<native_call::IndexBuffer>(r.arguments[2]))||
+               (r.count==4&&!valid_arg<native_call::RealBuffer>(r.arguments[3]))||
+               !valid_arg<native_call::RealBuffer>(r.arguments[0])||
                !valid_arg<TextValue>(r.arguments[1]))return Status::invalid_arguments;
             const auto& xyz=std::get<native_call::RealBuffer>(r.arguments[0]).values;
             const auto& name=std::get<TextValue>(r.arguments[1]).value;
@@ -85,17 +94,24 @@ public:
             else if(name=="BSPLINE")kind=SPLINETYPE::BSPLINE;
             else if(name=="BEZIER")kind=SPLINETYPE::BEZIER;
             else if(name!="LINEAR")return Status::invalid_arguments;
-            graphs.invalidate();
             const auto count=static_cast<Int32>(xyz.size()/3);
+            const std::vector<std::int32_t> open={count,0};
+            const SplineProfile profile{r.count>=3?std::get<native_call::IndexBuffer>(r.arguments[2]).values:open,
+                r.count==4?&std::get<native_call::RealBuffer>(r.arguments[3]).values:nullptr};
+            if(!profile.valid(xyz.size()/3,kind==SPLINETYPE::BEZIER))return Status::invalid_arguments;
+            graphs.invalidate();
             auto* spline=SplineObject::Alloc(count,kind);
             if(!spline)return Status::failed;
             OwnedResource<BaseObject,release_object> candidate(spline);
+            if(profile.layout.size()==2&&profile.layout[1])
+                spline->GetDataInstanceRef().SetBool(SPLINEOBJECT_CLOSED,true);
+            if(!profile.write(spline))return Status::failed;
             auto* points=spline->GetPointW();
             if(!points)return Status::failed;
             for(Int32 i=0;i<count;++i)points[i]=Vector(xyz[3*i],xyz[3*i+1],xyz[3*i+2]);
             spline->Message(MSG_UPDATE);
             const auto* actual=spline->GetPointR();
-            if(!actual||spline->GetPointCount()!=count||spline->GetInterpolationType()!=kind)return Status::failed;
+            if(!actual||spline->GetPointCount()!=count||spline->GetInterpolationType()!=kind||!profile.verify(spline))return Status::failed;
             for(Int32 i=0;i<count;++i)
                 if(!equal_vector(copied(actual[i]),{xyz[3*i],xyz[3*i+1],xyz[3*i+2]}))return Status::failed;
             return adopt_geometry(std::move(candidate),out);
