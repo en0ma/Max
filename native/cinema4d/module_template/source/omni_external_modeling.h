@@ -33,6 +33,7 @@
 #endif
 #include "omni_generated_modeling.h"
 #include "omni_modeling_selection.h"
+#include "omni_modeling_verifier.h"
 #include "omni_tagged_triangulation.h"
 namespace omni::external::modeling {
 inline const Command* find_command(std::string_view symbol){
@@ -142,7 +143,7 @@ inline bool resolved_settings(const Command& command){
 }
 inline bool geometry(PolygonObject* mesh,std::vector<double>& out){
     if(!mesh||mesh->GetPointCount()<3||mesh->GetPolygonCount()<1)return false;
-    std::size_t budget=262144;
+    std::size_t budget=mesh_topology::observation_limit;
     return Observation::observe_mesh(mesh,out,budget);
 }
 inline bool static_leaf(PolygonObject* mesh){
@@ -175,30 +176,7 @@ inline bool ngon_creation(PolygonObject* mesh,const std::vector<double>& before,
     if(!mesh_topology::groups(mesh,groups)||groups.empty())return false;
     const auto count=*std::max_element(groups.begin(),groups.end())+1;
     if(count>=static_cast<Int32>(groups.size()))return false;
-    // Independently check that every multi-face group is edge connected
-    // using the actual native polygon buffer. Reject disconnected groups.
-    const auto* polys=mesh->GetPolygonR();
-    if(!polys)return false;
-    std::vector<std::vector<Int32>> members(static_cast<std::size_t>(count));
-    for(Int32 i=0;i<static_cast<Int32>(groups.size());++i)members[groups[i]].push_back(i);
-    auto adjacent=[&](Int32 a,Int32 b){
-        const auto& p=polys[a];const auto& q=polys[b];
-        const Int32 x[]={p.a,p.b,p.c,p.d};const Int32 y[]={q.a,q.b,q.c,q.d};
-        const Int32 nx=p.c==p.d?3:4;const Int32 ny=q.c==q.d?3:4;
-        for(Int32 i=0;i<nx;++i)for(Int32 j=0;j<ny;++j)
-            if(x[i]==y[(j+1)%ny]&&x[(i+1)%nx]==y[j])return true;
-        return false;
-    };
-    for(const auto& group:members){
-        if(group.empty())return false;
-        std::vector<bool> reached(group.size(),false);
-        std::vector<std::size_t> queue{0};reached[0]=true;
-        for(std::size_t at=0;at<queue.size();++at)
-            for(std::size_t j=0;j<group.size();++j)
-                if(!reached[j]&&adjacent(group[queue[at]],group[j])){reached[j]=true;queue.push_back(j);}
-        if(queue.size()!=group.size())return false;
-    }
-    return true;
+    return connected_groups(mesh->GetPolygonR(),groups);
 }
 // Position-only writes can preserve documented per-corner UV and Phong data
 // without remapping topology. Do not admit unobserved/custom tag payloads.
@@ -290,17 +268,12 @@ struct BridgePolicy {
 inline bool postcondition(const Command& command,PolygonObject* mesh,
     const std::vector<double>& before,const std::vector<double>& after,Int32 split_quads,Int32 previous_triangles){
     if(before.size()<2||after.size()<2)return false;
-    if(command.post==Post::selection_inverse){
-        if(before.size()!=after.size())return false;
-        for(std::size_t i=0;i<before.size();++i)if(!near(before[i],after[i]))return false;
-        return true;
-    }
     if(command.post==Post::weld)return after[0]<before[0]&&after[1]<=before[1];
     if(command.post==Post::point_growth)return after[0]>before[0]&&after[1]>=before[1];
     if(command.post==Post::shrink)return after[0]<=before[0]&&after[1]<=before[1]&&(after[0]<before[0]||after[1]<before[1]);
     if(command.post==Post::growth)return after[0]>before[0]&&after[1]>before[1];
     if(command.post==Post::non_growth)return after[0]<=before[0]&&after[1]<=before[1];
-    if(after[0]!=before[0]||after[1]!=before[1]+split_quads)return false;
+    if(command.post!=Post::triangles||after[0]!=before[0]||after[1]!=before[1]+split_quads)return false;
     // Triangulation must preserve the exact input point positions and turn
     // every selected quad into two triangles, without losing existing faces.
     const auto point_tokens=2+3*static_cast<std::size_t>(before[0]);
@@ -309,6 +282,12 @@ inline bool postcondition(const Command& command,PolygonObject* mesh,
     Int32 triangles=0;
     for(Int32 i=0;i<mesh->GetPolygonCount();++i)if(polys[i].c==polys[i].d)++triangles;
     return triangles==previous_triangles+2*split_quads;
+}
+inline bool face_edit_state(PolygonObject* mesh){
+    return editable(mesh)&&mesh->GetPointS()&&!mesh->GetPointS()->GetCount()&&
+        mesh->GetEdgeS()&&!mesh->GetEdgeS()->GetCount()&&mesh->GetPointH()&&!mesh->GetPointH()->GetCount()&&
+        mesh->GetPolygonH()&&!mesh->GetPolygonH()->GetCount()&&mesh->GetEdgeH()&&!mesh->GetEdgeH()->GetCount()&&
+        mesh->GetPhongBreak()&&!mesh->GetPhongBreak()->GetCount();
 }
 class Owner {
     struct Edit {std::uint32_t id;std::vector<double> mesh;std::vector<double> topology;std::vector<double> tags;};
@@ -328,7 +307,7 @@ public:
             if(!geometry(static_cast<PolygonObject*>(entry->object),actual)||actual.size()!=edit.mesh.size())return false;
             for(std::size_t i=0;i<actual.size();++i)if(!near(actual[i],edit.mesh[i]))return false;
             std::vector<double> topology;
-            std::size_t budget=262144;
+            std::size_t budget=mesh_topology::observation_limit;
             std::vector<double> tags;
             if(!mesh_topology::observe(static_cast<PolygonObject*>(entry->object),topology,budget)||topology!=edit.topology||
                !Observation::observe_mesh_tags(entry->object,tags,budget)||tags.size()!=edit.tags.size())return false;
@@ -353,7 +332,7 @@ public:
         std::vector<double> expected;
         std::vector<double> topology;
         std::vector<double> tag_values;
-        std::size_t budget=262144;
+        std::size_t budget=mesh_topology::observation_limit;
         if(!geometry(mesh,expected)||!mesh_topology::observe(mesh,topology,budget)||
            !Observation::observe_mesh_tags(mesh,tag_values,budget)||!verify(scope))return Status::invalid_arguments;
         auto prior=std::find_if(edits.begin(),edits.end(),[&](const Edit& e){return e.id==r.receiver;});
@@ -381,7 +360,7 @@ public:
                 std::vector<double> actual;
                 std::vector<double> actual_topology;
                 std::vector<double> actual_tags;
-                std::size_t remaining=262144;
+                std::size_t remaining=mesh_topology::observation_limit;
                 if(!geometry(mesh,actual)||actual.size()!=expected.size()||
                    !mesh_topology::observe(mesh,actual_topology,remaining)||actual_topology!=topology||
                    !Observation::observe_mesh_tags(mesh,actual_tags,remaining)||actual_tags!=tag_values)return false;
@@ -422,7 +401,7 @@ public:
                 std::vector<double> after;
                 if(!geometry(mesh,after))return false;
                 std::vector<double> topology;
-                std::size_t budget=262144;
+                std::size_t budget=mesh_topology::observation_limit;
                 if(!mesh_topology::observe(mesh,topology,budget))return false;
                 std::vector<double> tag_values;
                 if(!Observation::observe_mesh_tags(mesh,tag_values,budget))return false;
@@ -441,42 +420,43 @@ public:
         const auto* entry=scope.get(r.receiver);
         if(!entry||!entry->object||entry->object->GetType()!=Opolygon)return Status::invalid_receiver;
         if(r.count!=4||!valid_arg<TextValue>(r.arguments[0])||!valid_arg<std::int32_t>(r.arguments[1])||
-           !valid_arg<native_call::IndexBuffer>(r.arguments[2])||!valid_arg<native_call::RealBuffer>(r.arguments[3]))return Status::invalid_arguments;
+           (!valid_arg<native_call::IndexBuffer>(r.arguments[2])&&!valid_arg<native_call::NullValue>(r.arguments[2]))||
+           !valid_arg<native_call::RealBuffer>(r.arguments[3]))return Status::invalid_arguments;
         const auto* command=find_command(std::get<TextValue>(r.arguments[0]).value);
         if(!command||command->post==Post::detached_polygon)return Status::invalid_arguments;
         const auto requested_mode=std::get<std::int32_t>(r.arguments[1]);
         const bool group_mode=requested_mode==4;
-        if(group_mode&&command->post!=Post::selection_inverse&&
-           !(command->polygon&&(command->post==Post::growth||command->post==Post::point_growth)))return Status::invalid_arguments;
+        if(group_mode&&!command->ngon)return Status::invalid_arguments;
         const auto mode=group_mode?1:requested_mode;
-        const auto& indices=std::get<native_call::IndexBuffer>(r.arguments[2]).values;
-        if(mode<0||mode>3||(mode==0&&(!command->all||!indices.empty()))||
-           (mode==1&&!command->polygon)||(mode==2&&!command->point)||(mode==3&&!command->edge)||
-           (mode!=0&&indices.empty()&&command->post!=Post::selection_inverse)||
-           (command->post==Post::weld&&indices.size()<2))return Status::invalid_arguments;
+        if(mode<0||mode>3||(mode==0&&!command->all)||(mode==1&&!command->polygon)||
+           (mode==2&&!command->point)||(mode==3&&!command->edge))return Status::invalid_arguments;
         auto* mesh=static_cast<PolygonObject*>(entry->object);
-        // Admission is governed by geometry()/snapshot capacity, not the request
-        // buffer length. All-mode commands need no component index payload.
-        if(mesh->GetDocument()!=doc)return Status::invalid_arguments;
         std::vector<double> before;
-        const bool tagged=mesh->GetFirstTag()!=nullptr;
+        if(mesh->GetDocument()!=doc||!geometry(mesh,before)||!verify(scope))return Status::invalid_arguments;
+        const bool path_selection=command->post==Post::selection_path;
+        const bool selection_only=path_selection||command->post==Post::selection_inverse||
+            command->post==Post::selection_grow||command->post==Post::selection_shrink||command->post==Post::selection_connected;
+        const bool face_edit=command->post==Post::disconnect||command->post==Post::reverse_normals;
+        std::vector<std::int32_t> live_indices;
+        const auto* explicit_indices=std::get_if<native_call::IndexBuffer>(&r.arguments[2]);
+        if(!explicit_indices&&(path_selection||command->post==Post::bridge||
+           !current_indices(mesh,requested_mode,live_indices)))return Status::invalid_arguments;
+        const auto& indices=explicit_indices?explicit_indices->values:live_indices;
+        if((mode==0&&!indices.empty())||(mode!=0&&indices.empty()&&command->post!=Post::selection_inverse)||
+           (command->post==Post::weld&&indices.size()<2))return Status::invalid_arguments;
         TaggedTriangulation tag_verifier;
         TaggedGrowth growth;
         const bool exact_tag_triangles=command->post==Post::triangles;
         const bool ngon_triangles=exact_tag_triangles&&mesh->GetNgonCount()!=0;
         if(ngon_triangles&&mode!=0)return Status::invalid_arguments;
         const bool topology_growth=command->post==Post::growth||command->post==Post::point_growth;
-        const bool path_selection=command->post==Post::selection_path;
-        if(path_selection){
-            if(!position_editable(mesh)||indices.size()!=1||mode!=3)return Status::invalid_arguments;
-        }else if(group_mode&&!topology_growth){
-            if(!static_leaf(mesh)||tagged)return Status::invalid_arguments;
+        if(selection_only){
+            if(!position_editable(mesh)||(path_selection&&(indices.size()!=1||mode!=3)))return Status::invalid_arguments;
         }else if(topology_growth){
             if(!growth.prepare(mesh))return Status::invalid_arguments;
         }else if(exact_tag_triangles){
             if(!static_leaf(mesh))return Status::invalid_arguments;
         }else if(!editable(mesh))return Status::invalid_arguments;
-        if(!geometry(mesh,before)||!verify(scope))return Status::invalid_arguments;
         const auto face_count=mesh->GetPolygonCount();
         if(command->post==Post::ngon_merge){
             const auto* polys=mesh->GetPolygonR();
@@ -489,7 +469,7 @@ public:
         std::vector<Int32> groups;
         if(group_mode&&!group_selection(mesh,indices,group_faces,groups))return Status::invalid_arguments;
         ComponentSelection selection(mesh,mode);
-        if(!selection.prepare(group_mode?group_faces:indices)||(command->post==Post::selection_inverse&&!selection.can_return_inverse()))return Status::invalid_arguments;
+        if(!selection.prepare(group_mode?group_faces:indices))return Status::invalid_arguments;
         Int32 split_quads=0;
         Int32 previous_triangles=0;
         if(command->post==Post::triangles){
@@ -507,9 +487,16 @@ public:
         BaseContainer options;
         if(!settings(*command,std::get<native_call::RealBuffer>(r.arguments[3]),options)||
            !resolved_settings(*command))return Status::invalid_arguments;
-        std::vector<double> path_topology,path_tags;
-        std::vector<const BaseTag*> path_members;
-        std::vector<maxon::String> path_names;
+        FaceEdit face_verifier;
+        if(face_edit){
+            const bool separate=command->post==Post::disconnect;
+            if(!face_edit_state(mesh)||!face_verifier.prepare(mesh->GetPolygonR(),face_count,mesh->GetPointCount(),
+               [&](Int32 i){return mode==0||selection.selected(i);},separate,
+               separate&&options.GetBool(MDATA_DISCONNECT_PRESERVEGROUPS)))return Status::invalid_arguments;
+        }
+        std::vector<double> prior_topology,prior_tags;
+        std::vector<const BaseTag*> prior_members;
+        std::vector<maxon::String> prior_names;
         if(path_selection){
             const auto seed=indices[0];
             const auto* faces=mesh->GetPolygonR();
@@ -524,10 +511,12 @@ public:
             options.SetInt32(loop?MDATA_LOOP_POLYGON_INDEX:MDATA_RING_POLYGON_INDEX,seed/4);
             options.SetInt32(loop?MDATA_LOOP_SELECTION_TYPE:MDATA_RING_SELECTION_TYPE,SELECTION_NEW);
             options.SetLink(loop?MDATA_LOOP_SEL_POLYGON_OBJECT:MDATA_RING_SEL_POLYGON_OBJECT,mesh);
-            std::size_t budget=262144;
-            if(!mesh_topology::observe(mesh,path_topology,budget,true)||!Observation::observe_mesh_tags(mesh,path_tags,budget))return Status::invalid_arguments;
+        }
+        if(selection_only){
+            std::size_t budget=mesh_topology::observation_limit;
+            if(!mesh_topology::observe(mesh,prior_topology,budget,mode)||!Observation::observe_mesh_tags(mesh,prior_tags,budget))return Status::invalid_arguments;
             for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext()){
-                path_members.push_back(tag);path_names.push_back(tag->GetName());
+                prior_members.push_back(tag);prior_names.push_back(tag->GetName());
             }
         }
         BridgePolicy bridge;
@@ -548,7 +537,7 @@ public:
         data.mode=mode==0?MODELINGCOMMANDMODE::ALL:mode==1?MODELINGCOMMANDMODE::POLYGONSELECTION:
             mode==2?MODELINGCOMMANDMODE::POINTSELECTION:MODELINGCOMMANDMODE::EDGESELECTION;
         data.flags=MODELINGCOMMANDFLAGS::NONE;
-        native_call::IndexBuffer selected_result;
+        std::vector<std::int32_t> selected_result;
         const auto status=native_command::execute_checked(
             []{return true;},
             [&]{invalidate();poisoned=true;},
@@ -564,43 +553,38 @@ public:
                 if(data.result&&data.result->GetCount()!=0)return false;
                 std::vector<double> after;
                 if(!geometry(mesh,after))return false;
-                if(path_selection){
+                if(selection_only){
                     std::vector<double> actual_topology,actual_tags;
                     std::vector<const BaseTag*> members;
                     std::vector<maxon::String> names;
-                    std::size_t budget=262144;
-                    if(before!=after||!position_editable(mesh)||!mesh_topology::observe(mesh,actual_topology,budget,true)||
-                       !Observation::observe_mesh_tags(mesh,actual_tags,budget)||actual_topology!=path_topology||actual_tags!=path_tags)return false;
+                    std::size_t budget=mesh_topology::observation_limit;
+                    if(before!=after||!position_editable(mesh)||!mesh_topology::observe(mesh,actual_topology,budget,mode)||
+                       !Observation::observe_mesh_tags(mesh,actual_tags,budget)||actual_topology!=prior_topology||actual_tags!=prior_tags)return false;
                     for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext()){
                         members.push_back(tag);names.push_back(tag->GetName());
                     }
-                    if(members!=path_members||names!=path_names||!selection.read_path(selected_result))return false;
+                    using Check=ComponentSelection::Check;
+                    const auto check=command->post==Post::selection_inverse?Check::inverse:
+                        command->post==Post::selection_shrink?Check::subset:
+                        command->post==Post::selection_connected?Check::connected:Check::superset;
+                    if(members!=prior_members||names!=prior_names||!selection.observe(check,&selected_result)||
+                       (group_mode&&!project_groups(groups,selected_result)))return false;
+                }else if(face_edit){
+                    if(!face_edit_state(mesh)||!face_verifier.verify(mesh->GetPolygonR(),mesh->GetPolygonCount(),before,after))
+                        return false;
                 }else if(command->post==Post::ngon_merge){
                     if(!static_leaf(mesh)||mesh->GetFirstTag()||!ngon_creation(mesh,before,after))return false;
                 }else{
                     if(topology_growth){
                         if(!growth.verify(mesh))return false;
-                    }else if(group_mode){
-                        std::vector<Int32> live_groups;
-                        if(!static_leaf(mesh)||mesh->GetFirstTag()||!mesh_topology::groups(mesh,live_groups)||live_groups!=groups)return false;
                     }else if(exact_tag_triangles){if(!tag_verifier.verify(mesh))return false;}
                     else if(!editable(mesh))return false;
                     if(command->post==Post::bridge){
                         if(!bridge.verify(mesh,before,after))return false;
                     }else if(!postcondition(*command,mesh,before,after,split_quads,previous_triangles))return false;
                 }
-                if(command->post==Post::selection_inverse){
-                    if(!selection.observe(true,&selected_result))return false;
-                    if(group_mode){
-                        std::vector<std::int32_t> selected_groups;
-                        for(auto face:selected_result.values)selected_groups.push_back(groups[static_cast<std::size_t>(face)]);
-                        std::sort(selected_groups.begin(),selected_groups.end());
-                        selected_groups.erase(std::unique(selected_groups.begin(),selected_groups.end()),selected_groups.end());
-                        selected_result.values=std::move(selected_groups);
-                    }
-                }
                 std::vector<double> topology;
-                std::size_t budget=262144;
+                std::size_t budget=mesh_topology::observation_limit;
                 if(!mesh_topology::observe(mesh,topology,budget))return false;
                 std::vector<double> tag_values;
                 if(!Observation::observe_mesh_tags(mesh,tag_values,budget))return false;
@@ -611,8 +595,10 @@ public:
                 return true;
             });
         if(status==Status::ok){
-            if(command->post==Post::selection_inverse||path_selection)out=std::move(selected_result);
-            else out=true;
+            if(!selection_only)out=true;
+            else if(selected_result.size()<=native_call::bulk_limit)
+                out=native_call::IndexBuffer{std::move(selected_result)};
+            else out=std::array<std::int32_t,1>{static_cast<std::int32_t>(selected_result.size())};
         }
         return status;
     }

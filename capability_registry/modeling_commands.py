@@ -6,6 +6,10 @@ Native execution contracts are independently verified by the document owner.
 """
 import math
 
+MAX_INDEX = 2**31 - 1
+COMPONENT_MODES = ("polygon", "point", "edge", "ngon")
+SELECTION_POSTS = ("selection_inverse", "selection_path", "selection_grow", "selection_shrink", "selection_connected")
+
 # SDK symbols are resolved by the C++ compiler, not copied numeric IDs.
 # Every setting is explicit to avoid inheriting GUI preferences.
 ENUM_VALUES={
@@ -66,7 +70,16 @@ COMMANDS={
         ("MDATA_RING_SEL_STOP_AT_NON_QUADS","bool",0,1),
         ("MDATA_RING_SEL_STOP_AT_POLES","bool",0,1),
     ),"post":"selection_path"},
-    "MCOMMAND_SELECTINVERSE":{"modes":("polygon","point","edge","ngon"),"settings":(),"post":"selection_inverse"},
+    "MCOMMAND_SELECTINVERSE":{"modes":COMPONENT_MODES,"settings":(),"post":"selection_inverse"},
+    "MCOMMAND_SELECTGROW":{"modes":("polygon","point","edge"),"settings":(),"post":"selection_grow"},
+    "MCOMMAND_SELECTSHRINK":{"modes":("polygon","point","edge"),"settings":(),"post":"selection_shrink"},
+    "MCOMMAND_SELECTCONNECTED":{"modes":("polygon","point","edge"),"settings":(),"post":"selection_connected"},
+    "MCOMMAND_DISCONNECT":{"modes":("polygon",),"settings":(
+        ("MDATA_DISCONNECT_PRESERVEGROUPS","bool",0,1),
+    ),"post":"disconnect"},
+    "MCOMMAND_REVERSENORMALS":{"modes":("all","polygon"),"settings":(
+        ("MDATA_REVERSENORMALS_USERNORMALS","bool",0,0),
+    ),"post":"reverse_normals"},
     "MCOMMAND_DELETE":{"modes":("point","polygon"),"settings":(),"post":"shrink"},
     "MCOMMAND_SPLIT":{"modes":("polygon",),"settings":(("MDATA_SPLIT_KEEPPOLYGONS","bool",1,1),),"post":"detached_polygon"},
     "MCOMMAND_JOIN":{"modes":("all",),"settings":(("MDATA_JOIN_MERGE_SELTAGS","bool",0,0),),"post":"detached_polygon"},
@@ -127,12 +140,18 @@ COMMANDS={
 def request(command,mode,selection,settings):
     if type(command) is not str or command not in COMMANDS:raise ValueError("unsupported public modeling command")
     row=COMMANDS[command]
-    if type(mode) is not str or mode not in row["modes"] or type(selection) is not list or len(selection)>4096 or not all(
-        type(i) is int and 0<=i<65536 for i in selection) or len(set(selection))!=len(selection):
+    if type(mode) is not str or mode not in row["modes"]:
+        raise ValueError("invalid modeling mode")
+    current = type(selection) is str and selection == "current"
+    if current:
+        if mode == "all" or row["post"] in ("selection_path", "bridge"):
+            raise ValueError("explicit ordered modeling operands required")
+    elif type(selection) is not list or len(selection)>4096 or not all(
+        type(i) is int and 0<=i<=MAX_INDEX for i in selection) or len(set(selection))!=len(selection):
         raise ValueError("invalid modeling selection")
     if (mode=="all" and selection) or (mode!="all" and not selection and row["post"]!="selection_inverse"):
         raise ValueError("explicit component selection required")
-    if row["post"]=="weld" and len(selection)<2:raise ValueError("weld needs at least two distinct points")
+    if row["post"]=="weld" and not current and len(selection)<2:raise ValueError("weld needs at least two distinct points")
     if row["post"]=="selection_path" and len(selection)!=1:raise ValueError("loop/ring requires one seed edge")
     if row["post"]=="bridge" and len(selection)!=2:raise ValueError("bridge requires two ordered distinct polygon indices")
     if type(settings) is not dict or set(settings)!={s[0] for s in row["settings"]}:
@@ -160,13 +179,13 @@ def generated_header():
     lines=["#pragma once","// Generated from capability_registry/modeling_commands.py.",
            "namespace omni::external::modeling {",
            "enum class SettingKind { boolean, integer, real, choice, vector };",
-           "enum class Post { triangles, growth, non_growth, selection_inverse, shrink, detached_polygon, weld, point_growth, ngon_merge, bridge, selection_path };",
+           "enum class Post { triangles, growth, non_growth, selection_inverse, shrink, detached_polygon, weld, point_growth, ngon_merge, bridge, selection_path, selection_grow, selection_shrink, selection_connected, disconnect, reverse_normals };",
            "struct Setting { Int32 id; SettingKind kind; double lo; double hi; std::array<Int32,4> choices{}; };",
-           "struct Command { std::string_view name; Int32 id; bool all; bool polygon; bool point; bool edge; Post post; std::size_t count; std::array<Setting,24> settings; };",
+           "struct Command { std::string_view name; Int32 id; bool all; bool polygon; bool point; bool edge; bool ngon; Post post; std::size_t count; std::array<Setting,24> settings; };",
            "inline constexpr Command commands[]={"]
     for name,row in COMMANDS.items():
         kinds={"bool":"boolean","int":"integer","real":"real","enum":"choice","vector":"vector"}
         fields=", ".join("{"+f"{s}, SettingKind::{kinds[k]}, {lo}, {hi}"+(", {"+", ".join(ENUM_VALUES[s])+"}" if k=="enum" else "")+"}" for s,k,lo,hi in row["settings"])
-        modes=", ".join("true" if m in row["modes"] else "false" for m in ("all","polygon","point","edge"))
+        modes=", ".join("true" if m in row["modes"] else "false" for m in ("all",*COMPONENT_MODES))
         lines.append(f'    {{"{name}", {name}, {modes}, Post::{row["post"]}, {len(row["settings"])}, {{{{{fields}}}}}}},')
     return "\n".join(lines+["};","}",""])

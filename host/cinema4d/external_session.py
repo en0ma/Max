@@ -2,8 +2,10 @@
 import math
 import re
 from capability_registry.external import rows
-from capability_registry.modeling_commands import COMMANDS,ENUM_VALUES,request as modeling_request
-from host.cinema4d.native_wire import IndexBufferArgument,RealBufferArgument
+from capability_registry.modeling_commands import (
+    COMMANDS, COMPONENT_MODES, ENUM_VALUES, MAX_INDEX, SELECTION_POSTS, request as modeling_request,
+)
+from host.cinema4d.native_wire import BULK_LIMIT,IndexBufferArgument,RealBufferArgument
 from host.cinema4d.native_wire import ResourceArgument,ResourceArrayArgument,Int64Argument,TimeArgument,Utf8Argument,FlaggedLinksArgument,valid_time,text_bytes,utf8_bytes
 from host.cinema4d.native_checkpoints import digest
 from capability_registry.scene_catalog import SCENE_LIMIT
@@ -37,22 +39,31 @@ ARG={"description_message":{"type":"string","const":"MSG_DESCRIPTION_COMMAND"},"
      "graph_array":{"type":"array","minItems":1,"maxItems":16,"uniqueItems":True,"items":{"type":"string"}},
      "description_index":{"type":"integer","minimum":0,"maximum":511},"none_flags":{"type":"integer","const":0},
      "desc_path":{"type":"string","maxLength":94,"pattern":"^"+PATH+"$"},"parameter_value":PARAMETER_VALUE}
-ARG.update({"mesh_offset":{"type":"integer","minimum":0,"maximum":2147483647},"mesh_slice_count":{"type":"integer","minimum":1,"maximum":4096}})
+INDEX = {"type":"integer","minimum":0,"maximum":MAX_INDEX}
+COMPONENT = {"type":"string","enum":list(COMPONENT_MODES)}
+SELECTION = {"type":"array","items":INDEX,"maxItems":BULK_LIMIT,"uniqueItems":True}
+PAGED_SELECTION = {"type":"object","properties":{
+    "count":{"type":"integer","minimum":BULK_LIMIT+1,"maximum":MAX_INDEX},"mode":COMPONENT},
+    "required":["count","mode"],"additionalProperties":False}
+ARG.update({"component_mode":COMPONENT,"selection_page_size":{"type":"integer","minimum":1,"maximum":BULK_LIMIT-1}})
+ARG.update({"mesh_offset":INDEX,"mesh_slice_count":{"type":"integer","minimum":1,"maximum":4096}})
 ARG.update({"mesh_write_coordinates":{"type":"array","minItems":3,"maxItems":4095,"items":{"type":"number","minimum":-1e7,"maximum":1e7}}})
 ARG.update({"mesh_points":{"type":"integer","minimum":3,"maximum":1365},
     "mesh_faces":{"type":"integer","minimum":1,"maximum":1024},
     "mesh_coordinates":{"type":"array","minItems":9,"maxItems":4095,"items":{"type":"number","minimum":-1e7,"maximum":1e7}},
     "mesh_indices":{"type":"array","minItems":4,"maxItems":4096,"items":{"type":"integer","minimum":0,"maximum":1364}}})
 ARG.update({"modeling_symbol":{"type":"string","enum":list(COMMANDS)},
-    "modeling_mode":{"type":"string","enum":["all","polygon","point","edge","ngon"]},
-    "modeling_selection":{"type":"array","items":{"type":"integer","minimum":0,"maximum":2147483647},"maxItems":4096,"uniqueItems":True},
+    "modeling_mode":{"type":"string","enum":["all",*COMPONENT_MODES]},
+    "modeling_selection":{"oneOf":[SELECTION,{"const":"current"}]},
     "modeling_settings":{"type":"object","additionalProperties":{"anyOf":[{"type":["boolean","integer","number","string"]},{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}}]}}})
 RESULT={"plugin_type":{"type":["integer","null"]},"description":{"oneOf":[{"type":"null"},{"type":"object","properties":{"path":{"type":"string"},"label":{"type":"string"}},"required":["path","label"],"additionalProperties":False}]},
         "parameter_value":PARAMETER_VALUE,"optional_text":{"type":["string","null"]},"text":{"type":"string"},"int32":{"type":"integer"},"resource":{"type":["string","null"]},
         "void":{"type":"null"},"vector":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
         "seconds":{"type":"number"},"real":{"type":"number"},"bool":{"type":"boolean"},
         "real_buffer":{"type":"array","items":{"type":"number"},"maxItems":4096},
-        "index_buffer":{"type":"array","items":{"type":"integer","minimum":0,"maximum":2147483647},"maxItems":4096}}
+        "index_buffer":{"type":"array","items":INDEX,"maxItems":BULK_LIMIT}}
+RESULT["selection_page"]={"type":"object","properties":{"count":INDEX,"indices":{**SELECTION,"maxItems":BULK_LIMIT-1}},
+                          "required":["count","indices"],"additionalProperties":False}
 
 RESULT["modeling_description"]={"type":"object","properties":{"registered_description_loaded":{"type":"boolean"},"description_source":{"enum":["tool_plugin","registered_resource"]},"settings":{"type":"array","items":{"type":"object","properties":{"symbol":{"type":"string"},"type_status":{"enum":["missing","matches","mismatch"]},"hidden":{"type":["boolean","null"]},"editable":{"type":["boolean","null"]},"choices_match":{"type":["boolean","null"]}},"required":["symbol","type_status","hidden","editable","choices_match"],"additionalProperties":False}}},"required":["registered_description_loaded","settings"],"additionalProperties":False}
 
@@ -100,10 +111,13 @@ class ExternalSession:
             if row["method"]=="graph_group":row["execution_constraint"]="selected live sibling nodes at any editable depth; journaled crossing wires require separate route verification"
             if row["method"]=="graph_remove":row["execution_constraint"]="editable nested node; subtree and affected journal entries removed; root is protected"
             if row["method"]=="graph_wires":row["result_projection"]="SDK value wire mode, not the full Wires struct"
+            if row["method"]=="mesh_selection_slice":
+                row["result_projection"]="Live selection count and up to 4095 selected indices from a zero-based selection offset. Read consecutive pages before any mutation."
+                row["execution_constraint"]="Use a component mode. Edge IDs are unique representative half-edges. N-gon groups must be wholly selected or unselected."
             if row["method"]=="mesh_point_write":
                 row["result_projection"]="Write a bounded XYZ slice through native writable points; offset/count inferred from typed buffer"
-                row["execution_constraint"]="Static polygon leaf; only UVW/Phong tags, no unobserved custom tag data; preserves topology and component state"
-                row["verification_scope"]="Complete mesh readback against expected coordinates; exact observed topology, selection and UVW/Phong data preservation"
+                row["execution_constraint"]="Static polygon leaf; only UVW/Phong/normal/vertex map tags, no unobserved custom tag data; preserves topology and component state"
+                row["verification_scope"]="Complete mesh readback against expected coordinates; exact observed topology, selection and supported tag data preservation"
             if row["method"] in ("mesh_point_slice","mesh_face_slice","mesh_group_slice"):
                 row["result_projection"]="Counted slice of current native data; point=3 components, face=4 indices (triangle repeats c), group=canonical N-gon group per face"
                 row["execution_constraint"]="Use current point/face count before slicing; component indices expire when topology changes; no native pointers returned"
@@ -117,8 +131,8 @@ class ExternalSession:
             if row["method"]=="modeling_command":
                 row["native_command_policies"]=COMMANDS
                 row["native_enum_choices"]=ENUM_VALUES
-                row["output_schema"]["properties"]["value"]={"oneOf":[{"type":"boolean"},{"type":"string","pattern":"^"+self.namespace+r":d[0-9]{10}$"},{"type":"array","items":{"type":"integer","minimum":0,"maximum":2147483647},"maxItems":4096,"uniqueItems":True}]}
-                row["selection_projection"]="point/polygon/N-gon group index or edge 4*face+side; native inverse/loop/ring returns current selected indices; loop/ring takes one seed half-edge"
+                row["output_schema"]["properties"]["value"]={"oneOf":[{"type":"boolean"},{"type":"string","pattern":"^"+self.namespace+r":d[0-9]{10}$"},SELECTION,PAGED_SELECTION]}
+                row["selection_projection"]="Point/polygon/N-gon group IDs or edges 4*face+side. Use current for the live selection except all mode, loop/ring seeds and ordered Bridge operands. Selection commands return indices through 4096, otherwise {count,mode}. Read larger results with mesh_selection_slice."
                 row["execution_constraint"]="Native policy-specific input, ownership, tag and topology verification; selected/all triangulation observes component state and supported corner/point tags, loop/ring use native edge seeds, other operations admit only reviewed remaps. Explicit settings; fail closed. See public-sdk-parity.md for outstanding restrictions."
                 row["verification_scope"]="Native geometry readback, command postconditions and independently reopened mesh comparison"
             self.rows[row["id"]]=row
@@ -175,13 +189,19 @@ class ExternalSession:
         if row["method"]=="modeling_command":
             modeling_request(*values)
             return ident,args
+        if row["method"]=="mesh_selection_slice":
+            mode,offset,size=values
+            if (type(mode) is not str or mode not in COMPONENT_MODES or type(offset) is not int
+                    or not 0<=offset<=MAX_INDEX or type(size) is not int or not 1<=size<BULK_LIMIT):
+                raise ValueError("native selection page bounds")
+            return ident,args
         if row["method"]=="mesh_point_write":
             self.point_write_values(*values)
             return ident,args
         if row["method"] in ("mesh_point_slice","mesh_face_slice","mesh_group_slice"):
             offset,count=values
             width={"mesh_point_slice":3,"mesh_face_slice":4,"mesh_group_slice":1}[row["method"]]
-            if type(offset) is not int or not 0<=offset<=2147483647 or type(count) is not int or not 1<=count<=4096//width or offset+count>2147483647:
+            if type(offset) is not int or not 0<=offset<=MAX_INDEX or type(count) is not int or not 1<=count<=4096//width or offset+count>MAX_INDEX:
                 raise ValueError("native mesh slice bounds")
             return ident,args
         for k,v in zip(row["arguments"],values):
@@ -229,7 +249,7 @@ class ExternalSession:
         return ident,args
     @staticmethod
     def point_write_values(offset,values):
-        if type(offset) is not int or not 0<=offset<=2147483647 or type(values) is not list or not 3<=len(values)<=4095 or len(values)%3 or offset+len(values)//3>2147483647 or not all(type(v) in (int,float) and -1e7<=v<=1e7 and math.isfinite(v) for v in values):
+        if type(offset) is not int or not 0<=offset<=MAX_INDEX or type(values) is not list or not 3<=len(values)<=4095 or len(values)%3 or offset+len(values)//3>MAX_INDEX or not all(type(v) in (int,float) and -1e7<=v<=1e7 and math.isfinite(v) for v in values):
             raise ValueError("native writable point slice")
         return [offset,RealBufferArgument(tuple(float(v) for v in values))]
     @staticmethod
@@ -280,6 +300,16 @@ class ExternalSession:
                 tuple((self.receiver({"receiver":"object"},x["receiver_id"]),x["flags"]) for x in v["items"]))
         if k=="link":return ResourceArgument(self.receiver({"receiver":"element"},v)) if v is not None else None
         return self.encode_parameter(item)
+    @staticmethod
+    def selection_indices(result,start=0):
+        if len(result)!=1 or type(result[0]) is not IndexBufferArgument:
+            raise RuntimeError("native selection receipt")
+        data=result[0].values
+        indices=list(data[start:])
+        if (len(data)>BULK_LIMIT or any(type(i) is not int or not 0<=i<=MAX_INDEX for i in indices)
+                or len(set(indices))!=len(indices)):
+            raise RuntimeError("native selection result bounds")
+        return indices
     def invoke(self,ident,args):
         ident,args=self.prepare(ident,args);row=self.rows[ident]
         values=[self.encode_scoped_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"tag"},v)) if k=="tag_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"shader"},v)) if k in ("shader_or_null","shader_ref") and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
@@ -289,7 +319,10 @@ class ExternalSession:
             values=self.point_write_values(*args["arguments"])
         if row["method"]=="modeling_command":
             command,mode,selection,settings=args["arguments"]
-            values=[command,["all","polygon","point","edge","ngon"].index(mode),IndexBufferArgument(tuple(selection)),RealBufferArgument(tuple(modeling_request(command,mode,selection,settings)))]
+            indices=None if selection=="current" else IndexBufferArgument(tuple(selection))
+            values=[command,("all",*COMPONENT_MODES).index(mode),indices,RealBufferArgument(tuple(modeling_request(command,mode,selection,settings)))]
+        if row["method"]=="mesh_selection_slice":
+            values[0]=1+COMPONENT_MODES.index(values[0])
         status,result=self.worker.exchange_contextual(ident,self.receiver(row,args["receiver_id"]),values)
         if status!="verified":return {"status":status}
         codec=row["result_type"]
@@ -297,10 +330,19 @@ class ExternalSession:
             if len(result)!=1 or type(result[0]) is not ResourceArgument or not 0x40000000<result[0].id<0x4ffffffe:
                 raise RuntimeError("native detached modeling result")
             value=self.namespace+":d"+str(result[0].id)
-        elif row["method"]=="modeling_command" and COMMANDS[args["arguments"][0]]["post"] in ("selection_inverse","selection_path"):
-            if len(result)!=1 or type(result[0]) is not IndexBufferArgument:raise RuntimeError("native selection receipt")
-            value=list(result[0].values)
-            if len(value)>4096 or len(set(value))!=len(value) or any(type(i) is not int or not 0<=i<=2147483647 for i in value):raise RuntimeError("native selection result bounds")
+        elif row["method"]=="modeling_command" and COMMANDS[args["arguments"][0]]["post"] in SELECTION_POSTS:
+            if len(result)==1 and type(result[0]) is int and BULK_LIMIT<result[0]<=MAX_INDEX:
+                value={"count":result[0],"mode":args["arguments"][1]}
+            else:
+                value=self.selection_indices(result)
+        elif codec=="selection_page":
+            if len(result)!=1 or type(result[0]) is not IndexBufferArgument or not result[0].values:
+                raise RuntimeError("native selection page receipt")
+            total=result[0].values[0]
+            _,offset,size=args["arguments"]
+            if type(total) is not int or not offset<=total<=MAX_INDEX or len(result[0].values)-1!=min(size,total-offset):
+                raise RuntimeError("native selection page size")
+            value={"count":total,"indices":self.selection_indices(result,1)}
         elif codec=="modeling_description":
             if len(result)!=1 or type(result[0]) is not IndexBufferArgument:raise RuntimeError("native modeling description receipt")
             data=result[0].values
@@ -320,7 +362,7 @@ class ExternalSession:
             if len(result)!=1 or type(result[0]) is not kind or len(result[0].values)!=args["arguments"][1]*width:
                 raise RuntimeError("native mesh slice receipt")
             value=list(result[0].values)
-            if codec=="index_buffer" and any(type(i) is not int or not 0<=i<=2147483647 for i in value):raise RuntimeError("native mesh index bounds")
+            if codec=="index_buffer" and any(type(i) is not int or not 0<=i<=MAX_INDEX for i in value):raise RuntimeError("native mesh index bounds")
             if codec=="real_buffer" and any(type(x) is not float or not math.isfinite(x) for x in value):raise RuntimeError("native mesh coordinate bounds")
         elif codec=="description":
             if not result:value=None

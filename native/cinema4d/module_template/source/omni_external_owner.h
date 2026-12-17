@@ -193,7 +193,7 @@ struct Observation {
         const auto* mesh=static_cast<const PolygonObject*>(object);
         const auto count=mesh->GetPointCount();
         const auto faces=mesh->GetPolygonCount();
-        if(count<0||faces<0||count>65536||faces>65536)return false;
+        if(count<0||faces<0)return false;
         const std::size_t size=2+3ull*count+4ull*faces;
         if(size>budget)return false;
         budget-=size;
@@ -279,7 +279,7 @@ struct Observation {
         return true;
     }
     bool collect(BaseDocument* doc,const Scope& scope){
-        rows.clear();std::size_t budget=262144;
+        rows.clear();std::size_t budget=mesh_topology::observation_limit;
         std::size_t key_budget=8192;
         std::size_t data_budget=65536;
         auto resolve=[&](const BaseList2D* p){return scope.identity(p);};
@@ -382,7 +382,7 @@ class Owner {
             const auto* mesh=static_cast<const PolygonObject*>(e.object);
             const auto count=mesh->GetPointCount();
             const auto faces=mesh->GetPolygonCount();
-            if(count<0||faces<0||count>65536||faces>65536||values.size()+2+3ull*count+4ull*faces>262144)return false;
+            if(count<0||faces<0||values.size()+2+3ull*count+4ull*faces>mesh_topology::observation_limit)return false;
             const auto* points=mesh->GetPointR();const auto* polygons=mesh->GetPolygonR();
             if((count&&!points)||(faces&&!polygons))return false;
             values.push_back(count);values.push_back(faces);

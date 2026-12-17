@@ -117,7 +117,9 @@ class ModelingTests(unittest.TestCase):
         args={"receiver_id":w.namespace+":e1","arguments":[0,2]}
         self.assertEqual(s.invoke(ids["mesh_point_slice"],args)["result"]["value"],[1.,2.,3.,4.,5.,6.])
         self.assertEqual(s.invoke(ids["mesh_face_slice"],{**args,"arguments":[0,1]})["result"]["value"],[0,1,2,2])
-        for bad in ([-1,1],[0,0],[0,1366],[65535,2],[False,1]):
+        for offset in (65535,65536,2147483645):
+            self.assertEqual(s.invoke(ids["mesh_point_slice"],{**args,"arguments":[offset,2]})["result"]["value"],[1.,2.,3.,4.,5.,6.])
+        for bad in ([-1,1],[0,0],[0,1366],[2147483646,2],[2147483648,1],[False,1]):
             with self.assertRaises(ValueError):s.prepare(ids["mesh_point_slice"],{**args,"arguments":bad})
         with self.assertRaises(RuntimeError):s.invoke(ids["mesh_group_slice"],{**args,"arguments":[0,1]})
 
@@ -127,7 +129,9 @@ class ModelingTests(unittest.TestCase):
         args={"receiver_id":w.namespace+":e1","arguments":[2000,[1,2,3,4,5,6]]}
         self.assertTrue(s.invoke(ident,args)["result"]["value"])
         self.assertEqual(w.last[1],[2000,RealBufferArgument((1.,2.,3.,4.,5.,6.))])
-        for bad in ([0,[]],[0,[1,2]],[0,[True,2,3]],[65535,[1,2,3,4,5,6]],[0,[float("nan"),2,3]],[0,[1]*4098]):
+        for offset in (65535,65536,2147483645):
+            self.assertTrue(s.invoke(ident,{**args,"arguments":[offset,[1,2,3,4,5,6]]})["result"]["value"])
+        for bad in ([0,[]],[0,[1,2]],[0,[True,2,3]],[2147483646,[1,2,3,4,5,6]],[0,[float("nan"),2,3]],[0,[1]*4098]):
             with self.assertRaises(ValueError):s.prepare(ident,{**args,"arguments":bad})
 
     def test_native_bevel_weld_and_edge_cut_policies(self):
@@ -264,7 +268,7 @@ class ModelingTests(unittest.TestCase):
         groups[0]=1
         with self.assertRaises(RuntimeError):observe_result(call,"mesh")
         groups[0]=0
-        counts=(65536,65536)
+        counts=(250000,250000)
         with self.assertRaisesRegex(RuntimeError,"geometry budget"):observe_result(call,"mesh")
 
     def test_selected_triangulation_acceptance_rejects_count_only_success(self):
@@ -339,3 +343,72 @@ class ModelingTests(unittest.TestCase):
                       for key,kind,lo,hi in COMMANDS[cmd]["settings"]}
             settings[name]=True
             self.assertEqual(len(request(cmd,"edge",[0],settings)),len(settings))
+
+    def test_full_width_component_indices_and_current_selection(self):
+        w=Worker();s=ExternalSession(w)
+        ids={r["method"]:r["id"] for r in s.rows.values()}
+        def invoke(cmd,mode,indices,settings):
+            args={"receiver_id":w.namespace+":e1","arguments":[cmd,mode,indices,settings]}
+            return s.invoke(ids["modeling_command"],args)["result"]["value"]
+        self.assertTrue(invoke("MCOMMAND_TRIANGULATE","polygon",[65536,2147483647],{}))
+        self.assertEqual(w.last[1][2],IndexBufferArgument((65536,2147483647)))
+        for invalid in ([-1],[2**31],[False],"all",None,[1]*4097,list(range(4097))):
+            with self.assertRaises(ValueError):invoke("MCOMMAND_TRIANGULATE","polygon",invalid,{})
+        for cmd,setting,value in (("MCOMMAND_DISCONNECT","MDATA_DISCONNECT_PRESERVEGROUPS",True),
+                                  ("MCOMMAND_REVERSENORMALS","MDATA_REVERSENORMALS_USERNORMALS",False)):
+            self.assertTrue(invoke(cmd,"polygon","current",{setting:value}))
+            self.assertEqual(w.last[1],[cmd,1,None,RealBufferArgument((float(value),))])
+            for bad in ({},{setting:int(value)},{setting:1.5}):
+                with self.assertRaises(ValueError):invoke(cmd,"polygon",[0],bad)
+            with self.assertRaises(ValueError):invoke(cmd,"point",[0],{setting:value})
+        with self.assertRaises(ValueError):
+            invoke("MCOMMAND_REVERSENORMALS","polygon",[0],{"MDATA_REVERSENORMALS_USERNORMALS":True})
+        with self.assertRaises(ValueError):invoke("MCOMMAND_TRIANGULATE","all","current",{})
+        for cmd,mode in (("ID_MODELING_LOOP_TOOL","edge"),("ID_MODELING_RING_TOOL","edge"),
+                         ("ID_MODELING_BRIDGE_TOOL","polygon")):
+            with self.assertRaisesRegex(ValueError,"ordered"):request(cmd,mode,"current",{})
+
+    def test_selection_commands_and_live_pages(self):
+        class Reader(Worker):
+            def exchange_contextual(self,ident,receiver,args):
+                super().exchange_contextual(ident,receiver,args)
+                return "verified",[self.payload]
+        w=Reader();s=ExternalSession(w)
+        ids={r["method"]:r["id"] for r in s.rows.values()}
+        def invoke(method,*values):
+            args={"receiver_id":w.namespace+":e1","arguments":list(values)}
+            return s.invoke(ids[method],args)["result"]["value"]
+        for cmd in ("MCOMMAND_SELECTGROW","MCOMMAND_SELECTSHRINK","MCOMMAND_SELECTCONNECTED"):
+            for mode in ("point","polygon","edge"):
+                w.payload=IndexBufferArgument((0,65536,2147483647))
+                self.assertEqual(invoke("modeling_command",cmd,mode,"current",{}),list(w.payload.values))
+                w.payload=70000
+                self.assertEqual(invoke("modeling_command",cmd,mode,[65536],{}),{"count":70000,"mode":mode})
+            with self.assertRaises(ValueError):invoke("modeling_command",cmd,"ngon",[1],{})
+            with self.assertRaises(ValueError):invoke("modeling_command",cmd,"point",[],{})
+        for invalid in (True,4096,2**31,IndexBufferArgument((1,1)),IndexBufferArgument((-1,))):
+            w.payload=invalid
+            with self.assertRaises(RuntimeError):invoke("modeling_command","MCOMMAND_SELECTGROW","polygon",[0],{})
+        w.payload=IndexBufferArgument((70000,70001,70002))
+        self.assertEqual(invoke("mesh_selection_slice","edge",69998,4095),{"count":70000,"indices":[70001,70002]})
+        self.assertEqual(w.last[1],[3,69998,4095])
+        w.payload=IndexBufferArgument((0,))
+        self.assertEqual(invoke("mesh_selection_slice","ngon",0,1),{"count":0,"indices":[]})
+        for bad in (("all",0,1),("edge",-1,1),("polygon",2**31,1),("point",1,4096),("point",1,False)):
+            with self.assertRaises(ValueError):invoke("mesh_selection_slice",*bad)
+        for bad in ((),(0,0),(3,1),(2,1,1),(2,1,-1),(2,1,True),(2,1,2**31)):
+            w.payload=IndexBufferArgument(bad)
+            with self.assertRaises(RuntimeError):invoke("mesh_selection_slice","polygon",0,2)
+
+    def test_independent_face_edit_observer_checks_seam_and_winding(self):
+        from host.cinema4d.native_modeling_acceptance import verify_face_edits
+        points=[float(v) for i in range(10) for v in (i,i%2,0)]
+        source=[0,1,4,3,1,2,5,4,6,7,8,9]
+        row={"type":5100,"points":points+points[3:6]+points[12:15],
+             "polygons":[3,11,10,0,4,5,2,1,6,7,8,9]}
+        verify_face_edits([row],points,source)
+        for bad in ([3,4,10,0], [0,10,11,3], [3,10,11,0]):
+            with self.assertRaises(RuntimeError):
+                verify_face_edits([{**row,"polygons":bad+row["polygons"][4:]}],points,source)
+        row["points"][-1]=1.
+        with self.assertRaises(RuntimeError):verify_face_edits([row],points,source)

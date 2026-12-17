@@ -38,7 +38,7 @@ inline bool join_source(BaseObject* source,Int32& points,Int32& faces){
         auto* mesh=static_cast<PolygonObject*>(child);
         const auto p=mesh->GetPointCount();
         const auto f=mesh->GetPolygonCount();
-        if(mesh->GetNgonCount()||p<3||f<1||p>4096-points||f>4096-faces)return false;
+        if(mesh->GetNgonCount()||p<3||f<1||!mesh_topology::fits(p,f)||!mesh_topology::fits(points+p,faces+f))return false;
         points+=p;faces+=f;
     }
     return count>=2;
@@ -48,8 +48,9 @@ inline bool join_source(BaseObject* source,Int32& points,Int32& faces){
 // Cyclic start-corner changes are allowed, reversed winding is not.
 using FaceCoordinates=std::array<double,13>;
 inline bool split_faces(const PolygonObject* mesh,const std::vector<std::int32_t>& indices,std::vector<FaceCoordinates>& out){
-    if(!mesh||mesh->GetNgonCount()||mesh->GetPointCount()<3||mesh->GetPointCount()>4096||
-       mesh->GetPolygonCount()<1||mesh->GetPolygonCount()>4096||indices.empty()||indices.size()>4096)return false;
+    if(!mesh||mesh->GetNgonCount()||mesh->GetPointCount()<3||
+       mesh->GetPolygonCount()<1||!mesh_topology::fits(mesh->GetPointCount(),mesh->GetPolygonCount())||indices.empty()||
+       indices.size()>static_cast<std::size_t>(mesh->GetPolygonCount()))return false;
     const auto* points=mesh->GetPointR();
     const auto* faces=mesh->GetPolygonR();
     if(!points||!faces)return false;
@@ -179,15 +180,17 @@ Status convert(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r
     if(!GeIsMainThread()||structure.pending())return Status::invalid_arguments;
     if(r.count!=4||!valid_arg<TextValue>(r.arguments[0])||
        !valid_arg<std::int32_t>(r.arguments[1])||
-       !valid_arg<native_call::IndexBuffer>(r.arguments[2])||
+       (!valid_arg<native_call::IndexBuffer>(r.arguments[2])&&!valid_arg<native_call::NullValue>(r.arguments[2]))||
        !valid_arg<native_call::RealBuffer>(r.arguments[3]))return Status::invalid_arguments;
     const auto* command=find_command(std::get<TextValue>(r.arguments[0]).value);
     if(!command||command->post!=Post::detached_polygon)return Status::invalid_arguments;
     const bool evaluated=command->id==MCOMMAND_CURRENTSTATETOOBJECT;
     const bool split=command->id==MCOMMAND_SPLIT;
     const auto mode=std::get<std::int32_t>(r.arguments[1]);
-    const auto& indices=std::get<native_call::IndexBuffer>(r.arguments[2]).values;
-    if(split?(mode!=1||indices.empty()):(mode!=0||!indices.empty()))return Status::invalid_arguments;
+    const auto* explicit_indices=std::get_if<native_call::IndexBuffer>(&r.arguments[2]);
+    std::vector<std::int32_t> selected;
+    const auto& indices=explicit_indices?explicit_indices->values:selected;
+    if(split?mode!=1:(mode!=0||!explicit_indices||!indices.empty()))return Status::invalid_arguments;
     BaseContainer options;
     if(!settings(*command,std::get<native_call::RealBuffer>(r.arguments[3]),options)||
        !resolved_settings(*command))return Status::invalid_arguments;
@@ -203,6 +206,7 @@ Status convert(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r
     if(split){
         if(source->GetType()!=Opolygon||!editable(static_cast<PolygonObject*>(source)))return Status::invalid_arguments;
         auto* mesh=static_cast<PolygonObject*>(source);
+        if(!explicit_indices&&!current_indices(mesh,1,selected))return Status::invalid_arguments;
         ComponentSelection selection(mesh,1);
         if(!selection.prepare(indices)||!split_faces(mesh,indices,selected_faces))return Status::invalid_arguments;
     }else if(!(join?join_source(source,joined_points,joined_faces):

@@ -1,7 +1,7 @@
 #pragma once
 namespace omni::external::mesh_readers {
 inline bool handles(Method m){
-    return m==Method::mesh_point_count||m==Method::mesh_face_count||
+    return m==Method::mesh_selection_slice||m==Method::mesh_point_count||m==Method::mesh_face_count||
         m==Method::mesh_point_slice||m==Method::mesh_face_slice||m==Method::mesh_group_slice;
 }
 inline Status invoke(const Scope& scope,Method method,const typed_wire::Request& r,Result& out){
@@ -11,8 +11,19 @@ inline Status invoke(const Scope& scope,Method method,const typed_wire::Request&
     if(!point&&!entry->object->IsInstanceOf(Opolygon))return Status::invalid_receiver;
     auto* points=static_cast<PointObject*>(entry->object);
     auto* polygons=point?nullptr:static_cast<PolygonObject*>(entry->object);
+    if(method==Method::mesh_selection_slice){
+        if(r.count!=3||!valid_arg<Int32>(r.arguments[0])||!valid_arg<Int32>(r.arguments[1])||
+           !valid_arg<Int32>(r.arguments[2]))return Status::invalid_arguments;
+        std::vector<std::int32_t> selected;
+        native_call::IndexBuffer page;
+        if(!modeling::current_indices(polygons,std::get<Int32>(r.arguments[0]),selected)||
+           !modeling::selection_page(selected,std::get<Int32>(r.arguments[1]),std::get<Int32>(r.arguments[2]),page))
+            return Status::invalid_arguments;
+        out=std::move(page);
+        return Status::ok;
+    }
     const auto live=point?points->GetPointCount():polygons->GetPolygonCount();
-    if(live<0||live>65536)return Status::invalid_arguments;
+    if(live<0)return Status::invalid_arguments;
     if(method==Method::mesh_point_count||method==Method::mesh_face_count){
         if(r.count)return Status::invalid_arguments;
         out=std::array<std::int32_t,1>{live};return Status::ok;
@@ -37,7 +48,7 @@ inline Status invoke(const Scope& scope,Method method,const typed_wire::Request&
     if(method==Method::mesh_face_slice){
         const auto* array=polygons->GetPolygonR();
         const auto point_count=polygons->GetPointCount();
-        if(!array||point_count<0||point_count>65536)return Status::failed;
+        if(!array||point_count<0)return Status::failed;
         for(Int32 i=offset;i<offset+count;++i){
             for(auto x:{array[i].a,array[i].b,array[i].c,array[i].d}){
                 if(x<0||x>=point_count)return Status::failed;

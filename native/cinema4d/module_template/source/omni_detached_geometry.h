@@ -31,7 +31,7 @@ class DetachedGeometry {
     };
     std::vector<Row> rows;
     std::vector<const BaseObject*> seen;
-    std::size_t budget=262144;
+    std::size_t budget=mesh_topology::observation_limit;
     std::size_t polygons=0;
     bool walk(BaseObject* node,std::size_t parent,BaseDocument* doc,unsigned depth){
         if(!node||depth>=32||rows.size()>=256||node->GetDocument()!=doc||
@@ -64,7 +64,7 @@ class DetachedGeometry {
         return true;
     }
 public:
-    void clear(){rows.clear();seen.clear();budget=262144;polygons=0;}
+    void clear(){rows.clear();seen.clear();budget=mesh_topology::observation_limit;polygons=0;}
     std::size_t size()const{return rows.size();}
     bool capture(BaseObject* root){
         clear();

@@ -12,7 +12,7 @@ def observe_result(call,root):
     """Independently read every admitted native result node and geometry slice."""
     rows=[]
     seen=set()
-    budget=262144
+    budget=2*1024*1024
     def visit(item,parent,depth):
         nonlocal budget
         if depth>=32 or len(rows)>=256 or item in seen:raise RuntimeError("native result hierarchy bounds")
@@ -28,9 +28,9 @@ def observe_result(call,root):
             if child:raise RuntimeError("polygon result has unexpected children")
             points=value(call,"mesh_point_count",item)
             faces=value(call,"mesh_face_count",item)
-            if type(points) is not int or type(faces) is not int or not 3<=points<=65536 or not 1<=faces<=65536:
+            if type(points) is not int or type(faces) is not int or points<3 or faces<1:
                 raise RuntimeError("invalid native result geometry")
-            budget-=2+3*points+5*faces
+            budget-=4+3*points+6*faces
             if budget<0:raise RuntimeError("native result geometry budget")
             def slices(method,count,step,width):
                 result=[]
@@ -175,6 +175,74 @@ def verify_selected_triangulation(rows,points):
     if quads!=[(1,2,5,4)] or sorted(triangles) not in allowed:
         raise RuntimeError("native selected triangulation changed unselected topology or winding")
 
+def verify_face_edits(rows,points,faces):
+    """Check the open seam and winding by position, independent of point IDs."""
+    if len(rows)!=1 or rows[0]["type"]!=5100:
+        raise RuntimeError("unexpected face edit result")
+    coordinates=rows[0]["points"]
+    polygons=rows[0]["polygons"]
+    if len(coordinates)!=36 or len(polygons)!=12 or len(set(polygons))!=12:
+        raise RuntimeError("disconnect did not separate both seam points")
+    def corners(data,ids):
+        values=[tuple(data[3*i:3*i+3]) for i in ids]
+        return min(values[j:]+values[:j] for j in range(4))
+    for i in range(0,12,4):
+        original=faces[i:i+4]
+        expected=corners(points,original[::-1] if i<8 else original)
+        if corners(coordinates,polygons[i:i+4])!=expected:
+            raise RuntimeError("selected face winding or positions differ")
+
+def run_face_edits(call,doc):
+    # Adjacent quads and an independent island. Selection expansion must
+    # stop at the island boundary and current must use the live selection.
+    points=[0.,0.,0.,100.,0.,0.,200.,0.,0.,0.,100.,0.,100.,100.,0.,200.,100.,0.,
+            300.,0.,0.,400.,0.,0.,400.,100.,0.,300.,100.,0.]
+    faces=[0,1,4,3,1,2,5,4,6,7,8,9]
+    owned=value(call,"alloc_polygon",doc,10,3,points,faces)
+    mesh=value(call,"insert_object",doc,owned,None,None,False,True)
+    call("set_name",mesh,"Native face edits",True)
+    for symbol,expected in (("MCOMMAND_SELECTSHRINK",[]),("MCOMMAND_SELECTGROW",[0,1]),
+                            ("MCOMMAND_SELECTCONNECTED",[0,1])):
+        if value(call,"modeling_command",mesh,symbol,"polygon",[0],{})!=expected:
+            raise RuntimeError("unexpected native selection for "+symbol)
+    if value(call,"mesh_selection_slice",mesh,"polygon",1,4)!={"count":2,"indices":[1]}:
+        raise RuntimeError("unexpected native polygon selection page")
+    if value(call,"modeling_command",mesh,"MCOMMAND_REVERSENORMALS","polygon","current",
+             {"MDATA_REVERSENORMALS_USERNORMALS":False}) is not True:
+        raise RuntimeError("native normal reversal failed")
+    if value(call,"modeling_command",mesh,"MCOMMAND_DISCONNECT","polygon",[0],
+             {"MDATA_DISCONNECT_PRESERVEGROUPS":True}) is not True:
+        raise RuntimeError("native face disconnect failed")
+    rows=observe_result(call,mesh)
+    verify_face_edits(rows,points,faces)
+    return rows
+
+def run_large_selection(call,doc):
+    # One 32x32 grid fits in the original wire buffers. The SDK creates
+    # the larger mesh. Read all selected points and reuse them in one call.
+    points=[float(v) for y in range(33) for x in range(33) for v in (x,y,0)]
+    faces=[]
+    for y in range(32):
+        for x in range(32):
+            a=33*y+x
+            faces.extend((a,a+1,a+34,a+33))
+    owned=value(call,"alloc_polygon",doc,1089,1024,points,faces)
+    mesh=value(call,"insert_object",doc,owned,None,None,False,True)
+    call("set_name",mesh,"Native large selection",True)
+    if value(call,"modeling_command",mesh,"MCOMMAND_SUBDIVIDE","all",[],{
+            "MDATA_SUBDIVIDE_SUB":1,"MDATA_SUBDIVIDE_SIMPLESUB":1,"MDATA_SUBDIVIDE_HYPER":False}) is not True:
+        raise RuntimeError("native selection fixture subdivision failed")
+    count=value(call,"mesh_point_count",mesh)
+    if count!=4225 or value(call,"modeling_command",mesh,"MCOMMAND_SELECTINVERSE","point",[],{})!={"count":count,"mode":"point"}:
+        raise RuntimeError("unexpected native large selection count")
+    for offset in range(0,count,4095):
+        page=value(call,"mesh_selection_slice",mesh,"point",offset,4095)
+        if page!={"count":count,"indices":list(range(offset,min(count,offset+4095)))}:
+            raise RuntimeError("native selection page mismatch")
+    if value(call,"modeling_command",mesh,"MCOMMAND_SELECTINVERSE","point","current",{})!=[]:
+        raise RuntimeError("native large selection reuse failed")
+    return observe_result(call,mesh)
+
 def run_modeling(args,expected_identity):
     local=copy(args);local.input=None;local.resume=None
     # Seed a small, static, tagless triangle mesh using the existing managed
@@ -218,6 +286,8 @@ def run_modeling(args,expected_identity):
         if not bend_source:raise RuntimeError("native Bend source missing")
         bend_before,bend_result=run_bend(call,doc,bend_source)
         selected_result=run_selected_triangulation(call,doc)
+        face_result=run_face_edits(call,doc)
+        large_result=run_large_selection(call,doc)
         # Exercise the actual bulk factory, transfer, and resize on a second mesh.
         points=[0,0,0,100,0,0,100,100,0,0,100,0]
         owned=value(call,"alloc_polygon",doc,4,1,points,[0,1,2,3])
@@ -287,6 +357,10 @@ def run_modeling(args,expected_identity):
             raise RuntimeError("native Bend result geometry differs after reopen")
         if observe_result(call,find_named(call,doc,"Native selected triangulation"))!=selected_result:
             raise RuntimeError("native selected triangulation differs after reopen")
+        if observe_result(call,find_named(call,doc,"Native face edits"))!=face_result:
+            raise RuntimeError("native face edits differ after reopen")
+        if observe_result(call,find_named(call,doc,"Native large selection"))!=large_result:
+            raise RuntimeError("native large selection mesh differs after reopen")
         if observe_result(call,find_named(call,doc,"Native conversion result"))!=tagged_after:
             raise RuntimeError("native tagged subdivision geometry differs after reopen")
         source=find_named(call,doc,"Native conversion source")
@@ -312,6 +386,7 @@ def run_modeling(args,expected_identity):
             raise RuntimeError("fresh process modeled geometry differs")
         if value(call,"modeling_command",mesh,"MCOMMAND_TRIANGULATE","all",[],{}) is not True:
             raise RuntimeError("reopened geometry not usable by native command")
-    return {"native_selected_triangulation_reopen_verified":True,"native_bend_evaluation_reopen_verified":True,"native_tagged_triangulation_verified":True,"native_tagged_subdivision_reopen_verified":True,"native_boolean_result_reopen_verified":True,"native_bulk_geometry_verified":True,"native_conversion_ownership_verified":True,"native_extrusion_verified":True,"native_triangulation_verified":True,
+    return {"native_face_edits_reopen_verified":True,"native_large_selection_reuse_verified":True,
+        "native_selected_triangulation_reopen_verified":True,"native_bend_evaluation_reopen_verified":True,"native_tagged_triangulation_verified":True,"native_tagged_subdivision_reopen_verified":True,"native_boolean_result_reopen_verified":True,"native_bulk_geometry_verified":True,"native_conversion_ownership_verified":True,"native_extrusion_verified":True,"native_triangulation_verified":True,
         "native_subdivision_verified":True,"native_save_reopen_geometry_verified":True,
         "fresh_process_modeling_verified":True,"scene_sha256":artifact["sha256"]}

@@ -21,7 +21,7 @@ class TaggedTriangulation {
     std::vector<triangulation::Face> original;
     std::vector<bool> point_selection,point_hidden,polygon_selection,polygon_hidden,edge_selection,edge_hidden,phong_breaks;
     static bool bits(const BaseSelect* source,Int32 count,std::vector<bool>& out){
-        if(!source||count<0||count>262144)return false;
+        if(!source||count<0||static_cast<std::size_t>(count)>mesh_topology::observation_limit)return false;
         out.assign(static_cast<std::size_t>(count),false);
         Int32 observed=0;
         for(Int32 i=0;i<count;++i)if(source->IsSelected(i)){out[i]=true;++observed;}
@@ -42,7 +42,7 @@ class TaggedTriangulation {
         return mesh&&!mesh->GetDown()&&!mesh->GetFirstShader()&&!mesh->GetFirstCTrack();
     }
     static bool capture(PolygonObject* mesh,std::vector<Tag>& out){
-        std::size_t budget=262144;
+        std::size_t budget=mesh_topology::observation_limit;
         for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext()){
             if(out.size()>=16||tag->GetFirstCTrack()||tag->GetFirstShader())return false;
             Tag row;
