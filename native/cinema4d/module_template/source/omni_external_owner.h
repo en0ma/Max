@@ -564,7 +564,10 @@ public:
         if(method==Method::track_add_key){
             if(evaluated()||cache_changed||structure.pending()||tags.pending())return Status::invalid_arguments;
             tags.invalidate();
-            return nested.add_key(scope,r,out,graphs);
+            const auto status=nested.add_key(scope,r,out,graphs);
+            // Do not publish a document if a key edit could not be verified.
+            if(status==Status::failed)ready=false;
+            return status;
         }
         if(NestedLists::factory_method(method)){
             if(evaluated()||cache_changed||structure.pending()||tags.pending())return Status::invalid_arguments;

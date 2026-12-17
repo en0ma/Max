@@ -19,11 +19,13 @@ Reviewed the 263 commits from `6d900cf` through `57b1471`. The persistent sessio
 - [x] **Property pages**. Read visible descriptions and UTF-8 cycle labels, including nested container groups, empty separator rows and unknown data. [Page tests](../tests/cinema4d/test_description_pages.py) cover the advertised schemas and malformed receipts.
 - [x] **Counted arrays**. Generate segment and tangent readers with separate live count guards. [Generator tests](../tests/binding_codegen/test_native_batch.py) compile both projections against synthetic declarations. Deployment requires matching reviewed signatures and link evidence.
 
+- [x] **Numeric animation**. Project const CTrack curve reads into pages of exact key and handle times, values and interpolation. Accept rational seconds, explicit interpolation and optional spline handles for new object keys. Verify prior keys and refuse publication on failed verification. See [native observer tests](../tests/native/curve_observation_test.cpp) and [transport tests](../tests/cinema4d/test_curve_values.py).
+
 ## Open work in priority order
 
 1. [ ] **Property metadata**. Investigate plugin-specific non-string cycle entries and symbolic cycle identifiers. Keep unsupported values opaque.
 2. [ ] **Shared bindings**. Use the private SDK coverage report to prioritize missing receiver resolvers, owned and borrowed arguments, compound returns and counted arrays. Add declaration, link and stale-lease fixtures for each family.
-3. [ ] **Animation**. Generalize existing curve observation to typed key enumeration, interpolation, tangent handles, exact subframe times and reversible replacement. Include color and non-object channels. Preserve untouched keys and reject stale leases.
+3. [ ] **Animation**. Add reversible replacement of existing keys, color and non-object channels, and typed data-key observation. Preserve untouched keys and reject stale leases.
 4. [ ] **Camera and lighting**. Resolve the document render view and active camera through scoped references. Verify switching and restoring camera links. Cover light inclusion lists, shader links and renderer-specific settings through general property codecs.
 5. [ ] **Modeling**. Extend verified writes to spline segments and tangents on existing objects. Cover component and attribute editing on large tagged meshes. Review unbound public command candidates against documented operation and selection contracts.
 6. [ ] **Materials and nodes**. Extend graph value codecs beyond real defaults, graph asset discovery and transactional disconnect with exact port ownership and rollback.

@@ -41,7 +41,8 @@ struct CTrack {
     Int32 GetEvaluationMode()const{return 0;}
     const CCurve* GetCurve(CCURVE)const{return curve;}
 };
-#include "omni_curve_observation.h"
+enum class CINTERPOLATION { SPLINE, LINEAR, STEP, DUMMY };
+#include "omni_curve_values.h"
 struct Sink {
     std::vector<double> values;
     bool add(double v){values.push_back(v);return true;}
@@ -81,4 +82,36 @@ int main(){
     assert(different);
     assert(!append_time(BaseTime{1,0},first));
     assert(!append_time(BaseTime{1.5,1},first));
+    track.category=CTRACK_CATEGORY_VALUE;
+    track.curve=&curve;
+    assert(numeric_snapshot(&track,a));
+    omni::native_call::RealBuffer values;
+    assert(page(a,0,1,values)&&values.values.size()==16);
+    assert(values.values[6]==1&&values.values[7]==24&&values.values[9]==2);
+    assert(!page(a,2,1,values)&&!page(a,0,257,values));
+    using namespace omni::native_call;
+    omni::typed_wire::Request request;
+    request.count=6;
+    request.arguments={TimeValue{1,48},2.,TextValue{"SPLINE"},TimeValue{-1,96},TimeValue{1,96},RealBuffer{{-1.,1.}}};
+    Insertion edit;
+    assert(edit.parse(request,24));
+    b=a;
+    Key added;
+    added.time=edit.time;added.value=2;
+    added.left=edit.left;added.right=edit.right;added.left_value=-1;added.right_value=1;
+    b.keys.insert(b.keys.begin(),added);
+    assert(edit.verified(a,b));
+    b.keys[1].right_value+=0.5;
+    assert(!edit.verified(a,b));
+    b.keys[1]=a.keys.front();
+    b.keys[0].left_value+=0.5;
+    assert(!edit.verified(a,b));
+    request.arguments[2]=TextValue{"LINEAR"};
+    assert(!edit.parse(request,24));
+    request.count=3;
+    assert(edit.parse(request,24));
+    request.arguments[0]=TimeValue{1000001,24};
+    assert(!edit.parse(request,24));
+    request.arguments[0]=TimeValue{1,0};
+    assert(!edit.parse(request,24));
 }

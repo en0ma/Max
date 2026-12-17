@@ -144,7 +144,7 @@ Use `MCOMMAND_UVUNWRAP` and `MCOMMAND_UVWELDRELAX` on the whole mesh or an expli
 - Loft, Sweep, Lathe and Extrude can evaluate compatible existing static spline children. Static geometry can have Bend, Bulge, Shear, Taper, Twist, Spherify, Wrap, Melt or a supported Spline Deformer. Ordinary instance and spline-deformer links must resolve in the same document. The worker clones the document when needed and checks translated references. Cycles and unreviewed dependencies fail.
 - Make Editable converts a supported static primitive. Split preserves the source and checks the selected oriented faces. Join takes a null with 2–16 static polygon children, then compares all transformed points and oriented faces. Join and Split accept matching static tag layouts. They compare UVs, pins, weights, normals and Phong metadata by transformed position and oriented corner. Normal tags require a translation-only basis. Explicit Phong breaks are excluded. These commands operate on temporary clones.
 - Create open spline guides with `alloc_spline` using a flat array of 2–1,365 XYZ triples and `LINEAR`, `CUBIC`, `AKIMA`, `BSPLINE` or `BEZIER`. Insert the lease and use `description_at` with `["ID_REMESH_GUIDE_SPLINES",0]` to retrieve the link path.
-- For animated deformers, create a track with `alloc_track` and `insert_track` on an animatable scalar property such as `BENDOBJECT_STRENGTH`. Use `track_add_key` with a new integer frame and a finite real value. Reacquire the track after every insertion. Existing frame keys are protected. To evaluate the result, set the document time before Current State to Object. The clone executes animation and cache passes with expressions disabled. Only nonempty scalar real value tracks on reviewed deformers are admitted. The result is a static sample at the requested time. The source curves stay on the live document.
+- For animated deformers, create a track with `alloc_track` and `insert_track` on an animatable scalar property such as `BENDOBJECT_STRENGTH`. Use `track_add_key` with a new integer frame or rational time in seconds and a finite real value. Reacquire the track after every insertion. Existing frame keys are protected. To evaluate the result, set the document time before Current State to Object. The clone executes animation and cache passes with expressions disabled. Only nonempty scalar real value tracks on reviewed deformers are admitted. The result is a static sample at the requested time. The source curves stay on the live document.
 - Insert or free each returned detached lease. Current State to Object can return a null/polygon hierarchy of at most 256 nodes and 32 levels. Multiple independent roots are grouped under one native null. The worker compares local and frozen transforms, topology, supported tags and ownership at transfer and reopen.
 
 ### Composing native resources
@@ -193,3 +193,18 @@ Each licensed case records one monotonic timing sample in nanoseconds. `sdk_ns` 
 ### Reviewed spline array bindings
 
 The counted binding generator recognizes const Segment and Tangent array candidates on SplineObject. Select `segment_buffer` for count and closure pairs, or `tangent_buffer` for incoming and outgoing XYZ offsets. A review must establish the exact array length relation to GetSegmentCount or GetTangentCount respectively. Offset and count refer to elements. The typed response contains at most 4,096 scalar values. Generated candidates remain disabled until the existing owner and binary evidence checks pass.
+
+### Numeric animation curves
+
+Use the const `CTrack::GetCurve(CCURVE)` binding on a current track lease. Its `track_curve` projection takes a zero-based offset and a count of 1–256 keys. Follow `next_offset` until null. The result distinguishes an absent curve from an empty one and reports the SDK before, after and evaluation modes. Every numeric key has rational seconds, a value, interpolation and relative left and right tangent offsets. The existing snapshot budget is 512 keys per track. Data and plugin tracks are excluded.
+
+The existing `CCurve::AddKey` binding accepts an integer frame or rational seconds within the first million frames. The second argument can be a number or a value with explicit `STEP`, `LINEAR` or `SPLINE` interpolation. This example adds a key at half a frame in a 24 fps document.
+
+```json
+[{"numerator":1,"denominator":48},
+ {"value":4.5,"interpolation":"SPLINE",
+  "left":{"time":{"numerator":-1,"denominator":96},"value":-2},
+  "right":{"time":{"numerator":1,"denominator":96},"value":2}}]
+```
+
+Handles are optional as a pair and only apply to spline interpolation. Reacquire the lease after insertion. Existing times cannot be overwritten. A change to any previously observed key, including automatic tangent changes, fails verification and prevents saving that worker's copy.

@@ -2,6 +2,7 @@
 // One typed owner-list adapter for borrowed SDK families. The public wire
 // always carries opaque leases; the owner walks current membership again.
 #include "omni_resource_path.h"
+#include "omni_curve_values.h"
 namespace omni::external {
 template<class T,T* (*First)(BaseList2D*),std::uint32_t Begin,std::uint32_t End,T* (*Child)(T*)=nullptr>
 class BorrowedList {
@@ -87,7 +88,7 @@ public:
     }
     static bool read_method(Method m){
         return m==Method::first_shader||m==Method::next_shader||m==Method::first_track||
-               m==Method::next_track||m==Method::track_description||m==Method::shader_down;
+               m==Method::next_track||m==Method::track_curve||m==Method::track_description||m==Method::shader_down;
     }
     Status factory(const Scope& scope,Method m,const typed_wire::Request& r,Result& out,GraphOwner& graphs){
         if(m==Method::alloc_shader){
@@ -202,18 +203,18 @@ public:
         return Status::unknown_signature;
     }
     Status add_key(const Scope& scope,const typed_wire::Request& r,Result& out,GraphOwner& graphs){
-        if(pending()||r.count!=2||!valid_arg<Int32>(r.arguments[0])||!valid_arg<double>(r.arguments[1]))return Status::invalid_arguments;
+        if(pending())return Status::invalid_arguments;
         std::uint32_t owner=0;
         auto* target=tracks.resolve(scope,r.receiver,owner);
         const auto* entry=scope.get(owner);
         if(!target||!entry||!entry->object||target->GetObject()!=entry->object)return Status::invalid_receiver;
         const auto id=target->GetDescriptionID();
-        const auto frame=std::get<Int32>(r.arguments[0]);
-        const auto value=std::get<double>(r.arguments[1]);
         auto* document=entry->object->GetDocument();
-        if(!document||document->GetFps()<=0||frame<0||frame>1000000||!std::isfinite(value)||std::abs(value)>1e9||
-           target->GetTrackCategory()!=CTRACK_CATEGORY_VALUE||!ParameterOwner::real_track(entry->node,id))return Status::invalid_arguments;
-        const BaseTime time(frame,document->GetFps());
+        curve_observation::Insertion edit;
+        curve_observation::Track prior,live;
+        if(!document||!edit.parse(r,document->GetFps())||!ParameterOwner::real_track(entry->node,id)||
+           !curve_observation::numeric_snapshot(target,prior))return Status::invalid_arguments;
+        const auto& time=edit.time;
         auto* curve=target->GetCurve();
         if(!curve||curve->GetKeyCount()>=512||curve->FindKey(time,nullptr,FINDANIM::EXACT))return Status::invalid_arguments;
         const auto count=curve->GetKeyCount();
@@ -221,11 +222,16 @@ public:
         invalidate();
         auto* key=curve->AddKey(time);
         if(!key)return Status::failed;
-        key->SetValue(curve,static_cast<Float>(value));
+        key->SetValue(curve,static_cast<Float>(edit.value));
+        if(edit.explicit_mode)key->SetInterpolation(curve,edit.interpolation);
+        if(edit.handles){
+            key->SetTimeLeft(curve,edit.left);key->SetTimeRight(curve,edit.right);
+            key->SetValueLeft(curve,edit.left_value);key->SetValueRight(curve,edit.right_value);
+        }
         if(!live_scope(scope,document)||entry->object->FindCTrack(id)!=target||target->GetCurve()!=curve||
            curve->GetKeyCount()!=count+1)return Status::failed;
         const auto* actual=curve->FindKey(time,nullptr,FINDANIM::EXACT);
-        if(!actual||!near(value,actual->GetValue()))return Status::failed;
+        if(!actual||!curve_observation::numeric_snapshot(target,live)||!edit.verified(prior,live))return Status::failed;
         out=std::array<double,1>{actual->GetValue()};
         return Status::ok;
     }
@@ -251,6 +257,16 @@ public:
             if(m==Method::next_shader&&s)return shaders.issue(scope,owner,s->GetNext(),out);
             if(m==Method::next_track&&t)return tracks.issue(scope,owner,t->GetNext(),out);
             return Status::invalid_receiver;
+        }
+        if(m==Method::track_curve){
+            if(!t)return Status::invalid_receiver;
+            if(r.count!=2||!valid_arg<Int32>(r.arguments[0])||!valid_arg<Int32>(r.arguments[1]))return Status::invalid_arguments;
+            curve_observation::Track snapshot;
+            native_call::RealBuffer buffer;
+            if(!curve_observation::numeric_snapshot(t,snapshot)||!curve_observation::page(snapshot,
+                std::get<Int32>(r.arguments[0]),std::get<Int32>(r.arguments[1]),buffer))return Status::invalid_arguments;
+            out=std::move(buffer);
+            return Status::ok;
         }
         if(m==Method::track_description){
             if(!t)return Status::invalid_receiver;

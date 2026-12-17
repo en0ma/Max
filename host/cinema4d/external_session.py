@@ -9,7 +9,7 @@ from host.cinema4d.native_wire import BULK_LIMIT,IndexBufferArgument,RealBufferA
 from host.cinema4d.native_wire import ResourceArgument,ResourceArrayArgument,Int64Argument,TimeArgument,Utf8Argument,FlaggedLinksArgument,valid_time,text_bytes,utf8_bytes
 from host.cinema4d.native_checkpoints import digest
 from host.cinema4d.property_metadata import decode_metadata
-from host.cinema4d import description_pages
+from host.cinema4d import description_pages,curve_values
 from capability_registry.scene_catalog import SCENE_LIMIT
 from host.cinema4d.contextual_session import DOCUMENT
 
@@ -104,6 +104,7 @@ RESULT["selection_page"]={"type":"object","properties":{"count":INDEX,"indices":
 
 RESULT["modeling_description"]={"type":"object","properties":{"registered_description_loaded":{"type":"boolean"},"description_source":{"enum":["tool_plugin","registered_resource"]},"settings":{"type":"array","items":{"type":"object","properties":{"symbol":{"type":"string"},"type_status":{"enum":["missing","matches","mismatch"]},"hidden":{"type":["boolean","null"]},"editable":{"type":["boolean","null"]},"choices_match":{"type":["boolean","null"]}},"required":["symbol","type_status","hidden","editable","choices_match"],"additionalProperties":False}}},"required":["registered_description_loaded","settings"],"additionalProperties":False}
 
+curve_values.schemas(ARG,RESULT,PARAMETER_TYPES["time"])
 SLICE_WIDTH={"mesh_point_slice":3,"mesh_face_slice":4,"mesh_group_slice":1,"mesh_uv_slice":12}
 
 class ExternalSession:
@@ -142,8 +143,10 @@ class ExternalSession:
             if row["method"] in ("insert_object","insert_material","insert_tag","insert_shader","insert_track","insert_under"):row["ownership_transfer_receipt"]=True
             if row["method"]=="description_at":row["native_symbols"]=list(MODELING_FIELDS)
             if row["method"]=="alloc_track":row["execution_constraint"]="Pass the visible description path or {path, component} for an animatable vector axis x, y or z."
+            if row["method"]=="track_curve":
+                row["result_projection"]="Read-only numeric CCURVE::CURVE snapshot by key offset and count. Times and tangent time offsets are rational seconds."
             if row["method"]=="track_add_key":
-                row["execution_constraint"]="Insert a new frame on a real object track or a verified vector component. Existing keys are protected. Reacquire the track after each write."
+                row["execution_constraint"]="Insert at an integer frame or rational seconds on a real object track or verified vector component. Optional tangent offsets are relative to the key. Existing keys are protected. Reacquire the track after each write."
                 row["result_projection"]="Native key value read back at the exact document frame"
             if row["method"]=="description_at":row["result_projection"]="Visible supported path and label by index or ident:RESOURCE_NAME. Use {identifier_at: index} for the SDK identifier instead of the label. Use {metadata: path} for live dtype, unit and animation IDs, enabled/editable flags, exclusive bounds, step and cycle IDs. Use {offset,count} for visible rows or add choices: path and optional group indices for cycle labels. Follow next_offset until null before editing. Null for absent properties."
             if row["method"]=="parameter_get":row["result_projection"]="copied typed GeData value from exact currently visible description path"
@@ -246,6 +249,9 @@ class ExternalSession:
         if row["method"]=="polygonize" and not self.evaluated:raise ValueError("evaluation required before polygonized export")
         values=args["arguments"]
         if type(values) is not list or len(values)!=len(row["arguments"]):raise ValueError("external argument arity")
+        if row["method"]=="track_add_key":
+            curve_values.encode(*values)
+            return ident,args
         if row["method"]=="alloc_spline":
             self.spline_values(*values)
             return ident,args
@@ -304,7 +310,8 @@ class ExternalSession:
             elif k=="element_or_null":
                 if v is not None:self.receiver({"receiver":"element"},v)
                 valid=True
-            elif k=="key_frame":valid=type(v) is int and 0<=v<=1000000
+            elif k=="key_offset":valid=type(v) is int and 0<=v<=curve_values.MAX_KEYS
+            elif k=="key_count":valid=type(v) is int and 1<=v<=curve_values.PAGE
             elif k=="description_index":
                 valid=(description_pages.valid(v,PATH) or type(v) is int and 0<=v<DESCRIPTION_LIMIT or
                        type(v) is str and (v in MODELING_FIELDS or re.fullmatch(IDENT,v)) or
@@ -457,6 +464,7 @@ class ExternalSession:
         if row["method"]=="description_at" and type(values[0]) is dict:
             if "offset" in values[0]:values=description_pages.encode(values[0])
             else:values[0]=values[0]["metadata"] if "metadata" in values[0] else "identifier_at:"+str(values[0]["identifier_at"])
+        if row["method"]=="track_add_key":values=curve_values.encode(*values)
         if row["method"]=="alloc_track" and type(values[0]) is dict:
             values=[values[0]["path"],"xyz".index(values[0]["component"])]
         if row["method"]=="alloc_spline":
@@ -516,6 +524,7 @@ class ExternalSession:
             value=list(result[0].values)
             if codec=="index_buffer" and any(type(i) is not int or not 0<=i<=MAX_INDEX for i in value):raise RuntimeError("native mesh index bounds")
             if codec=="real_buffer" and any(type(x) is not float or not math.isfinite(x) for x in value):raise RuntimeError("native mesh coordinate bounds")
+        elif codec=="curve_page":value=curve_values.decode(result,*values)
         elif codec=="description":
             selector=args["arguments"][0]
             if type(selector) is dict and "offset" in selector:value=description_pages.decode(selector,result,PATH)
