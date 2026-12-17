@@ -37,6 +37,7 @@ def cases():
     yield "delete","MCOMMAND_DELETE","polygon",[4],{}
     yield "split","MCOMMAND_SPLIT","polygon",[4],{}
     yield "join","MCOMMAND_JOIN","all",[],{}
+    yield "rings","ID_MODELING_BRIDGE_TOOL","edge",[0,8],dict(MDATA_BRIDGE_RESTRICT=True)
     yield "bridge","ID_MODELING_BRIDGE_TOOL","polygon",[0,1],dict(MDATA_BRIDGE_SUBDIVISION=2)
     yield "optimize","MCOMMAND_OPTIMIZE","all",[],dict(MDATA_OPTIMIZE_UNUSEDPOINTS=True)
     yield "knife","MCOMMAND_KNIFE","all",[],dict(
@@ -70,6 +71,9 @@ def grid():
 def operands(label):
     points,faces=grid()
     if label=="optimize":points.extend([10.,20.,30.])
+    if label=="rings":
+        points=[float(v) for z in (0,100) for x,y in ((0,0),(100,0),(150,50),(75,130),(0,80)) for v in (x,y,z)]
+        faces=[0,1,2,3,0,3,4,4,8,7,6,5,9,8,5,5]
     if label=="bridge":
         points=[float(v) for z in (0,100) for x,y in ((0,0),(100,0),(100,100),(0,100)) for v in (x,y,z)]
         faces=[3,2,1,0,4,5,6,7]
@@ -86,7 +90,7 @@ def snapshot(call,item,label):
     if not (3<=p<=1365 and 1<=f<=1024):raise RuntimeError("unexpected fixture size "+label)
     result={"points":value(call,"mesh_point_slice",item,0,p),"faces":value(call,"mesh_face_slice",item,0,f),
             "groups":value(call,"mesh_group_slice",item,0,f)}
-    if label in ("automatic","pack","unwrap","relax","tagged seam","projection"):
+    if label in ("automatic","pack","unwrap","relax","tagged seam","projection","uv join","uv split"):
         result["uv"]=value(call,"mesh_uv_slice",item,0,f)
     if label in ("loop","ring"):result["edges"]=value(call,"mesh_selection_slice",item,"edge",0,128)
     return result
@@ -99,6 +103,7 @@ def verify_case(label,before,after):
         "optimize":pts==p[:-3] and faces==f,
         "split":len(pts)==12 and len(faces)==4,
         "join":len(pts)==2*len(p) and len(faces)==2*len(f) and max(pts[2::3])==200.,
+        "rings":pts==p and len(faces)==len(f)+20,
         "bridge":len(pts)==48 and len(faces)==56,
         "center weld":len(pts)==len(p)-3,
         "target weld":len(pts)==len(p)-3 and p[18:21] in [pts[i:i+3] for i in range(0,len(pts),3)],
@@ -112,6 +117,9 @@ def verify_case(label,before,after):
         valid=pts==p and faces==f and len(set(after["groups"]))<len(f)//4
     elif label=="patch":
         valid=pts==p and len(faces)>len(f) and len(set(after["groups"]))==len(f)//4+1
+    elif label in ("uv join","uv split"):
+        expected=18 if label=="uv join" else 1
+        valid=len(faces)==4*expected and len(after["uv"])==12*expected and any(after["uv"])
     elif label=="tagged seam":
         valid=len(pts)>len(p) and len(faces)==len(f) and len(after["uv"])==3*len(f)
     elif "uv" in after:
@@ -167,6 +175,15 @@ def run_cases(call,doc):
     if value(call,"mesh_project_uv",mesh,"TEXTURETAG_PROJECTION_FLAT",[150.,150.,0.],[0.,0.,0.],[150.,150.,150.]) is not True:
         raise RuntimeError("native projection failed")
     record("projection",mesh,(p,f))
+    part=insert(command(mesh,"MCOMMAND_SPLIT","polygon",[4]))
+    record("uv split",part,(p,f))
+    parent=insert(value(call,"alloc_object",doc,"Onull"))
+    for z in (0.,200.):
+        child=insert(value(call,"alloc_polygon",doc,16,9,p,f),parent)
+        call("set_pos",child,[0.,0.,z])
+        if not value(call,"mesh_project_uv",child,"TEXTURETAG_PROJECTION_FLAT",[150.,150.,0.],[0.,0.,0.],[150.,150.,150.]):
+            raise RuntimeError("join projection failed")
+    record("uv join",insert(command(parent,"MCOMMAND_JOIN")),(p,f))
     # Five loose points next to a source triangle. The kernel chooses how to
     # tessellate the pentagon, the observer checks the authored boundary.
     p=[-50.,0.,0.,-25.,0.,0.,-25.,25.,0.,*operands("untriangulate")[0]]
