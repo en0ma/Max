@@ -1,10 +1,11 @@
 #include "omni_discovery_owner_policy.h"
 #include <cassert>
 
-enum {Ospline=1,Ocamera,Oinstance,Oline};
+enum {Ospline=1,Ocamera,Oinstance,Oline,Mmaterial};
 struct GeListNode {};
 struct BaseList2D : GeListNode {};
-struct BaseMaterial : BaseList2D {};
+struct BaseMaterial : BaseList2D {int type=0;int GetType()const{return type;}};
+struct Material:BaseMaterial {Material(){type=Mmaterial;}};
 struct BaseObject : BaseList2D {int type=0;int GetType()const{return type;}};
 struct PointObject : BaseObject {int GetPointCount()const{return 2;}};
 struct PolygonObject : PointObject {int GetPolygonCount()const{return 1;}};
@@ -19,7 +20,7 @@ struct CameraObject : BaseObject {CameraObject(){type=Ocamera;}};
 
 namespace ob_discovered {
 using namespace omni::native_call;
-using Receivers=std::variant<const CameraObject*,const SplineObject*,const InstanceObject*,const GeListNode*>;
+using Receivers=std::variant<const Material*,const CameraObject*,const SplineObject*,const InstanceObject*,const GeListNode*>;
 inline Status invoke(std::string_view,const Receivers& receiver,std::span<const Scalar>,Result& out){
     out=std::array<std::int32_t,1>{std::holds_alternative<const CameraObject*>(receiver)?1:2};
     return Status::ok;
@@ -55,6 +56,11 @@ int main(){
     };
     assert(read(&camera,false)==Status::ok);
     assert(read(&spline,true)==Status::invalid_receiver);
+    Material standard;
+    BaseMaterial other;
+    policy.receiver=Receiver::standard_material;
+    assert(invoke_discovered_read(policy,request,nullptr,&standard,false,false,nullptr,result)==Status::ok);
+    assert(invoke_discovered_read(policy,request,nullptr,&other,false,false,nullptr,result)==Status::invalid_receiver);
     InstanceObject instance;
     policy.receiver=Receiver::instance;
     assert(read(&instance,false)==Status::ok);

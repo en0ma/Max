@@ -1,0 +1,63 @@
+#include "omni_snapshot_pages.h"
+#include <cassert>
+#include <limits>
+namespace maxon {constexpr int FAILED=-1;}
+#include "omni_graph_scalar.h"
+struct Node {
+    int state;
+    template<class T> struct Result {
+        T value;
+        bool failed;
+        bool operator==(int)const{return failed;}
+        T GetValue()const{return value;}
+    };
+    template<class T> Result<T> GetDefaultValue(T fallback)const{
+        return {state==0?fallback:T(0),state<0};
+    }
+};
+struct Vec {double x=1,y=2,z=3;};
+struct Mat {Vec off;struct {Vec v1,v2,v3;} sqmat;};
+struct Arrays {
+    Mat m;
+    int GetCount()const{return 2;}
+    const Mat& operator[](int i)const{assert(i>=0&&i<2);return m;}
+    int GetPointCount()const{return 1;}
+    const Vec* GetPointR()const{return &m.off;}
+};
+int main(){
+    using namespace omni::external;
+    struct Entry {unsigned id,parent,target;};
+    std::vector<Entry> nodes={{1,0,0},{2,1,0},{3,0,2},{4,0,2},{5,0,3}};
+    auto ref=[](const Entry& entry){return entry.target;};
+    assert(safe_reference(nodes,4,3,ref));
+    assert(!safe_reference(nodes,2,1,ref));
+    assert(!safe_reference(nodes,2,5,ref));
+    assert(!safe_reference(nodes,2,99,ref));
+    assert(safe_reference(nodes,2,0,ref));
+    double v=1;
+    assert(graph_scalar(Node{1},false,true,v)&&v==0);
+    assert(!graph_scalar(Node{0},0,1,v));
+    assert(!graph_scalar(Node{-1},false,true,v));
+    Arrays arrays;
+    omni::native_call::RealBuffer out;
+    assert(matrix_page(&arrays,1,1,out)&&out.values.size()==12);
+    assert(!matrix_page(&arrays,1,2,out));
+    assert(cache_page(&arrays,0,24,0,454,out)&&out.values.size()==8);
+    assert(!cache_page(&arrays,241,24,0,1,out));
+    assert(!cache_page(&arrays,0,24,2,1,out));
+    std::vector<double> snapshot;
+    std::size_t budget=24;
+    assert(!observe_matrices(&arrays,1,budget,snapshot));
+    assert(observe_matrices(&arrays,2,budget,snapshot)&&snapshot.size()==24&&budget==0);
+    assert(!observe_matrices(&arrays,2,budget,snapshot));
+    arrays.m.off.x=std::numeric_limits<double>::infinity();
+    assert(!cache_page(&arrays,1,24,0,1,out)&&!matrix_page(&arrays,0,1,out));
+    std::vector<double> data{-9,2000,2000};
+    data.resize(18003,0.);
+    data[3+3*1999]=9;data.back()=7;
+    assert(pla_page(data,2,24,1999,454,out)&&out.values.size()==14&&out.values[5]==9&&out.values.back()==7);
+    assert(pla_page(data,2,24,0,454,out)&&out.values.size()==4091);
+    assert(!pla_page(data,2,24,0,455,out));
+    data.pop_back();
+    assert(!pla_page(data,2,24,0,1,out));
+}

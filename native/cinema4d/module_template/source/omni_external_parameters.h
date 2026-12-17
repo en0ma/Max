@@ -569,6 +569,10 @@ public:
            !e->node->GetEnabling(id,before,DESCFLAGS_ENABLE::NONE,&metadata)||
            !(patch||shader|| (dtype==CUSTOMDATATYPE_INEXCLUDE_LIST?prepare_links(before,r.arguments[1],scope,document,desired,empty_data):to_data(dtype,r.arguments[1],desired,scope)))||
            desired.GetType()!=before.GetType()||edits.size()>=256)return Status::invalid_arguments;
+        if(e->object&&e->object->GetType()==Oinstance&&dtype==DTYPE_BASELISTLINK&&valid_arg<ResourceValue>(r.arguments[1])){
+            const auto target=std::get<ResourceValue>(r.arguments[1]).id;
+            if(!scope.permits_instance(r.receiver,target))return Status::invalid_arguments;
+        }
         gedata_observation::Snapshot expected_snapshot;
         if(patch&&!container_snapshot(desired,scope,expected_snapshot))return Status::invalid_arguments;
         if(dtype==CUSTOMDATATYPE_INEXCLUDE_LIST&&!link_snapshot(desired,scope,document,expected_snapshot))return Status::invalid_arguments;

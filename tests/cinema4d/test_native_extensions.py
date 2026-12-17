@@ -84,12 +84,46 @@ class NativeExtensions(unittest.TestCase):
             self.assertEqual(result,{"count":70001,"mode":dest})
             with self.assertRaises(ValueError):self.invoke("modeling_command","e1",command,dest,[1],{})
 
+    def test_snapshot_pages(self):
+        self.reply=[RealBufferArgument((1.,24.,2000.,1999.,1.,*map(float,range(9))))]
+        page=self.invoke("pla_slice","a872415233",1,1999,10)
+        self.assertEqual(page["handles"],list(range(3,9)))
+        self.assertEqual(page["points"],[0,1,2])
+        with self.assertRaises(RuntimeError):self.invoke("pla_slice","a872415233",1,1998,10)
+        with self.assertRaises(ValueError):self.invoke("pla_slice","a872415233",1,0,455)
+        with self.assertRaises(ValueError):self.invoke("cache_points","e1",0,1)
+        self.session.evaluated=True
+        self.reply=[]
+        self.assertIsNone(self.invoke("cache_points","e1",0,1))
+        self.reply=[RealBufferArgument((0.,24.,1.,0.,0.,1.,2.,3.))]
+        self.assertEqual(self.invoke("deform_cache_points","e1",0,10)["points"],[1,2,3])
+        with self.assertRaises(RuntimeError):self.invoke("cache_points","e1",1,1)
+
+    def test_instance_arrays(self):
+        self.reply=[ResourceArgument(2)]
+        self.assertEqual(self.invoke("instance_reference","e1"),self.namespace+":e2")
+        self.reply=[RealBufferArgument(tuple(map(float,range(12))))]
+        for source in ("matrix","original","local","deformed"):
+            name="instance_"+source+"_slice"
+            self.assertEqual(self.invoke(name,"e1",1,1),list(range(12)))
+            with self.assertRaises(ValueError):self.invoke(name,"e1",1,342)
+            with self.assertRaises(RuntimeError):self.invoke(name,"e1",1,2)
+
     def test_render_properties(self):
+        self.reply=[ResourceArgument(0x10000001)]
+        self.assertEqual(self.invoke("effective_take_render_data","document",1),self.namespace+":r268435457")
+        self.reply=[ResourceArgument(0)]
+        self.assertIsNone(self.invoke("take_render_data","document",1))
+        with self.assertRaises(RuntimeError):self.invoke("effective_take_render_data","document",1)
         self.reply=[ResourceArgument(0x10000001)]
         settings=self.invoke("active_render_data","document")
         self.assertEqual(settings,self.namespace+":r268435457")
         self.reply=[ResourceArgument(0x10000002)]
         self.assertEqual(self.invoke("first_video_post","r268435457"),self.namespace+":r268435458")
+        self.reply=[ResourceArgument(0)]
+        self.assertIsNone(self.invoke("next_multipass","r268435458"))
+        self.reply=[ResourceArgument(0x10000003)]
+        self.assertEqual(self.invoke("first_multipass","r268435457"),self.namespace+":r268435459")
         self.reply=[ResourceArgument(0)]
         self.assertIsNone(self.invoke("next_video_post","r268435458"))
         self.reply=[True]

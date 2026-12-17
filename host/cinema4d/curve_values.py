@@ -263,3 +263,23 @@ def receipt(result,args,namespace=None):
             if not math.isclose(wanted,actual,abs_tol=1e-7,rel_tol=1e-12):raise RuntimeError("key value mismatch")
         elif wanted!=actual:raise RuntimeError("key structure mismatch")
     return {"before":unpack(old),"after":unpack(new)}
+
+def snapshot_page(result,offset,size,pla):
+    if not result and not pla:return None
+    if len(result)!=1 or type(result[0]) is not RealBufferArgument:raise RuntimeError("snapshot receipt")
+    data=result[0].values
+    if len(data)<5 or len(data)>4096 or any(type(x) is not float or not math.isfinite(x) for x in data):
+        raise RuntimeError("snapshot values")
+    n,d,total,start,paired=data[:5]
+    if (not total.is_integer() or not offset<=total<=2147483647 or start!=offset or paired not in (0,1)
+            or not pla and paired):raise RuntimeError("snapshot header")
+    count=min(size,int(total)-offset)
+    if len(data)!=5+count*(9 if paired else 3):raise RuntimeError("snapshot length")
+    page=dict(count=int(total),offset=offset,points=list(data[5:5+3*count]))
+    if pla:
+        if not n.is_integer() or not d.is_integer() or abs(n)>2**53-1 or not 1<=d<=2**53-1:raise RuntimeError("snapshot time")
+        page.update(time=dict(numerator=int(n),denominator=int(d)),handles=list(data[5+3*count:]))
+    else:
+        if not n.is_integer() or not d.is_integer() or not 0<=n<=240 or not 1<=d<=240:raise RuntimeError("cache time")
+        page.update(frame=int(n),fps=int(d))
+    return page

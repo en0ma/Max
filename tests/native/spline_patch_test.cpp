@@ -2,6 +2,17 @@
 #include <cassert>
 using omni::external::modeling::SplinePatch;
 int main(){
+    using namespace omni::external::modeling;
+    std::vector<double> knots={3,1,3,0,0, 0,0,0, 1,0,0, 2,0,0, 3,0,
+        -1,0,0,1,0,0, -2,0,0,2,0,0, -3,0,0,3,0,0};
+    auto original=knots;
+    assert(remap_knots(knots,KnotOrder::reverse)&&knots[5]==2&&knots[16]==3&&knots[19]==-3);
+    assert(remap_knots(knots,KnotOrder::reverse)&&knots==original);
+    assert(remap_knots(knots,KnotOrder::up)&&knots[5]==1&&knots[16]==-2);
+    assert(remap_knots(knots,KnotOrder::down)&&knots==original);
+    assert(remap_knots(knots,KnotOrder::hard)&&knots[19]==0&&knots.back()==0);
+    knots[1]=2;
+    assert(!remap_knots(knots,KnotOrder::reverse));
     std::vector<double> before={6,2,6,0,0};
     before.resize(23);
     before.insert(before.end(),{3,1,3,0});

@@ -33,6 +33,10 @@ def cases():
         MDATA_EDGECUT_OFFSET=0.5,MDATA_EDGECUT_SCALE=1.,MDATA_EDGECUT_SUBDIV=2.)
     yield "select all","MCOMMAND_SELECTALL","polygon",[],{}
     yield "clear","MCOMMAND_DESELECTALL","polygon",[1,2],{}
+    yield "spline_reverse","MCOMMAND_SPLINE_REVERSE","all",[],{}
+    yield "spline_moveup","MCOMMAND_SPLINE_MOVEUP","all",[],{}
+    yield "spline_movedown","MCOMMAND_SPLINE_MOVEDOWN","all",[],{}
+    yield "spline_hardinterpolation","MCOMMAND_SPLINE_HARDINTERPOLATION","all",[],{}
     yield "break_phong","MCOMMAND_BREAKPHONG","edge",[16],{}
     yield "clear_phong","MCOMMAND_UNBREAKPHONG","edge",[16],{}
     yield "select_phong","MCOMMAND_PHONGTOSELECTION","edge",[],{}
@@ -103,6 +107,9 @@ def operands(label):
 
 def snapshot(call,item,label):
     p=value(call,"mesh_point_count",item)
+    if label.startswith("spline_"):
+        if p!=4:raise RuntimeError("spline count changed")
+        return {"points":value(call,"mesh_point_slice",item,0,p),"handles":value(call,"spline_tangent_slice",item,0,p)}
     f=value(call,"mesh_face_count",item)
     if not (3<=p<=1365 and 1<=f<=1024):raise RuntimeError("unexpected fixture size "+label)
     result={"points":value(call,"mesh_point_slice",item,0,p),"faces":value(call,"mesh_face_slice",item,0,f),
@@ -122,6 +129,17 @@ def snapshot(call,item,label):
 
 def verify_case(label,before,after):
     p,f=before
+    if label.startswith("spline_"):
+        order={"spline_reverse":[3,2,1,0],"spline_moveup":[1,2,3,0],"spline_movedown":[3,0,1,2],
+               "spline_hardinterpolation":[0,1,2,3]}[label]
+        expected=[v for i in order for v in p[3*i:3*i+3]]
+        handles=[]
+        for i in order:
+            pair=f[6*i:6*i+6]
+            handles.extend(pair[3:]+pair[:3] if label=="spline_reverse" else pair)
+        if label=="spline_hardinterpolation":handles=[0.]*24
+        if after!={"points":expected,"handles":handles}:raise RuntimeError("spline remapping "+label)
+        return
     pts,faces=after["points"],after["faces"]
     checks={
         "to_points":after.get("selected",{}).get("indices")==[5,6,9,10] and pts==p and faces==f,
@@ -181,6 +199,14 @@ def run_cases(call,doc):
         verify_case(label,original,observed)
         results[label]=observed
     for label,symbol,mode,indices,options in cases():
+        if label.startswith("spline_"):
+            xyz=[0.,0.,0.,80.,0.,0.,90.,80.,0.,0.,100.,0.]
+            handles=[float(v) for i in range(1,5) for v in (-i,0,0,i,0,0)]
+            profile=dict(points=xyz,handles=handles,segments=[dict(count=4,closed=False)])
+            item=insert(value(call,"alloc_spline",doc,profile,"BEZIER"))
+            if command(item,symbol) is not True:raise RuntimeError(label)
+            record(label,item,(xyz,handles))
+            continue
         p,f=operands(label)
         def allocate():
             return value(call,"alloc_polygon",doc,len(p)//3,len(f)//4,p,f)

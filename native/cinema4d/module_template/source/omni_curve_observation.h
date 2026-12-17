@@ -84,7 +84,7 @@ inline bool collect(const CTrack* track,Track& out,std::size_t& budget,ObserveDa
         if(!std::isfinite(row.time.Get()))return false;
         if(out.category==CTRACK_CATEGORY_DATA){
             row.data_key=true;
-            if(!observe_data(key,row.data)||row.data.empty()||row.data.size()>4096)return false;
+            if(!observe_data(key,row.data)||row.data.empty()||row.data.size()>(plugin_payload?65536u:4096u))return false;
             out.keys.push_back(std::move(row));
             continue;
         }

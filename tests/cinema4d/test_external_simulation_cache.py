@@ -19,7 +19,12 @@ class Worker:
 class CacheTest(unittest.TestCase):
     def test_typed_tag_scope_and_cache_state_gate(self):
         temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup)
-        w=Worker(Path(temp.name));s=ExternalSession(w)
+        directory=Path(temp.name)/("omni-"+Worker.namespace)
+        directory.mkdir()
+        (directory/"external-input.c4d").write_bytes(b"source")
+        w=Worker(directory)
+        w.identity=("a"*64,"2027000","b"*64)
+        s=ExternalSession(w)
         def call(method,receiver,args):
             ident=next(r["id"] for r in s.rows.values() if r["method"]==method)
             return s.invoke(ident,{"receiver_id":receiver,"arguments":args})["result"]["value"]
@@ -33,4 +38,6 @@ class CacheTest(unittest.TestCase):
         self.assertTrue(call("save_copy",w.namespace+":document",[]))
         self.assertTrue(s.closed)
         self.assertTrue(w.scene["path"].endswith("external-cached.c4d"))
+        from host.cinema4d.external_checkpoint import load_manifest
+        self.assertEqual(load_manifest(directory,w.namespace,"cached")["sha256"],w.scene["sha256"])
         self.assertFalse((w.directory/"checkpoint.json").exists())

@@ -64,12 +64,12 @@ int main(){
     owner.count=points.count=1361;
     assert(pla_payload(&key,&owner,values)&&values.size()==4086);
     owner.count=points.count=1362;
-    assert(!pla_payload(&key,&owner,values));
+    assert(pla_payload(&key,&owner,values));
     pla.tangents=&tangents;
     owner.count=points.count=tangents.count=453;
     assert(pla_payload(&key,&owner,values)&&values.size()==4080);
     owner.count=points.count=tangents.count=454;
-    assert(!pla_payload(&key,&owner,values));
+    assert(pla_payload(&key,&owner,values));
     owner.count=2;pla.tangents=nullptr;
     points.count=1;
     assert(!pla_payload(&key,&owner,values));

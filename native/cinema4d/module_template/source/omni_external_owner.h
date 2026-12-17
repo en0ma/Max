@@ -8,6 +8,7 @@
 #else
 #include "c4d_base/description/ckpla.h"
 #endif
+#include "omni_snapshot_pages.h"
 #include "omni_pla_keys.h"
 #include "omni_native_artifacts.h"
 #include "omni_cinema_parameters.h"
@@ -84,6 +85,14 @@ struct Scope {
         if(id)for(const auto& entry:entries)if(entry.id==id)return &entry;
         return nullptr;
     }
+    bool permits_instance(std::uint32_t owner,std::uint32_t target)const{
+        return safe_reference(entries,owner,target,[&](const Element& entry)->std::uint32_t{
+            if(!entry.object||entry.object->GetType()!=Oinstance)return 0;
+            const auto* link=static_cast<const InstanceObject*>(entry.object)->GetReferenceObject(document);
+            const auto id=identity(link);
+            return link&&!id?max_element_id+1:id;
+        });
+    }
     bool same_members(const Scope& other)const {
         if(entries.size()!=other.entries.size())return false;
         for(std::size_t i=0;i<entries.size();++i)
@@ -137,6 +146,9 @@ struct Observation {
     struct Row {
         maxon::String name;
         Int32 type=0;
+        bool multi_instance=false;
+        std::vector<double> instance_matrices;
+        std::uint32_t instance_target=0;
         std::uint32_t parent=0;
         bool object=false;
         VectorValue pos{};
@@ -305,6 +317,15 @@ struct Observation {
             Row row;
             row.name=item.node->GetName();row.type=item.node->GetType();row.parent=item.parent;row.object=item.object!=nullptr;
             if(item.object){
+                if(item.object->GetType()==Oinstance){
+                    const auto* instance=static_cast<const InstanceObject*>(item.object);
+                    row.multi_instance=instance->IsMultiInstance();
+                    if(row.multi_instance&&!observe_matrices(instance->GetInstanceMatrices(),instance->GetInstanceCount(),
+                                                            budget,row.instance_matrices))return false;
+                    const auto* target=instance->GetReferenceObject(doc);
+                    row.instance_target=scope.identity(target);
+                    if(target&&(!row.instance_target||!scope.permits_instance(item.id,row.instance_target)||target->GetDocument()!=doc))return false;
+                }
                 row.frozen_pos=copied(item.object->GetFrozenPos());row.frozen_rot=copied(item.object->GetFrozenRot());row.frozen_scale=copied(item.object->GetFrozenScale());
                 if(!observe_mesh(item.object,row.mesh,budget)||!observe_mesh_tags(item.object,row.mesh_tags,budget)||!equal_vector(row.frozen_pos,row.frozen_pos)||!equal_vector(row.frozen_rot,row.frozen_rot)||!equal_vector(row.frozen_scale,row.frozen_scale))return false;
                 if(item.object->GetType()==Opolygon&&!mesh_topology::observe(static_cast<PolygonObject*>(item.object),row.topology,budget))return false;
@@ -352,7 +373,10 @@ struct Observation {
         if(fps!=other.fps||!near(seconds,other.seconds)||rows.size()!=other.rows.size())return false;
         for(std::size_t i=0;i<rows.size();++i){
             const auto& a=rows[i];const auto& b=other.rows[i];
-            if(a.name!=b.name||a.type!=b.type||a.parent!=b.parent||a.object!=b.object||a.tag_types!=b.tag_types||a.tag_names!=b.tag_names||a.shader_types!=b.shader_types||a.shader_names!=b.shader_names||a.shader_parents!=b.shader_parents||a.track_parents!=b.track_parents||a.track_ids!=b.track_ids||a.mesh.size()!=b.mesh.size()||a.mesh_tags.size()!=b.mesh_tags.size()||a.topology!=b.topology||
+            if(a.multi_instance!=b.multi_instance||a.instance_matrices.size()!=b.instance_matrices.size())return false;
+            for(std::size_t j=0;j<a.instance_matrices.size();++j)
+                if(!near(a.instance_matrices[j],b.instance_matrices[j]))return false;
+            if(a.instance_target!=b.instance_target||a.name!=b.name||a.type!=b.type||a.parent!=b.parent||a.object!=b.object||a.tag_types!=b.tag_types||a.tag_names!=b.tag_names||a.shader_types!=b.shader_types||a.shader_names!=b.shader_names||a.shader_parents!=b.shader_parents||a.track_parents!=b.track_parents||a.track_ids!=b.track_ids||a.mesh.size()!=b.mesh.size()||a.mesh_tags.size()!=b.mesh_tags.size()||a.topology!=b.topology||
                !equal_vector(a.frozen_pos,b.frozen_pos)||!equal_vector(a.frozen_rot,b.frozen_rot)||!equal_vector(a.frozen_scale,b.frozen_scale)||
                !equal_vector(a.pos,b.pos)||!equal_vector(a.rot,b.rot)||!equal_vector(a.scale,b.scale))return false;
             for(std::size_t j=0;j<a.mesh.size();++j)if(!near(a.mesh[j],b.mesh[j]))return false;
@@ -659,15 +683,22 @@ public:
                 if(!shader_argument)return Status::invalid_arguments;
             }
         }
+        const bool graph_write=method==Method::graph_set_bool||
+            method==Method::graph_set_int32||
+            method==Method::graph_set_string||
+            method==Method::graph_set_vector||
+            method==Method::graph_set_color||
+            method==Method::graph_set_matrix||
+            method==Method::graph_set_real||method==Method::graph_disconnect||method==Method::graph_connect||method==Method::graph_create_empty||
+           method==Method::graph_add_child||method==Method::graph_remove||method==Method::graph_group;
         // Invalidate borrowed tag identities before every possible mutation.
         if(method==Method::set_name||method==Method::set_pos||method==Method::set_rot||
            method==Method::set_scale||method==Method::set_time||method==Method::parameter_set||
-           method==Method::graph_set_real||method==Method::graph_connect||method==Method::graph_create_empty||
-           method==Method::graph_add_child||method==Method::graph_remove||method==Method::graph_group||
+           graph_write||
            method==Method::evaluate||method==Method::polygonize||method==Method::save_copy||
            (StructureOwner::handles(method)&&method!=Method::plugin_at)){tags.invalidate();nested.invalidate();}
         if((evaluated()||cache_changed)&&(method==Method::set_name||method==Method::set_pos||
-           method==Method::set_rot||method==Method::set_scale||method==Method::graph_set_real||method==Method::graph_connect||method==Method::graph_create_empty||method==Method::graph_add_child||method==Method::parameter_set||method==Method::graph_remove||method==Method::graph_group))return Status::invalid_arguments;
+           method==Method::set_rot||method==Method::set_scale||graph_write||method==Method::parameter_set))return Status::invalid_arguments;
         if(StructureOwner::handles(method)){
             if((evaluated()||cache_changed)&&method!=Method::plugin_at)return Status::invalid_arguments;
             const auto status=structure.invoke(doc,initial,scope,method,r,out,graphs,parameters);
@@ -682,18 +713,48 @@ public:
             if(status==Status::failed&&method==Method::parameter_set)ready=false;
             return status==Status::ok&&linked?nested.shader_result(scope,r.receiver,linked,out):status;
         }
-        if(method==Method::get_graph||method==Method::graph_root||method==Method::graph_id||method==Method::graph_kind||
-           method==Method::graph_find||method==Method::graph_ports||method==Method::graph_get_real||method==Method::graph_set_real||
-           method==Method::graph_child_at||method==Method::graph_connectable||method==Method::graph_connect||
-           method==Method::graph_wires||method==Method::graph_create_empty||method==Method::graph_asset_at||
-           method==Method::graph_add_child||method==Method::graph_remove||method==Method::graph_group)return graphs.invoke(scope,method,r,out);
-        if(method==Method::active_render_data||method==Method::first_video_post||method==Method::next_video_post){
+        if(graph_write||method==Method::get_graph||method==Method::graph_root||method==Method::graph_id||
+           method==Method::graph_kind||method==Method::graph_find||method==Method::graph_ports||
+           method==Method::graph_get_bool||method==Method::graph_get_int32||method==Method::graph_get_string||
+           method==Method::graph_get_vector||method==Method::graph_get_color||method==Method::graph_get_matrix||
+           method==Method::graph_get_real||method==Method::graph_child_at||method==Method::graph_connectable||
+           method==Method::graph_wires||method==Method::graph_asset_at){
+            const auto status=graphs.invoke(scope,method,r,out);
+            if(graph_write&&status==Status::failed)ready=false;
+            return status;
+        }
+        if(method==Method::first_multipass||method==Method::next_multipass||method==Method::active_render_data||method==Method::first_video_post||method==Method::next_video_post){
             const bool active=method==Method::active_render_data;
             if(r.count||structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
-            if(active?r.receiver!=document_receiver:(!r.receiver||parameters.render.settings(r.receiver)!=(method==Method::first_video_post)))
+            if(active?r.receiver!=document_receiver:(!r.receiver||parameters.render.settings(r.receiver)!=(method==Method::first_video_post||method==Method::first_multipass)))
                 return Status::invalid_receiver;
             unsigned id=0;
-            if(!parameters.render.issue(doc,active?0:r.receiver,id))return Status::invalid_receiver;
+            if(!parameters.render.issue(doc,active?0:r.receiver,id,method==Method::first_multipass||method==Method::next_multipass))return Status::invalid_receiver;
+            out=ResourceValue{id};return Status::ok;
+        }
+        if(method==Method::take_render_data||method==Method::effective_take_render_data){
+            if(r.receiver!=document_receiver||structure.pending()||tags.pending())return Status::invalid_receiver;
+            if(r.count!=1||!valid_arg<Int32>(r.arguments[0]))return Status::invalid_arguments;
+            auto lookup=[](BaseDocument* document,int index,bool effective,int& source)->RenderData*{
+                auto* data=document->GetTakeData();
+                std::vector<BaseTake*> order;
+                if(!data||index<0||!TakeCameras::walk(data->GetMainTake(),order)||static_cast<std::size_t>(index)>=order.size())return nullptr;
+                auto* take=order[index];
+                auto* origin=take;
+                auto* settings=effective?take->GetEffectiveRenderData(data,origin):take->GetRenderData(data);
+                if(!settings){if(!effective)source=-2;return nullptr;}
+                for(int depth=0;take&&depth<64;++depth,take=take->GetUp()){
+                    if(take!=origin)continue;
+                    auto it=std::find(order.begin(),order.begin()+index+1,take);
+                    if(it==order.begin()+index+1)return nullptr;
+                    source=static_cast<int>(it-order.begin());
+                    return settings;
+                }
+                return nullptr;
+            };
+            unsigned id=0;
+            if(!parameters.render.issue(doc,0,id,false,lookup,std::get<Int32>(r.arguments[0]),
+                method==Method::effective_take_render_data))return Status::invalid_arguments;
             out=ResourceValue{id};return Status::ok;
         }
         if(method==Method::take_at){
@@ -842,6 +903,39 @@ public:
         }
         auto* object=e->object;
         if(!object)return Status::invalid_receiver;
+        if(method==Method::instance_reference||method==Method::instance_count||method==Method::instance_multi||
+           method==Method::instance_matrix_slice||method==Method::instance_deformed_slice||
+           method==Method::instance_original_slice||method==Method::instance_local_slice){
+            if(object->GetType()!=Oinstance)return Status::invalid_receiver;
+            const auto* inst=static_cast<const InstanceObject*>(object);
+            if(method==Method::instance_reference||method==Method::instance_count||method==Method::instance_multi){
+                if(r.count)return Status::invalid_arguments;
+                if(method==Method::instance_reference)return resource(scope,inst->GetReferenceObject(doc),out);
+                if(method==Method::instance_multi){out=bool(inst->IsMultiInstance());return Status::ok;}
+                const auto count=inst->GetInstanceCount();
+                if(count>2147483647u)return Status::failed;
+                out=std::array<std::int32_t,1>{static_cast<Int32>(count)};return Status::ok;
+            }
+            if(r.count!=2||!valid_arg<Int32>(r.arguments[0])||!valid_arg<Int32>(r.arguments[1]))return Status::invalid_arguments;
+            const auto* array=method==Method::instance_matrix_slice?inst->GetInstanceMatrices():
+                method==Method::instance_deformed_slice?inst->GetInstanceDeformationMatrices():
+                method==Method::instance_original_slice?inst->GetInstanceUndeformedMatrices():inst->GetInstanceUndeformedLocalMatrices();
+            native_call::RealBuffer buffer;
+            if(!matrix_page(array,std::get<Int32>(r.arguments[0]),std::get<Int32>(r.arguments[1]),buffer))return Status::invalid_arguments;
+            out=std::move(buffer);return Status::ok;
+        }
+        if(method==Method::cache_points||method==Method::deform_cache_points){
+            if(!evaluated()||evaluation_fps!=doc->GetFps()||!near(doc->GetTime().Get(),BaseTime(evaluated_frame,evaluation_fps).Get())||
+               r.count!=2||!valid_arg<Int32>(r.arguments[0])||!valid_arg<Int32>(r.arguments[1]))return Status::invalid_arguments;
+            const auto start=std::get<Int32>(r.arguments[0]),size=std::get<Int32>(r.arguments[1]);
+            if(start<0||size<1||size>454)return Status::invalid_arguments;
+            const auto* cache=method==Method::cache_points?object->GetCache():object->GetDeformCache();
+            if(!cache){out=VoidValue{};return Status::ok;}
+            if(!cache->IsInstanceOf(Opoint)||cache==object)return Status::invalid_receiver;
+            native_call::RealBuffer buffer;
+            if(!cache_page(static_cast<const PointObject*>(cache),evaluated_frame,evaluation_fps,start,size,buffer))return Status::invalid_arguments;
+            out=std::move(buffer);return Status::ok;
+        }
         if(method==Method::set_pos||method==Method::set_rot||method==Method::set_scale){
             if(r.count!=1||!valid_arg<VectorValue>(r.arguments[0]))return Status::invalid_arguments;
             const auto desired=std::get<VectorValue>(r.arguments[0]);

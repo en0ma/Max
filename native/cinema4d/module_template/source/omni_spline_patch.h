@@ -5,6 +5,27 @@
 namespace omni::external::modeling {
 // Patch the same flattened layout used by Observation::observe_mesh.
 // No allocation or topology resizing is permitted on an attached spline.
+enum class KnotOrder { reverse,up,down,hard };
+inline bool remap_knots(std::vector<double>& values,KnotOrder order){
+    if(values.size()<5||!(values[0]>=2&&values[0]<=values.size()&&std::floor(values[0])==values[0])||
+       (values[1]!=0&&values[1]!=1)||(values[2]!=0&&values[2]!=values[0]))return false;
+    const auto count=static_cast<std::size_t>(values[0]);
+    const auto handles=5+3*count+2*static_cast<std::size_t>(values[1]);
+    const bool bezier=values[2]!=0;
+    if(values.size()!=handles+(bezier?6*count:0)||(values[1]&&values[handles-2]!=values[0]))return false;
+    if(order==KnotOrder::hard){
+        if(!bezier)return false;
+        std::fill(values.begin()+handles,values.end(),0.);return true;
+    }
+    const auto before=values;
+    for(std::size_t i=0;i<count;++i){
+        const auto src=order==KnotOrder::reverse?count-1-i:order==KnotOrder::up?(i+1)%count:(i+count-1)%count;
+        for(std::size_t j=0;j<3;++j)values[5+3*i+j]=before[5+3*src+j];
+        if(bezier)for(std::size_t j=0;j<6;++j)
+            values[handles+6*i+j]=before[handles+6*src+(order==KnotOrder::reverse?(j+3)%6:j)];
+    }
+    return true;
+}
 struct SplinePatch {
     template<class T>
     static bool prepare(std::vector<double>& expected,bool segments,int offset,const std::vector<T>& values){

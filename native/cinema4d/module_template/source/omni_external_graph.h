@@ -1,5 +1,6 @@
 #pragma once
 #if OMNI_GRAPH_AVAILABLE
+#include "omni_graph_scalar.h"
 // Included inside the external owner implementation, after Scope/near.
 // Maxon graph references are owner-local and never serialized as addresses.
 namespace omni::external {
@@ -17,6 +18,8 @@ class GraphOwner {
         std::string space;
         maxon::NodePath path;
         double value=0;
+        native_call::Result compound{};
+        Method kind=Method::graph_set_real;
     };
     struct Connection {
         std::uint32_t material=0;
@@ -149,8 +152,52 @@ class GraphOwner {
         });
         return result!=maxon::FAILED&&found;
     }
+    void remember_connection(const Lease& lease,const maxon::NodePath& src,const maxon::NodePath& dst,const maxon::Wires& wires){
+        for(auto& item:connections)if(same_graph(item,lease)&&item.source==src&&item.target==dst){
+            item.wires=wires;return;
+        }
+        connections.push_back({lease.material,lease.space,src,dst,wires});
+    }
     static bool explicit_value_wire(const maxon::Wires& wires){
         return wires.value==maxon::WIRE_MODE::NORMAL||wires.value==maxon::WIRE_MODE::MIN||wires.value==maxon::WIRE_MODE::MAX;
+    }
+    static bool compound_default(const maxon::GraphNode& node,Method kind,Result& out){
+        if(!node.IsValid()||node.GetKind()!=maxon::NODE_KIND::INPORT)return false;
+        if(kind==Method::graph_get_string||kind==Method::graph_set_string){
+            maxon::String value;
+            return graph_pair(node,maxon::String("a"),maxon::String("b"),value)&&text(value,out)==Status::ok;
+        }
+        if(kind==Method::graph_get_matrix||kind==Method::graph_set_matrix){
+            Matrix a,b,m;
+            b.off=Vector(1,0,0);
+            if(!graph_pair(node,a,b,m))return false;
+            native_call::MatrixValue values{};
+            std::size_t i=0;
+            for(const auto& v:{m.off,m.sqmat.v1,m.sqmat.v2,m.sqmat.v3})for(double x:{v.x,v.y,v.z}){
+                if(!std::isfinite(x)||std::abs(x)>1e12)return false;
+                values[i++]=x;
+            }
+            out=values;return true;
+        }
+        VectorValue values{};
+        if(kind==Method::graph_get_vector||kind==Method::graph_set_vector){
+            maxon::Vector64 v;
+            if(!graph_pair(node,maxon::Vector64(0,0,0),maxon::Vector64(1,1,1),v))return false;
+            values={v.x,v.y,v.z};
+        }else if(kind==Method::graph_get_color||kind==Method::graph_set_color){
+            maxon::Color64 c;
+            if(!graph_pair(node,maxon::Color64(0,0,0),maxon::Color64(1,1,1),c))return false;
+            values={c.r,c.g,c.b};
+        }else return false;
+        for(double x:values)if(!std::isfinite(x)||std::abs(x)>1e7)return false;
+        out=values;return true;
+    }
+    static bool matches_compound(const maxon::GraphNode& node,Method kind,const Result& expected){
+        Result actual;
+        if(!compound_default(node,kind,actual)||actual.index()!=expected.index())return false;
+        if(const auto* s=std::get_if<TextValue>(&expected))return s->value==std::get<TextValue>(actual).value;
+        if(const auto* m=std::get_if<native_call::MatrixValue>(&expected))return *m==std::get<native_call::MatrixValue>(actual);
+        return std::get<VectorValue>(expected)==std::get<VectorValue>(actual);
     }
     static bool get_real(const maxon::GraphNode& node,double& value){
         if(!node.IsValid()||node.GetKind()!=maxon::NODE_KIND::INPORT)return false;
@@ -158,6 +205,17 @@ class GraphOwner {
         auto result=node.GetDefaultValue<maxon::Float64>(sentinel);
         if(result==maxon::FAILED)return false;
         value=result.GetValue();return std::isfinite(value);
+    }
+    static bool read_default(const maxon::GraphNode& node,Method kind,double& value){
+        if(!node.IsValid()||node.GetKind()!=maxon::NODE_KIND::INPORT)return false;
+        if(kind==Method::graph_get_bool||kind==Method::graph_set_bool)
+            return graph_scalar<maxon::Bool>(node,false,true,value);
+        if(kind==Method::graph_get_int32||kind==Method::graph_set_int32)
+            return graph_scalar<maxon::Int32>(node,0,1,value);
+        return get_real(node,value);
+    }
+    static bool same_default(Method kind,double a,double b){
+        return kind==Method::graph_set_real?near(a,b):a==b;
     }
     static Status text(const maxon::String& name,Result& out){
         std::array<maxon::Char,TextValue::max_size+1> bytes{};
@@ -210,7 +268,11 @@ public:
             if(!lookup(scope,edit.material,edit.space,graph))return false;
             const auto node=graph.GetNode(edit.path,false);
             double value=0;
-            if(!get_real(node,value)||!near(value,edit.value))return false;
+            if(!std::holds_alternative<std::monostate>(edit.compound)){
+                if(!matches_compound(node,edit.kind,edit.compound))return false;
+                continue;
+            }
+            if(!read_default(node,edit.kind,value)||!same_default(edit.kind,value,edit.value))return false;
         }
         for(const auto& connection:connections){
             maxon::nodes::NodesGraphModelRef graph;
@@ -427,7 +489,7 @@ public:
             if(result==maxon::FAILED)return Status::failed;
             return issue_node(lease,selected,out);
         }
-        if(method==Method::graph_connectable||method==Method::graph_connect||method==Method::graph_wires){
+        if(method==Method::graph_connectable||method==Method::graph_disconnect||method==Method::graph_connect||method==Method::graph_wires){
             const bool connect=method==Method::graph_connect;
             if(r.count!=(connect?3u:1u)||!valid_arg<ResourceValue>(r.arguments[0]))return Status::invalid_arguments;
             if(connect&&(!valid_arg<std::int32_t>(r.arguments[1])||std::get<std::int32_t>(r.arguments[1])!=0||
@@ -444,6 +506,32 @@ public:
                 auto wires=node.GetWires(target);
                 if(wires==maxon::FAILED)return Status::failed;
                 out=std::array<std::int32_t,1>{static_cast<std::int32_t>(wires.GetValue().value)};return Status::ok;
+            }
+            if(method==Method::graph_disconnect){
+                if(current.IsReadOnly()||connections.size()>=256)return Status::invalid_arguments;
+                const auto src_path=node.GetPath(),dst_path=target.GetPath();
+                auto count_inputs=[](const maxon::GraphNode& port){
+                    int count=0;
+                    auto result=port.GetConnections(maxon::PORT_DIR::INPUT,[&](const maxon::GraphConnection&)->maxon::Result<maxon::Bool>{
+                        return ++count<2;
+                    },maxon::Wires::All(maxon::WIRE_MODE::FULL_MASK));
+                    return result==maxon::FAILED?-1:count;
+                };
+                auto tx=current.BeginTransaction();
+                if(tx==maxon::FAILED)return Status::failed;
+                auto prior=node.GetWires(target);
+                if(prior==maxon::FAILED||!explicit_value_wire(prior.GetValue())||count_inputs(target)!=1)
+                    return Status::invalid_arguments;
+                if(target.RemoveConnections(maxon::PORT_DIR::INPUT)==maxon::FAILED||count_inputs(target)!=0)return Status::failed;
+                auto removed=node.GetWires(target);
+                if(removed==maxon::FAILED||static_cast<bool>(removed.GetValue()))return Status::failed;
+                if(tx.GetValue().Commit()==maxon::FAILED)return Status::failed;
+                const auto source=current.GetNode(src_path,false),input=current.GetNode(dst_path,false);
+                if(!source.IsValid()||!input.IsValid()||count_inputs(input)!=0)return Status::failed;
+                auto verified=source.GetWires(input);
+                if(verified==maxon::FAILED||static_cast<bool>(verified.GetValue()))return Status::failed;
+                remember_connection(lease,src_path,dst_path,verified.GetValue());
+                invalidate();out=VoidValue{};return Status::ok;
             }
             auto can=node.IsConnectable(target);
             if(can==maxon::FAILED)return Status::failed;
@@ -467,32 +555,83 @@ public:
             if(tx.GetValue().Commit()==maxon::FAILED)return Status::failed;
             auto verified=current.GetNode(src_path,false).GetWires(current.GetNode(dst_path,false));
             if(verified==maxon::FAILED||!explicit_value_wire(verified.GetValue()))return Status::failed;
-            connections.push_back({lease.material,lease.space,src_path,dst_path,verified.GetValue()});
+            remember_connection(lease,src_path,dst_path,verified.GetValue());
             invalidate();out=VoidValue{};return Status::ok;
         }
-        if(method==Method::graph_set_real){
-            if(r.count!=1||!valid_arg<double>(r.arguments[0])||current.IsReadOnly())return Status::invalid_arguments;
-            const double desired=std::get<double>(r.arguments[0]);double prior=0;
-            if(std::abs(desired)>1e9||!get_real(node,prior)||edits.size()>=256)return Status::invalid_arguments;
+        if(method==Method::graph_get_vector||method==Method::graph_get_color||method==Method::graph_get_string||method==Method::graph_get_matrix)
+            return !r.count&&compound_default(node,method,out)?Status::ok:Status::invalid_arguments;
+        if(method==Method::graph_set_vector||method==Method::graph_set_color||method==Method::graph_set_string||method==Method::graph_set_matrix){
+            Result prior;
+            if(r.count!=1||current.IsReadOnly()||edits.size()>=256||!compound_default(node,method,prior))return Status::invalid_arguments;
+            const auto path=node.GetPath();
+            auto write=[&](auto value,const Result& desired){
+                auto tx=current.BeginTransaction();
+                if(tx==maxon::FAILED)return Status::failed;
+                auto changed=node.SetDefaultValue(std::move(value));
+                if(changed==maxon::FAILED||!matches_compound(node,method,desired))return Status::failed;
+                if(tx.GetValue().Commit()==maxon::FAILED||!matches_compound(current.GetNode(path,false),method,desired))return Status::failed;
+                auto it=std::find_if(edits.begin(),edits.end(),[&](const Edit& e){return same_graph(e,lease)&&e.path==path;});
+                Edit entry{lease.material,lease.space,path,0.,desired,method};
+                if(it==edits.end())edits.push_back(entry);else *it=entry;
+                invalidate();out=static_cast<bool>(changed.GetValue());return Status::ok;
+            };
+            const auto& arg=r.arguments[0];
+            if(method==Method::graph_set_string){
+                if(!valid_arg<TextValue>(arg))return Status::invalid_arguments;
+                const auto& s=std::get<TextValue>(arg);
+                return write(maxon::String(s.value.c_str()),s);
+            }
+            if(method==Method::graph_set_matrix){
+                if(!valid_arg<native_call::MatrixValue>(arg))return Status::invalid_arguments;
+                const auto& v=std::get<native_call::MatrixValue>(arg);
+                for(double x:v)if(std::abs(x)>1e12)return Status::invalid_arguments;
+                Matrix m;m.off=Vector(v[0],v[1],v[2]);
+                m.sqmat.v1=Vector(v[3],v[4],v[5]);m.sqmat.v2=Vector(v[6],v[7],v[8]);m.sqmat.v3=Vector(v[9],v[10],v[11]);
+                return write(m,v);
+            }
+            if(!valid_arg<VectorValue>(arg))return Status::invalid_arguments;
+            const auto& v=std::get<VectorValue>(arg);
+            for(double x:v)if(std::abs(x)>1e7)return Status::invalid_arguments;
+            if(method==Method::graph_set_color)return write(maxon::Color64(v[0],v[1],v[2]),v);
+            return write(maxon::Vector64(v[0],v[1],v[2]),v);
+        }
+        if(method==Method::graph_set_real||method==Method::graph_set_bool||method==Method::graph_set_int32){
+            if(r.count!=1||current.IsReadOnly())return Status::invalid_arguments;
+            const auto& arg=r.arguments[0];
+            double desired=0,prior=0;
+            if(method==Method::graph_set_bool&&valid_arg<bool>(arg))desired=std::get<bool>(arg);
+            else if(method==Method::graph_set_int32&&valid_arg<std::int32_t>(arg))desired=std::get<std::int32_t>(arg);
+            else if(method==Method::graph_set_real&&valid_arg<double>(arg)&&std::abs(std::get<double>(arg))<=1e9)desired=std::get<double>(arg);
+            else return Status::invalid_arguments;
+            if(!read_default(node,method,prior)||edits.size()>=256)return Status::invalid_arguments;
             auto tx=current.BeginTransaction();
             if(tx==maxon::FAILED)return Status::failed;
-            auto changed=node.SetDefaultValue(maxon::Float64(desired));
+            auto changed=method==Method::graph_set_bool?node.SetDefaultValue(maxon::Bool(desired!=0)):
+                method==Method::graph_set_int32?node.SetDefaultValue(static_cast<maxon::Int32>(desired)):
+                node.SetDefaultValue(maxon::Float64(desired));
             double actual=0;
-            if(changed==maxon::FAILED||!get_real(node,actual)||!near(desired,actual))return Status::failed; // destructor rolls back
+            if(changed==maxon::FAILED||!read_default(node,method,actual)||!same_default(method,desired,actual))return Status::failed; // destructor rolls back
             if(tx.GetValue().Commit()==maxon::FAILED)return Status::failed;
             const auto path=node.GetPath();
-            if(!get_real(current.GetNode(path,false),actual)||!near(desired,actual))return Status::failed;
+            if(!read_default(current.GetNode(path,false),method,actual)||!same_default(method,desired,actual))return Status::failed;
             bool replaced=false;
             for(auto& edit:edits)if(edit.material==lease.material&&edit.space==lease.space&&edit.path==path){
-                edit.value=desired;replaced=true;break;
+                edit.compound=std::monostate{};edit.kind=method;edit.value=desired;replaced=true;break;
             }
-            if(!replaced)edits.push_back({lease.material,lease.space,path,desired});
+            if(!replaced)edits.push_back({lease.material,lease.space,path,desired,{},method});
             invalidate();
             out=static_cast<bool>(changed.GetValue());return Status::ok;
         }
         if(r.count)return Status::invalid_arguments;
         if(method==Method::graph_id)return text(node.GetId().ToString(),out);
         if(method==Method::graph_kind){out=std::array<std::int32_t,1>{static_cast<std::int32_t>(node.GetKind())};return Status::ok;}
+        if(method==Method::graph_get_bool||method==Method::graph_get_int32){
+            double value=0;
+            if(!read_default(node,method,value))return Status::invalid_arguments;
+            if(method==Method::graph_get_bool)out=value!=0;
+            else out=std::array<std::int32_t,1>{static_cast<std::int32_t>(value)};
+            return Status::ok;
+        }
         if(method==Method::graph_get_real){
             double value=0;
             if(!get_real(node,value))return Status::invalid_arguments;

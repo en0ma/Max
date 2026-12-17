@@ -136,7 +136,7 @@ public:
     }
     static bool read_method(Method m){
         return m==Method::first_shader||m==Method::next_shader||m==Method::first_track||
-               m==Method::next_track||m==Method::track_curve||m==Method::track_description||m==Method::shader_down;
+               m==Method::next_track||m==Method::pla_slice||m==Method::track_curve||m==Method::track_description||m==Method::shader_down;
     }
     Status factory(const Scope& scope,Method m,const typed_wire::Request& r,Result& out,GraphOwner& graphs){
         if(m==Method::alloc_shader){
@@ -385,6 +385,18 @@ public:
             if(m==Method::next_shader&&s)return shaders.issue(scope,owner,s->GetNext(),out);
             if(m==Method::next_track&&t)return tracks.issue(scope,owner,t->GetNext(),out);
             return Status::invalid_receiver;
+        }
+        if(m==Method::pla_slice){
+            if(!t||t->GetTrackCategory()!=CTRACK_CATEGORY_PLUGIN||r.count!=3||!valid_arg<Int32>(r.arguments[0])||
+                !valid_arg<Int32>(r.arguments[1])||!valid_arg<Int32>(r.arguments[2]))return Status::invalid_arguments;
+            const auto index=std::get<Int32>(r.arguments[0]);
+            curve_observation::Track snapshot;
+            if(index<0||!timeline_snapshot(scope,t,snapshot)||static_cast<std::size_t>(index)>=snapshot.keys.size())return Status::invalid_arguments;
+            const auto& key=snapshot.keys[index];
+            native_call::RealBuffer buffer;
+            if(!pla_page(key.data,key.time.GetNumerator(),key.time.GetDenominator(),std::get<Int32>(r.arguments[1]),
+                         std::get<Int32>(r.arguments[2]),buffer))return Status::invalid_arguments;
+            out=std::move(buffer);return Status::ok;
         }
         if(m==Method::track_curve){
             if(!t)return Status::invalid_receiver;

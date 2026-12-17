@@ -25,6 +25,16 @@ inline void cycle_payload(const GeData& value,std::vector<std::int32_t>& out){
             }
             break;
         }
+        case DA_MATRIX:{
+            const auto& m=value.GetMatrix();
+            const auto start=out.size();
+            out.push_back(6);
+            for(const auto& v:{m.off,m.sqmat.v1,m.sqmat.v2,m.sqmat.v3})for(double x:{v.x,v.y,v.z}){
+                if(!std::isfinite(x)){out.resize(start);out.push_back(0);return;}
+                real(x);
+            }
+            return;
+        }
         case DA_TIME:{
             const auto t=value.GetTime();
             if(native_call::valid_time({t.GetNumerator(),t.GetDenominator()})){

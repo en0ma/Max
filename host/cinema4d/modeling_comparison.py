@@ -1,4 +1,8 @@
 EXTRA={
+    "spline_reverse":"MCOMMAND_SPLINE_REVERSE",
+    "spline_moveup":"MCOMMAND_SPLINE_MOVEUP",
+    "spline_movedown":"MCOMMAND_SPLINE_MOVEDOWN",
+    "spline_hardinterpolation":"MCOMMAND_SPLINE_HARDINTERPOLATION",
     "break_phong":"MCOMMAND_BREAKPHONG",
     "clear_phong":"MCOMMAND_UNBREAKPHONG",
     "select_phong":"MCOMMAND_PHONGTOSELECTION",

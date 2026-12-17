@@ -565,9 +565,44 @@ public:
         return status;
     }
     template<class Invalidate>
+    Status sequence(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r,Result& out,Invalidate invalidate,
+                    BaseObject* object,const Command& cmd){
+        if(!object||object->GetType()!=Ospline||object->GetDocument()!=doc)return Status::invalid_receiver;
+        auto* spline=static_cast<SplineObject*>(object);
+        auto eligible=[&]{
+            return !spline->GetFirstCTrack()&&!spline->GetFirstTag()&&!spline->GetDown()&&
+                spline->GetPointS()&&!spline->GetPointS()->GetCount()&&spline->GetPointH()&&!spline->GetPointH()->GetCount();
+        };
+        if(!eligible()||!valid_arg<Int32>(r.arguments[1])||std::get<Int32>(r.arguments[1])!=0||
+           !valid_arg<native_call::IndexBuffer>(r.arguments[2])||!std::get<native_call::IndexBuffer>(r.arguments[2]).values.empty()||
+           !valid_arg<native_call::RealBuffer>(r.arguments[3])||!std::get<native_call::RealBuffer>(r.arguments[3]).values.empty())
+            return Status::invalid_arguments;
+        const auto order=cmd.id==MCOMMAND_SPLINE_REVERSE?KnotOrder::reverse:cmd.id==MCOMMAND_SPLINE_MOVEUP?KnotOrder::up:
+                         cmd.id==MCOMMAND_SPLINE_MOVEDOWN?KnotOrder::down:KnotOrder::hard;
+        std::size_t budget=mesh_topology::observation_limit;
+        std::vector<double> expected,actual;
+        if(!Observation::observe_mesh(spline,expected,budget)||!remap_knots(expected,order))return Status::invalid_arguments;
+        BaseContainer options;
+        ModelingCommandData data;
+        data.doc=doc;data.op=spline;data.bc=&options;
+        data.mode=MODELINGCOMMANDMODE::ALL;data.flags=MODELINGCOMMANDFLAGS::NONE;
+        invalidate();poisoned=true;
+        if(!SendModelingCommand(cmd.id,data)||(data.result&&data.result->GetCount()))return Status::failed;
+        Scope live;
+        budget=mesh_topology::observation_limit;
+        if(!live.collect(doc,&scope)||!scope.same_members(live)||!eligible()||
+           !Observation::observe_mesh(spline,actual,budget)||actual.size()!=expected.size())return Status::failed;
+        for(std::size_t i=0;i<actual.size();++i)if(!near(actual[i],expected[i]))return Status::failed;
+        poisoned=false;out=true;return Status::ok;
+    }
+    template<class Invalidate>
     Status invoke(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r,Result& out,Invalidate invalidate,Method method){
         if(poisoned||!GeIsMainThread())return Status::failed;
         const auto* entry=scope.get(r.receiver);
+        if(method==Method::modeling_command&&r.count==4&&valid_arg<TextValue>(r.arguments[0])){
+            const auto* cmd=find_command(std::get<TextValue>(r.arguments[0]).value);
+            if(cmd&&cmd->post==Post::spline_order)return sequence(doc,scope,r,out,invalidate,entry?entry->object:nullptr,*cmd);
+        }
         if(!entry||!entry->object||entry->object->GetType()!=Opolygon)return Status::invalid_receiver;
         // Kernel and projection methods share the command journal and reload checks.
         const bool create=method==Method::mesh_create_ngon;

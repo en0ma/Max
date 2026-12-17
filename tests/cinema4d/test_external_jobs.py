@@ -6,6 +6,29 @@ from host.cinema4d.native_jobs import NativeJob,resolve
 from host.cinema4d.external_checkpoint import publish
 
 class ExternalJobTests(unittest.TestCase):
+    def test_manifest_isolation(self):
+        from host.cinema4d.external_checkpoint import OUTPUTS,publish_manifest,load_manifest
+        ns="c"*32
+        for kind,name in OUTPUTS.items():
+            with self.subTest(kind=kind),tempfile.TemporaryDirectory() as tmp:
+                directory=Path(tmp)/("omni-"+ns)
+                directory.mkdir()
+                source=directory/"external-input.c4d"
+                source.write_bytes(b"source")
+                path=directory/name
+                path.hardlink_to(source)
+                with self.assertRaises(ValueError):publish_manifest(directory,ns,kind)
+                path.unlink()
+                path.write_bytes(b"output")
+                data=publish_manifest(directory,ns,kind)
+                self.assertEqual(load_manifest(directory,ns,kind),data)
+                with self.assertRaises(ValueError):load_manifest(directory,"d"*32,kind)
+                source.write_bytes(b"modified")
+                with self.assertRaises(ValueError):load_manifest(directory,ns,kind)
+                source.write_bytes(b"source")
+                (directory/"artifact.json").write_text("{}")
+                with self.assertRaises(ValueError):load_manifest(directory,ns,kind)
+
     def test_authored_copy_chain_and_scope(self):
         ids={r["method"]:r["id"] for r in rows()}
         plan=[[{"key":"root","capability_id":ids["first_object"],"arguments":{"receiver_id":{"$document":True},"arguments":[]}}],

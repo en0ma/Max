@@ -1,0 +1,83 @@
+#pragma once
+#include "omni_native_call.h"
+#include <algorithm>
+namespace omni::external {
+// A parent depends on its children. An instance also depends on its source.
+// Shared targets are legal. A dependency back to the instance is not.
+template<class Entries,class Target>
+bool safe_reference(const Entries& entries,unsigned owner,unsigned target,Target reference){
+    if(!target)return true;
+    std::vector<unsigned> pending{target},seen;
+    while(!pending.empty()){
+        const auto id=pending.back();pending.pop_back();
+        if(id==owner)return false;
+        if(std::find(seen.begin(),seen.end(),id)!=seen.end())continue;
+        seen.push_back(id);
+        bool found=false;
+        for(const auto& entry:entries){
+            if(entry.parent==id)pending.push_back(entry.id);
+            if(entry.id==id){
+                found=true;
+                const auto link=reference(entry);
+                if(link)pending.push_back(link);
+            }
+        }
+        if(!found)return false;
+    }
+    return true;
+}
+template<class Array>
+bool matrix_page(const Array* array,int offset,int size,native_call::RealBuffer& out){
+    if(!array||offset<0||size<1||size>341||offset>array->GetCount()||size>array->GetCount()-offset)return false;
+    out.values.clear();
+    for(int i=0;i<size;++i){
+        const auto& m=(*array)[offset+i];
+        for(const auto& v:{m.off,m.sqmat.v1,m.sqmat.v2,m.sqmat.v3})
+            for(double x:{v.x,v.y,v.z})out.values.push_back(x);
+    }
+    return native_call::valid_buffer(out);
+}
+template<class Array>
+bool observe_matrices(const Array* array,std::size_t count,std::size_t& budget,std::vector<double>& values){
+    if(count>budget/12||(!array&&count)||(array&&static_cast<std::size_t>(array->GetCount())!=count))return false;
+    values.clear();
+    native_call::RealBuffer page;
+    for(std::size_t start=0;start<count;start+=341){
+        const auto size=std::min<std::size_t>(341,count-start);
+        if(!matrix_page(array,static_cast<int>(start),static_cast<int>(size),page))return false;
+        values.insert(values.end(),page.values.begin(),page.values.end());
+    }
+    budget-=values.size();
+    return true;
+}
+inline bool pla_page(const std::vector<double>& data,double n,double d,int start,int size,native_call::RealBuffer& out){
+    if(data.size()<6||data[0]!=-9||!native_call::valid_time({n,d})||start<0||size<1||size>454||
+       !(data[1]>=1&&data[1]<=21844)||data[1]!=static_cast<int>(data[1])||(data[2]!=0&&data[2]!=data[1]))return false;
+    const int total=static_cast<int>(data[1]);
+    const bool handles=data[2]!=0;
+    if(start>total||data.size()!=3u+total*(handles?9u:3u))return false;
+    const int count=std::min(size,total-start);
+    out.values={n,d,data[1],double(start),handles?1.:0.};
+    const auto points=data.begin()+3;
+    out.values.insert(out.values.end(),points+3*start,points+3*(start+count));
+    if(handles){
+        const auto pairs=points+3*total;
+        out.values.insert(out.values.end(),pairs+6*start,pairs+6*(start+count));
+    }
+    return native_call::valid_buffer(out);
+}
+template<class Points>
+bool cache_page(const Points* points,int frame,int fps,int start,int size,native_call::RealBuffer& out){
+    if(!points||frame<0||frame>240||fps<1||fps>240||start<0||size<1||size>454)return false;
+    const auto total=points->GetPointCount();
+    if(start>total)return false;
+    const auto* xyz=points->GetPointR();
+    if(total&&!xyz)return false;
+    out.values={double(frame),double(fps),double(total),double(start),0.};
+    for(int i=0;i<std::min(size,total-start);++i){
+        const auto& v=xyz[start+i];
+        for(double x:{v.x,v.y,v.z})out.values.push_back(x);
+    }
+    return native_call::valid_buffer(out);
+}
+}

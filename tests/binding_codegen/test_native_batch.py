@@ -615,11 +615,11 @@ int main(){
             archive=Path(tmp)/"sdk.zip"
             with zipfile.ZipFile(archive,"w") as z:
                 z.writestr("cinema.framework/source/fixture.h",
-                    "struct InstanceObject { Float GetSize() const; }; struct GeListNode { Int32 GetFlags() const; }; struct CameraObject { Float GetLens() const; }; struct SplineObject { Int32 GetSegmentCount() const; const Vector* GetPoints() const; };")
+                    "struct Material { Int32 GetSize() const; }; struct InstanceObject { Float GetSize() const; }; struct GeListNode { Int32 GetFlags() const; }; struct CameraObject { Float GetLens() const; }; struct SplineObject { Int32 GetSegmentCount() const; const Vector* GetPoints() const; };")
             sha=hashlib.sha256(archive.read_bytes()).hexdigest()
             rows,_=plan(archive)
             bindings=dispatch(rows)[1]+generate_buffers(rows)[1]
-            self.assertEqual(len(bindings),5)
+            self.assertEqual(len(bindings),6)
             manifest={"schema_version":1,"archive_sha256":sha,"reviews":[]}
             self.assertEqual(generate(bindings,manifest,sha)[1],[])
             for row in bindings:
@@ -628,7 +628,8 @@ int main(){
                     "argument_bounds":[[0,100],[1,100]] if buffer else [],"result_bounds":[0,100],
                     "guard":"point_buffer" if buffer else "none"})
             code,reviews=generate(bindings,manifest,sha)
-            self.assertEqual(len(reviews),5)
+            self.assertEqual(len(reviews),6)
+            self.assertIn("Receiver::standard_material",code)
             self.assertIn("Receiver::instance",code)
             self.assertIn("Receiver::list_member",code)
             self.assertIn("Receiver::camera",code)

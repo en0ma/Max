@@ -84,5 +84,6 @@ class Pages(unittest.TestCase):
         for flag,raw,expected in ((2,[-1,1],"-4294967295"),(3,pairs(1.5),1.5),
                 (4,pairs(1,-2,3),[1,-2,3]),(5,pairs(3,4),{"numerator":3,"denominator":4})):
             self.assertEqual(self.read(selector,payload(flag,*raw))["rows"][0]["value"],expected)
+        self.assertEqual(self.read(selector,payload(6,*pairs(*range(12))))["rows"][0]["value"],list(range(12)))
         for raw in (payload(3,*pairs(float("nan"))),payload(5,*pairs(1,0)),payload(4,0)):
             with self.assertRaises(RuntimeError):self.read(selector,raw)
