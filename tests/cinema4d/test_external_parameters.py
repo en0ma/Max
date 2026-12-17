@@ -83,3 +83,38 @@ class ExternalParameterTests(unittest.TestCase):
         with self.assertRaises(ValueError):encode_request(1,ident,1,[FlaggedLinksArgument(3,1,((2,1),(2,2)))])
         item["value"]["items"][0]["receiver_id"]="b"*32+":e2"
         with self.assertRaises(ValueError):s.encode_scoped_parameter(item)
+
+class MetadataTests(unittest.TestCase):
+    def test_live_metadata_and_legacy_projection(self):
+        from host.cinema4d.native_wire import RealBufferArgument,encode_request
+        worker=Worker()
+        session=ExternalSession(worker)
+        ident=next(r["id"] for r in session.rows.values() if r["method"]=="description_at")
+        path="1000:23:0/1001:19:0"
+        def call(selector):
+            return session.invoke(ident,{"receiver_id":worker.namespace+":e1","arguments":[selector,0]})["result"]["value"]
+        def exchange(key,receiver,args):
+            self.assertEqual(args,[path,0])
+            encode_request(1,key,receiver,args)
+            return "verified",worker.reply
+        worker.exchange_contextual=exchange
+        data=(1,19,1,1,5,1,2,1,0,1,1,0,1,-10,1,50,1,0.25,3,-2,0,7)
+        worker.reply=[RealBufferArgument(tuple(map(float,data)))]
+        self.assertEqual(call({"metadata":path}),dict(path=path,dtype=19,enabled=True,unit=5,animation=2,
+            editable=False,minimum_exclusive=True,maximum_exclusive=None,minimum=-10,maximum=50,step=0.25,cycle_ids=[-2,0,7]))
+        worker.reply=[]
+        self.assertIsNone(call({"metadata":path}))
+        for invalid in ({"metadata":"bad"},{"metadata":path,"identifier_at":1},{"metadata":False}):
+            with self.assertRaises(ValueError):call(invalid)
+
+    def test_metadata_shape_and_type_checks(self):
+        from host.cinema4d.property_metadata import decode_metadata
+        from host.cinema4d.native_wire import RealBufferArgument
+        def decode(values):
+            return decode_metadata("1:23:0",[RealBufferArgument(tuple(map(float,values)))])
+        data=[1,23,0,0,0,0,0,0,3,1,2,3,0,0,-1]
+        self.assertEqual(decode(data)["minimum"],[1,2,3])
+        self.assertIsNone(decode(data)["cycle_ids"])
+        for bad in (data[:-1],data+[1],[2]+data[1:],[1,19]+data[2:],data[:-1]+[2,4,4],
+                    data[:-1]+[1,1.5],data[:8]+[2]+data[9:],data[:9]+[float("nan")]+data[10:]):
+            with self.assertRaises(RuntimeError):decode(bad)

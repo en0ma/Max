@@ -251,6 +251,7 @@ class ParameterOwner {
         }
         return matched?Lookup::found:Lookup::absent;
     }
+#include "omni_property_metadata.h"
     static Status describe(BaseList2D* node,const typed_wire::Request& r,Result& out,bool buttons=false){
         if(r.count!=2||!valid_arg<Int32>(r.arguments[1])||std::get<Int32>(r.arguments[1])!=0)return Status::invalid_arguments;
         Int32 index=-1;
@@ -258,6 +259,7 @@ class ParameterOwner {
         description_selector::Query query;
         if(valid_arg<TextValue>(r.arguments[0])){
             const auto& name=std::get<TextValue>(r.arguments[0]).value;
+            if(name.find(':')!=std::string::npos&&!name.empty()&&(name[0]=='-'||(name[0]>='0'&&name[0]<='9')))return property_metadata(node,name,out);
             if(node->GetType()==Obend&&name=="BENDOBJECT_STRENGTH")symbol=BENDOBJECT_STRENGTH;
             else if(node->GetType()==Oremesh&&name=="ID_REMESH_GUIDE_SPLINES")symbol=ID_REMESH_GUIDE_SPLINES;
             else if(node->GetType()==Oremesh&&name=="ID_REMESHALGORITHM")symbol=ID_REMESHALGORITHM;

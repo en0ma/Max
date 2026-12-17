@@ -60,7 +60,8 @@ BUFFER_ELEMENTS={"Vector":("real_buffer",3),"CPolygon":("index_buffer",4)}
 
 def buffer_candidate(row):
     return (not row["args"] and row["return"]=="const "+row["target"]+"*" and
-            row["target"] in BUFFER_ELEMENTS and row["class"] in ("PointObject","PolygonObject"))
+            ((row["target"]=="Vector" and row["class"] in ("PointObject","PolygonObject","SplineObject")) or
+             (row["target"]=="CPolygon" and row["class"]=="PolygonObject")))
 
 def discover(archive):
     from tree_sitter import Language,Parser

@@ -27,6 +27,15 @@ native_call::Status invoke_discovered_read(const discovery_owner::Policy& review
                 points=node->GetPointCount();
                 return assign_discovered_receiver(receiver,node);
             }
+            case Receiver::camera:
+                if(!object||object->GetType()!=Ocamera)return false;
+                return assign_discovered_receiver(receiver,static_cast<const CameraObject*>(object));
+            case Receiver::spline:{
+                if(!object||!point_family||object->GetType()!=Ospline)return false;
+                const auto* node=static_cast<const SplineObject*>(object);
+                points=node->GetPointCount();
+                return assign_discovered_receiver(receiver,node);
+            }
             case Receiver::polygon:{
                 if(!object||!polygon_family)return false;
                 const auto* node=static_cast<const PolygonObject*>(object);

@@ -5,6 +5,7 @@ still be independently linked, hashed and admitted by the host. No agent can
 supply this policy through a request.
 """
 import hashlib
+from binding_codegen.discovery_dispatch import RECEIVER_KINDS
 import json
 from capability_registry.native_admission import bounds,REVIEW,INT64_KINDS
 
@@ -57,15 +58,15 @@ def generate(bindings,manifest,archive_sha256,mutations=()):
             or not REVIEW.fullmatch(item["review_id"])):
             raise ValueError("owner review identity mismatch")
         receiver=binding["receiver"];args=binding["arguments"];guard=item["guard"]
-        if receiver not in ("BaseObject","PointObject","PolygonObject","BaseMaterial","BaseList2D"):
+        if receiver not in RECEIVER_KINDS:
             raise ValueError("unsupported owner receiver")
         is_buffer=binding.get("projection")=="counted_slice"
         if is_buffer:
-            if not ((guard=="point_buffer" and receiver in ("PointObject","PolygonObject") and binding["result_type"]=="real_buffer") or
+            if not ((guard=="point_buffer" and receiver in ("PointObject","PolygonObject","SplineObject") and binding["result_type"]=="real_buffer") or
                     (guard=="polygon_buffer" and receiver=="PolygonObject" and binding["result_type"]=="index_buffer")):
                 raise ValueError("reviewed buffer count relation required")
         elif not ((args==[] and guard=="none") or
-                (args==["std::int32_t"] and ((guard=="point_index" and receiver in ("PointObject","PolygonObject")) or
+                (args==["std::int32_t"] and ((guard=="point_index" and receiver in ("PointObject","PolygonObject","SplineObject")) or
                 (guard=="polygon_index" and receiver=="PolygonObject"))) or
                 (bool(args) and guard=="bounded_values")):
             raise ValueError("unsupported contextual guard")
@@ -78,7 +79,7 @@ def generate(bindings,manifest,archive_sha256,mutations=()):
                 raise ValueError("invalid buffer slice bounds")
             result=list(bounds(item["result_bounds"],"double" if binding["result_type"]=="real_buffer" else "std::int32_t"))
         elif binding["result_type"]=="managed_resource":
-            if binding.get("target") not in ("BaseObject","PointObject","PolygonObject","BaseMaterial","BaseList2D"):
+            if binding.get("target") not in RECEIVER_KINDS:
                 raise ValueError("unsupported borrowed target resolver")
             result=list(bounds(item["result_bounds"],"std::int32_t"))
             if result!=[0,SCENE_LIMIT]:raise ValueError("borrowed result requires full managed identity bounds")
@@ -93,7 +94,7 @@ def generate(bindings,manifest,archive_sha256,mutations=()):
            'namespace ob_discovered {','using namespace omni::discovery_owner;',
            f'inline constexpr std::array<Policy,{len(reads)}> policies = {{{{']
     for row in reads:
-        receiver={"BaseObject":"object","PointObject":"point","PolygonObject":"polygon","BaseMaterial":"material","BaseList2D":"list_node"}[row["receiver"]]
+        receiver=RECEIVER_KINDS[row["receiver"]]
         lo,hi=row["argument_bounds"][0] if row["guard"] in ("point_index","polygon_index") else (0,0)
         outlo,outhi=row["result_bounds"]
         kind={"std::int32_t":"integer","std::uint8_t":"boolean","double":"real","float":"real","std::int64_t":"wide","managed_resource":"resource","real_buffer":"real_buffer","index_buffer":"index_buffer"}[row["result_type"]]

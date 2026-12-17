@@ -606,3 +606,30 @@ int main(){
             proc=subprocess.run(["g++","-std=c++20","-Wall","-Wextra","-Werror","-I",str(root),"-I",str(include),str(source),"-o",str(binary)],capture_output=True,text=True,timeout=60)
             self.assertEqual(proc.returncode,0,proc.stderr)
             subprocess.run([str(binary)],check=True,timeout=10)
+
+    def test_specialized_object_receiver_review(self):
+        import hashlib
+        from binding_codegen.discovery_dispatch import generate as dispatch,generate_buffers
+        from binding_codegen.discovery_owner import generate
+        with tempfile.TemporaryDirectory() as tmp:
+            archive=Path(tmp)/"sdk.zip"
+            with zipfile.ZipFile(archive,"w") as z:
+                z.writestr("cinema.framework/source/fixture.h",
+                    "struct CameraObject { Float GetLens() const; }; struct SplineObject { Int32 GetSegmentCount() const; const Vector* GetPoints() const; };")
+            sha=hashlib.sha256(archive.read_bytes()).hexdigest()
+            rows,_=plan(archive)
+            bindings=dispatch(rows)[1]+generate_buffers(rows)[1]
+            self.assertEqual(len(bindings),3)
+            manifest={"schema_version":1,"archive_sha256":sha,"reviews":[]}
+            self.assertEqual(generate(bindings,manifest,sha)[1],[])
+            for row in bindings:
+                buffer=row.get("projection")=="counted_slice"
+                manifest["reviews"].append({"id":row["id"],"signature":row["signature"],"review_id":"fixture",
+                    "argument_bounds":[[0,100],[1,100]] if buffer else [],"result_bounds":[0,100],
+                    "guard":"point_buffer" if buffer else "none"})
+            code,reviews=generate(bindings,manifest,sha)
+            self.assertEqual(len(reviews),3)
+            self.assertIn("Receiver::camera",code)
+            self.assertIn("Receiver::spline",code)
+            manifest["reviews"][-1]["guard"]="polygon_buffer"
+            with self.assertRaises(ValueError):generate(bindings,manifest,sha)
