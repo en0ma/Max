@@ -1,7 +1,7 @@
 """External document scope through the same four MCP tools and OB03 transport."""
 import math
 import re
-from capability_registry.external import rows
+from capability_registry.external import OBJECT_TYPES, rows
 from capability_registry.modeling_commands import (
     COMMANDS, COMPONENT_MODES, ENUM_VALUES, MAX_INDEX, SELECTION_POSTS, request as modeling_request,
 )
@@ -25,6 +25,7 @@ PARAMETER_TYPES["flagged_links"]={"type":"object","properties":{
 PARAMETER_VALUE={"oneOf":[{"type":"object","properties":{"kind":{"const":kind},"value":schema},"required":["kind","value"],"additionalProperties":False} for kind,schema in PARAMETER_TYPES.items()]}
 PATH=r"-?[0-9]+:-?[0-9]+:-?[0-9]+(?:/-?[0-9]+:-?[0-9]+:-?[0-9]+){0,15}"
 ARG={"description_message":{"type":"string","const":"MSG_DESCRIPTION_COMMAND"},"plugin_family":{"type":"integer","enum":[0,1,2,3],"description":"0=object, 1=material, 2=tag, 3=shader"},"plugin_index":{"type":"integer","minimum":0,"maximum":65535},
+     "object_type":{"oneOf":[{"type":"integer","minimum":1,"maximum":2147483647},{"type":"string","enum":list(OBJECT_TYPES)}]},
      "positive_int32":{"type":"integer","minimum":1,"maximum":2147483647},
      "shader_ref":{"type":"string"},"shader_or_null":{"type":["string","null"]},"tag_or_null":{"type":["string","null"]},"detached_ref":{"type":"string"},"element_or_null":{"type":["string","null"]},"text":{"type":"string","maxLength":94,"pattern":"^[ -~]*$"},"true":{"type":"boolean","const":True},
      "vector":{"type":"array","items":{"type":"number","minimum":-1e7,"maximum":1e7},"minItems":3,"maxItems":3},
@@ -71,6 +72,8 @@ RESULT["selection_page"]={"type":"object","properties":{"count":INDEX,"indices":
                           "required":["count","indices"],"additionalProperties":False}
 
 RESULT["modeling_description"]={"type":"object","properties":{"registered_description_loaded":{"type":"boolean"},"description_source":{"enum":["tool_plugin","registered_resource"]},"settings":{"type":"array","items":{"type":"object","properties":{"symbol":{"type":"string"},"type_status":{"enum":["missing","matches","mismatch"]},"hidden":{"type":["boolean","null"]},"editable":{"type":["boolean","null"]},"choices_match":{"type":["boolean","null"]}},"required":["symbol","type_status","hidden","editable","choices_match"],"additionalProperties":False}}},"required":["registered_description_loaded","settings"],"additionalProperties":False}
+
+SLICE_WIDTH={"mesh_point_slice":3,"mesh_face_slice":4,"mesh_group_slice":1,"mesh_uv_slice":12}
 
 class ExternalSession:
     def __init__(self,worker):
@@ -119,12 +122,15 @@ class ExternalSession:
             if row["method"]=="mesh_selection_slice":
                 row["result_projection"]="Live selection count and up to 4095 selected indices from a zero-based selection offset. Read consecutive pages before any mutation."
                 row["execution_constraint"]="Use a component mode. Edge IDs are unique representative half-edges. N-gon groups must be wholly selected or unselected."
+            if row["method"]=="mesh_weld_points":
+                row["execution_constraint"]="Two distinct point indices in source, destination order on a static untagged mesh"
+                row["verification_scope"]="Destination position, unaffected points and every surviving oriented face"
             if row["method"]=="mesh_point_write":
                 row["result_projection"]="Write a bounded XYZ slice through native writable points; offset/count inferred from typed buffer"
                 row["execution_constraint"]="Static polygon leaf; only UVW/Phong/normal/vertex map tags, no unobserved custom tag data; preserves topology and component state"
                 row["verification_scope"]="Complete mesh readback against expected coordinates; exact observed topology, selection and supported tag data preservation"
-            if row["method"] in ("mesh_point_slice","mesh_face_slice","mesh_group_slice"):
-                row["result_projection"]="Counted slice of current native data; point=3 components, face=4 indices (triangle repeats c), group=canonical N-gon group per face"
+            if row["method"] in SLICE_WIDTH:
+                row["result_projection"]="Counted slice of current native data; point=3 components, face=4 indices (triangle repeats c), group=canonical N-gon group per face, UV=12 UVW components in a/b/c/d order from the sole UVW tag"
                 row["execution_constraint"]="Use current point/face count before slicing; component indices expire when topology changes; no native pointers returned"
             if row["method"] in ("alloc_polygon","resize_polygon"):
                 row["native_symbols"]=["PolygonObject::Alloc" if row["method"]=="alloc_polygon" else "PolygonObject::ResizeObject","GetPointW","GetPolygonW","Message","GetPointR","GetPolygonR"]
@@ -201,12 +207,16 @@ class ExternalSession:
                     or not 0<=offset<=MAX_INDEX or type(size) is not int or not 1<=size<BULK_LIMIT):
                 raise ValueError("native selection page bounds")
             return ident,args
+        if row["method"]=="mesh_weld_points":
+            if any(type(x) is not int or not 0<=x<=MAX_INDEX for x in values) or values[0]==values[1]:
+                raise ValueError("two distinct point indices required")
+            return ident,args
         if row["method"]=="mesh_point_write":
             self.point_write_values(*values)
             return ident,args
-        if row["method"] in ("mesh_point_slice","mesh_face_slice","mesh_group_slice"):
+        if row["method"] in SLICE_WIDTH:
             offset,count=values
-            width={"mesh_point_slice":3,"mesh_face_slice":4,"mesh_group_slice":1}[row["method"]]
+            width=SLICE_WIDTH[row["method"]]
             if type(offset) is not int or not 0<=offset<=MAX_INDEX or type(count) is not int or not 1<=count<=4096//width or offset+count>MAX_INDEX:
                 raise ValueError("native mesh slice bounds")
             return ident,args
@@ -223,6 +233,7 @@ class ExternalSession:
             elif k=="tag_or_null":
                 if v is not None:self.receiver({"receiver":"tag"},v)
                 valid=True
+            elif k=="object_type":valid=(type(v) is str and v in OBJECT_TYPES) or (type(v) is int and 1<=v<2**31)
             elif k=="positive_int32":valid=type(v) is int and 1<=v<2**31
             elif k=="detached_ref":self.detached(v);valid=True
             elif k=="element_or_null":
@@ -388,7 +399,7 @@ class ExternalSession:
                 value={"registered_description_loaded":True,"description_source":"tool_plugin" if data[0]==2 else "registered_resource","settings":observed}
             else:raise RuntimeError("native modeling description shape")
         elif codec in ("real_buffer","index_buffer"):
-            width={"mesh_point_slice":3,"mesh_face_slice":4,"mesh_group_slice":1}[row["method"]]
+            width=SLICE_WIDTH[row["method"]]
             kind=RealBufferArgument if codec=="real_buffer" else IndexBufferArgument
             if len(result)!=1 or type(result[0]) is not kind or len(result[0].values)!=args["arguments"][1]*width:
                 raise RuntimeError("native mesh slice receipt")

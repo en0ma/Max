@@ -9,6 +9,11 @@
 #else
 #include "c4d_objects/description/osplinedeformer.h"
 #endif
+#if __has_include("description/oremesh.h")
+#include "description/oremesh.h"
+#else
+#include "c4d_objects/description/oremesh.h"
+#endif
 namespace omni::external::modeling {
 // Make Editable may consume its input. Current State to Object may build
 // caches and return native polygon clones. Both run on a self-contained
@@ -24,7 +29,7 @@ inline bool primitive_source(Int32 type){
 inline bool convertible_tags(BaseObject* source){
     std::size_t seen=0;
     for(auto* tag=source->GetFirstTag();tag;tag=tag->GetNext()){
-        if(++seen>2||(tag->GetType()!=Tphong&&!(source->GetType()==Opolygon&&tag->GetType()==Tuvw))||
+        if(++seen>16||(tag->GetType()!=Tphong&&!(source->GetType()==Opolygon&&(tag->GetType()==Tuvw||tag->GetType()==Tnormal||tag->GetType()==Tvertexmap)))||
            tag->GetFirstCTrack()||tag->GetFirstShader())return false;
     }
     return !source->GetFirstCTrack()&&!source->GetFirstShader();
@@ -82,7 +87,8 @@ inline bool split_faces(const PolygonObject* mesh,const std::vector<std::int32_t
 inline bool static_deformer(BaseObject* node){
     if(!node||node->GetDown()||node->GetFirstTag()||node->GetFirstCTrack()||node->GetFirstShader())return false;
     switch(node->GetType()){
-        case Obend:case Obulge:case Oshear:case Otaper:case Otwist:return true;
+        case Obend:case Obulge:case Oshear:case Otaper:case Otwist:
+        case Ospherify:case Owrap:case Omelt:return true;
         default:return false;
     }
 }
@@ -152,9 +158,20 @@ class ClosedSource {
                 if(mesh->GetPointCount()<3||mesh->GetPolygonCount()<1)return false;
             }
             valid=children(node,depth,true,count);
-        }else if((type==Osds||type==Oboole||type==Obooleangenerator||type==Onull)&&!node->GetFirstTag()){
+        }else if(type==Oremesh){
+            GeData guides;
+            DescID id;id.PushId(DescLevel(ID_REMESH_GUIDE_SPLINES));
+            if(!node->GetParameter(id,guides,DESCFLAGS_GET::NONE))return false;
+            const auto* list=guides.GetCustomDataType<InExcludeData>();
+            valid=list&&list->GetObjectCount()==0&&children(node,depth,false,count)&&count==1;
+        }else if(type==Oloft||type==Olathe||type==Osweep||type==Oextrude){
+            for(auto* child=node->GetDown();child;child=child->GetNext())if(child->GetType()!=Ospline)return false;
             valid=children(node,depth,false,count)&&
-                (type==Osds?count==1:(type==Oboole||type==Obooleangenerator)?count==2:count>=1);
+                (type==Oloft?count>=2:type==Osweep?(count==2||count==3):count==1);
+        }else if(type==Osds||type==Oboole||type==Obooleangenerator||type==Onull||
+                 type==Osymmetry||type==Osymmetrygenerator||type==Oarray){
+            valid=children(node,depth,false,count)&&
+                (type==Onull?count>=1:type==Obooleangenerator?count>=2:type==Oboole?count==2:count==1);
         }
         if(valid)complete.push_back(node);
         return valid;
@@ -289,6 +306,28 @@ Status convert(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r
     auto* mesh=result->GetType()==Opolygon?static_cast<PolygonObject*>(result):nullptr;
     if(mesh&&(mesh->GetPointCount()<3||mesh->GetPolygonCount()<1))return Status::failed;
     if(join&&(mesh->GetPointCount()!=joined_points||mesh->GetPolygonCount()!=joined_faces||mesh->GetNgonCount()))return Status::failed;
+    if(join){
+        // Compare every corner in the scratch parent's space. GetMl is valid
+        // for detached results too, unlike GetMg which needs a document.
+        Surface expected,actual;
+        auto append=[](PolygonObject* object,const Matrix& transform,Surface& combined){
+            std::vector<double> data;
+            Surface part;
+            if(!geometry(object,data)||!part.read(data))return false;
+            auto apply=[&](Surface::Point p){return copied(transform*Vector(p[0],p[1],p[2]));};
+            for(const auto& p:part.points)combined.points.push_back(apply(p));
+            for(auto face:part.faces){
+                for(auto& p:face)p=apply(p);
+                combined.faces.push_back(Surface::canonical(face,face[2]==face[3]?3:4));
+            }
+            return true;
+        };
+        for(auto* child=source->GetDown();child;child=child->GetNext())
+            if(!append(static_cast<PolygonObject*>(child),source->GetMl()*child->GetMl(),expected))return Status::failed;
+        if(!append(mesh,mesh->GetMl(),actual))return Status::failed;
+        expected.sort();actual.sort();
+        if(!expected.exact(actual))return Status::failed;
+    }
     if(split){
         if(static_cast<std::size_t>(mesh->GetPolygonCount())!=indices.size())return Status::failed;
         std::vector<std::int32_t> all;

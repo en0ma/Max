@@ -548,12 +548,12 @@ public:
             invalidate();
             return structure.allocate_mesh(input,out);
         }
-        if(method==Method::modeling_command){
+        if(method==Method::modeling_command||method==Method::mesh_weld_points){
             if(evaluated()||cache_changed||structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
             auto invalidate=[&]{graphs.invalidate();tags.invalidate();nested.invalidate();};
-            if(r.count&&valid_arg<TextValue>(r.arguments[0])&&(std::get<TextValue>(r.arguments[0]).value=="MCOMMAND_MAKEEDITABLE"||std::get<TextValue>(r.arguments[0]).value=="MCOMMAND_CURRENTSTATETOOBJECT"||std::get<TextValue>(r.arguments[0]).value=="MCOMMAND_JOIN"||std::get<TextValue>(r.arguments[0]).value=="MCOMMAND_SPLIT"))
+            if(method==Method::modeling_command&&r.count&&valid_arg<TextValue>(r.arguments[0])&&(std::get<TextValue>(r.arguments[0]).value=="MCOMMAND_MAKEEDITABLE"||std::get<TextValue>(r.arguments[0]).value=="MCOMMAND_CURRENTSTATETOOBJECT"||std::get<TextValue>(r.arguments[0]).value=="MCOMMAND_JOIN"||std::get<TextValue>(r.arguments[0]).value=="MCOMMAND_SPLIT"))
                 return modeling::convert(doc,scope,r,out,structure,invalidate);
-            return modeling_owner.invoke(doc,scope,r,out,invalidate);
+            return modeling_owner.invoke(doc,scope,r,out,invalidate,method==Method::mesh_weld_points);
         }
         if(NestedLists::factory_method(method)){
             if(evaluated()||cache_changed||structure.pending()||tags.pending())return Status::invalid_arguments;

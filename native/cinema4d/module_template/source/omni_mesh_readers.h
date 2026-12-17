@@ -1,7 +1,7 @@
 #pragma once
 namespace omni::external::mesh_readers {
 inline bool handles(Method m){
-    return m==Method::mesh_selection_slice||m==Method::mesh_point_count||m==Method::mesh_face_count||
+    return m==Method::mesh_uv_slice||m==Method::mesh_selection_slice||m==Method::mesh_point_count||m==Method::mesh_face_count||
         m==Method::mesh_point_slice||m==Method::mesh_face_slice||m==Method::mesh_group_slice;
 }
 inline Status invoke(const Scope& scope,Method method,const typed_wire::Request& r,Result& out){
@@ -31,8 +31,27 @@ inline Status invoke(const Scope& scope,Method method,const typed_wire::Request&
     if(r.count!=2||!valid_arg<std::int32_t>(r.arguments[0])||!valid_arg<std::int32_t>(r.arguments[1]))return Status::invalid_arguments;
     const auto offset=std::get<std::int32_t>(r.arguments[0]);
     const auto count=std::get<std::int32_t>(r.arguments[1]);
-    const std::size_t width=point?3:method==Method::mesh_face_slice?4:1;
+    const std::size_t width=method==Method::mesh_uv_slice?12:point?3:method==Method::mesh_face_slice?4:1;
     if(offset<0||offset>live||count<1||count>live-offset||static_cast<std::size_t>(count)>native_call::bulk_limit/width)return Status::invalid_arguments;
+    if(method==Method::mesh_uv_slice){
+        UVWTag* tag=nullptr;
+        for(auto* t=polygons->GetFirstTag();t;t=t->GetNext())if(t->GetType()==Tuvw){
+            if(tag)return Status::invalid_arguments;
+            tag=static_cast<UVWTag*>(t);
+        }
+        if(!tag||tag->GetDataCount()!=live)return Status::invalid_arguments;
+        const auto handle=tag->GetDataAddressR();
+        if(!handle)return Status::failed;
+        native_call::RealBuffer page;
+        for(Int32 i=offset;i<offset+count;++i){
+            UVWStruct uv;
+            UVWTag::Get(handle,i,uv);
+            for(const auto& corner:{uv.a,uv.b,uv.c,uv.d})
+                for(auto value:copied(corner))page.values.push_back(value);
+        }
+        if(!native_call::valid_buffer(page))return Status::failed;
+        out=std::move(page);return Status::ok;
+    }
     if(point){
         const auto* array=points->GetPointR();
         if(!array)return Status::failed;

@@ -13,16 +13,82 @@ SELECTION_POSTS = ("selection_inverse", "selection_path", "selection_grow", "sel
 # SDK symbols are resolved by the C++ compiler, not copied numeric IDs.
 # Every setting is explicit to avoid inheriting GUI preferences.
 ENUM_VALUES={
+    "MDATA_SUBDIVIDE_PATTERN":("MDATA_SUBDIVIDE_PATTERN_CATMULL_CLARK", "MDATA_SUBDIVIDE_PATTERN_LOOP", "MDATA_SUBDIVIDE_PATTERN_OPPOSITE"),
+    "MDATA_KNIFEPATH_OFFSET_MODE":("MDATA_KNIFEPATH_OFFSET_MODE_PROPORTIONAL", "MDATA_KNIFEPATH_OFFSET_MODE_EDGEDISTANCE"),
+    "MDATA_KNIFEPATH_MODE":("MDATA_KNIFEPATH_MODE_LOOP", "MDATA_KNIFEPATH_MODE_PATH"),
+    "MDATA_KNIFEPLANE_PLANE":("MDATA_KNIFEPLANE_PLANE_XY", "MDATA_KNIFEPLANE_PLANE_YZ", "MDATA_KNIFEPLANE_PLANE_XZ"),
+    "MDATA_KNIFEPLANE_PLANE_MODE":("MDATA_KNIFEPLANE_PLANE_MODE_LOCAL", "MDATA_KNIFEPLANE_PLANE_MODE_WORLD"),
+    "MDATA_KNIFEPLANE_MODE":("MDATA_KNIFEPLANE_MODE_ALL", "MDATA_KNIFEPLANE_MODE_SPLIT"),
     "MDATA_BEVEL_MASTER_MODE":("MDATA_BEVEL_MASTER_MODE_CHAMFER","MDATA_BEVEL_MASTER_MODE_SOLID",),
-    "MDATA_BEVEL_OFFSET_MODE":("MDATA_BEVEL_OFFSET_MODE_FIXED",),
+    "MDATA_BEVEL_OFFSET_MODE":("MDATA_BEVEL_OFFSET_MODE_FIXED", "MDATA_BEVEL_OFFSET_MODE_RADIAL", "MDATA_BEVEL_OFFSET_MODE_PROPORTIONAL"),
     "MDATA_BEVEL_SHAPING_MODE":("MDATA_BEVEL_SHAPING_MODE_ROUND",),
-    "MDATA_BEVEL_MITERING":("MDATA_BEVEL_MITERING_DEFAULT",),
-    "MDATA_BEVEL_CORNER_ENDING":("MDATA_BEVEL_CORNER_ENDING_DEFAULT",),
-    "MDATA_BEVEL_PROUNDING_TYPE":("MDATA_BEVEL_PROUNDING_TYPE_FLAT",),
-    "MDATA_EDGECUT_NGONMODE":("MDATA_EDGECUT_NGONMODE_NONE",),
+    "MDATA_BEVEL_MITERING":("MDATA_BEVEL_MITERING_DEFAULT", "MDATA_BEVEL_MITERING_UNIFORM", "MDATA_BEVEL_MITERING_RADIAL", "MDATA_BEVEL_MITERING_PATCH"),
+    "MDATA_BEVEL_CORNER_ENDING":("MDATA_BEVEL_CORNER_ENDING_DEFAULT", "MDATA_BEVEL_CORNER_ENDING_EXTEND", "MDATA_BEVEL_CORNER_ENDING_INSET"),
+    "MDATA_BEVEL_PROUNDING_TYPE":("MDATA_BEVEL_PROUNDING_TYPE_FLAT", "MDATA_BEVEL_PROUNDING_TYPE_FULL", "MDATA_BEVEL_PROUNDING_TYPE_CONVEX"),
+    "MDATA_EDGECUT_NGONMODE":("MDATA_EDGECUT_NGONMODE_NONE", "MDATA_EDGECUT_NGONMODE_ALL", "MDATA_EDGECUT_NGONMODE_CORNER"),
 }
 
+AUTOMATIC_UV=(
+    ("MDATA_AUTOMATICUV_TAGINDEX","int",0,0),
+    ("MDATA_AUTOMATICUV_OVERLAPIDENTICAL","bool",0,1),
+    ("MDATA_AUTOMATICUV_OVERLAPMIRRORED","bool",0,1),
+    ("MDATA_AUTOMATICUV_SPACING","real",0,1),
+    ("MDATA_AUTOMATICUV_USENORMALS","bool",0,1),
+    ("MDATA_AUTOMATICUV_SPACINGASPECT","real",0.01,100),
+    ("MDATA_AUTOMATICUV_FORCESEAMS","bool",0,1),
+    ("MDATA_AUTOMATICUV_ALLOWSTRETCH","real",0,0.5),
+    ("MDATA_AUTOMATICUV_MERGEMULTIOBJECT","bool",0,0),
+)
+
 COMMANDS={
+    "MCOMMAND_AUTOMATICUV":{"modes":("all",),"settings":AUTOMATIC_UV,"post":"uv"},
+    "MCOMMAND_PACKUVRASTERIZED":{"modes":("all",),"settings":AUTOMATIC_UV,"post":"uv"},
+    "MCOMMAND_UVUNWRAP":{"modes":("all","polygon"),"settings":(
+        ("MDATA_UVUNWRAP_POLYGON","bool",0,1),
+        ("MDATA_UVUNWRAP_PIN","bool",0,0),
+        ("MDATA_UVUNWRAP_REALIGN","bool",0,1),
+    ),"post":"uv"},
+    "MCOMMAND_UVWELDRELAX":{"modes":("all","polygon"),"settings":(
+        ("MDATA_UVWELDRELAX_POLYGON","bool",0,1),
+        ("MDATA_UVWELDRELAX_PIN","bool",0,0),
+        ("MDATA_UVWELDRELAX_REALIGN","bool",0,1),
+    ),"post":"uv"},
+    "MCOMMAND_MELT":{"modes":("polygon",),"settings":(),"post":"ngon_merge"},
+    "ID_NGON_REMOVE_MENU":{"modes":("all",),"settings":(),"post":"ngon_remove"},
+    "MCOMMAND_MIRROR":{"modes":("all",),"settings":(
+        ("MDATA_MIRROR_POINT","vector",-1e7,1e7),
+        ("MDATA_MIRROR_VECTOR","vector",-1,1),
+        ("MDATA_MIRROR_DUPLICATE","bool",0,1),
+        ("MDATA_MIRROR_SNAPPOINTS","bool",0,0),
+        ("MDATA_MIRROR_WELD","bool",0,0),
+        ("MDATA_MIRROR_SELECTIONS","bool",0,0),
+        ("MDATA_MIRROR_ONPLANE","bool",0,0),
+        ("MDATA_MIRROR_TOLERANCE","real",0,0),
+    ),"post":"mirror"},
+    "ID_MODELING_KNIFE_PLANE":{"modes":("all","polygon"),"settings":(
+        ("MDATA_KNIFEPLANE_MODE","enum",0,1),
+        ("MDATA_KNIFEPLANE_PLANE_MODE","enum",0,1),
+        ("MDATA_KNIFEPLANE_PLANE","enum",0,2),
+        ("MDATA_KNIFEPLANE_PIVOT_POSITION","vector",-1e7,1e7),
+        ("MDATA_KNIFEPLANE_PIVOT_ROTATION","vector",-math.tau,math.tau),
+        ("MDATA_KNIFEPLANE_OFFSET","real",-1e7,1e7),
+        ("MDATA_KNIFEPLANE_CONUT","int",1,16),
+        ("MDATA_KNIFEPLANE_DIST","real",0.001,1e7),
+        ("MDATA_KNIFEPLANE_SELECTED","bool",0,1),
+        ("MDATA_KNIFEPLANE_SELECT_CUT","bool",0,1),
+        ("MDATA_KNIFEPLANE_CUTPOLYS","bool",1,1),
+    ),"post":"growth"},
+    "ID_MODELING_KNIFE_PATH":{"modes":("edge",),"settings":(
+        ("MDATA_KNIFEPATH_MODE","enum",0,1),
+        ("MDATA_KNIFEPATH_OFFSET_MODE","enum",0,1),
+        ("MDATA_KNIFEPATH_OFFSET","real",0.001,0.999),
+        ("MDATA_KNIFEPATH_DISTANCE","real",0.001,1e7),
+        ("MDATA_KNIFEPATH_CUT_NUMBER","int",1,16),
+        ("MDATA_KNIFEPATH_SELECTED","bool",1,1),
+        ("MDATA_KNIFEPATH_SELECT_CUT","bool",0,1),
+        ("MDATA_KNIFEPATH_CUTPOLYS","bool",1,1),
+        ("MDATA_KNIFEPATH_PRESERVE_CURVATURE","bool",0,1),
+    ),"post":"growth"},
     "MCOMMAND_KNIFE":{"modes":("all","polygon"),"settings":(
         ("MDATA_KNIFE_P1","vector",-1.7976931348623157e+308,1.7976931348623157e+308),
         ("MDATA_KNIFE_V1","vector",-1.7976931348623157e+308,1.7976931348623157e+308),
@@ -32,25 +98,26 @@ COMMANDS={
     ),"post":"growth"},
     "MCOMMAND_TRIANGULATE":{"modes":("all","polygon"),"settings":(),"post":"triangles"},
     "MCOMMAND_SUBDIVIDE":{"modes":("all","polygon","ngon"),"settings":(
-        ("MDATA_SUBDIVIDE_SUB","int",1,1),
-        ("MDATA_SUBDIVIDE_SIMPLESUB","int",1,1),
-        ("MDATA_SUBDIVIDE_HYPER","bool",0,0),
+        ("MDATA_SUBDIVIDE_SUB","int",1,5),
+        ("MDATA_SUBDIVIDE_SIMPLESUB","int",1,16),
+        ("MDATA_SUBDIVIDE_HYPER","bool",0,1),
+        ("MDATA_SUBDIVIDE_PATTERN","enum",0,2),
     ),"post":"growth"},
     "ID_MODELING_EXTRUDE_TOOL":{"modes":("polygon","ngon"),"settings":(
-        ("MDATA_EXTRUDE_OFFSET","real",0.001,1000),
+        ("MDATA_EXTRUDE_OFFSET","real",-1000,1000),
         ("MDATA_EXTRUDE_VARIANCE","real",0,0),
-        ("MDATA_EXTRUDE_SUBDIVISION","real",0,0),
+        ("MDATA_EXTRUDE_SUBDIVISION","real",0,32),
         ("MDATA_EXTRUDE_CREATENGONS","bool",0,1),
         ("MDATA_EXTRUDE_PRESERVEGROUPS","bool",0,1),
         ("MDATA_EXTRUDE_CREATECAPS","bool",0,1),
         ("MDATA_EXTRUDE_ANGLE","real",0,3.141592653589793),
-        ("MDATA_EXTRUDE_BEVEL","real",0,0),
+        ("MDATA_EXTRUDE_BEVEL","real",0,100),
         ("MDATA_EXTRUDE_BEVEL_VARIANCE","real",0,0),
     ),"post":"growth"},
     "ID_MODELING_EXTRUDE_INNER_TOOL":{"modes":("polygon","ngon"),"settings":(
-        ("MDATA_EXTRUDEINNER_OFFSET","real",0.001,1000),
+        ("MDATA_EXTRUDEINNER_OFFSET","real",-1000,1000),
         ("MDATA_EXTRUDEINNER_VARIANCE","real",0,0),
-        ("MDATA_EXTRUDEINNER_SUBDIVISION","int",0,0),
+        ("MDATA_EXTRUDEINNER_SUBDIVISION","int",0,32),
         ("MDATA_EXTRUDEINNER_CREATENGONS","bool",0,1),
         ("MDATA_EXTRUDEINNER_PRESERVEGROUPS","bool",0,1),
         ("MDATA_EXTRUDEINNER_ANGLE","real",0,3.141592653589793),
@@ -58,7 +125,7 @@ COMMANDS={
     "MCOMMAND_UNTRIANGULATE":{"modes":("all",),"settings":(
         ("MDATA_UNTRIANGULATE_ANGLE","bool",1,1),
         ("MDATA_UNTRIANGULATE_NGONS","bool",1,1),
-        ("MDATA_UNTRIANGULATE_ANGLE_RAD","real",0.0001,0.01),
+        ("MDATA_UNTRIANGULATE_ANGLE_RAD","real",0.0001,math.pi),
     ),"post":"ngon_merge"},
     "ID_MODELING_LOOP_TOOL":{"modes":("edge",),"settings":(
         ("MDATA_LOOP_SEL_STOP_AT_SELECTIONS","bool",0,1),
@@ -78,7 +145,7 @@ COMMANDS={
         ("MDATA_DISCONNECT_PRESERVEGROUPS","bool",0,1),
     ),"post":"disconnect"},
     "MCOMMAND_REVERSENORMALS":{"modes":("all","polygon"),"settings":(
-        ("MDATA_REVERSENORMALS_USERNORMALS","bool",0,0),
+        ("MDATA_REVERSENORMALS_USERNORMALS","bool",0,1),
     ),"post":"reverse_normals"},
     "MCOMMAND_DELETE":{"modes":("point","polygon"),"settings":(),"post":"shrink"},
     "MCOMMAND_SPLIT":{"modes":("polygon",),"settings":(("MDATA_SPLIT_KEEPPOLYGONS","bool",1,1),),"post":"detached_polygon"},
@@ -90,21 +157,21 @@ COMMANDS={
         ("MDATA_CURRENTSTATETOOBJECT_NOGENERATE","bool",0,0),
         ("MDATA_CURRENTSTATETOOBJECT_LOD","real",1,1),
     ),"post":"detached_polygon"},
-    "ID_XBEVELTOOL":{"modes":("edge",),"settings":(
+    "ID_XBEVELTOOL":{"modes":("edge","point","polygon"),"settings":(
         ("MDATA_BEVEL_MASTER_MODE","enum",0,1),
-        ("MDATA_BEVEL_OFFSET_MODE","enum",0,0),
+        ("MDATA_BEVEL_OFFSET_MODE","enum",0,2),
         ("MDATA_BEVEL_RADIUS","real",0.001,100),
-        ("MDATA_BEVEL_SUB","real",0,4),
-        ("MDATA_BEVEL_DEPTH","real",1,1),
+        ("MDATA_BEVEL_SUB","real",0,16),
+        ("MDATA_BEVEL_DEPTH","real",-1,1),
         ("MDATA_BEVEL_LIMIT","bool",1,1),
-        ("MDATA_BEVEL_EXTRUSION","real",0,0),
+        ("MDATA_BEVEL_EXTRUSION","real",-100,100),
         ("MDATA_BEVEL_POLY_ANGLE","real",0,3.141592653589793),
         ("MDATA_BEVEL_GROUP","bool",0,1),
         ("MDATA_BEVEL_SHAPING_MODE","enum",0,0),
-        ("MDATA_BEVEL_SHAPING_TENSION","real",0,0),
-        ("MDATA_BEVEL_MITERING","enum",0,0),
-        ("MDATA_BEVEL_CORNER_ENDING","enum",0,0),
-        ("MDATA_BEVEL_PROUNDING_TYPE","enum",0,0),
+        ("MDATA_BEVEL_SHAPING_TENSION","real",-1,1),
+        ("MDATA_BEVEL_MITERING","enum",0,3),
+        ("MDATA_BEVEL_CORNER_ENDING","enum",0,2),
+        ("MDATA_BEVEL_PROUNDING_TYPE","enum",0,2),
         ("MDATA_BEVEL_CORNER_NGON","bool",0,1),
         ("MDATA_BEVEL_ROUNDING_NGON","bool",0,1),
         ("MDATA_BEVEL_SELECTION_PHONG_BREAK","bool",0,0),
@@ -115,19 +182,19 @@ COMMANDS={
         ("MDATA_WELD_VISIBLE","bool",0,0),
     ),"post":"weld"},
     "ID_MODELING_EDGECUT_TOOL":{"modes":("edge",),"settings":(
-        ("MDATA_EDGECUT_OFFSET","real",0.5,0.5),
-        ("MDATA_EDGECUT_SCALE","real",1,1),
-        ("MDATA_EDGECUT_SUBDIV","real",1,4),
+        ("MDATA_EDGECUT_OFFSET","real",0.001,0.999),
+        ("MDATA_EDGECUT_SCALE","real",0.001,1),
+        ("MDATA_EDGECUT_SUBDIV","real",1,32),
         ("MDATA_EDGECUT_CREATENGONS","bool",0,1),
-        ("MDATA_EDGECUT_NGONMODE","enum",0,0),
+        ("MDATA_EDGECUT_NGONMODE","enum",0,2),
     ),"post":"point_growth"},
     "ID_MODELING_BRIDGE_TOOL":{"modes":("polygon",),"settings":(
-        ("MDATA_BRIDGE_SUBDIVISION","int",0,0),
+        ("MDATA_BRIDGE_SUBDIVISION","int",0,16),
         ("MDATA_BRIDGE_KEEP_POLYGONS","bool",1,1),
         ("MDATA_BRIDGE_RESTRICT","bool",0,0),
         ("MDATA_BRIDGE_USE_SMART_BRIDGE","bool",0,0),
-        ("MDATA_BRIDGE_REVERSE","bool",0,0),
-        ("MDATA_BRIDGE_SPIN_STEPS","int",0,0),
+        ("MDATA_BRIDGE_REVERSE","bool",0,1),
+        ("MDATA_BRIDGE_SPIN_STEPS","int",-4,4),
     ),"post":"bridge"},
     "MCOMMAND_OPTIMIZE":{"modes":("all",),"settings":(
         ("MDATA_OPTIMIZE_TOLERANCE","real",0,100),
@@ -154,6 +221,8 @@ def request(command,mode,selection,settings):
     if row["post"]=="weld" and not current and len(selection)<2:raise ValueError("weld needs at least two distinct points")
     if row["post"]=="selection_path" and len(selection)!=1:raise ValueError("loop/ring requires one seed edge")
     if row["post"]=="bridge" and len(selection)!=2:raise ValueError("bridge requires two ordered distinct polygon indices")
+    if command=="MCOMMAND_SUBDIVIDE" and type(settings) is dict and "MDATA_SUBDIVIDE_PATTERN" not in settings:
+        settings={**settings,"MDATA_SUBDIVIDE_PATTERN":"MDATA_SUBDIVIDE_PATTERN_CATMULL_CLARK"}
     if type(settings) is not dict or set(settings)!={s[0] for s in row["settings"]}:
         raise ValueError("explicit public modeling settings required")
     values=[]
@@ -172,14 +241,22 @@ def request(command,mode,selection,settings):
         if (kind=="bool" and type(v) is not bool or kind=="int" and type(v) is not int or
             kind=="real" and (type(v) not in (int,float) or not lo<=v<=hi or not math.isfinite(v)) or not lo<=v<=hi):
             raise ValueError("invalid modeling setting "+name)
+        if name in ("MDATA_EXTRUDE_SUBDIVISION","MDATA_BEVEL_SUB","MDATA_EDGECUT_SUBDIV") and int(v)!=v:
+            raise ValueError("whole subdivisions required")
+        if name in ("MDATA_EXTRUDE_OFFSET","MDATA_EXTRUDEINNER_OFFSET") and abs(v)<0.001:
+            raise ValueError("nonzero extrusion required")
+        if name in ("MDATA_UVUNWRAP_POLYGON","MDATA_UVWELDRELAX_POLYGON","MDATA_KNIFEPLANE_SELECTED") and v!=(mode=="polygon"):
+            raise ValueError("selection restriction disagrees with mode")
         values.append(float(v))
+    if command=="MCOMMAND_MIRROR" and not math.isclose(math.hypot(*settings["MDATA_MIRROR_VECTOR"]),1,abs_tol=1e-7):
+        raise ValueError("unit mirror plane normal required")
     return values
 
 def generated_header():
     lines=["#pragma once","// Generated from capability_registry/modeling_commands.py.",
            "namespace omni::external::modeling {",
            "enum class SettingKind { boolean, integer, real, choice, vector };",
-           "enum class Post { triangles, growth, non_growth, selection_inverse, shrink, detached_polygon, weld, point_growth, ngon_merge, bridge, selection_path, selection_grow, selection_shrink, selection_connected, disconnect, reverse_normals };",
+           "enum class Post { triangles, growth, non_growth, selection_inverse, shrink, detached_polygon, weld, point_growth, ngon_merge, bridge, selection_path, selection_grow, selection_shrink, selection_connected, disconnect, reverse_normals, uv, mirror, ngon_remove };",
            "struct Setting { Int32 id; SettingKind kind; double lo; double hi; std::array<Int32,4> choices{}; };",
            "struct Command { std::string_view name; Int32 id; bool all; bool polygon; bool point; bool edge; bool ngon; Post post; std::size_t count; std::array<Setting,24> settings; };",
            "inline constexpr Command commands[]={"]

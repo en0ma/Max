@@ -31,8 +31,8 @@ class ModelingTests(unittest.TestCase):
         with self.assertRaises(ValueError):s.prepare(ident,args)
     def test_settings_are_exact_and_bounded(self):
         options={"MDATA_SUBDIVIDE_SUB":1,"MDATA_SUBDIVIDE_SIMPLESUB":1,"MDATA_SUBDIVIDE_HYPER":False}
-        self.assertEqual(request("MCOMMAND_SUBDIVIDE","all",[],options),[1.,1.,0.])
-        for invalid in ({"MDATA_SUBDIVIDE_SUB":2},{"MDATA_SUBDIVIDE_HYPER":1},{"MDATA_SUBDIVIDE_SIMPLESUB":True}):
+        self.assertEqual(request("MCOMMAND_SUBDIVIDE","all",[],options),[1.,1.,0.,0.])
+        for invalid in ({"MDATA_SUBDIVIDE_SUB":6},{"MDATA_SUBDIVIDE_HYPER":1},{"MDATA_SUBDIVIDE_SIMPLESUB":True}):
             with self.assertRaises(ValueError):request("MCOMMAND_SUBDIVIDE","all",[],{**options,**invalid})
 
     def test_knife_vector_settings_use_existing_native_route(self):
@@ -289,7 +289,7 @@ class ModelingTests(unittest.TestCase):
                  "MDATA_UNTRIANGULATE_ANGLE_RAD":0.001}
         self.assertEqual(request("MCOMMAND_UNTRIANGULATE","all",[],options),[1.,1.,0.001])
         for mode,indices,settings in (("polygon",[0],options),("all",[],{**options,"MDATA_UNTRIANGULATE_NGONS":False}),
-                                      ("all",[],{**options,"MDATA_UNTRIANGULATE_ANGLE_RAD":0.5})):
+                                      ("all",[],{**options,"MDATA_UNTRIANGULATE_ANGLE_RAD":3.2})):
             with self.assertRaises(ValueError):request("MCOMMAND_UNTRIANGULATE",mode,indices,settings)
         class GroupWorker(Worker):
             def exchange_contextual(self,ident,receiver,args):
@@ -335,7 +335,7 @@ class ModelingTests(unittest.TestCase):
     def test_native_growth_accepts_ngon_groups_and_creation_options(self):
         from capability_registry.modeling_commands import COMMANDS,ENUM_VALUES
         for cmd in ("MCOMMAND_SUBDIVIDE","ID_MODELING_EXTRUDE_TOOL","ID_MODELING_EXTRUDE_INNER_TOOL"):
-            settings={name:bool(hi) if kind=="bool" else lo for name,kind,lo,hi in COMMANDS[cmd]["settings"]}
+            settings={name:ENUM_VALUES[name][0] if kind=="enum" else bool(hi) if kind=="bool" else lo for name,kind,lo,hi in COMMANDS[cmd]["settings"]}
             self.assertEqual(len(request(cmd,"ngon",[3,6],settings)),len(settings))
             with self.assertRaises(ValueError):request(cmd,"ngon",[],settings)
         for cmd,name in (("ID_XBEVELTOOL","MDATA_BEVEL_CORNER_NGON"),("ID_MODELING_EDGECUT_TOOL","MDATA_EDGECUT_CREATENGONS")):
@@ -361,8 +361,7 @@ class ModelingTests(unittest.TestCase):
             for bad in ({},{setting:int(value)},{setting:1.5}):
                 with self.assertRaises(ValueError):invoke(cmd,"polygon",[0],bad)
             with self.assertRaises(ValueError):invoke(cmd,"point",[0],{setting:value})
-        with self.assertRaises(ValueError):
-            invoke("MCOMMAND_REVERSENORMALS","polygon",[0],{"MDATA_REVERSENORMALS_USERNORMALS":True})
+        self.assertTrue(invoke("MCOMMAND_REVERSENORMALS","polygon",[0],{"MDATA_REVERSENORMALS_USERNORMALS":True}))
         with self.assertRaises(ValueError):invoke("MCOMMAND_TRIANGULATE","all","current",{})
         for cmd,mode in (("ID_MODELING_LOOP_TOOL","edge"),("ID_MODELING_RING_TOOL","edge"),
                          ("ID_MODELING_BRIDGE_TOOL","polygon")):

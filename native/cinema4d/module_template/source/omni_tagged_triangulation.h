@@ -7,6 +7,7 @@ namespace omni::external::modeling {
 // This observer never writes UVs, pins or component selections.
 class TaggedTriangulation {
     friend class TaggedGrowth;
+    friend class SurfaceTags;
     using UV=std::array<VectorValue,4>;
     struct Tag {
         Int32 type=0;

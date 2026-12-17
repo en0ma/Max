@@ -46,7 +46,7 @@ class DetachedGeometry {
             auto* mesh=static_cast<PolygonObject*>(node);
             if(mesh->GetDown()||mesh->GetPointCount()<3||mesh->GetPolygonCount()<1)return false;
             for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext()){
-                if(row.tag_types.size()>=16||(tag->GetType()!=Tuvw&&tag->GetType()!=Tphong)||
+                if(row.tag_types.size()>=16||(tag->GetType()!=Tuvw&&tag->GetType()!=Tphong&&tag->GetType()!=Tvertexmap&&tag->GetType()!=Tnormal)||
                    tag->GetFirstCTrack()||tag->GetFirstShader())return false;
                 row.tag_types.push_back(tag->GetType());row.tag_names.push_back(tag->GetName());
             }

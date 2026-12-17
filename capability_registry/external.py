@@ -1,6 +1,13 @@
 """External document native acceptance contracts. No automatic admission."""
 from capability_registry.registry import key_for
 
+OBJECT_TYPES=(
+    "Onull","Ocube","Osphere","Ocone","Ocylinder","Oplane","Otorus","Odisc","Otube","Opyramid",
+    "Ocapsule","Oplatonic","Ooiltank","Osinglepoly","Oinstance","Osds","Oboole","Obooleangenerator",
+    "Osymmetry","Osymmetrygenerator","Oremesh","Oarray","Oloft","Olathe","Osweep","Oextrude",
+    "Obend","Obulge","Oshear","Otaper","Otwist","Osplinedeformer","Ospherify","Owrap","Omelt",
+)
+
 SPECS = [
   {
     "method": "first_object",
@@ -182,7 +189,7 @@ SPECS = [
 {"method":"graph_remove","signature":"GraphNodeFunctions::Remove() const -> Result<void>","receiver":"graph_node","effect":"write","args":[],"result":"void"},
 {"method":"graph_group","signature":"NodesGraphModelInterface::MoveToGroup(const NodeSystem&,const Id&,const Block<const GraphNode>&) -> Result<GraphNode>","receiver":"graph","effect":"write","args":["null","sdk_id","graph_array"],"result":"resource"},
 {"method":"plugin_at","signature":"FilterPluginList(AtomArray&,PLUGINTYPE,Bool) -> Bool","receiver":"document","effect":"read","args":["plugin_family","plugin_index","false"],"result":"plugin_type"},
-{"method":"alloc_object","signature":"BaseObject::Alloc(Int32) static -> BaseObject*","receiver":"document","effect":"write","args":["positive_int32"],"result":"resource"},
+{"method":"alloc_object","signature":"BaseObject::Alloc(Int32) static -> BaseObject*","receiver":"document","effect":"write","args":["object_type"],"result":"resource"},
 {"method":"alloc_material","signature":"BaseMaterial::Alloc(Int32) static -> BaseMaterial*","receiver":"document","effect":"write","args":["positive_int32"],"result":"resource"},
 {"method":"insert_object","signature":"BaseDocument::InsertObject(BaseObject*,BaseObject*,BaseObject*,Bool,Bool) -> void","receiver":"document","effect":"write","args":["detached_ref","element_or_null","element_or_null","false","true"],"result":"resource"},
 {"method":"insert_material","signature":"BaseDocument::InsertMaterial(BaseMaterial*,BaseMaterial*,Bool) -> void","receiver":"document","effect":"write","args":["detached_ref","element_or_null","false"],"result":"resource"},
@@ -213,6 +220,8 @@ SPECS = [
 {"method":"resize_polygon","signature":"PolygonObject::ResizeObject(Int32,Int32) -> Bool","receiver":"object","effect":"write","args":["mesh_points","mesh_faces","mesh_coordinates","mesh_indices"],"result":"bool"},
 {"method":"mesh_point_count","signature":"PointObject::GetPointCount() const -> Int32","receiver":"object","effect":"read","args":[],"result":"int32"},
 {"method":"mesh_face_count","signature":"PolygonObject::GetPolygonCount() const -> Int32","receiver":"object","effect":"read","args":[],"result":"int32"},
+{"method":"mesh_weld_points","signature":"Modeling::WeldPoints(C4DAtom*,Int32,Int32) -> Bool","receiver":"object","effect":"write","args":["mesh_offset","mesh_offset"],"result":"bool"},
+{"method":"mesh_uv_slice","signature":"UVWTag::Get(ConstUVWHandle,Int32,UVWStruct&) static -> void","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"real_buffer"},
 {"method":"mesh_point_slice","signature":"PointObject::GetPointR() const -> const Vector*","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"real_buffer"},
 {"method":"mesh_face_slice","signature":"PolygonObject::GetPolygonR() const -> const CPolygon*","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"index_buffer"},
 {"method":"mesh_group_slice","signature":"PolygonObject::GetPolygonTranslationMap(Int32&,Int32*&) -> Bool","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"index_buffer"},
@@ -229,6 +238,7 @@ def rows():
 
 def generated_header():
     out="#pragma once\n// Generated from capability_registry/external.py.\n#include <string_view>\nnamespace omni::external {\nenum class Method { "
+    out=out.replace("namespace omni::external", "#define OMNI_MODELING_OBJECT_TYPES(X) "+" ".join(f"X({name})" for name in OBJECT_TYPES)+"\nnamespace omni::external")
     out+=", ".join(s["method"] for s in SPECS)+" };\nstruct Policy { std::string_view id; Method method; };\ninline constexpr Policy policies[]={\n"
     for s in SPECS:
         out+='    {"'+key_for(s["signature"])+'",Method::'+s["method"]+'},\n'

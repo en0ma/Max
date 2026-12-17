@@ -73,9 +73,16 @@ public:
         if(m!=Method::remove_element&&r.receiver!=document_receiver)return Status::invalid_receiver;
         if(m==Method::plugin_at)return plugin_at(r,out);
         if(m==Method::alloc_object||m==Method::alloc_material){
-            if(pending()||r.count!=1||!valid_arg<std::int32_t>(r.arguments[0]))return Status::invalid_arguments;
-            const auto type=std::get<std::int32_t>(r.arguments[0]);
+            if(pending()||r.count!=1)return Status::invalid_arguments;
             const bool obj=m==Method::alloc_object;
+            Int32 type=0;
+            if(valid_arg<std::int32_t>(r.arguments[0]))type=std::get<std::int32_t>(r.arguments[0]);
+            else if(obj&&valid_arg<TextValue>(r.arguments[0])){
+                const auto& symbol=std::get<TextValue>(r.arguments[0]).value;
+#define OMNI_RESOLVE_OBJECT(id) if(symbol==#id)type=id;
+                OMNI_MODELING_OBJECT_TYPES(OMNI_RESOLVE_OBJECT)
+#undef OMNI_RESOLVE_OBJECT
+            }
             if(type<=0||!FindPlugin(type,obj?PLUGINTYPE::OBJECT:PLUGINTYPE::MATERIAL))return Status::invalid_arguments;
             graphs.invalidate();
             if(obj){
