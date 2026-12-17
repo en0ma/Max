@@ -67,6 +67,15 @@ def register(server,session,manifest=None,*,start_sequence=0,namespace=None,disc
     if len(namespace)!=32 or any(c not in "0123456789abcdef" for c in namespace):
         raise ValueError("invalid session namespace")
     discovered={} if discovery is None else discovery.rows
+    # Index only reviewed symbols. Description observations never add a route.
+    def search_text(row):
+        names=[row["signature"],row.get("method",""),*row.get("native_symbols",[])]
+        for command,policy in row.get("native_command_policies",{}).items():
+            names.append(command)
+            names.extend(setting[0] for setting in policy["settings"])
+        for choices in row.get("native_enum_choices",{}).values():names.extend(choices)
+        return " ".join(names).casefold()
+    discovered_text={key:search_text(row) for key,row in discovered.items()}
     observed={} if runtime_inventory is None else runtime_inventory["rows"]
     if set(observed)&(set(by_id)|set(discovered)):raise ValueError("runtime observation identity collision")
     if set(discovered)&set(by_id):raise ValueError("duplicate installed native identity")
@@ -347,7 +356,7 @@ def register(server,session,manifest=None,*,start_sequence=0,namespace=None,disc
         words=query.casefold().split()
         candidates=[r for r in observed.values() if all(w in (r["name"]+" "+r["description"]+" "+str(r.get("command_id",r.get("public_registry_id","")))).casefold() for w in words)][:50] if include_observed and words else []
         return CatalogResult(capabilities=[r for r in rows if all(w in " ".join([r["name"],r["description"],*r["native_symbols"],*r.get("host_api_symbols",[])]).casefold() for w in words)]+
-            [r for r in discovered.values() if all(w in " ".join([r["signature"],*r.get("native_command_policies",{})]).casefold() for w in words)]+candidates)
+            [r for key,r in discovered.items() if all(w in discovered_text[key] for w in words)]+candidates)
     @server.tool()
     def describe_capability(capability_id:str)->DescriptionResult:
         """Return capability ID and schema compiled from the reviewed Genome wire contract."""

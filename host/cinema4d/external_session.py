@@ -97,7 +97,7 @@ class ExternalSession:
             if row["method"] in ("get_type","description_at","parameter_get"):receiver={"type":"string","pattern":"^"+self.namespace+r":(e[1-9][0-9]{0,3}|[tsa][0-9]{9})$"}
             args=[ARG[a] for a in row["arguments"]]
             row["input_schema"]={"type":"object","properties":{"receiver_id":receiver,
-                "arguments":{"type":"array","prefixItems":args,"items":False,"minItems":len(args),"maxItems":len(args)}},
+                "arguments":{"type":"array",**({"prefixItems":args} if args else {}),"items":False,"minItems":len(args),"maxItems":len(args)}},
                 "required":["receiver_id","arguments"],"additionalProperties":False}
             row["output_schema"]={"type":"object","properties":{"value":RESULT[row["result_type"]]},
                 "required":["value"],"additionalProperties":False}
@@ -129,11 +129,13 @@ class ExternalSession:
             if row["method"]=="mesh_selection_slice":
                 row["result_projection"]="Live selection count and up to 4095 selected indices from a zero-based selection offset. Read consecutive pages before any mutation."
                 row["execution_constraint"]="Use a component mode. Edge IDs are unique representative half-edges. N-gon groups must be wholly selected or unselected."
+            if row["method"]=="alloc_object":row["native_symbols"]=list(OBJECT_TYPES)
             if row["method"]=="mesh_create_ngon":
                 row["execution_constraint"]="One ordered loop of 3 to 4096 distinct current point indices. Do not repeat the first point."
                 row["result_projection"]="Verified native commit. Read mesh_group_slice again for current group indices."
                 row["verification_scope"]="Exact point positions, original face and group membership, and the requested oriented boundary"
             if row["method"]=="mesh_project_uv":
+                row["native_symbols"]=list(PROJECTIONS)
                 row["execution_constraint"]="Native texture projection, local position, rotation in radians, and positive scale. Static mesh with at most one UVW tag and no pins."
                 row["verification_scope"]="Finite nondegenerate UVs, unchanged geometry, preserved non-UV tags and reload comparison"
             if row["method"]=="mesh_weld_points":
@@ -157,6 +159,12 @@ class ExternalSession:
             if row["method"]=="modeling_command":
                 row["native_command_policies"]=COMMANDS
                 row["native_enum_choices"]=ENUM_VALUES
+                row["setting_defaults"]={"MCOMMAND_SUBDIVIDE":{"MDATA_SUBDIVIDE_PATTERN":"MDATA_SUBDIVIDE_PATTERN_CATMULL_CLARK"},
+                    "ID_XBEVELTOOL":{"MDATA_BEVEL_SHAPING_SPLINE":[]}}
+                row["setting_constraints"]=[
+                    "Supply all settings except listed defaults. Subdivision values are whole numbers and extrusion offsets must have magnitude at least 0.001.",
+                    "User bevel profiles require 2 through 32 normalized [x,y] knots with strictly increasing x from 0 to 1. Round bevel uses an empty profile.",
+                    "Mirror uses a unit plane normal. Polygon restriction flags must agree with mode for UV unwrap, weld/relax and plane cuts."]
                 row["output_schema"]["properties"]["value"]={"oneOf":[{"type":"boolean"},{"type":"string","pattern":"^"+self.namespace+r":d[0-9]{10}$"},SELECTION,PAGED_SELECTION]}
                 row["selection_projection"]="Point/polygon/N-gon group IDs or edges 4*face+side. Use current for the live selection except all mode, loop/ring seeds and ordered Bridge operands. Selection commands return indices through 4096, otherwise {count,mode}. Read larger results with mesh_selection_slice."
                 row["execution_constraint"]="Native policy-specific input, ownership, tag and topology verification; selected/all triangulation observes component state and supported corner/point tags, loop/ring use native edge seeds, other operations admit only reviewed remaps. Explicit settings; fail closed. See public-sdk-parity.md for outstanding restrictions."

@@ -7,6 +7,7 @@ from host.cinema4d.native_mcp import Session,launch,enabled_opcodes
 from host.cinema4d.native_jobs import LocalTools
 from host.cinema4d.native_external_acceptance import bind,value,find_named
 from host.cinema4d.scene_mcp import register
+from host.cinema4d.native_modeling_cases import run_cases,check_reopen
 
 def observe_result(call,root):
     """Independently read every admitted native result node and geometry slice."""
@@ -250,6 +251,57 @@ def run_large_selection(call,doc):
         raise RuntimeError("native large selection reuse failed")
     return observe_result(call,mesh)
 
+def run_generators(call,doc):
+    """Evaluate named generators with source identities and transforms retained."""
+    results={}
+    params={"MDATA_CURRENTSTATETOOBJECT_INHERITANCE":False,
+            "MDATA_CURRENTSTATETOOBJECT_KEEPANIMATION":False,
+            "MDATA_CURRENTSTATETOOBJECT_NOGENERATE":False,
+            "MDATA_CURRENTSTATETOOBJECT_LOD":1}
+    def insert(symbol,parent=None):
+        owned=value(call,"alloc_object",doc,symbol)
+        return value(call,"insert_object",doc,owned,parent,None,False,True)
+    for generator in ("Obooleangenerator","Osymmetrygenerator","Oremesh"):
+        root=insert(generator)
+        call("set_name",root,"Source "+generator,True)
+        positions={"Obooleangenerator":[[0.,0.,0.],[70.,40.,20.],[-40.,10.,30.]],
+                   "Osymmetrygenerator":[[150.,0.,0.]],"Oremesh":[[0.,0.,0.]]}[generator]
+        children=[]
+        for pos in positions:
+            child=insert("Osphere" if generator=="Oremesh" else "Ocube",root)
+            call("set_pos",child,pos)
+            children.append((child,pos))
+        owned=value(call,"modeling_command",root,"MCOMMAND_CURRENTSTATETOOBJECT","all",[],params)
+        result=value(call,"insert_object",doc,owned,None,None,False,True)
+        name="Evaluated "+generator
+        call("set_name",result,name,True)
+        for child,pos in children:
+            if value(call,"get_pos",child)!=pos:raise RuntimeError("generator operand changed")
+        rows=observe_result(call,result)
+        if generator=="Osymmetrygenerator" and sum(len(r.get("polygons",[])) for r in rows)<=24:
+            raise RuntimeError("symmetry did not add reflected faces")
+        results[name]=rows
+    return results
+
+def run_advanced(args,expected_identity):
+    local=copy(args)
+    with launch(local) as (worker,manifest,identity):
+        if identity!=expected_identity:raise RuntimeError("advanced fixture binary mismatch")
+        call,doc=bind(worker,manifest,identity)
+        results=run_cases(call,doc)
+        generators=run_generators(call,doc)
+        receipt=call("save_copy",doc)
+        if receipt["value"] is not True:raise RuntimeError("advanced modeling save failed")
+        local.input=Path(receipt["artifact"]["path"])
+    with launch(local) as (worker,manifest,identity):
+        if identity!=expected_identity:raise RuntimeError("advanced reopen binary mismatch")
+        call,doc=bind(worker,manifest,identity)
+        check_reopen(call,doc,results)
+        for name,rows in generators.items():
+            if observe_result(call,find_named(call,doc,name))!=rows:
+                raise RuntimeError("native generator result differs after reopen "+name)
+    return {"verified":sorted([*results,*generators]),"scene_sha256":receipt["artifact"]["sha256"]}
+
 def run_modeling(args,expected_identity):
     local=copy(args);local.input=None;local.resume=None
     # Seed a small, static, tagless triangle mesh using the existing managed
@@ -282,6 +334,7 @@ def run_modeling(args,expected_identity):
             raise RuntimeError("native Bend angle setup failed")
         call("save_scene",{})
         local.input=Path(worker.scene["path"])
+    advanced=run_advanced(local,expected_identity)
     with launch(local) as (worker,manifest,identity):
         if identity!=expected_identity:raise RuntimeError("modeling binary mismatch")
         call,doc=bind(worker,manifest,identity)
@@ -393,7 +446,7 @@ def run_modeling(args,expected_identity):
             raise RuntimeError("fresh process modeled geometry differs")
         if value(call,"modeling_command",mesh,"MCOMMAND_TRIANGULATE","all",[],{}) is not True:
             raise RuntimeError("reopened geometry not usable by native command")
-    return {"native_face_edits_reopen_verified":True,"native_large_selection_reuse_verified":True,
+    return {"advanced":advanced,"native_face_edits_reopen_verified":True,"native_large_selection_reuse_verified":True,
         "native_selected_triangulation_reopen_verified":True,"native_bend_evaluation_reopen_verified":True,"native_tagged_triangulation_verified":True,"native_tagged_subdivision_reopen_verified":True,"native_boolean_result_reopen_verified":True,"native_bulk_geometry_verified":True,"native_conversion_ownership_verified":True,"native_extrusion_verified":True,"native_triangulation_verified":True,
         "native_subdivision_verified":True,"native_save_reopen_geometry_verified":True,
         "fresh_process_modeling_verified":True,"scene_sha256":artifact["sha256"]}
