@@ -2,7 +2,9 @@
 // Generic native description/GeData adapters. Included after external Scope.
 #include "customgui_inexclude.h"
 namespace omni::external {
+namespace modeling { class ClosedSource; }
 class ParameterOwner {
+    friend class modeling::ClosedSource;
     struct Edit {
         std::uint32_t receiver=0;
         std::string path;

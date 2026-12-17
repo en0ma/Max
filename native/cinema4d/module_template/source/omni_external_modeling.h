@@ -4,6 +4,7 @@
 #include "lib_modeling.h"
 #include "customgui_splinecontrol.h"
 #include "omni_surface_verifier.h"
+#include "omni_boundary_rings.h"
 #include "omni_ngon_verifier.h"
 #if __has_include("description/toolknifeplane.h")
 #include "description/toolknifeplane.h"
@@ -237,6 +238,7 @@ struct BridgePolicy {
     using Face=triangulation::Face;
 
     std::vector<Face> original;
+    BoundaryRings rings;
     Face start{};
     Face end{};
     std::size_t arity=0;
@@ -250,13 +252,20 @@ struct BridgePolicy {
         }
         return triangulation::oriented_quad(f);
     }
-    bool prepare(PolygonObject* mesh,const std::vector<std::int32_t>& indices){
+    bool prepare(PolygonObject* mesh,const std::vector<std::int32_t>& indices,bool edges){
         if(indices.size()!=2||indices[0]==indices[1])return false;
         const auto count=mesh->GetPolygonCount();
         const auto* faces=mesh->GetPolygonR();
-        if(!faces||indices[0]<0||indices[1]<0||indices[0]>=count||indices[1]>=count)return false;
+        if(edges){
+            if(!rings.trace(faces,count,indices))return false;
+            arity=rings.first.size();
+        }else if(!faces||indices[0]<0||indices[1]<0||indices[0]>=count||indices[1]>=count)return false;
         for(Int32 i=0;i<count;++i){
             const auto& f=faces[i];original.push_back(canonical({f.a,f.b,f.c,f.d}));
+        }
+        if(edges){
+            std::sort(original.begin(),original.end());
+            return std::adjacent_find(original.begin(),original.end())==original.end();
         }
         start=original[indices[0]];end=original[indices[1]];
         arity=corners(start);
@@ -287,6 +296,7 @@ struct BridgePolicy {
         if(!std::includes(actual.begin(),actual.end(),original.begin(),original.end()))return false;
         std::vector<Face> sides;
         std::set_difference(actual.begin(),actual.end(),original.begin(),original.end(),std::back_inserter(sides));
+        if(!rings.first.empty())return bridge_strips(rings.first,rings.second,sides,static_cast<Int32>(before[0]),cuts);
         return bridge_strips({start.begin(),start.begin()+arity},{end.begin(),end.begin()+arity},
                              sides,static_cast<Int32>(before[0]),cuts);
     }
@@ -503,7 +513,7 @@ public:
         const bool exact_tag_triangles=command->post==Post::triangles;
         const bool ngon_triangles=exact_tag_triangles&&mesh->GetNgonCount()!=0;
         if(ngon_triangles&&mode!=0)return Status::invalid_arguments;
-        const bool topology_growth=command->post==Post::growth||command->post==Post::point_growth;
+        const bool topology_growth=command->post==Post::bridge||command->post==Post::growth||command->post==Post::point_growth;
         if(selection_only){
             if(!position_editable(mesh)||(path_selection&&(indices.size()!=1||mode!=3)))return Status::invalid_arguments;
         }else if(topology_growth){
@@ -532,8 +542,11 @@ public:
         std::vector<std::int32_t> group_faces;
         std::vector<Int32> groups;
         if(group_mode&&!group_selection(mesh,indices,group_faces,groups))return Status::invalid_arguments;
+        BridgePolicy bridge;
+        const bool boundary=command->post==Post::bridge&&mode==3;
+        if(command->post==Post::bridge&&!bridge.prepare(mesh,indices,boundary))return Status::invalid_arguments;
         std::optional<ComponentSelection> selection(std::in_place,mesh,mode);
-        if(!selection->prepare(group_mode?group_faces:indices))return Status::invalid_arguments;
+        if(!selection->prepare(boundary?bridge.rings.selection:group_mode?group_faces:indices))return Status::invalid_arguments;
         Int32 split_quads=0;
         Int32 previous_triangles=0;
         if(command->post==Post::triangles){
@@ -605,9 +618,10 @@ public:
                 prior_members.push_back(tag);prior_names.push_back(tag->GetName());
             }
         }
-        BridgePolicy bridge;
         if(command->post==Post::bridge){
-            if(!bridge.prepare(mesh,indices))return Status::invalid_arguments;
+            const auto cuts=options.GetInt32(MDATA_BRIDGE_SUBDIVISION);
+            if(11+3ull*mesh->GetPointCount()+6ull*face_count+bridge.arity*(9ull*cuts+6)>mesh_topology::observation_limit)return Status::invalid_arguments;
+            if(options.GetBool(MDATA_BRIDGE_RESTRICT)!=boundary)return Status::invalid_arguments;
             // Public Bridge operands are native object links and element
             // indices. The owner resolves both links to this same live mesh.
             options.SetLink(MDATA_BRIDGE_OBJINDEX1,mesh);

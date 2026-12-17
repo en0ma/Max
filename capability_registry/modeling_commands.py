@@ -189,10 +189,10 @@ COMMANDS={
         ("MDATA_EDGECUT_CREATENGONS","bool",0,1),
         ("MDATA_EDGECUT_NGONMODE","enum",0,2),
     ),"post":"point_growth"},
-    "ID_MODELING_BRIDGE_TOOL":{"modes":("polygon",),"settings":(
+    "ID_MODELING_BRIDGE_TOOL":{"modes":("polygon","edge"),"settings":(
         ("MDATA_BRIDGE_SUBDIVISION","int",0,16),
         ("MDATA_BRIDGE_KEEP_POLYGONS","bool",1,1),
-        ("MDATA_BRIDGE_RESTRICT","bool",0,0),
+        ("MDATA_BRIDGE_RESTRICT","bool",0,1),
         ("MDATA_BRIDGE_USE_SMART_BRIDGE","bool",0,0),
         ("MDATA_BRIDGE_REVERSE","bool",0,1),
         ("MDATA_BRIDGE_SPIN_STEPS","int",-4,4),
@@ -221,7 +221,7 @@ def request(command,mode,selection,settings):
         raise ValueError("explicit component selection required")
     if row["post"]=="weld" and not current and len(selection)<2:raise ValueError("weld needs at least two distinct points")
     if row["post"]=="selection_path" and len(selection)!=1:raise ValueError("loop/ring requires one seed edge")
-    if row["post"]=="bridge" and len(selection)!=2:raise ValueError("bridge requires two ordered distinct polygon indices")
+    if row["post"]=="bridge" and len(selection)!=2:raise ValueError("bridge requires two ordered face indices or boundary edge seeds")
     if command=="ID_XBEVELTOOL" and type(settings) is dict and "MDATA_BEVEL_SHAPING_SPLINE" not in settings:
         settings={**settings,"MDATA_BEVEL_SHAPING_SPLINE":[]}
     if command=="MCOMMAND_SUBDIVIDE" and type(settings) is dict and "MDATA_SUBDIVIDE_PATTERN" not in settings:
@@ -264,6 +264,7 @@ def request(command,mode,selection,settings):
             raise ValueError("nonzero extrusion required")
         if name in ("MDATA_UVUNWRAP_POLYGON","MDATA_UVWELDRELAX_POLYGON","MDATA_KNIFEPLANE_SELECTED") and v!=(mode=="polygon"):
             raise ValueError("selection restriction disagrees with mode")
+        if name=="MDATA_BRIDGE_RESTRICT" and v!=(mode=="edge"):raise ValueError("restrict Bridge only for boundary loops")
         values.append(float(v))
     if command=="MCOMMAND_MIRROR" and not math.isclose(math.hypot(*settings["MDATA_MIRROR_VECTOR"]),1,abs_tol=1e-7):
         raise ValueError("unit mirror plane normal required")
