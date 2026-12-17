@@ -64,7 +64,7 @@ public:
         return adopt_geometry(std::move(candidate),out);
     }
     static bool handles(Method m){
-        return m==Method::plugin_at||m==Method::alloc_object||m==Method::alloc_material||
+        return m==Method::alloc_spline||m==Method::plugin_at||m==Method::alloc_object||m==Method::alloc_material||
             m==Method::insert_object||m==Method::insert_material||m==Method::remove_element||
             m==Method::free_object||m==Method::free_material;
     }
@@ -72,6 +72,34 @@ public:
                   GraphOwner& graphs,ParameterOwner& parameters){
         if(m!=Method::remove_element&&r.receiver!=document_receiver)return Status::invalid_receiver;
         if(m==Method::plugin_at)return plugin_at(r,out);
+        if(m==Method::alloc_spline){
+            if(pending()||r.count!=2||!valid_arg<native_call::RealBuffer>(r.arguments[0])||
+               !valid_arg<TextValue>(r.arguments[1]))return Status::invalid_arguments;
+            const auto& xyz=std::get<native_call::RealBuffer>(r.arguments[0]).values;
+            const auto& name=std::get<TextValue>(r.arguments[1]).value;
+            if(xyz.size()<6||xyz.size()%3)return Status::invalid_arguments;
+            for(double x:xyz)if(!std::isfinite(x)||std::abs(x)>1e7)return Status::invalid_arguments;
+            SPLINETYPE kind=SPLINETYPE::LINEAR;
+            if(name=="CUBIC")kind=SPLINETYPE::CUBIC;
+            else if(name=="AKIMA")kind=SPLINETYPE::AKIMA;
+            else if(name=="BSPLINE")kind=SPLINETYPE::BSPLINE;
+            else if(name=="BEZIER")kind=SPLINETYPE::BEZIER;
+            else if(name!="LINEAR")return Status::invalid_arguments;
+            graphs.invalidate();
+            const auto count=static_cast<Int32>(xyz.size()/3);
+            auto* spline=SplineObject::Alloc(count,kind);
+            if(!spline)return Status::failed;
+            OwnedResource<BaseObject,release_object> candidate(spline);
+            auto* points=spline->GetPointW();
+            if(!points)return Status::failed;
+            for(Int32 i=0;i<count;++i)points[i]=Vector(xyz[3*i],xyz[3*i+1],xyz[3*i+2]);
+            spline->Message(MSG_UPDATE);
+            const auto* actual=spline->GetPointR();
+            if(!actual||spline->GetPointCount()!=count||spline->GetInterpolationType()!=kind)return Status::failed;
+            for(Int32 i=0;i<count;++i)
+                if(!equal_vector(copied(actual[i]),{xyz[3*i],xyz[3*i+1],xyz[3*i+2]}))return Status::failed;
+            return adopt_geometry(std::move(candidate),out);
+        }
         if(m==Method::alloc_object||m==Method::alloc_material){
             if(pending()||r.count!=1)return Status::invalid_arguments;
             const bool obj=m==Method::alloc_object;

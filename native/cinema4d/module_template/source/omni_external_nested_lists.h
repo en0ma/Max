@@ -196,6 +196,36 @@ public:
         }
         return Status::unknown_signature;
     }
+    Status add_key(const Scope& scope,const typed_wire::Request& r,Result& out,GraphOwner& graphs){
+        if(pending()||r.count!=2||!valid_arg<Int32>(r.arguments[0])||!valid_arg<double>(r.arguments[1]))return Status::invalid_arguments;
+        std::uint32_t owner=0;
+        auto* target=tracks.resolve(scope,r.receiver,owner);
+        const auto* entry=scope.get(owner);
+        if(!target||!entry||!entry->object||target->GetObject()!=entry->object)return Status::invalid_receiver;
+        const auto id=target->GetDescriptionID();
+        const auto frame=std::get<Int32>(r.arguments[0]);
+        const auto value=std::get<double>(r.arguments[1]);
+        auto* document=entry->object->GetDocument();
+        if(!document||document->GetFps()<=0||frame<0||frame>1000000||!std::isfinite(value)||std::abs(value)>1e9||
+           id.GetDepth()!=1||id[0].dtype!=DTYPE_REAL||target->GetTrackCategory()!=CTRACK_CATEGORY_VALUE)return Status::invalid_arguments;
+        DescID resolved;
+        if(!ParameterOwner::track_description(entry->node,ParameterOwner::description_path(id),resolved)||resolved!=id)return Status::invalid_arguments;
+        const BaseTime time(frame,document->GetFps());
+        auto* curve=target->GetCurve();
+        if(!curve||curve->GetKeyCount()>=512||curve->FindKey(time,nullptr,FINDANIM::EXACT))return Status::invalid_arguments;
+        const auto count=curve->GetKeyCount();
+        graphs.invalidate();
+        invalidate();
+        auto* key=curve->AddKey(time);
+        if(!key)return Status::failed;
+        key->SetValue(curve,static_cast<Float>(value));
+        if(!live_scope(scope,document)||entry->object->FindCTrack(id)!=target||target->GetCurve()!=curve||
+           curve->GetKeyCount()!=count+1)return Status::failed;
+        const auto* actual=curve->FindKey(time,nullptr,FINDANIM::EXACT);
+        if(!actual||!near(value,actual->GetValue()))return Status::failed;
+        out=std::array<double,1>{actual->GetValue()};
+        return Status::ok;
+    }
     Status read(const Scope& scope,Method m,const typed_wire::Request& r,Result& out,ParameterOwner& parameters,GraphOwner& graphs){
         if(m==Method::first_shader||m==Method::first_track){
             const auto* root=scope.get(r.receiver);

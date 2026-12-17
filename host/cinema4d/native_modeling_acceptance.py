@@ -261,6 +261,27 @@ def run_generators(call,doc):
     def insert(symbol,parent=None):
         owned=value(call,"alloc_object",doc,symbol)
         return value(call,"insert_object",doc,owned,parent,None,False,True)
+    # The managed seed contains an authored polygon with a Bend child.
+    first=value(call,"down",value(call,"first_object",doc))
+    source=value(call,"next_object",first)
+    bend=value(call,"down",source)
+    angle=value(call,"description_at",bend,"BENDOBJECT_STRENGTH",0)["path"]
+    lease=value(call,"alloc_track",bend,angle)
+    track=value(call,"insert_track",bend,lease)
+    if value(call,"track_add_key",track,0,0.)!=0.:raise RuntimeError("missing Bend start key")
+    track=value(call,"first_track",bend)
+    fps=value(call,"get_fps",doc)
+    if value(call,"track_add_key",track,fps,0.75)!=0.75:raise RuntimeError("missing Bend end key")
+    for second in (0,1):
+        call("set_time",doc,float(second))
+        owned=value(call,"modeling_command",source,"MCOMMAND_CURRENTSTATETOOBJECT","all",[],params)
+        result=value(call,"insert_object",doc,owned,None,None,False,True)
+        name="Animated Bend "+str(second)
+        call("set_name",result,name,True)
+        results[name]=observe_result(call,result)
+    if results["Animated Bend 0"][0]["points"]==results["Animated Bend 1"][0]["points"]:
+        raise RuntimeError("animated deformer samples match")
+    call("set_time",doc,0.)
     for generator in ("Obooleangenerator","Osymmetrygenerator","Oremesh"):
         root=insert(generator)
         call("set_name",root,"Source "+generator,True)
@@ -271,6 +292,18 @@ def run_generators(call,doc):
             child=insert("Osphere" if generator=="Oremesh" else "Ocube",root)
             call("set_pos",child,pos)
             children.append((child,pos))
+        if generator=="Oremesh":
+            coords=[-60.,80.,0.,0.,100.,0.,60.,80.,0.]
+            spline=value(call,"alloc_spline",doc,coords,"LINEAR")
+            guide=value(call,"insert_object",doc,spline,None,None,False,True)
+            call("set_name",guide,"Remesh guide",True)
+            if value(call,"mesh_point_slice",guide,0,3)!=coords:raise RuntimeError("guide transfer differs")
+            path=value(call,"description_at",root,"ID_REMESH_GUIDE_SPLINES",0)["path"]
+            links=value(call,"parameter_get",root,path,0)
+            data=links["value"]
+            data["items"]=[{"receiver_id":guide,"flags":data["default_flags"]}]
+            call("parameter_set",root,path,links,0)
+            if value(call,"parameter_get",root,path,0)!=links:raise RuntimeError("guide membership differs")
         owned=value(call,"modeling_command",root,"MCOMMAND_CURRENTSTATETOOBJECT","all",[],params)
         result=value(call,"insert_object",doc,owned,None,None,False,True)
         name="Evaluated "+generator
@@ -288,8 +321,8 @@ def run_advanced(args,expected_identity):
     with launch(local) as (worker,manifest,identity):
         if identity!=expected_identity:raise RuntimeError("advanced fixture binary mismatch")
         call,doc=bind(worker,manifest,identity)
-        results=run_cases(call,doc)
         generators=run_generators(call,doc)
+        results=run_cases(call,doc)
         receipt=call("save_copy",doc)
         if receipt["value"] is not True:raise RuntimeError("advanced modeling save failed")
         local.input=Path(receipt["artifact"]["path"])

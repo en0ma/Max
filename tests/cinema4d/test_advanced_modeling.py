@@ -40,7 +40,7 @@ class AdvancedModelingTests(unittest.TestCase):
                 covered.add(symbol)
                 self.worker.reply=True
                 if COMMANDS[symbol]["post"]=="detached_polygon":self.worker.reply=ResourceArgument(0x40000001)
-                if COMMANDS[symbol]["post"]=="selection_path":self.worker.reply=IndexBufferArgument((16,18))
+                if COMMANDS[symbol]["post"].startswith("selection_"):self.worker.reply=IndexBufferArgument((16,18))
                 self.call("modeling_command",symbol,mode,selection,settings(symbol,**options))
                 self.assertEqual(self.worker.last[0],symbol)
                 self.assertEqual(self.worker.last[2],IndexBufferArgument(tuple(selection)))
@@ -115,6 +115,33 @@ class AdvancedModelingTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):self.call("mesh_uv_slice",2,340)
         self.worker.reply=RealBufferArgument((math.inf,)*12)
         with self.assertRaises(RuntimeError):self.call("mesh_uv_slice",0,1)
+
+    def test_boundary_modes_and_key_frames(self):
+        symbol="ID_MODELING_BRIDGE_TOOL"
+        options=settings(symbol,MDATA_BRIDGE_RESTRICT=True,MDATA_BRIDGE_USE_SMART_BRIDGE=True)
+        request(symbol,"edge",[0,4],options)
+        with self.assertRaises(ValueError):request(symbol,"edge",[0,4],settings(symbol))
+        with self.assertRaises(ValueError):request(symbol,"polygon",[0,1],options)
+        def key(frame):
+            return self.session.invoke(self.methods["track_add_key"],{"receiver_id":self.worker.namespace+":a872415233","arguments":[frame,0.75]})
+        self.worker.reply=0.75
+        self.assertEqual(key(30)["result"]["value"],0.75)
+        for frame in (-1,1.5,True,1000001):
+            with self.assertRaises(ValueError):key(frame)
+        self.worker.reply="1000:19:0|Angle"
+        self.assertEqual(self.call("description_at","BENDOBJECT_STRENGTH",0)["path"],"1000:19:0")
+        with self.assertRaises(ValueError):self.call("description_at","PRIVATE",0)
+
+    def test_spline_payloads(self):
+        self.worker.reply=ResourceArgument(0x40000001)
+        def allocate(points,kind):
+            return self.session.invoke(self.methods["alloc_spline"],{"receiver_id":self.worker.namespace+":document","arguments":[points,kind]})
+        for kind in ("LINEAR","BEZIER","CUBIC","AKIMA","BSPLINE"):
+            allocate([0,0,0,1,2,3],kind)
+            self.assertEqual(self.worker.last,[RealBufferArgument((0.,0.,0.,1.,2.,3.)),kind])
+        for xyz in ([0]*3,[0]*7,[0]*4098,[0]*5+[math.nan]):
+            with self.assertRaises(ValueError):allocate(xyz,"LINEAR")
+        with self.assertRaises(ValueError):allocate([0]*6,"UNKNOWN")
 
     def test_kernel_operands_and_factory_names(self):
         self.assertTrue(self.call("mesh_create_ngon",[4,9,6,2,7]))

@@ -31,6 +31,8 @@ def cases():
         MDATA_BEVEL_SHAPING_MODE="MDATA_BEVEL_SHAPING_MODE_USER",MDATA_BEVEL_SHAPING_SPLINE=[[0,0],[0.4,0.8],[1,1]])
     yield "edge cut","ID_MODELING_EDGECUT_TOOL","edge",[16,18],dict(
         MDATA_EDGECUT_OFFSET=0.5,MDATA_EDGECUT_SCALE=1.,MDATA_EDGECUT_SUBDIV=2.)
+    yield "select all","MCOMMAND_SELECTALL","polygon",[],{}
+    yield "clear","MCOMMAND_DESELECTALL","polygon",[1,2],{}
     yield "loop","ID_MODELING_LOOP_TOOL","edge",[16],{}
     yield "ring","ID_MODELING_RING_TOOL","edge",[16],{}
     yield "center weld","ID_MODELING_WELD_TOOL","point",[5,6],{}
@@ -39,6 +41,8 @@ def cases():
     yield "join","MCOMMAND_JOIN","all",[],{}
     yield "rings","ID_MODELING_BRIDGE_TOOL","edge",[0,8],dict(MDATA_BRIDGE_RESTRICT=True)
     yield "bridge","ID_MODELING_BRIDGE_TOOL","polygon",[0,1],dict(MDATA_BRIDGE_SUBDIVISION=2)
+    yield "align","MCOMMAND_ALIGNNORMALS","all",[],{}
+    yield "mixed","ID_MODELING_BRIDGE_TOOL","edge",[0,4],dict(MDATA_BRIDGE_RESTRICT=True,MDATA_BRIDGE_USE_SMART_BRIDGE=True)
     yield "optimize","MCOMMAND_OPTIMIZE","all",[],dict(MDATA_OPTIMIZE_UNUSEDPOINTS=True)
     yield "knife","MCOMMAND_KNIFE","all",[],dict(
         MDATA_KNIFE_P1=[125.,-20.,0.],MDATA_KNIFE_P2=[125.,320.,0.],
@@ -70,6 +74,10 @@ def grid():
 
 def operands(label):
     points,faces=grid()
+    if label=="align":faces[16:20]=reversed(faces[16:20])
+    if label=="mixed":
+        points=[0.,0.,0.,100.,0.,0.,50.,100.,0.,0.,0.,100.,100.,0.,100.,100.,100.,100.,0.,100.,100.]
+        faces=[0,1,2,2,6,5,4,3]
     if label=="optimize":points.extend([10.,20.,30.])
     if label=="rings":
         points=[float(v) for z in (0,100) for x,y in ((0,0),(100,0),(150,50),(75,130),(0,80)) for v in (x,y,z)]
@@ -92,6 +100,7 @@ def snapshot(call,item,label):
             "groups":value(call,"mesh_group_slice",item,0,f)}
     if label in ("automatic","pack","unwrap","relax","tagged seam","projection","uv join","uv split"):
         result["uv"]=value(call,"mesh_uv_slice",item,0,f)
+    if label in ("select all","clear"):result["selected"]=value(call,"mesh_selection_slice",item,"polygon",0,128)
     if label in ("loop","ring"):result["edges"]=value(call,"mesh_selection_slice",item,"edge",0,128)
     return result
 
@@ -99,7 +108,11 @@ def verify_case(label,before,after):
     p,f=before
     pts,faces=after["points"],after["faces"]
     checks={
+        "select all":after.get("selected",{}).get("indices")==list(range(9)) and pts==p and faces==f,
+        "clear":after.get("selected",{}).get("indices")==[] and pts==p and faces==f,
         "delete":len(faces)==len(f)-4,
+        "align":pts==p and faces!=f and len(faces)==len(f),
+        "mixed":pts[:len(p)]==p and len(faces)>len(f),
         "optimize":pts==p[:-3] and faces==f,
         "split":len(pts)==12 and len(faces)==4,
         "join":len(pts)==2*len(p) and len(faces)==2*len(f) and max(pts[2::3])==200.,
@@ -157,6 +170,8 @@ def run_cases(call,doc):
             command(mesh,"MCOMMAND_AUTOMATICUV",MDATA_AUTOMATICUV_SPACING=0.02,MDATA_AUTOMATICUV_SPACINGASPECT=1.)
         result=command(mesh,symbol,mode,indices,**options)
         if label in ("split","join"):mesh=insert(result)
+        elif label in ("select all","clear"):
+            if result!=(list(range(9)) if label=="select all" else []):raise RuntimeError("selection membership differs")
         elif label in ("loop","ring"):
             if type(result) is not list or len(result)<2:raise RuntimeError("missing native edge path")
         elif result is not True:raise RuntimeError("native command failed for "+label)

@@ -3,7 +3,7 @@
 #include <string_view>
 #define OMNI_MODELING_OBJECT_TYPES(X) X(Onull) X(Ocube) X(Osphere) X(Ocone) X(Ocylinder) X(Oplane) X(Otorus) X(Odisc) X(Otube) X(Opyramid) X(Ocapsule) X(Oplatonic) X(Ooiltank) X(Osinglepoly) X(Oinstance) X(Osds) X(Oboole) X(Obooleangenerator) X(Osymmetry) X(Osymmetrygenerator) X(Oremesh) X(Oarray) X(Oloft) X(Olathe) X(Osweep) X(Oextrude) X(Obend) X(Obulge) X(Oshear) X(Otaper) X(Otwist) X(Osplinedeformer) X(Ospherify) X(Owrap) X(Omelt)
 namespace omni::external {
-enum class Method { first_object, first_material, down, next_object, up, next_material, get_type, get_name, set_name, get_pos, set_pos, get_rot, set_rot, get_scale, set_scale, save_copy, get_time, set_time, get_graph, graph_root, graph_id, graph_kind, graph_find, graph_ports, graph_get_real, graph_set_real, graph_child_at, graph_connectable, graph_connect, graph_wires, get_fps, evaluate, polygonize, abs_pos, graph_create_empty, graph_asset_at, graph_add_child, description_at, parameter_get, parameter_set, graph_remove, graph_group, plugin_at, alloc_object, alloc_material, insert_object, insert_material, remove_element, free_object, free_material, first_tag, next_tag, cache_message, alloc_tag, insert_tag, free_tag, alloc_shader, free_shader, insert_shader, first_shader, next_shader, alloc_track, free_track, insert_track, first_track, next_track, track_description, shader_down, insert_under, modeling_command, alloc_polygon, resize_polygon, mesh_point_count, mesh_face_count, mesh_create_ngon, mesh_project_uv, mesh_weld_points, mesh_uv_slice, mesh_point_slice, mesh_face_slice, mesh_group_slice, mesh_selection_slice, mesh_point_write, modeling_description };
+enum class Method { first_object, first_material, down, next_object, up, next_material, get_type, get_name, set_name, get_pos, set_pos, get_rot, set_rot, get_scale, set_scale, save_copy, get_time, set_time, get_graph, graph_root, graph_id, graph_kind, graph_find, graph_ports, graph_get_real, graph_set_real, graph_child_at, graph_connectable, graph_connect, graph_wires, get_fps, evaluate, polygonize, abs_pos, graph_create_empty, graph_asset_at, graph_add_child, description_at, parameter_get, parameter_set, graph_remove, graph_group, plugin_at, alloc_object, alloc_material, insert_object, insert_material, remove_element, free_object, free_material, first_tag, next_tag, cache_message, alloc_tag, insert_tag, free_tag, alloc_shader, free_shader, insert_shader, first_shader, next_shader, alloc_track, free_track, insert_track, first_track, next_track, track_add_key, track_description, shader_down, insert_under, modeling_command, alloc_spline, alloc_polygon, resize_polygon, mesh_point_count, mesh_face_count, mesh_create_ngon, mesh_project_uv, mesh_weld_points, mesh_uv_slice, mesh_point_slice, mesh_face_slice, mesh_group_slice, mesh_selection_slice, mesh_point_write, modeling_description };
 struct Policy { std::string_view id; Method method; };
 inline constexpr Policy policies[]={
     {"ob:5b9a6f2df8545144839665e645f79965",Method::first_object},
@@ -72,10 +72,12 @@ inline constexpr Policy policies[]={
     {"ob:f5c58ec0d7a1f71126b8a9d4b675cb4b",Method::insert_track},
     {"ob:5d6c967ccf3b562d449243db61b1d36a",Method::first_track},
     {"ob:304b91571909421acad9e9f4bfa7440e",Method::next_track},
+    {"ob:144c6a3a5bc2de80876813959bb7b2bd",Method::track_add_key},
     {"ob:2984d20d0a40bc166e9a4db0f8d87ffd",Method::track_description},
     {"ob:da9488770a09b3d5611b1444cb42c048",Method::shader_down},
     {"ob:9dcc1889f470b596abbb95a450d44681",Method::insert_under},
     {"ob:b673c2f9e1e827defb769434e8ff0e24",Method::modeling_command},
+    {"ob:708001ae3b16cff1840a393aa75b974a",Method::alloc_spline},
     {"ob:dc2cec89889414d98383b48ed56b1c25",Method::alloc_polygon},
     {"ob:e643da839376917abfeb33348b04dfee",Method::resize_polygon},
     {"ob:765d3c0a6957913bcead42c1d4dd2997",Method::mesh_point_count},

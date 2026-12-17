@@ -555,6 +555,11 @@ public:
                 return modeling::convert(doc,scope,r,out,structure,invalidate);
             return modeling_owner.invoke(doc,scope,r,out,invalidate,method);
         }
+        if(method==Method::track_add_key){
+            if(evaluated()||cache_changed||structure.pending()||tags.pending())return Status::invalid_arguments;
+            tags.invalidate();
+            return nested.add_key(scope,r,out,graphs);
+        }
         if(NestedLists::factory_method(method)){
             if(evaluated()||cache_changed||structure.pending()||tags.pending())return Status::invalid_arguments;
             tags.invalidate();

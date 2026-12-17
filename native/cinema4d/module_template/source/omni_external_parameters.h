@@ -1,6 +1,13 @@
 #pragma once
 // Generic native description/GeData adapters. Included after external Scope.
 #include "customgui_inexclude.h"
+#if __has_include("description/oremesh.h")
+#include "description/oremesh.h"
+#include "description/obend.h"
+#else
+#include "c4d_objects/description/oremesh.h"
+#include "c4d_objects/description/obend.h"
+#endif
 namespace omni::external {
 namespace modeling { class ClosedSource; }
 class ParameterOwner {
@@ -244,10 +251,20 @@ class ParameterOwner {
         return matched?Lookup::found:Lookup::absent;
     }
     static Status describe(BaseList2D* node,const typed_wire::Request& r,Result& out,bool buttons=false){
-        if(r.count!=2||!valid_arg<std::int32_t>(r.arguments[0])||!valid_arg<std::int32_t>(r.arguments[1])||
-           std::get<std::int32_t>(r.arguments[1])!=0)return Status::invalid_arguments;
-        const auto index=std::get<std::int32_t>(r.arguments[0]);
-        if(index<0||index>=512)return Status::invalid_arguments;
+        if(r.count!=2||!valid_arg<Int32>(r.arguments[1])||std::get<Int32>(r.arguments[1])!=0)return Status::invalid_arguments;
+        Int32 index=-1;
+        Int32 symbol=0;
+        if(valid_arg<TextValue>(r.arguments[0])){
+            const auto& name=std::get<TextValue>(r.arguments[0]).value;
+            if(node->GetType()==Obend&&name=="BENDOBJECT_STRENGTH")symbol=BENDOBJECT_STRENGTH;
+            else if(node->GetType()==Oremesh&&name=="ID_REMESH_GUIDE_SPLINES")symbol=ID_REMESH_GUIDE_SPLINES;
+            else if(node->GetType()==Oremesh&&name=="ID_REMESHALGORITHM")symbol=ID_REMESHALGORITHM;
+            else return Status::invalid_arguments;
+        }else{
+            if(!valid_arg<Int32>(r.arguments[0]))return Status::invalid_arguments;
+            index=std::get<Int32>(r.arguments[0]);
+            if(index<0||index>=512)return Status::invalid_arguments;
+        }
         omni::DescriptionGuard guard;
         if(!guard.desc||!node->GetDescription(guard.desc,DESCFLAGS_DESC::NONE))return Status::failed;
         guard.cursor=guard.desc->BrowseInit();
@@ -262,7 +279,7 @@ class ParameterOwner {
             if(!info||info->GetBool(DESC_HIDE)||id.GetDepth()<1||(!supported(id[id.GetDepth()-1].dtype)&&!(buttons&&id.GetDepth()==1&&id[0].dtype==DTYPE_BUTTON&&(id[0].id==RIGIDBODY_PBD_DO_CALCULATE||id[0].id==RIGIDBODY_PBD_DELCACHE))))continue;
             auto path=path_for(id);
             if(path.empty()||path.size()>=TextValue::max_size)continue;
-            if(visible++!=index)continue;
+            if(index<0?(id.GetDepth()!=1||id[0].id!=symbol):visible++!=index)continue;
             const auto label=omni::convert_text(info->GetString(DESC_NAME));
             path+="|";
             if(label.kind==omni::ValueKind::text&&path.size()+label.text_size<=TextValue::max_size){

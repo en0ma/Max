@@ -177,7 +177,7 @@ Modern command observations now join the installed public CommandClasses registr
 
 Use the existing four MCP tools on an external document copy. Search for `SendModelingCommand` or a public SDK symbol such as `MDATA_BEVEL_MITERING_PATCH`. Describe the returned capability to see supported modes, typed settings, enum choices and defaults. Its arguments are `[symbol, mode, selection, settings]`. The native owner validates the request, runs Cinema 4D on its owner thread, observes the result and blocks publication if an edit cannot be verified.
 
-The registry contains 33 command policies. These routes are **acceptance-only**. The official SDK build checks compilation and linking. The manual licensed workflow separately checks behavior in Cinema 4D, including save and fresh-process reopen.
+The registry contains 36 command policies. These routes are **acceptance-only**. The official SDK build checks compilation and linking. The manual licensed workflow separately checks behavior in Cinema 4D, including save and fresh-process reopen.
 
 ### Advanced mesh modeling
 

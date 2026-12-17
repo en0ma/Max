@@ -8,7 +8,7 @@ import math
 
 MAX_INDEX = 2**31 - 1
 COMPONENT_MODES = ("polygon", "point", "edge", "ngon")
-SELECTION_POSTS = ("selection_inverse", "selection_path", "selection_grow", "selection_shrink", "selection_connected")
+SELECTION_POSTS = ("selection_all", "selection_none", "selection_inverse", "selection_path", "selection_grow", "selection_shrink", "selection_connected")
 
 # SDK symbols are resolved by the C++ compiler, not copied numeric IDs.
 # Every setting is explicit to avoid inheriting GUI preferences.
@@ -137,6 +137,8 @@ COMMANDS={
         ("MDATA_RING_SEL_STOP_AT_NON_QUADS","bool",0,1),
         ("MDATA_RING_SEL_STOP_AT_POLES","bool",0,1),
     ),"post":"selection_path"},
+    "MCOMMAND_SELECTALL":{"modes":COMPONENT_MODES,"settings":(),"post":"selection_all"},
+    "MCOMMAND_DESELECTALL":{"modes":COMPONENT_MODES,"settings":(),"post":"selection_none"},
     "MCOMMAND_SELECTINVERSE":{"modes":COMPONENT_MODES,"settings":(),"post":"selection_inverse"},
     "MCOMMAND_SELECTGROW":{"modes":("polygon","point","edge"),"settings":(),"post":"selection_grow"},
     "MCOMMAND_SELECTSHRINK":{"modes":("polygon","point","edge"),"settings":(),"post":"selection_shrink"},
@@ -144,6 +146,9 @@ COMMANDS={
     "MCOMMAND_DISCONNECT":{"modes":("polygon",),"settings":(
         ("MDATA_DISCONNECT_PRESERVEGROUPS","bool",0,1),
     ),"post":"disconnect"},
+    "MCOMMAND_ALIGNNORMALS":{"modes":("all",),"settings":(
+        ("MDATA_ALIGNNORMALS_USERNORMALS","bool",0,0),
+    ),"post":"align_normals"},
     "MCOMMAND_REVERSENORMALS":{"modes":("all","polygon"),"settings":(
         ("MDATA_REVERSENORMALS_USERNORMALS","bool",0,1),
     ),"post":"reverse_normals"},
@@ -193,7 +198,7 @@ COMMANDS={
         ("MDATA_BRIDGE_SUBDIVISION","int",0,16),
         ("MDATA_BRIDGE_KEEP_POLYGONS","bool",1,1),
         ("MDATA_BRIDGE_RESTRICT","bool",0,1),
-        ("MDATA_BRIDGE_USE_SMART_BRIDGE","bool",0,0),
+        ("MDATA_BRIDGE_USE_SMART_BRIDGE","bool",0,1),
         ("MDATA_BRIDGE_REVERSE","bool",0,1),
         ("MDATA_BRIDGE_SPIN_STEPS","int",-4,4),
     ),"post":"bridge"},
@@ -217,7 +222,7 @@ def request(command,mode,selection,settings):
     elif type(selection) is not list or len(selection)>4096 or not all(
         type(i) is int and 0<=i<=MAX_INDEX for i in selection) or len(set(selection))!=len(selection):
         raise ValueError("invalid modeling selection")
-    if (mode=="all" and selection) or (mode!="all" and not selection and row["post"]!="selection_inverse"):
+    if (mode=="all" and selection) or (mode!="all" and not selection and row["post"] not in ("selection_all","selection_none","selection_inverse")):
         raise ValueError("explicit component selection required")
     if row["post"]=="weld" and not current and len(selection)<2:raise ValueError("weld needs at least two distinct points")
     if row["post"]=="selection_path" and len(selection)!=1:raise ValueError("loop/ring requires one seed edge")
@@ -264,6 +269,7 @@ def request(command,mode,selection,settings):
             raise ValueError("nonzero extrusion required")
         if name in ("MDATA_UVUNWRAP_POLYGON","MDATA_UVWELDRELAX_POLYGON","MDATA_KNIFEPLANE_SELECTED") and v!=(mode=="polygon"):
             raise ValueError("selection restriction disagrees with mode")
+        if name=="MDATA_BRIDGE_USE_SMART_BRIDGE" and v and mode!="edge":raise ValueError("smart patch requires edge mode")
         if name=="MDATA_BRIDGE_RESTRICT" and v!=(mode=="edge"):raise ValueError("restrict Bridge only for boundary loops")
         values.append(float(v))
     if command=="MCOMMAND_MIRROR" and not math.isclose(math.hypot(*settings["MDATA_MIRROR_VECTOR"]),1,abs_tol=1e-7):
@@ -274,7 +280,7 @@ def generated_header():
     lines=["#pragma once","// Generated from capability_registry/modeling_commands.py.",
            "namespace omni::external::modeling {",
            "enum class SettingKind { boolean, integer, real, choice, vector, profile };",
-           "enum class Post { triangles, growth, non_growth, selection_inverse, shrink, detached_polygon, weld, point_growth, ngon_merge, bridge, selection_path, selection_grow, selection_shrink, selection_connected, disconnect, reverse_normals, uv, mirror, ngon_remove, ngon_create };",
+           "enum class Post { triangles, growth, non_growth, selection_all, selection_none, selection_inverse, shrink, detached_polygon, weld, point_growth, ngon_merge, bridge, selection_path, selection_grow, selection_shrink, selection_connected, disconnect, reverse_normals, align_normals, uv, mirror, ngon_remove, ngon_create };",
            "struct Setting { Int32 id; SettingKind kind; double lo; double hi; std::array<Int32,4> choices{}; };",
            "struct Command { std::string_view name; Int32 id; bool all; bool polygon; bool point; bool edge; bool ngon; Post post; std::size_t count; std::array<Setting,24> settings; };",
            "inline constexpr Command commands[]={"]

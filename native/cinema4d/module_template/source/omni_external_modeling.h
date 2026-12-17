@@ -3,7 +3,7 @@
 #include "modelingids.h"
 #include "lib_modeling.h"
 #include "customgui_splinecontrol.h"
-#include "omni_surface_verifier.h"
+#include "omni_cleanup_verifier.h"
 #include "omni_boundary_rings.h"
 #include "omni_ngon_verifier.h"
 #if __has_include("description/toolknifeplane.h")
@@ -239,6 +239,7 @@ struct BridgePolicy {
 
     std::vector<Face> original;
     BoundaryRings rings;
+    bool patch=false;
     Face start{};
     Face end{};
     std::size_t arity=0;
@@ -252,13 +253,14 @@ struct BridgePolicy {
         }
         return triangulation::oriented_quad(f);
     }
-    bool prepare(PolygonObject* mesh,const std::vector<std::int32_t>& indices,bool edges){
+    bool prepare(PolygonObject* mesh,const std::vector<std::int32_t>& indices,bool edges,bool smart){
         if(indices.size()!=2||indices[0]==indices[1])return false;
         const auto count=mesh->GetPolygonCount();
         const auto* faces=mesh->GetPolygonR();
         if(edges){
-            if(!rings.trace(faces,count,indices))return false;
-            arity=rings.first.size();
+            patch=smart;
+            if(!rings.trace(faces,count,indices,patch))return false;
+            arity=std::max(rings.first.size(),rings.second.size());
         }else if(!faces||indices[0]<0||indices[1]<0||indices[0]>=count||indices[1]>=count)return false;
         for(Int32 i=0;i<count;++i){
             const auto& f=faces[i];original.push_back(canonical({f.a,f.b,f.c,f.d}));
@@ -283,7 +285,7 @@ struct BridgePolicy {
         return std::adjacent_find(original.begin(),original.end())==original.end();
     }
     bool verify(PolygonObject* mesh,const std::vector<double>& before,const std::vector<double>& after,Int32 cuts)const{
-        if(before.size()<2||after.size()<2||after[0]!=before[0]+arity*cuts||after[1]!=before[1]+arity*(cuts+1))return false;
+        if(before.size()<2||after.size()<2||after[0]<before[0]||(!patch&&(after[0]!=before[0]+arity*cuts||after[1]!=before[1]+arity*(cuts+1))))return false;
         const auto point_end=2+3*static_cast<std::size_t>(before[0]);
         if(!std::equal(before.begin()+2,before.begin()+point_end,after.begin()+2))return false;
         const auto* faces=mesh->GetPolygonR();
@@ -296,6 +298,7 @@ struct BridgePolicy {
         if(!std::includes(actual.begin(),actual.end(),original.begin(),original.end()))return false;
         std::vector<Face> sides;
         std::set_difference(actual.begin(),actual.end(),original.begin(),original.end(),std::back_inserter(sides));
+        if(patch)return rings.annulus(sides,static_cast<Int32>(before[0]),static_cast<Int32>(after[0]));
         if(!rings.first.empty())return bridge_strips(rings.first,rings.second,sides,static_cast<Int32>(before[0]),cuts);
         return bridge_strips({start.begin(),start.begin()+arity},{end.begin(),end.begin()+arity},
                              sides,static_cast<Int32>(before[0]),cuts);
@@ -496,7 +499,8 @@ public:
         std::vector<double> before;
         if(mesh->GetDocument()!=doc||!geometry(mesh,before)||!verify(scope))return Status::invalid_arguments;
         const bool path_selection=command->post==Post::selection_path;
-        const bool selection_only=path_selection||command->post==Post::selection_inverse||
+        const bool whole=command->post==Post::selection_all||command->post==Post::selection_none;
+        const bool selection_only=whole||path_selection||command->post==Post::selection_inverse||
             command->post==Post::selection_grow||command->post==Post::selection_shrink||command->post==Post::selection_connected;
         const bool face_edit=command->post==Post::disconnect||command->post==Post::reverse_normals;
         const bool uv=command->post==Post::uv;
@@ -506,7 +510,7 @@ public:
         if(!explicit_indices&&(path_selection||command->post==Post::bridge||
            !current_indices(mesh,requested_mode,live_indices)))return Status::invalid_arguments;
         const auto& indices=explicit_indices?explicit_indices->values:live_indices;
-        if((mode==0&&!indices.empty())||(mode!=0&&indices.empty()&&command->post!=Post::selection_inverse)||
+        if((mode==0&&!indices.empty())||(mode!=0&&indices.empty()&&!whole&&command->post!=Post::selection_inverse)||
            (command->post==Post::weld&&indices.size()<2))return Status::invalid_arguments;
         TaggedTriangulation tag_verifier;
         TaggedGrowth growth;
@@ -530,6 +534,8 @@ public:
             if(!static_leaf(mesh)||mesh->GetFirstTag()||mesh->GetNgonCount()<1)return Status::invalid_arguments;
         }else if(!editable(mesh))return Status::invalid_arguments;
         const auto face_count=mesh->GetPolygonCount();
+        if(command->post==Post::align_normals&&(!face_edit_state(mesh)||
+           !valid_edge_source(mesh->GetPolygonR(),face_count,mesh->GetPointCount())))return Status::invalid_arguments;
         if(command->post==Post::ngon_merge){
             const auto* polys=mesh->GetPolygonR();
             if(!polys||face_count<2)return Status::invalid_arguments;
@@ -542,9 +548,15 @@ public:
         std::vector<std::int32_t> group_faces;
         std::vector<Int32> groups;
         if(group_mode&&!group_selection(mesh,indices,group_faces,groups))return Status::invalid_arguments;
+        BaseContainer options;
+        if(!target&&!project&&!create&&(!settings(*command,std::get<native_call::RealBuffer>(r.arguments[3]),options)||
+           !resolved_settings(*command)))return Status::invalid_arguments;
         BridgePolicy bridge;
         const bool boundary=command->post==Post::bridge&&mode==3;
-        if(command->post==Post::bridge&&!bridge.prepare(mesh,indices,boundary))return Status::invalid_arguments;
+        if(command->post==Post::bridge){
+            const bool smart=options.GetBool(MDATA_BRIDGE_USE_SMART_BRIDGE);
+            if((smart&&!boundary)||!bridge.prepare(mesh,indices,boundary,smart))return Status::invalid_arguments;
+        }
         std::optional<ComponentSelection> selection(std::in_place,mesh,mode);
         if(!selection->prepare(boundary?bridge.rings.selection:group_mode?group_faces:indices))return Status::invalid_arguments;
         Int32 split_quads=0;
@@ -561,9 +573,6 @@ public:
             }
             if(!tag_verifier.prepare(mesh,selected_faces,mode==1))return Status::invalid_arguments;
         }
-        BaseContainer options;
-        if(!target&&!project&&!create&&(!settings(*command,std::get<native_call::RealBuffer>(r.arguments[3]),options)||
-           !resolved_settings(*command)))return Status::invalid_arguments;
         if((command->id==MCOMMAND_UVUNWRAP&&options.GetBool(MDATA_UVUNWRAP_POLYGON)!=(mode==1))||
            (command->id==MCOMMAND_UVWELDRELAX&&options.GetBool(MDATA_UVWELDRELAX_POLYGON)!=(mode==1))||
            (command->id==ID_MODELING_KNIFE_PLANE&&options.GetBool(MDATA_KNIFEPLANE_SELECTED)!=(mode==1)))return Status::invalid_arguments;
@@ -687,7 +696,9 @@ public:
                     }
                     if(mode==3&&!selection.emplace(mesh,mode).prepare(indices))return false;
                     using Check=ComponentSelection::Check;
-                    const auto check=command->post==Post::selection_inverse?Check::inverse:
+                    const auto check=command->post==Post::selection_all?Check::full:
+                        command->post==Post::selection_none?Check::empty:
+                        command->post==Post::selection_inverse?Check::inverse:
                         command->post==Post::selection_shrink?Check::subset:
                         command->post==Post::selection_connected?Check::connected:Check::superset;
                     if(members!=prior_members||names!=prior_names||!selection->observe(check,&selected_result)||
@@ -718,7 +729,12 @@ public:
                         if(!growth.verify(mesh))return false;
                     }else if(exact_tag_triangles){if(!tag_verifier.verify(mesh))return false;}
                     else if(!editable(mesh))return false;
-                    if(command->post==Post::bridge){
+                    if(command->post==Post::align_normals){
+                        if(!aligned_faces(before,after))return false;
+                    }else if(command->id==MCOMMAND_OPTIMIZE&&options.GetBool(MDATA_OPTIMIZE_UNUSEDPOINTS)&&
+                             !options.GetBool(MDATA_OPTIMIZE_POINTS)&&!options.GetBool(MDATA_OPTIMIZE_POLYGONS)){
+                        if(!compacted_points(before,after))return false;
+                    }else if(command->post==Post::bridge){
                         if(!bridge.verify(mesh,before,after,options.GetInt32(MDATA_BRIDGE_SUBDIVISION)))return false;
                     }else if(target||command->post==Post::shrink||command->post==Post::mirror){
                         Surface observed;

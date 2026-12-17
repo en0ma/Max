@@ -24,7 +24,8 @@ PARAMETER_TYPES["flagged_links"]={"type":"object","properties":{
     "required":["flag_count","default_flags","items"],"additionalProperties":False}
 PARAMETER_VALUE={"oneOf":[{"type":"object","properties":{"kind":{"const":kind},"value":schema},"required":["kind","value"],"additionalProperties":False} for kind,schema in PARAMETER_TYPES.items()]}
 PATH=r"-?[0-9]+:-?[0-9]+:-?[0-9]+(?:/-?[0-9]+:-?[0-9]+:-?[0-9]+){0,15}"
-ARG={"description_message":{"type":"string","const":"MSG_DESCRIPTION_COMMAND"},"plugin_family":{"type":"integer","enum":[0,1,2,3],"description":"0=object, 1=material, 2=tag, 3=shader"},"plugin_index":{"type":"integer","minimum":0,"maximum":65535},
+MODELING_FIELDS=("BENDOBJECT_STRENGTH","ID_REMESH_GUIDE_SPLINES","ID_REMESHALGORITHM")
+ARG={"key_frame":{"type":"integer","minimum":0,"maximum":1000000},"description_message":{"type":"string","const":"MSG_DESCRIPTION_COMMAND"},"plugin_family":{"type":"integer","enum":[0,1,2,3],"description":"0=object, 1=material, 2=tag, 3=shader"},"plugin_index":{"type":"integer","minimum":0,"maximum":65535},
      "object_type":{"oneOf":[{"type":"integer","minimum":1,"maximum":2147483647},{"type":"string","enum":list(OBJECT_TYPES)}]},
      "positive_int32":{"type":"integer","minimum":1,"maximum":2147483647},
      "shader_ref":{"type":"string"},"shader_or_null":{"type":["string","null"]},"tag_or_null":{"type":["string","null"]},"detached_ref":{"type":"string"},"element_or_null":{"type":["string","null"]},"text":{"type":"string","maxLength":94,"pattern":"^[ -~]*$"},"true":{"type":"boolean","const":True},
@@ -38,7 +39,7 @@ ARG={"description_message":{"type":"string","const":"MSG_DESCRIPTION_COMMAND"},"
      "sdk_id":{"type":"string","minLength":1,"maxLength":94,"pattern":"^[A-Za-z0-9._@-]+$"},
      "asset_index":{"type":"integer","minimum":0,"maximum":65535},
      "graph_array":{"type":"array","minItems":1,"maxItems":16,"uniqueItems":True,"items":{"type":"string"}},
-     "description_index":{"type":"integer","minimum":0,"maximum":511},"none_flags":{"type":"integer","const":0},
+     "description_index":{"oneOf":[{"type":"integer","minimum":0,"maximum":511},{"type":"string","enum":list(MODELING_FIELDS)}]},"none_flags":{"type":"integer","const":0},
      "desc_path":{"type":"string","maxLength":94,"pattern":"^"+PATH+"$"},"parameter_value":PARAMETER_VALUE}
 INDEX = {"type":"integer","minimum":0,"maximum":MAX_INDEX}
 COMPONENT = {"type":"string","enum":list(COMPONENT_MODES)}
@@ -53,6 +54,9 @@ ARG.update({"texture_projection":{"type":"string","enum":list(PROJECTIONS)},
             "projection_scale":{"type":"array","minItems":3,"maxItems":3,
                                 "items":{"type":"number","minimum":1e-6,"maximum":1e7}}})
 ARG.update({"mesh_offset":INDEX,"mesh_slice_count":{"type":"integer","minimum":1,"maximum":4096}})
+SPLINE_TYPES=("LINEAR","CUBIC","AKIMA","BSPLINE","BEZIER")
+ARG.update({"spline_points":{"type":"array","minItems":6,"maxItems":4095,"items":{"type":"number","minimum":-1e7,"maximum":1e7}},
+            "spline_type":{"type":"string","enum":list(SPLINE_TYPES)}})
 ARG.update({"mesh_write_coordinates":{"type":"array","minItems":3,"maxItems":4095,"items":{"type":"number","minimum":-1e7,"maximum":1e7}}})
 MESH_BUDGET = 2*1024*1024
 MAX_POINTS = (MESH_BUDGET-17)//3
@@ -114,8 +118,12 @@ class ExternalSession:
             if row["method"]=="cache_message":row["verification_scope"]="rigid-body internal cache object bake/clear; native cache-mode readback only; no persisted solver-state claim"
             if row["method"]=="evaluate":row["execution_constraint"]="start at frame 0, advance sequentially; at most frame 240; authored save disabled after evaluation"
             if row["method"]=="plugin_at":row["result_projection"]="native registered plugin ID by index; 0=objects, 1=materials, 2=tags, 3=shaders; null at end"
-            if row["method"] in ("alloc_polygon","alloc_object","alloc_material","alloc_tag","alloc_shader","alloc_track","remove_element"):row["ownership"]="detached resource; transfer or free before further edits"
+            if row["method"] in ("alloc_spline","alloc_polygon","alloc_object","alloc_material","alloc_tag","alloc_shader","alloc_track","remove_element"):row["ownership"]="detached resource; transfer or free before further edits"
             if row["method"] in ("insert_object","insert_material","insert_tag","insert_shader","insert_track","insert_under"):row["ownership_transfer_receipt"]=True
+            if row["method"]=="description_at":row["native_symbols"]=list(MODELING_FIELDS)
+            if row["method"]=="track_add_key":
+                row["execution_constraint"]="Insert a new frame on a reviewed real deformer track. Existing keys are protected. Reacquire the track after each write."
+                row["result_projection"]="Native key value read back at the exact document frame"
             if row["method"]=="description_at":row["result_projection"]="visible supported native description row at index; complete id:dtype:creator path and label; null at end"
             if row["method"]=="parameter_get":row["result_projection"]="copied typed GeData value from exact currently visible description path"
             if row["method"]=="parameter_set":row["verification_scope"]="native enabling check, exact declared/runtime type, post-write readback and reopened value"
@@ -129,6 +137,9 @@ class ExternalSession:
             if row["method"]=="mesh_selection_slice":
                 row["result_projection"]="Live selection count and up to 4095 selected indices from a zero-based selection offset. Read consecutive pages before any mutation."
                 row["execution_constraint"]="Use a component mode. Edge IDs are unique representative half-edges. N-gon groups must be wholly selected or unselected."
+            if row["method"]=="alloc_spline":
+                row["execution_constraint"]="2 through 1365 flat XYZ triples followed by the SDK interpolation name. Insert the lease before linking a remesh guide."
+                row["native_symbols"]=["SPLINETYPE::"+key for key in SPLINE_TYPES]
             if row["method"]=="alloc_object":row["native_symbols"]=list(OBJECT_TYPES)
             if row["method"]=="mesh_create_ngon":
                 row["execution_constraint"]="One ordered loop of 3 to 4096 distinct current point indices. Do not repeat the first point."
@@ -214,6 +225,11 @@ class ExternalSession:
         if row["method"]=="polygonize" and not self.evaluated:raise ValueError("evaluation required before polygonized export")
         values=args["arguments"]
         if type(values) is not list or len(values)!=len(row["arguments"]):raise ValueError("external argument arity")
+        if row["method"]=="alloc_spline":
+            xyz,kind=values
+            self.point_write_values(0,xyz)
+            if len(xyz)<6 or type(kind) is not str or kind not in SPLINE_TYPES:raise ValueError("invalid spline payload")
+            return ident,args
         if row["method"] in ("alloc_polygon","resize_polygon"):
             self.mesh_values(*values)
             return ident,args
@@ -269,7 +285,8 @@ class ExternalSession:
             elif k=="element_or_null":
                 if v is not None:self.receiver({"receiver":"element"},v)
                 valid=True
-            elif k=="description_index":valid=type(v) is int and 0<=v<512
+            elif k=="key_frame":valid=type(v) is int and 0<=v<=1000000
+            elif k=="description_index":valid=(type(v) is int and 0<=v<512) or (type(v) is str and v in MODELING_FIELDS)
             elif k=="none_flags":valid=type(v) is int and v==0
             elif k=="desc_path":valid=type(v) is str and len(v)<=94 and re.fullmatch(PATH,v) is not None
             elif k=="parameter_value":
@@ -383,6 +400,8 @@ class ExternalSession:
     def invoke(self,ident,args):
         ident,args=self.prepare(ident,args);row=self.rows[ident]
         values=[self.encode_scoped_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"tag"},v)) if k=="tag_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"shader"},v)) if k in ("shader_or_null","shader_ref") and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
+        if row["method"]=="alloc_spline":
+            values=[self.point_write_values(0,values[0])[1],values[1]]
         if row["method"]=="mesh_create_ngon":
             values=[IndexBufferArgument(tuple(values[0]))]
         if row["method"]=="mesh_point_write":

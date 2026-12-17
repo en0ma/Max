@@ -88,7 +88,7 @@ public:
         return true;
     }
     bool selected(Int32 index)const{return index>=0&&static_cast<std::size_t>(index)<desired.size()&&desired[static_cast<std::size_t>(index)];}
-    enum class Check { read, exact, inverse, subset, superset, connected };
+    enum class Check { read, full, empty, exact, inverse, subset, superset, connected };
     // Read every selected component even when the wire can only carry a
     // page. Compare in SDK index space before projecting unique edge IDs.
     bool observe(Check check,std::vector<std::int32_t>* output=nullptr)const{
@@ -102,7 +102,8 @@ public:
         if(output)output->clear();
         for(std::size_t i=0;i<desired.size();++i){
             const bool active=actual->IsSelected(static_cast<Int32>(i));
-            if((check==Check::exact&&active!=desired[i])||
+            if((check==Check::full&&!active)||(check==Check::empty&&active)||
+               (check==Check::exact&&active!=desired[i])||
                (check==Check::inverse&&active==desired[i])||
                (check==Check::subset&&active&&!desired[i])||
                (check==Check::superset&&!active&&desired[i]))return false;

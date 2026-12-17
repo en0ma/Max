@@ -53,6 +53,8 @@ class DetachedGeometry {
             if(!Observation::observe_mesh(mesh,row.mesh,budget)||!Observation::observe_mesh_tags(mesh,row.tags,budget)||
                !mesh_topology::observe(mesh,row.topology,budget))return false;
             ++polygons;
+        }else if(row.type==Ospline&&depth==0){
+            if(node->GetDown()||node->GetFirstTag()||!Observation::observe_mesh(node,row.mesh,budget))return false;
         }else if(row.type!=Onull||node->GetFirstTag()||!node->GetDown())return false;
         rows.push_back(std::move(row));
         const auto identity=rows.size();
@@ -68,7 +70,7 @@ public:
     std::size_t size()const{return rows.size();}
     bool capture(BaseObject* root){
         clear();
-        const bool ok=root&&walk(root,0,root->GetDocument(),0)&&polygons>0;
+        const bool ok=root&&walk(root,0,root->GetDocument(),0)&&(polygons>0||root->GetType()==Ospline);
         // Pointers are traversal-local only, never stored in the lease.
         seen.clear();
         if(!ok)clear();
