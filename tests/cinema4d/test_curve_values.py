@@ -115,3 +115,19 @@ class Curves(unittest.TestCase):
         self.assertEqual(self.last,[path,FlaggedLinksArgument(3,1,((2,5),(3,1))),0])
         self.session.evaluated=True
         with self.assertRaises(ValueError):invoke("set_scene_camera","document",None)
+
+    def test_timeline_edits(self):
+        raw=(1.,48.,4.5,2.,-1.,96.,-2.,1.,96.,2.)
+        self.reply=RealBufferArgument((1.,0.,1.,0.,1.,0.)+raw)
+        key=self.call("track_curve",0,1)["keys"][0]
+        target={"numerator":5,"denominator":48}
+        self.reply=RealBufferArgument(raw+(5.,)+raw[1:])
+        change=self.call("track_move_key",key,target)
+        self.assertEqual(change,{"before":key,"after":{**key,"time":target}})
+        for bad in ({"numerator":2,"denominator":96},True,{"numerator":1,"denominator":0}):
+            with self.assertRaises(ValueError):self.call("track_move_key",key,bad)
+        self.reply=RealBufferArgument(raw+(5.,48.,9.)+raw[3:])
+        with self.assertRaises(RuntimeError):self.call("track_move_key",key,target)
+        self.reply=True
+        self.assertTrue(self.call("track_delete_key",key))
+        self.assertEqual(self.last,[RealBufferArgument(raw)])

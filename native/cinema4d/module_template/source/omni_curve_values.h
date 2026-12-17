@@ -122,6 +122,11 @@ struct Replacement {
         if(!decode(expected,original)||!decode(change,desired)||expected.values==change.values||
            expected.values[0]!=change.values[0]||expected.values[1]!=change.values[1])return false;
         requested=change;
+        return locate(prior,expected);
+    }
+    bool locate(const Track& prior,const native_call::RealBuffer& expected){
+        Key original;
+        if(!decode(expected,original))return false;
         index=prior.keys.size();
         for(std::size_t i=0;i<prior.keys.size();++i)if(prior.keys[i].time==original.time){
             if(index!=prior.keys.size())return false;
@@ -130,6 +135,23 @@ struct Replacement {
         native_call::RealBuffer current;
         return index<prior.keys.size()&&page(prior,static_cast<Int32>(index),1,current)&&
             std::equal(expected.values.begin(),expected.values.end(),current.values.begin()+6);
+    }
+    bool timeline(const Track& prior,const native_call::TimeValue* destination,Int32 fps,
+                  Track& expected,Int32& position)const{
+        if(index>=prior.keys.size()||fps<=0)return false;
+        expected=prior;
+        auto key=prior.keys[index];
+        expected.keys.erase(expected.keys.begin()+index);
+        position=-1;
+        if(!destination)return true;
+        if(!native_call::valid_time(*destination)||
+           std::abs(destination->numerator)*fps>1000000.*destination->denominator)return false;
+        key.time=BaseTime(destination->numerator,destination->denominator);
+        for(const auto& item:prior.keys)if(item.time==key.time)return false;
+        position=0;
+        for(const auto& item:expected.keys)if(item.time<key.time)++position;
+        expected.keys.insert(expected.keys.begin()+position,key);
+        return true;
     }
     bool verify(const Track& prior,const Track& live,native_call::RealBuffer& receipt)const{
         if(index>=prior.keys.size())return false;

@@ -221,6 +221,8 @@ SPECS = [
 {"method":"first_track","signature":"BaseList2D::GetFirstCTrack() const -> const CTrack*","receiver":"element","effect":"read","args":[],"result":"resource"},
 {"method":"next_track","signature":"CTrack::GetNext() const -> CTrack*","receiver":"track","effect":"read","args":[],"result":"resource"},
 {"method":"track_curve","signature":"CTrack::GetCurve(CCURVE) const -> const CCurve*","receiver":"track","effect":"read","args":["key_offset","key_count"],"result":"curve_page"},
+{"method":"track_move_key","signature":"CCurve::MoveKey(const BaseTime&,Int32,CCurve*,Bool,Bool) -> Int32","receiver":"track","effect":"write","args":["numeric_key","key_time"],"result":"key_change"},
+{"method":"track_delete_key","signature":"CCurve::DelKey(Int32,Bool,Bool) -> Bool","receiver":"track","effect":"write","args":["numeric_key"],"result":"bool"},
 {"method":"track_set_key","signature":"CKey::SetValue(CCurve*,Float) -> void","receiver":"track","effect":"write","args":["numeric_key","numeric_key"],"result":"key_change"},
 {"method":"track_add_key","signature":"CCurve::AddKey(const BaseTime&,Int32*,Bool,Bool) -> CKey*","receiver":"track","effect":"write","args":["key_frame","key_value"],"result":"real"},
 {"method":"track_description","signature":"CTrack::GetDescriptionID() const -> const DescID&","receiver":"track","effect":"read","args":[],"result":"text"},

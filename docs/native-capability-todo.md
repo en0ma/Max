@@ -26,11 +26,14 @@ Reviewed the 263 commits from `6d900cf` through `57b1471`. The persistent sessio
 - [x] **Camera selection**. Bind the document render view to an in-scope camera or the editor camera. Validate camera identity before publication and after reopening. [Native fixture](../tests/native/scene_camera_test.cpp) covers switching, foreign cameras and mismatched selections.
 - [x] **Lighting list transport**. Exercise light inclusion/exclusion membership through the existing description and flagged-link codecs in [offline tests](../tests/cinema4d/test_curve_values.py).
 
+- [x] **Numeric key timing and deletion**. Require the observed key and verify the full resulting curve. [Native tests](../tests/native/curve_observation_test.cpp) cover crossing keys, collisions and stale input. [Host tests](../tests/cinema4d/test_curve_values.py) check returned key data.
+- [x] **Tag and shader animation**. Extend the shared track operations and reopen comparisons to nested owners. [Membership tests](../tests/native/track_parent_test.cpp) cover replaced ancestors, reordered tags and wrong documents.
+
 ## Open work in priority order
 
 1. [ ] **Property metadata**. Investigate plugin-specific non-string cycle entries and symbolic cycle identifiers. Keep unsupported values opaque.
 2. [ ] **Shared bindings**. Use the private SDK coverage report to prioritize missing receiver resolvers, owned and borrowed arguments, compound returns and counted arrays. Add declaration, link and stale-lease fixtures for each family.
-3. [ ] **Animation**. Extend numeric animation to tag and shader owners and add typed data-key observation, retiming and deletion. Preserve untouched keys and reject stale leases.
+3. [ ] **Animation**. Add typed data-key observation, retiming and deletion. Preserve untouched keys and reject stale leases.
 4. [ ] **Camera and lighting**. Cover camera switching by take, light shader links and renderer-specific settings through general property codecs.
 5. [ ] **Modeling**. Extend verified writes to spline segments and tangents on existing objects. Cover component and attribute editing on large tagged meshes. Review unbound public command candidates against documented operation and selection contracts.
 6. [ ] **Materials and nodes**. Extend graph value codecs beyond real defaults, graph asset discovery and transactional disconnect with exact port ownership and rollback.

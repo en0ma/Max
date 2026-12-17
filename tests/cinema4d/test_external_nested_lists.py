@@ -31,6 +31,11 @@ class NestedFactoryTest(unittest.TestCase):
         self.assertEqual(track,w.namespace+":a872415233")
         self.assertEqual(call("track_description",track),"1000:19:0")
         self.assertEqual(call("first_track",obj),track)
+        for parent in (shader,w.namespace+":t536870913"):
+            pending=call("alloc_track",parent,"1000:19:0")
+            self.assertEqual(call("insert_track",parent,pending),track)
+            self.assertEqual(call("first_track",parent),track)
+        with self.assertRaises(ValueError):call("first_track",track)
         with self.assertRaises(ValueError):call("track_description",shader)
         with self.assertRaises(ValueError):call("insert_shader",obj,owned,track)
         with self.assertRaises(ValueError):call("next_shader","b"*32+":s805306369")

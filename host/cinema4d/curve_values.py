@@ -23,6 +23,7 @@ def schemas(arguments,results,time):
     key=record(time=time,value={"type":"number"},interpolation={"enum":list(MODES)},left=tangent,right=tangent)
     bounded=record(time=time,value=number,interpolation={"enum":list(MODES)},left=timing,right=timing)
     arguments["numeric_key"]=bounded
+    arguments["key_time"]=time
     results["key_change"]=record(before=key,after=key)
     results["curve_page"]=record(count=integer,next_offset={"type":["integer","null"]},before=integer,after=integer,
         evaluation=integer,curve_present={"type":"boolean"},keys={"type":"array","items":key,"maxItems":PAGE})
@@ -107,6 +108,14 @@ def replacement(before,after):
     if prior.values[:2]!=desired.values[:2] or prior==desired:raise ValueError("expected a changed key at the same time")
     return [prior,desired]
 
+def timeline_edit(key,destination):
+    before=key_buffer(key)
+    if not destination:return [before]
+    t=rational(destination[0])
+    if Fraction(t.numerator,t.denominator)==Fraction(int(before.values[0]),int(before.values[1])):
+        raise ValueError("unchanged key time")
+    return [before,t]
+
 def receipt(result,args):
     if len(result)!=1 or type(result[0]) is not RealBufferArgument or len(result[0].values)!=20:
         raise RuntimeError("key replacement receipt")
@@ -114,6 +123,12 @@ def receipt(result,args):
         return decode([RealBufferArgument((1.,0.,1.,0.,0.,0.,*values))],0,1)["keys"][0]
     old,new=result[0].values[:10],result[0].values[10:]
     if old!=args[0].values or old==new:raise RuntimeError("key replacement precondition")
+    if type(args[1]) is TimeArgument:
+        moved=unpack(new)
+        target=args[1]
+        if (Fraction(int(new[0]),int(new[1]))!=Fraction(target.numerator,target.denominator)
+                or old[2:]!=new[2:]):raise RuntimeError("unexpected retimed key")
+        return {"before":unpack(old),"after":moved}
     for i,(wanted,actual) in enumerate(zip(args[1].values,new)):
         if i in (2,6,9):
             if not math.isclose(wanted,actual,abs_tol=1e-7,rel_tol=1e-12):raise RuntimeError("key value mismatch")

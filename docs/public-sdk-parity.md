@@ -219,6 +219,14 @@ Use the existing object or material as the track owner. Pass `x`, `y` or `z` for
 
 This operation supports numeric keys with values and tangent offsets bounded to ±1e9. It preserves key times and uses the existing snapshot tolerance for floating-point observations. Changes to SDK-specific key flags outside the snapshot are unverified.
 
+### Moving and deleting numeric keys
+
+Read the complete key from `track_curve`. Pass `[key, {"numerator": 5, "denominator": 48}]` to `track_move_key` to move it to 5/48 seconds. A move can cross other keys. The destination must be unoccupied and within one million frames of zero. To reverse the move, reacquire the track and pass `[receipt.after, receipt.before.time]`. To remove a key, pass `[key]` to `track_delete_key`. Success returns true. Both operations verify the remaining keys. Automatic tangent changes can cause verification to fail and block publication.
+
+### Tracks on tags and shaders
+
+Use a live tag or shader handle for `first_track` or `alloc_track`. For insertion, pass the same owner ID and the detached track to `insert_track`. Only that pending insertion retains the original owner ID across allocation. Use the returned track handle for the next edit. Reacquire the owner and track after each key write. The native owner checks the membership path against the current document and compares curves by owner position when reopening the authored copy.
+
 ### Render view and lighting
 
 Use `scene_camera` on the external document with no arguments and retain the returned resource ID or null. Pass a live camera ID to `set_scene_camera`, then restore the saved selection with the same operation. Null selects the editor camera. The native owner resolves the render view for each operation and checks the selected logical camera after reopening an authored copy. Switch away from a camera before removing it or its parent hierarchy.

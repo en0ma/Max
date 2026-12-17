@@ -9,6 +9,7 @@ struct BaseTime {
     double GetNumerator()const{return n;}
     double GetDenominator()const{return d;}
     double Get()const{return n/d;}
+    bool operator<(const BaseTime& other)const{return Get()<other.Get();}
     bool operator==(const BaseTime& x)const{return n==x.n&&d==x.d;}
 };
 enum class CCURVE {CURVE};
@@ -141,4 +142,14 @@ int main(){
     b.keys[0]=patch.desired;
     b.keys[1].value+=1;
     assert(!patch.verify(a,b,receipt));
+    Int32 position;
+    TimeValue destination{5,24};
+    assert(patch.timeline(a,&destination,24,b,position)&&position==1);
+    assert(b.keys[0].time==a.keys[1].time&&b.keys[1].value==a.keys[0].value);
+    destination={3,24};
+    assert(!patch.timeline(a,&destination,24,b,position));
+    destination={-1000001,24};
+    assert(!patch.timeline(a,&destination,24,b,position));
+    assert(patch.timeline(a,nullptr,24,b,position)&&b.keys.size()==1);
+    assert(b.keys.front().time==a.keys[1].time&&!patch.locate(b,original));
 }

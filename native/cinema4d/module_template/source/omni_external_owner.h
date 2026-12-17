@@ -144,6 +144,7 @@ struct Observation {
         VectorValue frozen_rot{};
         VectorValue frozen_scale{};
         std::vector<maxon::String> shader_names;
+        std::vector<std::size_t> track_parents;
         std::vector<DescID> track_ids;
         std::vector<curve_observation::Track> tracks;
     };
@@ -306,13 +307,27 @@ struct Observation {
             }
             std::vector<BaseShader*> seen;
             if(!observe_shaders(item.node->GetFirstShader(),0,row,seen))return false;
-            for(auto* track=item.node->GetFirstCTrack();track;track=track->GetNext()){
+            // Bind each curve to its owner ordinal in the independently
+            // observed tag list or depth-first shader traversal.
+            auto observe_tracks=[&](BaseList2D* owner,std::size_t ordinal){
+              for(auto* track=owner->GetFirstCTrack();track;track=track->GetNext()){
+                if(track->GetObject()!=owner)return false;
+                row.track_parents.push_back(ordinal);
                 if(row.track_ids.size()>=1024)return false;
                 curve_observation::Track observed;
                 if(!curve_observation::collect(track,observed,key_budget,observe_data))return false;
                 row.track_ids.push_back(track->GetDescriptionID());
                 row.tracks.push_back(std::move(observed));
+              }
+              return true;
+            };
+            if(!observe_tracks(item.node,0))return false;
+            std::size_t ordinal=0;
+            if(item.object)for(auto* tag=item.object->GetFirstTag();tag;tag=tag->GetNext()){
+                if(++ordinal>row.tag_types.size()||!observe_tracks(tag,ordinal))return false;
             }
+            if(ordinal!=row.tag_types.size())return false;
+            for(auto* shader:seen)if(!observe_tracks(shader,++ordinal))return false;
             rows.push_back(std::move(row));
         }
         return true;
@@ -321,7 +336,7 @@ struct Observation {
         if(fps!=other.fps||!near(seconds,other.seconds)||rows.size()!=other.rows.size())return false;
         for(std::size_t i=0;i<rows.size();++i){
             const auto& a=rows[i];const auto& b=other.rows[i];
-            if(a.name!=b.name||a.type!=b.type||a.parent!=b.parent||a.object!=b.object||a.tag_types!=b.tag_types||a.tag_names!=b.tag_names||a.shader_types!=b.shader_types||a.shader_names!=b.shader_names||a.shader_parents!=b.shader_parents||a.track_ids!=b.track_ids||a.mesh.size()!=b.mesh.size()||a.mesh_tags.size()!=b.mesh_tags.size()||a.topology!=b.topology||
+            if(a.name!=b.name||a.type!=b.type||a.parent!=b.parent||a.object!=b.object||a.tag_types!=b.tag_types||a.tag_names!=b.tag_names||a.shader_types!=b.shader_types||a.shader_names!=b.shader_names||a.shader_parents!=b.shader_parents||a.track_parents!=b.track_parents||a.track_ids!=b.track_ids||a.mesh.size()!=b.mesh.size()||a.mesh_tags.size()!=b.mesh_tags.size()||a.topology!=b.topology||
                !equal_vector(a.frozen_pos,b.frozen_pos)||!equal_vector(a.frozen_rot,b.frozen_rot)||!equal_vector(a.frozen_scale,b.frozen_scale)||
                !equal_vector(a.pos,b.pos)||!equal_vector(a.rot,b.rot)||!equal_vector(a.scale,b.scale))return false;
             for(std::size_t j=0;j<a.mesh.size();++j)if(!near(a.mesh[j],b.mesh[j]))return false;
@@ -563,10 +578,11 @@ public:
                 return modeling::convert(doc,scope,r,out,structure,invalidate);
             return modeling_owner.invoke(doc,scope,r,out,invalidate,method);
         }
-        if(method==Method::track_add_key||method==Method::track_set_key){
+        if(!nested.track_scope(scope,tags,method,r.receiver))return Status::invalid_receiver;
+        if(method==Method::track_add_key||method==Method::track_set_key||method==Method::track_move_key||method==Method::track_delete_key){
             if(evaluated()||cache_changed||structure.pending()||tags.pending())return Status::invalid_arguments;
             tags.invalidate();
-            const auto status=nested.edit_key(scope,r,out,graphs,method==Method::track_set_key);
+            const auto status=nested.edit_key(scope,r,out,graphs,method);
             // Do not publish a document if a key edit could not be verified.
             if(status==Status::failed)ready=false;
             return status;

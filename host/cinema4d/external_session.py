@@ -107,6 +107,8 @@ RESULT["modeling_description"]={"type":"object","properties":{"registered_descri
 curve_values.schemas(ARG,RESULT,PARAMETER_TYPES["time"])
 SLICE_WIDTH={"mesh_point_slice":3,"mesh_face_slice":4,"mesh_group_slice":1,"mesh_uv_slice":12}
 
+TRACK_PARENTS=("first_track","alloc_track","insert_track")
+
 class ExternalSession:
     def __init__(self,worker):
         self.worker=worker;self.scene=self;self.namespace=worker.namespace
@@ -120,6 +122,8 @@ class ExternalSession:
             if row["receiver"]=="tag":receiver={"type":"string","pattern":"^"+self.namespace+r":t[0-9]{9}$"}
             if row["receiver"] in ("shader","track"):receiver={"type":"string","pattern":"^"+self.namespace+(":s" if row["receiver"]=="shader" else ":a")+r"[0-9]{9}$"}
             if row["method"] in ("get_type","description_at","parameter_get"):receiver={"type":"string","pattern":"^"+self.namespace+r":(e[1-9][0-9]{0,3}|[tsa][0-9]{9})$"}
+            if row["method"] in TRACK_PARENTS:
+                receiver={"type":"string","pattern":"^"+self.namespace+r":(e[1-9][0-9]{0,3}|[ts][0-9]{9})$"}
             args=[ARG[a] for a in row["arguments"]]
             row["input_schema"]={"type":"object","properties":{"receiver_id":receiver,
                 "arguments":{"type":"array",**({"prefixItems":args} if args else {}),"items":False,"minItems":len(args),"maxItems":len(args)}},
@@ -142,16 +146,19 @@ class ExternalSession:
             if row["method"] in ("alloc_spline","alloc_polygon","alloc_object","alloc_material","alloc_tag","alloc_shader","alloc_track","remove_element"):row["ownership"]="detached resource; transfer or free before further edits"
             if row["method"] in ("insert_object","insert_material","insert_tag","insert_shader","insert_track","insert_under"):row["ownership_transfer_receipt"]=True
             if row["method"]=="description_at":row["native_symbols"]=list(MODELING_FIELDS)
-            if row["method"]=="alloc_track":row["execution_constraint"]="Pass the visible description path or {path, component} for an animatable object or material vector (x/y/z) or color (r/g/b)."
+            if row["method"]=="alloc_track":row["execution_constraint"]="Pass the visible description path or {path, component} for an animatable object, material, tag or shader vector (x/y/z) or color (r/g/b)."
             if row["method"]=="scene_camera":row["result_projection"]="Render view camera ID or null for the editor camera."
             if row["method"]=="set_scene_camera":row["execution_constraint"]="Pass a document camera or null for the editor camera. Save checks the selection on reopen."
+            if row["method"] in ("track_move_key","track_delete_key"):
+                row["execution_constraint"]="Pass a complete current track_curve key. Moving also requires unoccupied rational seconds. Reacquire the track after editing."
+                row["result_projection"]="Verified removal" if row["method"]=="track_delete_key" else "Before and after keys with the new time"
             if row["method"]=="track_set_key":
                 row["execution_constraint"]="Pass a complete key from track_curve and its edited copy at the same time. Reacquire the track after each edit."
                 row["result_projection"]="Verified before and after keys. Reverse their order to undo on a fresh track lease."
             if row["method"]=="track_curve":
                 row["result_projection"]="Read-only numeric CCURVE::CURVE snapshot by key offset and count. Times and tangent time offsets are rational seconds."
             if row["method"]=="track_add_key":
-                row["execution_constraint"]="Insert at an integer frame or rational seconds on a real object or material track or verified component. Optional tangent offsets are relative to the key. Existing keys are protected. Reacquire the track after each write."
+                row["execution_constraint"]="Insert at an integer frame or rational seconds on a real object, material, tag or shader track or verified component. Optional tangent offsets are relative to the key. Existing keys are protected. Reacquire the track after each write."
                 row["result_projection"]="Native key value read back at the exact document frame"
             if row["method"]=="description_at":row["result_projection"]="Visible supported path and label by index or ident:RESOURCE_NAME. Use {identifier_at: index} for the SDK identifier instead of the label. Use {metadata: path} for live dtype, unit and animation IDs, enabled/editable flags, exclusive bounds, step and cycle IDs. Use {offset,count} for visible rows or add choices: path and optional group indices for cycle labels. Follow next_offset until null before editing. Null for absent properties."
             if row["method"]=="parameter_get":row["result_projection"]="copied typed GeData value from exact currently visible description path"
@@ -227,12 +234,12 @@ class ExternalSession:
                 if 0x80000000<n<=0xffffffff:return n
         elif re.fullmatch(self.namespace+r":t[0-9]{9}",value):
             n=int(value.split(":t")[1])
-            if (row["receiver"]=="tag" or row.get("method") in ("get_type","description_at","parameter_get")) and 0x20000000<n<0x30000000:return n
+            if (row["receiver"]=="tag" or row.get("method") in TRACK_PARENTS or row.get("method") in ("get_type","description_at","parameter_get")) and 0x20000000<n<0x30000000:return n
         elif re.fullmatch(self.namespace+r":[sa][0-9]{9}",value):
             prefix=value[len(self.namespace)+1];n=int(value[len(self.namespace)+2:])
             family="shader" if prefix=="s" else "track"
             bounds=(0x30000000,0x34000000) if prefix=="s" else (0x34000000,0x38000000)
-            if (row["receiver"]==family or row.get("method") in ("get_type","description_at","parameter_get")) and bounds[0]<n<bounds[1]:return n
+            if (row["receiver"]==family or (prefix=="s" and row.get("method") in TRACK_PARENTS) or row.get("method") in ("get_type","description_at","parameter_get")) and bounds[0]<n<bounds[1]:return n
         elif row["receiver"] not in ("tag","shader","track") and re.fullmatch(self.namespace+r":e[1-9][0-9]{0,3}",value):
             n=int(value.split(":e")[1])
             if 1<=n<=9999:return n
@@ -254,6 +261,9 @@ class ExternalSession:
         if row["method"]=="polygonize" and not self.evaluated:raise ValueError("evaluation required before polygonized export")
         values=args["arguments"]
         if type(values) is not list or len(values)!=len(row["arguments"]):raise ValueError("external argument arity")
+        if row["method"] in ("track_move_key","track_delete_key"):
+            curve_values.timeline_edit(values[0],values[1:])
+            return ident,args
         if row["method"]=="track_set_key":
             curve_values.replacement(*values)
             return ident,args
@@ -472,6 +482,7 @@ class ExternalSession:
         if row["method"]=="description_at" and type(values[0]) is dict:
             if "offset" in values[0]:values=description_pages.encode(values[0])
             else:values[0]=values[0]["metadata"] if "metadata" in values[0] else "identifier_at:"+str(values[0]["identifier_at"])
+        if row["method"] in ("track_move_key","track_delete_key"):values=curve_values.timeline_edit(values[0],values[1:])
         if row["method"]=="track_set_key":values=curve_values.replacement(*values)
         if row["method"]=="track_add_key":values=curve_values.encode(*values)
         if row["method"]=="alloc_track" and type(values[0]) is dict:

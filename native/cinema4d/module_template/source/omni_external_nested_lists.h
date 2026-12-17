@@ -1,7 +1,7 @@
 #pragma once
 // One typed owner-list adapter for borrowed SDK families. The public wire
 // always carries opaque leases; the owner walks current membership again.
-#include "omni_resource_path.h"
+#include "omni_track_parent.h"
 #include "omni_curve_values.h"
 namespace omni::external {
 template<class T,T* (*First)(BaseList2D*),std::uint32_t Begin,std::uint32_t End,T* (*Child)(T*)=nullptr>
@@ -14,6 +14,10 @@ class BorrowedList {
     std::uint32_t next=Begin;
 public:
     void invalidate(){leases.clear();}
+    std::uint32_t parent_id(std::uint32_t id)const{
+        for(const auto& lease:leases)if(lease.id==id)return lease.owner;
+        return 0;
+    }
     static bool contains(std::uint32_t id){return id>Begin&&id<End;}
     T* resolve(const Scope& scope,std::uint32_t id,std::uint32_t& owner)const{
         for(const auto& lease:leases)if(lease.id==id){
@@ -64,6 +68,8 @@ inline void release_track(CTrack*& value){CTrack::Free(value);}
 class NestedLists {
     using Shaders=BorrowedList<BaseShader,first_shader,0x30000000u,0x34000000u,child_shader>;
     using Tracks=BorrowedList<CTrack,first_track,0x34000000u,0x38000000u>;
+    using Parent=TrackParent;
+    std::vector<Parent> parents;
     Shaders shaders;
     Tracks tracks;
     OwnedResource<BaseShader,release_shader> shader;
@@ -74,12 +80,48 @@ class NestedLists {
     static bool owned_arg(const native_call::Scalar& v,std::uint32_t id){
         return id&&valid_arg<ResourceValue>(v)&&std::get<ResourceValue>(v).id==id;
     }
-    static bool live_scope(const Scope& scope,BaseDocument* doc){
+    bool live_scope(const Scope& scope,BaseDocument* doc)const{
         Scope actual;
-        return doc&&actual.collect(doc,&scope)&&scope.same_members(actual);
+        if(!doc||!actual.collect(doc,&scope))return false;
+        if(!scope.entries.empty()&&scope.entries.back().id>max_element_id){
+            for(const auto& p:parents)if(p.id==scope.entries.back().id&&!p.append(actual))return false;
+        }
+        return scope.same_members(actual);
     }
 public:
-    void invalidate(){shaders.invalidate();tracks.invalidate();}
+    void invalidate(std::uint32_t keep=0){
+        shaders.invalidate();tracks.invalidate();
+        parents.erase(std::remove_if(parents.begin(),parents.end(),[&](const Parent& p){return p.id!=keep;}),parents.end());
+    }
+    bool track_scope(Scope& scope,const TagOwner& tags,Method method,std::uint32_t receiver){
+        const bool borrowed=Tracks::contains(receiver);
+        if(!borrowed&&method!=Method::first_track&&method!=Method::alloc_track&&method!=Method::insert_track)return true;
+        const auto id=borrowed?tracks.parent_id(receiver):receiver;
+        if(scope.get(id))return true;
+        if(borrowed||method==Method::insert_track){
+            if(!borrowed&&(!track||track_owner!=id))return false;
+            for(const auto& p:parents)if(p.id==id)return p.append(scope);
+            return false;
+        }
+        Parent parent;
+        parent.id=id;
+        if(Shaders::contains(id)){
+            auto* shader_node=shaders.resolve(scope,id,parent.root);
+            const auto* root=scope.get(parent.root);
+            if(!root||!shader_node||!native_call::MembershipPath<BaseShader>::locate(first_shader(root->node),
+               shader_node,Parent::next_shader,child_shader,parent.shader))return false;
+        }else if(TagOwner::is_tag(id)){
+            auto* tag=tags.track_parent(scope,id);
+            if(!tag||!tag->GetObject())return false;
+            parent.root=scope.identity(tag->GetObject());
+            if(!parent.root||!native_call::MembershipPath<BaseTag>::locate(tag->GetObject()->GetFirstTag(),
+               tag,Parent::next_tag,Parent::no_child,parent.tag))return false;
+        }else return false;
+        for(const auto& existing:parents)if(existing.id==id)return existing.append(scope);
+        if(parents.size()>=768||!parent.append(scope))return false;
+        parents.push_back(std::move(parent));
+        return true;
+    }
     bool pending()const{return static_cast<bool>(shader)||static_cast<bool>(track);}
     static bool is_nested(std::uint32_t id){return Shaders::contains(id)||Tracks::contains(id);}
     static bool factory_method(Method m){
@@ -156,11 +198,11 @@ public:
             DescID path;
             const auto& requested=std::get<TextValue>(r.arguments[0]).value;
             if(r.count==2){
-                if((!owner->object&&!owner->material)||!valid_arg<Int32>(r.arguments[1])||
+                if(!valid_arg<Int32>(r.arguments[1])||
                    !ParameterOwner::component_track(root,requested,std::get<Int32>(r.arguments[1]),path))return Status::invalid_arguments;
             }else if(!ParameterOwner::track_description(root,requested,path))return Status::invalid_arguments;
             if(root->FindCTrack(path))return Status::invalid_arguments;
-            graphs.invalidate();invalidate();
+            graphs.invalidate();invalidate(owner->id);
             track=OwnedResource<CTrack,release_track>(CTrack::Alloc(root,path));
             if(!track)return Status::invalid_arguments;
             if(track.get()->GetDescriptionID()!=path||root->FindCTrack(path))return Status::failed;
@@ -172,7 +214,7 @@ public:
             std::vector<CTrack*> before;
             if(!Tracks::snapshot(root,before)||before.size()>=1024)return Status::invalid_arguments;
             auto* item=track.get();
-            graphs.invalidate();invalidate();
+            graphs.invalidate();invalidate(owner->id);
             auto result=transfer_to_host(track,[&](CTrack* p){root->InsertTrackSorted(p);},[&](CTrack* p){
                 return live_scope(scope,document)&&Tracks::inserted(root,p,before)&&root->FindCTrack(track_path)==p&&p->GetDescriptionID()==track_path&&p->GetObject()==root;
             });
@@ -202,19 +244,48 @@ public:
         }
         return Status::unknown_signature;
     }
-    Status edit_key(const Scope& scope,const typed_wire::Request& r,Result& out,GraphOwner& graphs,bool replace){
+    Status edit_key(const Scope& scope,const typed_wire::Request& r,Result& out,GraphOwner& graphs,Method method){
         if(pending())return Status::invalid_arguments;
         std::uint32_t owner=0;
         auto* target=tracks.resolve(scope,r.receiver,owner);
         const auto* entry=scope.get(owner);
-        if(!target||!entry||(!entry->object&&!entry->material)||target->GetObject()!=entry->node)return Status::invalid_receiver;
+        if(!target||!entry||target->GetObject()!=entry->node)return Status::invalid_receiver;
         const auto id=target->GetDescriptionID();
         auto* document=entry->node->GetDocument();
         curve_observation::Insertion edit;
         curve_observation::Track prior,live;
         if(!document||!ParameterOwner::real_track(entry->node,id)||
            !curve_observation::numeric_snapshot(target,prior))return Status::invalid_arguments;
-        if(replace){
+        if(method==Method::track_move_key||method==Method::track_delete_key){
+            using native_call::RealBuffer;
+            const bool moving=method==Method::track_move_key;
+            if(r.count!=(moving?2u:1u)||!valid_arg<RealBuffer>(r.arguments[0])||
+               (moving&&!valid_arg<native_call::TimeValue>(r.arguments[1])))return Status::invalid_arguments;
+            const auto& input=std::get<RealBuffer>(r.arguments[0]);
+            const auto* destination=moving?std::get_if<native_call::TimeValue>(&r.arguments[1]):nullptr;
+            curve_observation::Replacement patch;
+            curve_observation::Track expected;
+            Int32 position=-1;
+            if(!patch.locate(prior,input)||!patch.timeline(prior,destination,document->GetFps(),expected,position))
+                return Status::invalid_arguments;
+            auto* curve=target->GetCurve(CCURVE::CURVE,false);
+            if(!curve)return Status::invalid_arguments;
+            const auto index=static_cast<Int32>(patch.index);
+            graphs.invalidate();invalidate(owner);
+            if(moving){
+                if(curve->MoveKey(expected.keys[position].time,index,nullptr,false,false)!=position)return Status::failed;
+            }else if(!curve->DelKey(index,false,false))return Status::failed;
+            if(!live_scope(scope,document)||entry->node->FindCTrack(id)!=target||
+               target->GetCurve(CCURVE::CURVE,false)!=curve||!curve_observation::numeric_snapshot(target,live)||
+               !expected.equal(live))return Status::failed;
+            if(!moving){out=true;return Status::ok;}
+            RealBuffer moved,receipt=input;
+            if(!curve_observation::page(live,position,1,moved)||
+               !std::equal(input.values.begin()+2,input.values.end(),moved.values.begin()+8))return Status::failed;
+            receipt.values.insert(receipt.values.end(),moved.values.begin()+6,moved.values.end());
+            out=std::move(receipt);return Status::ok;
+        }
+        if(method==Method::track_set_key){
             using native_call::RealBuffer;
             curve_observation::Replacement patch;
             if(r.count!=2||!valid_arg<RealBuffer>(r.arguments[0])||!valid_arg<RealBuffer>(r.arguments[1])||
@@ -226,7 +297,7 @@ public:
             if(!key||!(key->GetTime()==desired.time))return Status::invalid_arguments;
             const auto& before=prior.keys[patch.index];
             graphs.invalidate();
-            invalidate();
+            invalidate(owner);
             if(desired.value!=before.value)key->SetValue(current,static_cast<Float>(desired.value));
             if(desired.interpolation!=before.interpolation)
                 key->SetInterpolation(current,static_cast<CINTERPOLATION>(desired.interpolation));
@@ -247,7 +318,7 @@ public:
         if(!curve||curve->GetKeyCount()>=512||curve->FindKey(time,nullptr,FINDANIM::EXACT))return Status::invalid_arguments;
         const auto count=curve->GetKeyCount();
         graphs.invalidate();
-        invalidate();
+        invalidate(owner);
         auto* key=curve->AddKey(time);
         if(!key)return Status::failed;
         key->SetValue(curve,static_cast<Float>(edit.value));
