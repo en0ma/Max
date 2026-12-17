@@ -156,7 +156,7 @@ public:
             DescID path;
             const auto& requested=std::get<TextValue>(r.arguments[0]).value;
             if(r.count==2){
-                if(!owner->object||!valid_arg<Int32>(r.arguments[1])||
+                if((!owner->object&&!owner->material)||!valid_arg<Int32>(r.arguments[1])||
                    !ParameterOwner::component_track(root,requested,std::get<Int32>(r.arguments[1]),path))return Status::invalid_arguments;
             }else if(!ParameterOwner::track_description(root,requested,path))return Status::invalid_arguments;
             if(root->FindCTrack(path))return Status::invalid_arguments;
@@ -202,18 +202,46 @@ public:
         }
         return Status::unknown_signature;
     }
-    Status add_key(const Scope& scope,const typed_wire::Request& r,Result& out,GraphOwner& graphs){
+    Status edit_key(const Scope& scope,const typed_wire::Request& r,Result& out,GraphOwner& graphs,bool replace){
         if(pending())return Status::invalid_arguments;
         std::uint32_t owner=0;
         auto* target=tracks.resolve(scope,r.receiver,owner);
         const auto* entry=scope.get(owner);
-        if(!target||!entry||!entry->object||target->GetObject()!=entry->object)return Status::invalid_receiver;
+        if(!target||!entry||(!entry->object&&!entry->material)||target->GetObject()!=entry->node)return Status::invalid_receiver;
         const auto id=target->GetDescriptionID();
-        auto* document=entry->object->GetDocument();
+        auto* document=entry->node->GetDocument();
         curve_observation::Insertion edit;
         curve_observation::Track prior,live;
-        if(!document||!edit.parse(r,document->GetFps())||!ParameterOwner::real_track(entry->node,id)||
+        if(!document||!ParameterOwner::real_track(entry->node,id)||
            !curve_observation::numeric_snapshot(target,prior))return Status::invalid_arguments;
+        if(replace){
+            using native_call::RealBuffer;
+            curve_observation::Replacement patch;
+            if(r.count!=2||!valid_arg<RealBuffer>(r.arguments[0])||!valid_arg<RealBuffer>(r.arguments[1])||
+               !patch.prepare(prior,std::get<RealBuffer>(r.arguments[0]),std::get<RealBuffer>(r.arguments[1])))
+                return Status::invalid_arguments;
+            auto* current=target->GetCurve(CCURVE::CURVE,false);
+            const auto& desired=patch.desired;
+            auto* key=current?current->GetKey(static_cast<Int32>(patch.index)):nullptr;
+            if(!key||!(key->GetTime()==desired.time))return Status::invalid_arguments;
+            const auto& before=prior.keys[patch.index];
+            graphs.invalidate();
+            invalidate();
+            if(desired.value!=before.value)key->SetValue(current,static_cast<Float>(desired.value));
+            if(desired.interpolation!=before.interpolation)
+                key->SetInterpolation(current,static_cast<CINTERPOLATION>(desired.interpolation));
+            if(!(desired.left==before.left))key->SetTimeLeft(current,desired.left);
+            if(!(desired.right==before.right))key->SetTimeRight(current,desired.right);
+            if(desired.left_value!=before.left_value)key->SetValueLeft(current,desired.left_value);
+            if(desired.right_value!=before.right_value)key->SetValueRight(current,desired.right_value);
+            RealBuffer receipt;
+            if(!live_scope(scope,document)||entry->node->FindCTrack(id)!=target||
+               target->GetCurve(CCURVE::CURVE,false)!=current||!curve_observation::numeric_snapshot(target,live)||
+               !patch.verify(prior,live,receipt))return Status::failed;
+            out=std::move(receipt);
+            return Status::ok;
+        }
+        if(!edit.parse(r,document->GetFps()))return Status::invalid_arguments;
         const auto& time=edit.time;
         auto* curve=target->GetCurve();
         if(!curve||curve->GetKeyCount()>=512||curve->FindKey(time,nullptr,FINDANIM::EXACT))return Status::invalid_arguments;
@@ -228,7 +256,7 @@ public:
             key->SetTimeLeft(curve,edit.left);key->SetTimeRight(curve,edit.right);
             key->SetValueLeft(curve,edit.left_value);key->SetValueRight(curve,edit.right_value);
         }
-        if(!live_scope(scope,document)||entry->object->FindCTrack(id)!=target||target->GetCurve()!=curve||
+        if(!live_scope(scope,document)||entry->node->FindCTrack(id)!=target||target->GetCurve()!=curve||
            curve->GetKeyCount()!=count+1)return Status::failed;
         const auto* actual=curve->FindKey(time,nullptr,FINDANIM::EXACT);
         if(!actual||!curve_observation::numeric_snapshot(target,live)||!edit.verified(prior,live))return Status::failed;

@@ -54,3 +54,64 @@ class Curves(unittest.TestCase):
             with self.assertRaises(RuntimeError):read(invalid)
         for bad in ((-1,1),(0,0),(0,257),(False,3)):
             with self.assertRaises(ValueError):self.call("track_curve",*bad)
+
+    def test_replacement_and_inverse(self):
+        from host.cinema4d.curve_values import key_buffer
+        key=dict(time={"numerator":1,"denominator":48},value=5.,interpolation="LINEAR",
+                 left={"time":{"numerator":-1,"denominator":120},"value":-1.},
+                 right={"time":{"numerator":1,"denominator":120},"value":1.})
+        changed={**key,"value":10.,"interpolation":"STEP"}
+        before,after=key_buffer(key),key_buffer(changed)
+        self.reply=RealBufferArgument(before.values+after.values)
+        receipt=self.call("track_set_key",key,changed)
+        self.assertEqual(self.last,[before,after])
+        self.assertEqual(receipt,{"before":key,"after":changed})
+        self.reply=RealBufferArgument(after.values+before.values)
+        self.assertEqual(self.call("track_set_key",receipt["after"],receipt["before"])["after"],key)
+        with self.assertRaises(RuntimeError):self.call("track_set_key",key,changed)
+        for invalid in (key,{**changed,"time":{"numerator":1,"denominator":24}},
+                        {**changed,"value":False},{**changed,"interpolation":"PRIVATE"}):
+            with self.assertRaises(ValueError):self.call("track_set_key",key,invalid)
+        self.assertEqual(self.sequence,3)
+
+    def test_scene_camera_and_color_channels(self):
+        from host.cinema4d.native_wire import ResourceArgument
+        def invoke(method,receiver,args):
+            return self.session.invoke(self.ids[method],{"receiver_id":self.namespace+":"+receiver,"arguments":args})["result"]["value"]
+        self.reply=ResourceArgument(2)
+        self.assertEqual(invoke("scene_camera","document",[]),self.namespace+":e2")
+        self.reply=ResourceArgument(0)
+        self.assertIsNone(invoke("scene_camera","document",[]))
+        self.reply=ResourceArgument(0x34000001)
+        with self.assertRaises(RuntimeError):invoke("scene_camera","document",[])
+        with self.assertRaises(ValueError):invoke("set_scene_camera","document",["x"*32+":e1"])
+        self.reply=ResourceArgument(0x70000001)
+        for i,component in enumerate("rgb",3):
+            invoke("alloc_track","e1",[{"path":"1000:3:0","component":component}])
+            self.assertEqual(self.last,["1000:3:0",i])
+
+    def test_switch_camera_and_light_links(self):
+        from host.cinema4d.native_wire import ResourceArgument,FlaggedLinksArgument
+        def invoke(method,receiver,*args):
+            return self.session.invoke(self.ids[method],{"receiver_id":self.namespace+":"+receiver,"arguments":list(args)})["result"]["value"]
+        def exchange(key,receiver,args):
+            self.sequence+=1
+            encode_request(self.sequence,key,receiver,args)
+            self.last=args
+            return "verified",self.reply
+        self.exchange_contextual=exchange
+        self.reply=[]
+        invoke("set_scene_camera","document",self.namespace+":e3")
+        self.assertEqual(self.last,[ResourceArgument(3)])
+        invoke("set_scene_camera","document",None)
+        self.assertEqual(self.last,[None])
+        self.reply=["6000:1000:0|Objects"]
+        path=invoke("description_at","e1","ident:LIGHT_EXCLUSION_LIST",0)["path"]
+        self.reply=[FlaggedLinksArgument(3,1,((2,5),))]
+        links=invoke("parameter_get","e1",path,0)
+        links["value"]["items"].append({"receiver_id":self.namespace+":e3","flags":1})
+        self.reply=[True]
+        self.assertTrue(invoke("parameter_set","e1",path,links,0))
+        self.assertEqual(self.last,[path,FlaggedLinksArgument(3,1,((2,5),(3,1))),0])
+        self.session.evaluated=True
+        with self.assertRaises(ValueError):invoke("set_scene_camera","document",None)

@@ -58,7 +58,7 @@ ARG["description_index"]["oneOf"].append({"type":"object","properties":{"metadat
     "required":["metadata"],"additionalProperties":False})
 ARG["description_index"]["oneOf"].extend(description_pages.schema(ARG["desc_path"]))
 ARG["track_path"]={"oneOf":[ARG["desc_path"],{"type":"object","properties":{
-    "path":ARG["desc_path"],"component":{"type":"string","enum":["x","y","z"]}},
+    "path":ARG["desc_path"],"component":{"type":"string","enum":["x","y","z","r","g","b"]}},
     "required":["path","component"],"additionalProperties":False}]}
 ARG.update({"point_loop":{**SELECTION,"minItems":3},"component_mode":COMPONENT,"selection_page_size":{"type":"integer","minimum":1,"maximum":BULK_LIMIT-1}})
 PROJECTIONS=("TEXTURETAG_PROJECTION_FLAT","TEXTURETAG_PROJECTION_CUBIC",
@@ -142,11 +142,16 @@ class ExternalSession:
             if row["method"] in ("alloc_spline","alloc_polygon","alloc_object","alloc_material","alloc_tag","alloc_shader","alloc_track","remove_element"):row["ownership"]="detached resource; transfer or free before further edits"
             if row["method"] in ("insert_object","insert_material","insert_tag","insert_shader","insert_track","insert_under"):row["ownership_transfer_receipt"]=True
             if row["method"]=="description_at":row["native_symbols"]=list(MODELING_FIELDS)
-            if row["method"]=="alloc_track":row["execution_constraint"]="Pass the visible description path or {path, component} for an animatable vector axis x, y or z."
+            if row["method"]=="alloc_track":row["execution_constraint"]="Pass the visible description path or {path, component} for an animatable object or material vector (x/y/z) or color (r/g/b)."
+            if row["method"]=="scene_camera":row["result_projection"]="Render view camera ID or null for the editor camera."
+            if row["method"]=="set_scene_camera":row["execution_constraint"]="Pass a document camera or null for the editor camera. Save checks the selection on reopen."
+            if row["method"]=="track_set_key":
+                row["execution_constraint"]="Pass a complete key from track_curve and its edited copy at the same time. Reacquire the track after each edit."
+                row["result_projection"]="Verified before and after keys. Reverse their order to undo on a fresh track lease."
             if row["method"]=="track_curve":
                 row["result_projection"]="Read-only numeric CCURVE::CURVE snapshot by key offset and count. Times and tangent time offsets are rational seconds."
             if row["method"]=="track_add_key":
-                row["execution_constraint"]="Insert at an integer frame or rational seconds on a real object track or verified vector component. Optional tangent offsets are relative to the key. Existing keys are protected. Reacquire the track after each write."
+                row["execution_constraint"]="Insert at an integer frame or rational seconds on a real object or material track or verified component. Optional tangent offsets are relative to the key. Existing keys are protected. Reacquire the track after each write."
                 row["result_projection"]="Native key value read back at the exact document frame"
             if row["method"]=="description_at":row["result_projection"]="Visible supported path and label by index or ident:RESOURCE_NAME. Use {identifier_at: index} for the SDK identifier instead of the label. Use {metadata: path} for live dtype, unit and animation IDs, enabled/editable flags, exclusive bounds, step and cycle IDs. Use {offset,count} for visible rows or add choices: path and optional group indices for cycle labels. Follow next_offset until null before editing. Null for absent properties."
             if row["method"]=="parameter_get":row["result_projection"]="copied typed GeData value from exact currently visible description path"
@@ -249,6 +254,9 @@ class ExternalSession:
         if row["method"]=="polygonize" and not self.evaluated:raise ValueError("evaluation required before polygonized export")
         values=args["arguments"]
         if type(values) is not list or len(values)!=len(row["arguments"]):raise ValueError("external argument arity")
+        if row["method"]=="track_set_key":
+            curve_values.replacement(*values)
+            return ident,args
         if row["method"]=="track_add_key":
             curve_values.encode(*values)
             return ident,args
@@ -320,7 +328,7 @@ class ExternalSession:
             elif k=="track_path":
                 path=v.get("path") if type(v) is dict else v
                 valid=(type(path) is str and len(path)<=94 and re.fullmatch(PATH,path) and
-                       (type(v) is str or v.keys()=={"path","component"} and v["component"] in ("x","y","z")))
+                       (type(v) is str or v.keys()=={"path","component"} and v["component"] in ("x","y","z","r","g","b")))
             elif k=="none_flags":valid=type(v) is int and v==0
             elif k=="desc_path":valid=type(v) is str and len(v)<=94 and re.fullmatch(PATH,v) is not None
             elif k=="parameter_value":
@@ -464,9 +472,10 @@ class ExternalSession:
         if row["method"]=="description_at" and type(values[0]) is dict:
             if "offset" in values[0]:values=description_pages.encode(values[0])
             else:values[0]=values[0]["metadata"] if "metadata" in values[0] else "identifier_at:"+str(values[0]["identifier_at"])
+        if row["method"]=="track_set_key":values=curve_values.replacement(*values)
         if row["method"]=="track_add_key":values=curve_values.encode(*values)
         if row["method"]=="alloc_track" and type(values[0]) is dict:
-            values=[values[0]["path"],"xyz".index(values[0]["component"])]
+            values=[values[0]["path"],"xyzrgb".index(values[0]["component"])]
         if row["method"]=="alloc_spline":
             values=self.spline_values(*values)
         if row["method"]=="mesh_create_ngon":
@@ -524,6 +533,11 @@ class ExternalSession:
             value=list(result[0].values)
             if codec=="index_buffer" and any(type(i) is not int or not 0<=i<=MAX_INDEX for i in value):raise RuntimeError("native mesh index bounds")
             if codec=="real_buffer" and any(type(x) is not float or not math.isfinite(x) for x in value):raise RuntimeError("native mesh coordinate bounds")
+        elif row["method"]=="scene_camera":
+            if len(result)!=1 or type(result[0]) is not ResourceArgument or not 0<=result[0].id<=9999:
+                raise RuntimeError("invalid document camera receipt")
+            value=self.namespace+":e"+str(result[0].id) if result[0].id else None
+        elif codec=="key_change":value=curve_values.receipt(result,values)
         elif codec=="curve_page":value=curve_values.decode(result,*values)
         elif codec=="description":
             selector=args["arguments"][0]

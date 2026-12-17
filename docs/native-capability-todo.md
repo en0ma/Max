@@ -21,12 +21,17 @@ Reviewed the 263 commits from `6d900cf` through `57b1471`. The persistent sessio
 
 - [x] **Numeric animation**. Project const CTrack curve reads into pages of exact key and handle times, values and interpolation. Accept rational seconds, explicit interpolation and optional spline handles for new object keys. Verify prior keys and refuse publication on failed verification. See [native observer tests](../tests/native/curve_observation_test.cpp) and [transport tests](../tests/cinema4d/test_curve_values.py).
 
+- [x] **Reversible key changes**. Compare an exact key snapshot before changing value, interpolation or tangent offsets at the same time. Verify the complete numeric curve and return both keys. [Observer tests](../tests/native/curve_observation_test.cpp) exercise stale expectations, inverse edits and neighboring key changes.
+- [x] **Animation channels**. Resolve RGB and XYZ components for object and material owners using the live parent type and CheckDescID. The [transport tests](../tests/cinema4d/test_curve_values.py) cover component selectors.
+- [x] **Camera selection**. Bind the document render view to an in-scope camera or the editor camera. Validate camera identity before publication and after reopening. [Native fixture](../tests/native/scene_camera_test.cpp) covers switching, foreign cameras and mismatched selections.
+- [x] **Lighting list transport**. Exercise light inclusion/exclusion membership through the existing description and flagged-link codecs in [offline tests](../tests/cinema4d/test_curve_values.py).
+
 ## Open work in priority order
 
 1. [ ] **Property metadata**. Investigate plugin-specific non-string cycle entries and symbolic cycle identifiers. Keep unsupported values opaque.
 2. [ ] **Shared bindings**. Use the private SDK coverage report to prioritize missing receiver resolvers, owned and borrowed arguments, compound returns and counted arrays. Add declaration, link and stale-lease fixtures for each family.
-3. [ ] **Animation**. Add reversible replacement of existing keys, color and non-object channels, and typed data-key observation. Preserve untouched keys and reject stale leases.
-4. [ ] **Camera and lighting**. Resolve the document render view and active camera through scoped references. Verify switching and restoring camera links. Cover light inclusion lists, shader links and renderer-specific settings through general property codecs.
+3. [ ] **Animation**. Extend numeric animation to tag and shader owners and add typed data-key observation, retiming and deletion. Preserve untouched keys and reject stale leases.
+4. [ ] **Camera and lighting**. Cover camera switching by take, light shader links and renderer-specific settings through general property codecs.
 5. [ ] **Modeling**. Extend verified writes to spline segments and tangents on existing objects. Cover component and attribute editing on large tagged meshes. Review unbound public command candidates against documented operation and selection contracts.
 6. [ ] **Materials and nodes**. Extend graph value codecs beyond real defaults, graph asset discovery and transactional disconnect with exact port ownership and rollback.
 7. [ ] **Procedural scenes and rigging**. Generalize dependency traversal to effector and field lists, instance arrays, joints, weights and constraints. Test invalid cycles, shared references and remapping.

@@ -157,7 +157,7 @@ The names below refer to existing registry entries. Resolve their canonical IDs 
 - A cycle group backed by a nested container can be opened by appending its row index to `group`, an array of up to eight indices. Empty strings are reported as separators. Unknown entries and groups preserve their numeric IDs. Only use candidate option IDs after checking the current property metadata.
 - For a known resource name, use `["ident:ID_BASEOBJECT_REL_POSITION",0]`. Use the returned path with `parameter_get` and `parameter_set`. A name must match exactly one supported visible row. Resource availability depends on the receiver and its live description.
 - To inspect a property before editing it, call `description_at` with `[{"metadata":"<returned path>"},0]`. The owner resolves that exact path again on the current receiver. A missing or hidden path returns null. The result includes the SDK data type, unit and animation mode IDs, current enablement, declared editability, minimum, maximum, exclusivity, step and ordered cycle IDs. Absent metadata is null. Limits and step may be scalars or XYZ arrays. The projection rejects duplicate cycle IDs and responses exceeding 4,096 numeric entries. Cycle IDs describe the container, including potential separators. Always check the actual write receipt.
-- For a camera move, pass `{"path":"<returned vector path>","component":"x"}` as the single argument to `alloc_track`. Insert the lease with `insert_track`, then use `track_add_key` with an integer frame and finite value. Reacquire the track after each write using `first_track`, `next_track` and `track_description`. This supports real axes of top-level animatable object vectors. It does not expand the deformer evaluation policy.
+- For a camera move, pass `{"path":"<returned vector path>","component":"x"}` as the single argument to `alloc_track`. Insert the lease with `insert_track`, then use `track_add_key` with an integer frame and finite value. Reacquire the track after each write using `first_track`, `next_track` and `track_description`. This supports real components of top-level animatable object and material vectors and colors. It does not expand the deformer evaluation policy.
 - For a profile with a cutout, pass the following arguments to `alloc_spline` and insert the returned lease under an Extrude generator. Each segment consumes consecutive points. Do not repeat a closing point.
 
 ```json
@@ -207,4 +207,20 @@ The existing `CCurve::AddKey` binding accepts an integer frame or rational secon
   "right":{"time":{"numerator":1,"denominator":96},"value":2}}]
 ```
 
-Handles are optional as a pair and only apply to spline interpolation. Reacquire the lease after insertion. Existing times cannot be overwritten. A change to any previously observed key, including automatic tangent changes, fails verification and prevents saving that worker's copy.
+Handles are optional as a pair and only apply to spline interpolation. Reacquire the lease after insertion. Insertion rejects existing times. A change to any previously observed key, including automatic tangent changes, fails verification and prevents saving that worker's copy.
+
+### Replacing numeric keys
+
+Use the existing object or material as the track owner. Pass `x`, `y` or `z` for vector components and `r`, `g` or `b` for color components. The SDK must resolve the requested component as an animatable parent with a real-valued channel.
+
+1. Read a page with `track_curve` and copy the complete target key into `before`.
+2. Make a separate copy called `after`. Change its value, interpolation or tangent offsets. Keep its exact time. The `track_set_key` binding accepts `[before, after]` on the track lease. The owner rejects a stale key before writing and verifies the whole observed numeric curve afterwards.
+3. Store the returned pair. To undo, reacquire the same track and pass `[receipt.after, receipt.before]`. The inverse is conditional on the target still matching the receipt. A failed post-write verification prevents publication of the worker's copy.
+
+This operation supports numeric keys with values and tangent offsets bounded to ±1e9. It preserves key times and uses the existing snapshot tolerance for floating-point observations. Changes to SDK-specific key flags outside the snapshot are unverified.
+
+### Render view and lighting
+
+Use `scene_camera` on the external document with no arguments and retain the returned resource ID or null. Pass a live camera ID to `set_scene_camera`, then restore the saved selection with the same operation. Null selects the editor camera. The native owner resolves the render view for each operation and checks the selected logical camera after reopening an authored copy. Switch away from a camera before removing it or its parent hierarchy.
+
+For a [standard light](https://developers.maxon.net/docs/cpp/2027_0_0/page_resource_olight.html), inspect `ident:LIGHT_EXCLUSION_MODE` and `ident:LIGHT_EXCLUSION_LIST` with `description_at`. Use live cycle values for the mode. Read the list with `parameter_get`, retain its flag count and defaults, edit the ordered items and write the complete flagged-link value through `parameter_set`. The shared codec supports up to eight distinct object references. Lists with opaque item data permit only flag changes on unchanged membership.

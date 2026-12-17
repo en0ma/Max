@@ -350,6 +350,7 @@ public:
 #endif
 #include "omni_external_parameters.h"
 #include "omni_modeling_bulk.h"
+#include "omni_scene_camera.h"
 #include "omni_external_structure.h"
 #include "omni_external_simulation.h"
 #include "omni_external_nested_lists.h"
@@ -367,6 +368,7 @@ class Owner {
     GraphOwner graphs;
     ParameterOwner parameters;
     StructureOwner structure;
+    SceneCamera camera;
     TagOwner tags;
     NestedLists nested;
     modeling::Owner modeling_owner;
@@ -439,7 +441,7 @@ class Owner {
         if(saved||evaluated()||!cache_changed||!tags.baked()||structure.pending()||tags.pending()||nested.pending()||!tags.verify_caches(scope))return false;
         Observation before;
         Observation after;
-        if(!before.collect(doc,scope)||!graphs.verify(scope)||!parameters.verify(scope)||!modeling_owner.verify(scope))return false;
+        if(!before.collect(doc,scope)||!graphs.verify(scope)||!parameters.verify(scope)||!modeling_owner.verify(scope)||!camera.verify(doc,scope))return false;
         const auto temp=directory/"cache-staged.c4d";
         const auto target=directory/"external-cached.c4d";
         if(fs::exists(temp)||fs::is_symlink(temp)||fs::exists(target)||fs::is_symlink(target))return false;
@@ -452,9 +454,9 @@ class Owner {
         Scope check;
         if(!check.collect(loaded)||!check.align(scope)||!after.collect(loaded,check)||!before.equal(after)||
             doc->GetMinTime()!=loaded->GetMinTime()||doc->GetMaxTime()!=loaded->GetMaxTime()||
-            !tags.verify_caches(check)||!graphs.verify(check)||!parameters.verify(check)||!modeling_owner.verify(check))return false;
+            !tags.verify_caches(check)||!graphs.verify(check)||!parameters.verify(check)||!modeling_owner.verify(check)||!camera.verify(loaded,check))return false;
         Scope live;
-        if(!live.collect(doc,&scope)||!live.same_members(scope)||!tags.verify_caches(live))return false;
+        if(!live.collect(doc,&scope)||!live.same_members(scope)||!tags.verify_caches(live)||!camera.verify(doc,live))return false;
         std::vector<double> expected;
         std::vector<double> actual;
         if(!tags.observe_cached_playback(doc,live,expected)||!tags.observe_cached_playback(loaded,check,actual)||
@@ -465,7 +467,7 @@ class Owner {
         Observation before;
         Observation after;
         Observation current;
-        if(saved||cache_changed||structure.pending()||tags.pending()||nested.pending()||!before.collect(doc,scope)||!graphs.verify(scope)||!parameters.verify(scope)||!modeling_owner.verify(scope))return false;
+        if(saved||cache_changed||structure.pending()||tags.pending()||nested.pending()||!before.collect(doc,scope)||!graphs.verify(scope)||!parameters.verify(scope)||!modeling_owner.verify(scope)||!camera.verify(doc,scope))return false;
         const auto temp=directory/"external-staged.c4d";
         const auto target=directory/"external-result.c4d";
         if(fs::exists(temp)||fs::is_symlink(temp)||fs::exists(target)||fs::is_symlink(target))return false;
@@ -475,10 +477,10 @@ class Owner {
         auto* loaded=LoadDocument(path,SCENEFILTER::OBJECTS|SCENEFILTER::MATERIALS,nullptr);
         if(!loaded)return false;
         Scope reloaded;
-        const bool same=reloaded.collect(loaded)&&reloaded.align(scope)&&after.collect(loaded,reloaded)&&before.equal(after)&&graphs.verify(reloaded)&&parameters.verify(reloaded)&&modeling_owner.verify(reloaded);
+        const bool same=reloaded.collect(loaded)&&reloaded.align(scope)&&after.collect(loaded,reloaded)&&before.equal(after)&&graphs.verify(reloaded)&&parameters.verify(reloaded)&&modeling_owner.verify(reloaded)&&camera.verify(loaded,reloaded);
         BaseDocument::Free(loaded);
         Scope live;
-        if(!same||!live.collect(doc,&initial)||!initial.same_members(live)||!current.collect(doc,live)||!before.equal(current)||!graphs.verify(live)||!parameters.verify(live)||!modeling_owner.verify(live))return false;
+        if(!same||!live.collect(doc,&initial)||!initial.same_members(live)||!current.collect(doc,live)||!before.equal(current)||!graphs.verify(live)||!parameters.verify(live)||!modeling_owner.verify(live)||!camera.verify(doc,live))return false;
         fs::rename(temp,target);saved=true;return true;
     }
 public:
@@ -561,10 +563,10 @@ public:
                 return modeling::convert(doc,scope,r,out,structure,invalidate);
             return modeling_owner.invoke(doc,scope,r,out,invalidate,method);
         }
-        if(method==Method::track_add_key){
+        if(method==Method::track_add_key||method==Method::track_set_key){
             if(evaluated()||cache_changed||structure.pending()||tags.pending())return Status::invalid_arguments;
             tags.invalidate();
-            const auto status=nested.add_key(scope,r,out,graphs);
+            const auto status=nested.edit_key(scope,r,out,graphs,method==Method::track_set_key);
             // Do not publish a document if a key edit could not be verified.
             if(status==Status::failed)ready=false;
             return status;
@@ -618,6 +620,24 @@ public:
            method==Method::graph_child_at||method==Method::graph_connectable||method==Method::graph_connect||
            method==Method::graph_wires||method==Method::graph_create_empty||method==Method::graph_asset_at||
            method==Method::graph_add_child||method==Method::graph_remove||method==Method::graph_group)return graphs.invoke(scope,method,r,out);
+        if(method==Method::scene_camera||method==Method::set_scene_camera){
+            if(r.receiver!=document_receiver)return Status::invalid_receiver;
+            std::uint32_t id=0;
+            if(method==Method::scene_camera){
+                if(r.count)return Status::invalid_arguments;
+                if(!SceneCamera::read(doc,scope,id))return Status::failed;
+                out=ResourceValue{id};
+                return Status::ok;
+            }
+            if(evaluated()||cache_changed||r.count!=1)return Status::invalid_arguments;
+            if(valid_arg<ResourceValue>(r.arguments[0]))id=std::get<ResourceValue>(r.arguments[0]).id;
+            else if(!valid_arg<native_call::NullValue>(r.arguments[0]))return Status::invalid_arguments;
+            tags.invalidate();nested.invalidate();graphs.invalidate();
+            const auto status=camera.set(doc,scope,id);
+            if(status==Status::failed)ready=false;
+            if(status==Status::ok)out=VoidValue{};
+            return status;
+        }
         const bool document=method==Method::first_object||method==Method::first_material||
             method==Method::save_copy||method==Method::get_time||method==Method::set_time||method==Method::get_fps||
             method==Method::evaluate||method==Method::polygonize;

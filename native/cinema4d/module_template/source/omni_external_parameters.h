@@ -373,12 +373,12 @@ public:
     // Resolve the parent again and let the host complete the channel ID.
     static bool component_track(BaseList2D* node,const std::string& path,Int32 axis,DescID& complete){
         DescID parent;
-        if(axis<0||axis>2||!track_description(node,path,parent)||parent.GetDepth()!=1||
-           parent[0].dtype!=DTYPE_VECTOR)return false;
+        if(axis<0||axis>5||!track_description(node,path,parent)||parent.GetDepth()!=1||
+           parent[0].dtype!=(axis<3?DTYPE_VECTOR:DTYPE_COLOR))return false;
         omni::DescriptionGuard guard;
         AutoAlloc<AtomArray> objects;
         if(!guard.desc||!objects||!node->GetDescription(guard.desc,DESCFLAGS_DESC::NONE))return false;
-        const Int32 axes[]={VECTOR_X,VECTOR_Y,VECTOR_Z};
+        const Int32 axes[]={VECTOR_X,VECTOR_Y,VECTOR_Z,COLOR_R,COLOR_G,COLOR_B};
         DescID requested=parent;
         requested.PushId(DescLevel(axes[axis]));
         if(!guard.desc->CheckDescID(requested,objects,&complete)||complete.GetDepth()!=2||
@@ -391,10 +391,12 @@ public:
     static bool real_track(BaseList2D* node,const DescID& id){
         DescID live;
         if(id.GetDepth()==1)return id[0].dtype==DTYPE_REAL&&track_description(node,path_for(id),live)&&live==id;
-        if(id.GetDepth()!=2||id[0].dtype!=DTYPE_VECTOR||id[1].dtype!=DTYPE_REAL)return false;
+        if(id.GetDepth()!=2||(id[0].dtype!=DTYPE_VECTOR&&id[0].dtype!=DTYPE_COLOR)||id[1].dtype!=DTYPE_REAL)return false;
         DescID parent;
         parent.PushId(id[0]);
-        const Int32 axis=id[1].id==VECTOR_X?0:id[1].id==VECTOR_Y?1:id[1].id==VECTOR_Z?2:-1;
+        const Int32 axis=id[0].dtype==DTYPE_COLOR?
+            (id[1].id==COLOR_R?3:id[1].id==COLOR_G?4:id[1].id==COLOR_B?5:-1):
+            (id[1].id==VECTOR_X?0:id[1].id==VECTOR_Y?1:id[1].id==VECTOR_Z?2:-1);
         return component_track(node,path_for(parent),axis,live)&&live==id;
     }
     static Status describe_tag(BaseTag* tag,const typed_wire::Request& r,Result& out){return describe(tag,r,out,tag->GetType()==Trigidbody);}

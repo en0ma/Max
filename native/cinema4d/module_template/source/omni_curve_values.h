@@ -96,3 +96,58 @@ struct Insertion {
     }
 };
 }
+
+namespace omni::curve_observation {
+// Compare the exact observed key, including handles, before touching a curve.
+struct Replacement {
+    std::size_t index=0;
+    Key desired;
+    native_call::RealBuffer requested;
+    static bool decode(const native_call::RealBuffer& buffer,Key& key){
+        const auto& v=buffer.values;
+        if(v.size()!=10||!native_call::valid_buffer(buffer)||std::abs(v[2])>1e9||
+           std::abs(v[6])>1e9||std::abs(v[9])>1e9||v[4]>0||v[7]<0)return false;
+        if(!native_call::valid_time({v[0],v[1]})||!native_call::valid_time({v[4],v[5]})||
+           !native_call::valid_time({v[7],v[8]}))return false;
+        if(v[3]!=0&&v[3]!=1&&v[3]!=2)return false;
+        key.interpolation=static_cast<Int32>(v[3]==0?CINTERPOLATION::SPLINE:
+            v[3]==1?CINTERPOLATION::LINEAR:CINTERPOLATION::STEP);
+        key.time=BaseTime(v[0],v[1]);key.value=v[2];
+        key.left=BaseTime(v[4],v[5]);key.left_value=v[6];
+        key.right=BaseTime(v[7],v[8]);key.right_value=v[9];
+        return true;
+    }
+    bool prepare(const Track& prior,const native_call::RealBuffer& expected,const native_call::RealBuffer& change){
+        Key original;
+        if(!decode(expected,original)||!decode(change,desired)||expected.values==change.values||
+           expected.values[0]!=change.values[0]||expected.values[1]!=change.values[1])return false;
+        requested=change;
+        index=prior.keys.size();
+        for(std::size_t i=0;i<prior.keys.size();++i)if(prior.keys[i].time==original.time){
+            if(index!=prior.keys.size())return false;
+            index=i;
+        }
+        native_call::RealBuffer current;
+        return index<prior.keys.size()&&page(prior,static_cast<Int32>(index),1,current)&&
+            std::equal(expected.values.begin(),expected.values.end(),current.values.begin()+6);
+    }
+    bool verify(const Track& prior,const Track& live,native_call::RealBuffer& receipt)const{
+        if(index>=prior.keys.size())return false;
+        Track expected=prior;
+        expected.keys[index]=desired;
+        if(!expected.equal(live))return false;
+        native_call::RealBuffer before,after;
+        if(!page(prior,static_cast<Int32>(index),1,before)||!page(live,static_cast<Int32>(index),1,after)||
+           before.values==after.values)return false;
+        for(std::size_t i=0;i<10;++i){
+            const auto actual=after.values[6+i];
+            if(i==2||i==6||i==9){
+                if(std::abs(actual)>1e9||std::abs(requested.values[i]-actual)>std::max(1e-7,1e-12*std::abs(actual)))return false;
+            }else if(requested.values[i]!=actual)return false;
+        }
+        receipt.values.assign(before.values.begin()+6,before.values.end());
+        receipt.values.insert(receipt.values.end(),after.values.begin()+6,after.values.end());
+        return true;
+    }
+};
+}

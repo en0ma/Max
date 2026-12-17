@@ -154,7 +154,15 @@ public:
             std::vector<std::uint32_t> removed{e->id};
             for(const auto& item:before.entries)
                 if(item.parent&&std::find(removed.begin(),removed.end(),item.parent)!=removed.end())removed.push_back(item.id);
-            for(auto id:removed)if(graphs.references(id)||parameters.references(id))return Status::invalid_arguments;
+            std::uint32_t active_camera=0;
+            for(auto id:removed){
+                const auto* candidate=before.get(id);
+                if(candidate&&candidate->object&&candidate->object->GetType()==Ocamera){
+                    if(!SceneCamera::read(doc,before,active_camera))return Status::failed;
+                    break;
+                }
+            }
+            for(auto id:removed)if(id==active_camera||graphs.references(id)||parameters.references(id))return Status::invalid_arguments;
             graphs.invalidate();
             e->node->Remove();
             Scope after;

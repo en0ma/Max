@@ -21,6 +21,9 @@ def schemas(arguments,results,time):
     integer={"type":"integer"}
     tangent=record(time=time,value={"type":"number"})
     key=record(time=time,value={"type":"number"},interpolation={"enum":list(MODES)},left=tangent,right=tangent)
+    bounded=record(time=time,value=number,interpolation={"enum":list(MODES)},left=timing,right=timing)
+    arguments["numeric_key"]=bounded
+    results["key_change"]=record(before=key,after=key)
     results["curve_page"]=record(count=integer,next_offset={"type":["integer","null"]},before=integer,after=integer,
         evaluation=integer,curve_present={"type":"boolean"},keys={"type":"array","items":key,"maxItems":PAGE})
 
@@ -83,3 +86,36 @@ def decode(result,offset,size):
     end=start+len(keys)
     return dict(count=count,next_offset=end if end<count else None,before=before,after=after,evaluation=evaluation,
                 curve_present=bool(present),keys=keys)
+
+def key_buffer(key):
+    if type(key) is not dict or key.keys()!={"time","value","interpolation","left","right"}:
+        raise ValueError("expected complete numeric key")
+    mode=key["interpolation"]
+    if mode not in MODES:raise ValueError("invalid interpolation")
+    at=rational(key["time"])
+    data=[at.numerator,at.denominator,number(key["value"]),MODES.index(mode)]
+    for side in ("left","right"):
+        h=key[side]
+        if type(h) is not dict or h.keys()!={"time","value"}:raise ValueError("invalid key tangent")
+        t=rational(h["time"])
+        if (side=="left" and t.numerator>0) or (side=="right" and t.numerator<0):raise ValueError("invalid tangent direction")
+        data.extend((t.numerator,t.denominator,number(h["value"])))
+    return RealBufferArgument(tuple(map(float,data)))
+
+def replacement(before,after):
+    prior,desired=key_buffer(before),key_buffer(after)
+    if prior.values[:2]!=desired.values[:2] or prior==desired:raise ValueError("expected a changed key at the same time")
+    return [prior,desired]
+
+def receipt(result,args):
+    if len(result)!=1 or type(result[0]) is not RealBufferArgument or len(result[0].values)!=20:
+        raise RuntimeError("key replacement receipt")
+    def unpack(values):
+        return decode([RealBufferArgument((1.,0.,1.,0.,0.,0.,*values))],0,1)["keys"][0]
+    old,new=result[0].values[:10],result[0].values[10:]
+    if old!=args[0].values or old==new:raise RuntimeError("key replacement precondition")
+    for i,(wanted,actual) in enumerate(zip(args[1].values,new)):
+        if i in (2,6,9):
+            if not math.isclose(wanted,actual,abs_tol=1e-7,rel_tol=1e-12):raise RuntimeError("key value mismatch")
+        elif wanted!=actual:raise RuntimeError("key structure mismatch")
+    return {"before":unpack(old),"after":unpack(new)}

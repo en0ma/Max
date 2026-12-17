@@ -15,6 +15,8 @@ OBJECT_TYPES=(
 )
 
 SPECS = [
+{"method":"scene_camera","signature":"BaseDraw::GetSceneCamera(BaseDocument*) const -> BaseObject*","receiver":"document","effect":"read","args":[],"result":"resource"},
+{"method":"set_scene_camera","signature":"BaseDraw::SetSceneCamera(BaseObject*,Bool) -> void","receiver":"document","effect":"write","args":["element_or_null"],"result":"void"},
   {
     "method": "first_object",
     "signature": "BaseDocument::GetFirstObject() const -> BaseObject*",
@@ -219,6 +221,7 @@ SPECS = [
 {"method":"first_track","signature":"BaseList2D::GetFirstCTrack() const -> const CTrack*","receiver":"element","effect":"read","args":[],"result":"resource"},
 {"method":"next_track","signature":"CTrack::GetNext() const -> CTrack*","receiver":"track","effect":"read","args":[],"result":"resource"},
 {"method":"track_curve","signature":"CTrack::GetCurve(CCURVE) const -> const CCurve*","receiver":"track","effect":"read","args":["key_offset","key_count"],"result":"curve_page"},
+{"method":"track_set_key","signature":"CKey::SetValue(CCurve*,Float) -> void","receiver":"track","effect":"write","args":["numeric_key","numeric_key"],"result":"key_change"},
 {"method":"track_add_key","signature":"CCurve::AddKey(const BaseTime&,Int32*,Bool,Bool) -> CKey*","receiver":"track","effect":"write","args":["key_frame","key_value"],"result":"real"},
 {"method":"track_description","signature":"CTrack::GetDescriptionID() const -> const DescID&","receiver":"track","effect":"read","args":[],"result":"text"},
 {"method":"shader_down","signature":"BaseShader::GetDown() -> BaseShader*","receiver":"shader","effect":"read","args":[],"result":"resource"},
