@@ -46,7 +46,12 @@ SELECTION = {"type":"array","items":INDEX,"maxItems":BULK_LIMIT,"uniqueItems":Tr
 PAGED_SELECTION = {"type":"object","properties":{
     "count":{"type":"integer","minimum":BULK_LIMIT+1,"maximum":MAX_INDEX},"mode":COMPONENT},
     "required":["count","mode"],"additionalProperties":False}
-ARG.update({"component_mode":COMPONENT,"selection_page_size":{"type":"integer","minimum":1,"maximum":BULK_LIMIT-1}})
+ARG.update({"point_loop":{**SELECTION,"minItems":3},"component_mode":COMPONENT,"selection_page_size":{"type":"integer","minimum":1,"maximum":BULK_LIMIT-1}})
+PROJECTIONS=("TEXTURETAG_PROJECTION_FLAT","TEXTURETAG_PROJECTION_CUBIC",
+             "TEXTURETAG_PROJECTION_CYLINDRICAL","TEXTURETAG_PROJECTION_SPHERICAL")
+ARG.update({"texture_projection":{"type":"string","enum":list(PROJECTIONS)},
+            "projection_scale":{"type":"array","minItems":3,"maxItems":3,
+                                "items":{"type":"number","minimum":1e-6,"maximum":1e7}}})
 ARG.update({"mesh_offset":INDEX,"mesh_slice_count":{"type":"integer","minimum":1,"maximum":4096}})
 ARG.update({"mesh_write_coordinates":{"type":"array","minItems":3,"maxItems":4095,"items":{"type":"number","minimum":-1e7,"maximum":1e7}}})
 MESH_BUDGET = 2*1024*1024
@@ -61,7 +66,9 @@ ARG.update({"mesh_points":{"type":"integer","minimum":3,"maximum":MAX_POINTS},
 ARG.update({"modeling_symbol":{"type":"string","enum":list(COMMANDS)},
     "modeling_mode":{"type":"string","enum":["all",*COMPONENT_MODES]},
     "modeling_selection":{"oneOf":[SELECTION,{"const":"current"}]},
-    "modeling_settings":{"type":"object","additionalProperties":{"anyOf":[{"type":["boolean","integer","number","string"]},{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}}]}}})
+    "modeling_settings":{"type":"object","additionalProperties":{"anyOf":[{"type":["boolean","integer","number","string"]},{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}},
+        {"type":"array","maxItems":32,"items":{"type":"array","minItems":2,"maxItems":2,
+            "items":{"type":"number","minimum":0,"maximum":1}}}]}}})
 RESULT={"plugin_type":{"type":["integer","null"]},"description":{"oneOf":[{"type":"null"},{"type":"object","properties":{"path":{"type":"string"},"label":{"type":"string"}},"required":["path","label"],"additionalProperties":False}]},
         "parameter_value":PARAMETER_VALUE,"optional_text":{"type":["string","null"]},"text":{"type":"string"},"int32":{"type":"integer"},"resource":{"type":["string","null"]},
         "void":{"type":"null"},"vector":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
@@ -122,6 +129,13 @@ class ExternalSession:
             if row["method"]=="mesh_selection_slice":
                 row["result_projection"]="Live selection count and up to 4095 selected indices from a zero-based selection offset. Read consecutive pages before any mutation."
                 row["execution_constraint"]="Use a component mode. Edge IDs are unique representative half-edges. N-gon groups must be wholly selected or unselected."
+            if row["method"]=="mesh_create_ngon":
+                row["execution_constraint"]="One ordered loop of 3 to 4096 distinct current point indices. Do not repeat the first point."
+                row["result_projection"]="Verified native commit. Read mesh_group_slice again for current group indices."
+                row["verification_scope"]="Exact point positions, original face and group membership, and the requested oriented boundary"
+            if row["method"]=="mesh_project_uv":
+                row["execution_constraint"]="Native texture projection, local position, rotation in radians, and positive scale. Static mesh with at most one UVW tag and no pins."
+                row["verification_scope"]="Finite nondegenerate UVs, unchanged geometry, preserved non-UV tags and reload comparison"
             if row["method"]=="mesh_weld_points":
                 row["execution_constraint"]="Two distinct point indices in source, destination order on a static untagged mesh"
                 row["verification_scope"]="Destination position, unaffected points and every surviving oriented face"
@@ -207,6 +221,12 @@ class ExternalSession:
                     or not 0<=offset<=MAX_INDEX or type(size) is not int or not 1<=size<BULK_LIMIT):
                 raise ValueError("native selection page bounds")
             return ident,args
+        if row["method"]=="mesh_create_ngon":
+            loop=values[0]
+            if (type(loop) is not list or not 3<=len(loop)<=BULK_LIMIT or
+                    any(type(x) is not int or not 0<=x<=MAX_INDEX for x in loop) or len(set(loop))!=len(loop)):
+                raise ValueError("ordered loop of distinct point indices required")
+            return ident,args
         if row["method"]=="mesh_weld_points":
             if any(type(x) is not int or not 0<=x<=MAX_INDEX for x in values) or values[0]==values[1]:
                 raise ValueError("two distinct point indices required")
@@ -233,6 +253,8 @@ class ExternalSession:
             elif k=="tag_or_null":
                 if v is not None:self.receiver({"receiver":"tag"},v)
                 valid=True
+            elif k=="texture_projection":valid=type(v) is str and v in PROJECTIONS
+            elif k=="projection_scale":valid=type(v) is list and len(v)==3 and all(type(x) in (int,float) and 1e-6<=x<=1e7 for x in v)
             elif k=="object_type":valid=(type(v) is str and v in OBJECT_TYPES) or (type(v) is int and 1<=v<2**31)
             elif k=="positive_int32":valid=type(v) is int and 1<=v<2**31
             elif k=="detached_ref":self.detached(v);valid=True
@@ -353,6 +375,8 @@ class ExternalSession:
     def invoke(self,ident,args):
         ident,args=self.prepare(ident,args);row=self.rows[ident]
         values=[self.encode_scoped_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"tag"},v)) if k=="tag_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"shader"},v)) if k in ("shader_or_null","shader_ref") and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
+        if row["method"]=="mesh_create_ngon":
+            values=[IndexBufferArgument(tuple(values[0]))]
         if row["method"]=="mesh_point_write":
             values=self.point_write_values(*args["arguments"])
         if row["method"]=="modeling_command":

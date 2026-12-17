@@ -220,6 +220,8 @@ SPECS = [
 {"method":"resize_polygon","signature":"PolygonObject::ResizeObject(Int32,Int32) -> Bool","receiver":"object","effect":"write","args":["mesh_points","mesh_faces","mesh_coordinates","mesh_indices"],"result":"bool"},
 {"method":"mesh_point_count","signature":"PointObject::GetPointCount() const -> Int32","receiver":"object","effect":"read","args":[],"result":"int32"},
 {"method":"mesh_face_count","signature":"PolygonObject::GetPolygonCount() const -> Int32","receiver":"object","effect":"read","args":[],"result":"int32"},
+{"method":"mesh_create_ngon","signature":"Modeling::CreateNgon(C4DAtom*,Int32*,Int32,Int32) -> Int32","receiver":"object","effect":"write","args":["point_loop"],"result":"bool"},
+{"method":"mesh_project_uv","signature":"GenerateUVW(const BaseObject*,const Matrix&,const TextureTag*,const Matrix&,BaseView*) -> UVWTag*","receiver":"object","effect":"write","args":["texture_projection","vector","vector","projection_scale"],"result":"bool"},
 {"method":"mesh_weld_points","signature":"Modeling::WeldPoints(C4DAtom*,Int32,Int32) -> Bool","receiver":"object","effect":"write","args":["mesh_offset","mesh_offset"],"result":"bool"},
 {"method":"mesh_uv_slice","signature":"UVWTag::Get(ConstUVWHandle,Int32,UVWStruct&) static -> void","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"real_buffer"},
 {"method":"mesh_point_slice","signature":"PointObject::GetPointR() const -> const Vector*","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"real_buffer"},

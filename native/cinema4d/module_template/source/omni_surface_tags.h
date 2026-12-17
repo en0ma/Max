@@ -1,6 +1,57 @@
 #pragma once
 #include "omni_tagged_triangulation.h"
+#if __has_include("description/ttexture.h")
+#include "description/ttexture.h"
+#else
+#include "c4d_objects/description/ttexture.h"
+#endif
 namespace omni::external::modeling {
+class TextureProjection {
+    Int32 type=0;
+    Vector transform[3];
+public:
+    bool prepare(const typed_wire::Request& r){
+        if(r.count!=4||!valid_arg<TextValue>(r.arguments[0]))return false;
+        const auto& symbol=std::get<TextValue>(r.arguments[0]).value;
+        if(symbol=="TEXTURETAG_PROJECTION_FLAT")type=TEXTURETAG_PROJECTION_FLAT;
+        else if(symbol=="TEXTURETAG_PROJECTION_CUBIC")type=TEXTURETAG_PROJECTION_CUBIC;
+        else if(symbol=="TEXTURETAG_PROJECTION_CYLINDRICAL")type=TEXTURETAG_PROJECTION_CYLINDRICAL;
+        else if(symbol=="TEXTURETAG_PROJECTION_SPHERICAL")type=TEXTURETAG_PROJECTION_SPHERICAL;
+        else return false;
+        for(unsigned i=0;i<3;++i){
+            if(!valid_arg<VectorValue>(r.arguments[i+1]))return false;
+            const auto& v=std::get<VectorValue>(r.arguments[i+1]);
+            for(auto x:v)if(!std::isfinite(x)||std::abs(x)>1e7||(i==2&&x<1e-6))return false;
+            transform[i]=Vector(v[0],v[1],v[2]);
+        }
+        return true;
+    }
+    bool apply(PolygonObject* mesh)const{
+        OwnedResource<TextureTag,TextureTag::Free> texture(TextureTag::Alloc());
+        DescID id;id.PushId(DescLevel(TEXTURETAG_PROJECTION));
+        if(!texture||!texture.get()->SetParameter(id,GeData(type),DESCFLAGS_SET::NONE))return false;
+        texture.get()->SetPos(transform[0]);
+        texture.get()->SetRot(transform[1]);
+        texture.get()->SetScale(transform[2]);
+        const auto matrix=mesh->GetMg();
+        OwnedResource<UVWTag,UVWTag::Free> projected(GenerateUVW(mesh,matrix,texture.get(),matrix,nullptr));
+        if(!projected||projected.get()->GetDataCount()!=mesh->GetPolygonCount())return false;
+        auto* current=static_cast<UVWTag*>(mesh->GetTag(Tuvw));
+        if(current){
+            const auto src=projected.get()->GetDataAddressR();
+            const auto dst=current->GetDataAddressW();
+            if(!src||!dst)return false;
+            for(Int32 i=0;i<mesh->GetPolygonCount();++i)UVWTag::Copy(dst,i,src,i);
+        }else{
+            auto* tag=projected.release();
+            mesh->InsertTag(tag);
+            if(tag->GetObject()!=mesh)return false;
+        }
+        mesh->Message(MSG_UPDATE);
+        return true;
+    }
+};
+
 // Disconnect and Reverse Normals retain polygon slots. UV operations retain
 // geometry as well. Track each authored value by its original corner/point.
 class SurfaceTags {
@@ -34,7 +85,7 @@ public:
             if(++uv_count>1||std::find(t.pins.begin(),t.pins.end(),true)!=t.pins.end())return false;
         }
         create=uv_count==0;
-        return !create||(command.id==MCOMMAND_AUTOMATICUV&&tags.size()<16&&
+        return !create||((command.id==MCOMMAND_AUTOMATICUV||command.name=="GenerateUVW")&&tags.size()<16&&
             faces.size()<=mesh_topology::observation_limit/16);
     }
     bool initialize(PolygonObject* mesh)const{

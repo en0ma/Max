@@ -21,7 +21,7 @@ ENUM_VALUES={
     "MDATA_KNIFEPLANE_MODE":("MDATA_KNIFEPLANE_MODE_ALL", "MDATA_KNIFEPLANE_MODE_SPLIT"),
     "MDATA_BEVEL_MASTER_MODE":("MDATA_BEVEL_MASTER_MODE_CHAMFER","MDATA_BEVEL_MASTER_MODE_SOLID",),
     "MDATA_BEVEL_OFFSET_MODE":("MDATA_BEVEL_OFFSET_MODE_FIXED", "MDATA_BEVEL_OFFSET_MODE_RADIAL", "MDATA_BEVEL_OFFSET_MODE_PROPORTIONAL"),
-    "MDATA_BEVEL_SHAPING_MODE":("MDATA_BEVEL_SHAPING_MODE_ROUND",),
+    "MDATA_BEVEL_SHAPING_MODE":("MDATA_BEVEL_SHAPING_MODE_ROUND","MDATA_BEVEL_SHAPING_MODE_USER"),
     "MDATA_BEVEL_MITERING":("MDATA_BEVEL_MITERING_DEFAULT", "MDATA_BEVEL_MITERING_UNIFORM", "MDATA_BEVEL_MITERING_RADIAL", "MDATA_BEVEL_MITERING_PATCH"),
     "MDATA_BEVEL_CORNER_ENDING":("MDATA_BEVEL_CORNER_ENDING_DEFAULT", "MDATA_BEVEL_CORNER_ENDING_EXTEND", "MDATA_BEVEL_CORNER_ENDING_INSET"),
     "MDATA_BEVEL_PROUNDING_TYPE":("MDATA_BEVEL_PROUNDING_TYPE_FLAT", "MDATA_BEVEL_PROUNDING_TYPE_FULL", "MDATA_BEVEL_PROUNDING_TYPE_CONVEX"),
@@ -167,7 +167,7 @@ COMMANDS={
         ("MDATA_BEVEL_EXTRUSION","real",-100,100),
         ("MDATA_BEVEL_POLY_ANGLE","real",0,3.141592653589793),
         ("MDATA_BEVEL_GROUP","bool",0,1),
-        ("MDATA_BEVEL_SHAPING_MODE","enum",0,0),
+        ("MDATA_BEVEL_SHAPING_MODE","enum",0,1),
         ("MDATA_BEVEL_SHAPING_TENSION","real",-1,1),
         ("MDATA_BEVEL_MITERING","enum",0,3),
         ("MDATA_BEVEL_CORNER_ENDING","enum",0,2),
@@ -176,6 +176,7 @@ COMMANDS={
         ("MDATA_BEVEL_ROUNDING_NGON","bool",0,1),
         ("MDATA_BEVEL_SELECTION_PHONG_BREAK","bool",0,0),
         ("MDATA_BEVEL_SELECTION_PHONG_BREAK_M","bool",0,0),
+        ("MDATA_BEVEL_SHAPING_SPLINE","profile",2,32),
     ),"post":"growth"},
     "ID_MODELING_WELD_TOOL":{"modes":("point",),"settings":(
         ("MDATA_WELD_TOPOINT","bool",0,0),
@@ -221,6 +222,8 @@ def request(command,mode,selection,settings):
     if row["post"]=="weld" and not current and len(selection)<2:raise ValueError("weld needs at least two distinct points")
     if row["post"]=="selection_path" and len(selection)!=1:raise ValueError("loop/ring requires one seed edge")
     if row["post"]=="bridge" and len(selection)!=2:raise ValueError("bridge requires two ordered distinct polygon indices")
+    if command=="ID_XBEVELTOOL" and type(settings) is dict and "MDATA_BEVEL_SHAPING_SPLINE" not in settings:
+        settings={**settings,"MDATA_BEVEL_SHAPING_SPLINE":[]}
     if command=="MCOMMAND_SUBDIVIDE" and type(settings) is dict and "MDATA_SUBDIVIDE_PATTERN" not in settings:
         settings={**settings,"MDATA_SUBDIVIDE_PATTERN":"MDATA_SUBDIVIDE_PATTERN_CATMULL_CLARK"}
     if type(settings) is not dict or set(settings)!={s[0] for s in row["settings"]}:
@@ -228,6 +231,20 @@ def request(command,mode,selection,settings):
     values=[]
     for name,kind,lo,hi in row["settings"]:
         v=settings[name]
+        if kind=="profile":
+            custom=settings["MDATA_BEVEL_SHAPING_MODE"]=="MDATA_BEVEL_SHAPING_MODE_USER"
+            if type(v) is not list or (not custom and v) or (custom and not lo<=len(v)<=hi):
+                raise ValueError("custom bevel requires 2 to 32 knots")
+            values.append(float(len(v)))
+            previous=-1.
+            for pair in v:
+                if (type(pair) is not list or len(pair)!=2 or
+                    any(type(x) not in (int,float) or not 0<=x<=1 for x in pair) or pair[0]<=previous):
+                    raise ValueError("normalized bevel knots must have increasing X")
+                previous=pair[0]
+                values.extend(map(float,pair))
+            if custom and (v[0][0]!=0 or v[-1][0]!=1):raise ValueError("bevel profile must span X from 0 to 1")
+            continue
         if kind=="vector":
             if type(v) is not list or len(v)!=3 or not all(type(x) in (int,float) and lo<=x<=hi and math.isfinite(x) for x in v):
                 raise ValueError("invalid modeling vector "+name)
@@ -255,13 +272,13 @@ def request(command,mode,selection,settings):
 def generated_header():
     lines=["#pragma once","// Generated from capability_registry/modeling_commands.py.",
            "namespace omni::external::modeling {",
-           "enum class SettingKind { boolean, integer, real, choice, vector };",
-           "enum class Post { triangles, growth, non_growth, selection_inverse, shrink, detached_polygon, weld, point_growth, ngon_merge, bridge, selection_path, selection_grow, selection_shrink, selection_connected, disconnect, reverse_normals, uv, mirror, ngon_remove };",
+           "enum class SettingKind { boolean, integer, real, choice, vector, profile };",
+           "enum class Post { triangles, growth, non_growth, selection_inverse, shrink, detached_polygon, weld, point_growth, ngon_merge, bridge, selection_path, selection_grow, selection_shrink, selection_connected, disconnect, reverse_normals, uv, mirror, ngon_remove, ngon_create };",
            "struct Setting { Int32 id; SettingKind kind; double lo; double hi; std::array<Int32,4> choices{}; };",
            "struct Command { std::string_view name; Int32 id; bool all; bool polygon; bool point; bool edge; bool ngon; Post post; std::size_t count; std::array<Setting,24> settings; };",
            "inline constexpr Command commands[]={"]
     for name,row in COMMANDS.items():
-        kinds={"bool":"boolean","int":"integer","real":"real","enum":"choice","vector":"vector"}
+        kinds={"bool":"boolean","int":"integer","real":"real","enum":"choice","vector":"vector","profile":"profile"}
         fields=", ".join("{"+f"{s}, SettingKind::{kinds[k]}, {lo}, {hi}"+(", {"+", ".join(ENUM_VALUES[s])+"}" if k=="enum" else "")+"}" for s,k,lo,hi in row["settings"])
         modes=", ".join("true" if m in row["modes"] else "false" for m in ("all",*COMPONENT_MODES))
         lines.append(f'    {{"{name}", {name}, {modes}, Post::{row["post"]}, {len(row["settings"])}, {{{{{fields}}}}}}},')

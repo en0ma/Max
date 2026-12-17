@@ -139,12 +139,12 @@ class ModelingTests(unittest.TestCase):
         w=Worker();s=ExternalSession(w)
         ident=next(r["id"] for r in s.rows.values() if r["method"]=="modeling_command")
         for name,mode,selection in (("ID_XBEVELTOOL","edge",[0]),("ID_MODELING_WELD_TOOL","point",[0,1]),("ID_MODELING_EDGECUT_TOOL","edge",[0])):
-            options={key:ENUM_VALUES[key][0] if kind=="enum" else bool(lo) if kind=="bool" else lo
+            options={key:[] if kind=="profile" else ENUM_VALUES[key][0] if kind=="enum" else bool(lo) if kind=="bool" else lo
                      for key,kind,lo,hi in COMMANDS[name]["settings"]}
             args={"receiver_id":w.namespace+":e1","arguments":[name,mode,selection,options]}
             self.assertTrue(s.invoke(ident,args)["result"]["value"])
             self.assertEqual(w.last[1][0],name)
-        bevel={key:ENUM_VALUES[key][0] if kind=="enum" else bool(lo) if kind=="bool" else lo
+        bevel={key:[] if kind=="profile" else ENUM_VALUES[key][0] if kind=="enum" else bool(lo) if kind=="bool" else lo
                for key,kind,lo,hi in COMMANDS["ID_XBEVELTOOL"]["settings"]}
         for invalid in (1,"private.mode",True):
             with self.assertRaises(ValueError):request("ID_XBEVELTOOL","edge",[0],{**bevel,"MDATA_BEVEL_MASTER_MODE":invalid})
@@ -339,7 +339,7 @@ class ModelingTests(unittest.TestCase):
             self.assertEqual(len(request(cmd,"ngon",[3,6],settings)),len(settings))
             with self.assertRaises(ValueError):request(cmd,"ngon",[],settings)
         for cmd,name in (("ID_XBEVELTOOL","MDATA_BEVEL_CORNER_NGON"),("ID_MODELING_EDGECUT_TOOL","MDATA_EDGECUT_CREATENGONS")):
-            settings={key:ENUM_VALUES[key][0] if kind=="enum" else bool(lo) if kind=="bool" else lo
+            settings={key:[] if kind=="profile" else ENUM_VALUES[key][0] if kind=="enum" else bool(lo) if kind=="bool" else lo
                       for key,kind,lo,hi in COMMANDS[cmd]["settings"]}
             settings[name]=True
             self.assertEqual(len(request(cmd,"edge",[0],settings)),len(settings))

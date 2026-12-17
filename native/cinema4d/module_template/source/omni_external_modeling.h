@@ -2,7 +2,9 @@
 #include <optional>
 #include "modelingids.h"
 #include "lib_modeling.h"
+#include "customgui_splinecontrol.h"
 #include "omni_surface_verifier.h"
+#include "omni_ngon_verifier.h"
 #if __has_include("description/toolknifeplane.h")
 #include "description/toolknifeplane.h"
 #include "description/toolknifepath.h"
@@ -53,10 +55,34 @@ inline const Command* find_command(std::string_view symbol){
 inline bool settings(const Command& command,const native_call::RealBuffer& values,BaseContainer& out){
     std::size_t width=0;
     for(std::size_t i=0;i<command.count;++i)width+=command.settings[i].kind==SettingKind::vector?3:1;
-    if(values.values.size()!=width)return false;
+    if(values.values.size()<width)return false;
     std::size_t cursor=0;
     for(std::size_t i=0;i<command.count;++i){
         const auto& setting=command.settings[i];
+        // Profile is the final setting. Its leading count is followed by XY pairs.
+        if(setting.kind==SettingKind::profile){
+            if(i+1!=command.count)return false;
+            const auto n=values.values[cursor++];
+            const bool custom=out.GetInt32(MDATA_BEVEL_SHAPING_MODE)==MDATA_BEVEL_SHAPING_MODE_USER;
+            if(!custom)return n==0&&cursor==values.values.size();
+            if(!std::isfinite(n)||n<setting.lo||n>setting.hi||std::floor(n)!=n||
+               values.values.size()-cursor!=2*static_cast<std::size_t>(n))return false;
+            GeData curve(CUSTOMDATATYPE_SPLINE,DEFAULTVALUE);
+            auto* spline=curve.GetCustomDataTypeWritable<SplineData>();
+            if(!spline)return false;
+            spline->DeleteAllPoints();
+            spline->SetRange(0.,1.,0.001,0.,1.,0.001);
+            double previous=-1;
+            for(Int32 j=0;j<static_cast<Int32>(n);++j){
+                const auto x=values.values[cursor++],y=values.values[cursor++];
+                if(!std::isfinite(x)||!std::isfinite(y)||x<=previous||x>1||y<0||y>1||
+                   (j==0&&x!=0)||spline->InsertKnot(x,y)<0)return false;
+                previous=x;
+            }
+            if(previous!=1||spline->GetKnotCount()!=static_cast<Int32>(n))return false;
+            out.SetData(setting.id,curve);
+            return true;
+        }
         if(setting.kind==SettingKind::vector){
             const auto x=values.values[cursor++];
             const auto y=values.values[cursor++];
@@ -84,7 +110,7 @@ inline bool settings(const Command& command,const native_call::RealBuffer& value
             out.SetFloat(setting.id,v);
         }
     }
-    return true;
+    return cursor==values.values.size();
 }
 // Query the registered tool atom first, allowing its native description
 // provider to contribute runtime metadata. A command without a tool atom
@@ -118,7 +144,7 @@ inline Status resolve_description(const Command* command,native_call::IndexBuffe
             const auto offset=1+4*i;
             if(result.values[offset]!=0)return Status::failed;
             const auto dtype=id[0].dtype;
-            const auto expected=setting.kind==SettingKind::boolean?DTYPE_BOOL:setting.kind==SettingKind::real?DTYPE_REAL:setting.kind==SettingKind::vector?DTYPE_VECTOR:DTYPE_LONG;
+            const auto expected=setting.kind==SettingKind::profile?CUSTOMDATATYPE_SPLINE:setting.kind==SettingKind::boolean?DTYPE_BOOL:setting.kind==SettingKind::real?DTYPE_REAL:setting.kind==SettingKind::vector?DTYPE_VECTOR:DTYPE_LONG;
             result.values[offset]=dtype==expected?1:2;
             result.values[offset+1]=info->GetBool(DESC_HIDE)?1:0;
             const auto* editable=info->GetDataPointer(DESC_EDITABLE);
@@ -414,17 +440,33 @@ public:
         return status;
     }
     template<class Invalidate>
-    Status invoke(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r,Result& out,Invalidate invalidate,bool target=false){
+    Status invoke(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r,Result& out,Invalidate invalidate,Method method){
         if(poisoned||!GeIsMainThread())return Status::failed;
         const auto* entry=scope.get(r.receiver);
         if(!entry||!entry->object||entry->object->GetType()!=Opolygon)return Status::invalid_receiver;
-        // WeldPoints is a separate public kernel method. It shares the
-        // same mutation journal, ownership and reload checks as commands.
+        // Kernel and projection methods share the command journal and reload checks.
+        const bool create=method==Method::mesh_create_ngon;
+        const Command create_command{"Modeling::CreateNgon",0,true,false,false,false,false,Post::ngon_create,0,{}};
+        NewNgon created;
+        std::vector<Int32> loop;
+        const bool target=method==Method::mesh_weld_points;
+        const bool project=method==Method::mesh_project_uv;
+        const Command projection{"GenerateUVW",0,true,false,false,false,false,Post::uv,0,{}};
+        TextureProjection projector;
         const Command kernel{"Modeling::WeldPoints",0,false,false,true,false,false,Post::weld,0,{}};
         const Command* command=&kernel;
         native_call::IndexBuffer operands;
         Int32 requested_mode=2;
-        if(target){
+        if(create){
+            if(r.count!=1||!valid_arg<native_call::IndexBuffer>(r.arguments[0]))return Status::invalid_arguments;
+            loop=std::get<native_call::IndexBuffer>(r.arguments[0]).values;
+            command=&create_command;
+            requested_mode=0;
+        }else if(project){
+            if(!projector.prepare(r))return Status::invalid_arguments;
+            command=&projection;
+            requested_mode=0;
+        }else if(target){
             if(r.count!=2||!valid_arg<Int32>(r.arguments[0])||!valid_arg<Int32>(r.arguments[1]))return Status::invalid_arguments;
             operands.values={std::get<Int32>(r.arguments[0]),std::get<Int32>(r.arguments[1])};
         }else{
@@ -450,7 +492,7 @@ public:
         const bool uv=command->post==Post::uv;
         const bool removing=command->post==Post::ngon_remove;
         std::vector<std::int32_t> live_indices;
-        const auto* explicit_indices=target?&operands:std::get_if<native_call::IndexBuffer>(&r.arguments[2]);
+        const auto* explicit_indices=(target||project||create)?&operands:std::get_if<native_call::IndexBuffer>(&r.arguments[2]);
         if(!explicit_indices&&(path_selection||command->post==Post::bridge||
            !current_indices(mesh,requested_mode,live_indices)))return Status::invalid_arguments;
         const auto& indices=explicit_indices?explicit_indices->values:live_indices;
@@ -470,6 +512,10 @@ public:
             if(!static_leaf(mesh))return Status::invalid_arguments;
         }else if(face_edit||uv){
             if(!face_edit_state(mesh))return Status::invalid_arguments;
+        }else if(create){
+            std::vector<Int32> original;
+            if(!static_leaf(mesh)||mesh->GetFirstTag()||!mesh_topology::groups(mesh,original)||
+               !created.prepare(mesh->GetPolygonR(),original,mesh->GetPointCount(),loop))return Status::invalid_arguments;
         }else if(removing){
             if(!static_leaf(mesh)||mesh->GetFirstTag()||mesh->GetNgonCount()<1)return Status::invalid_arguments;
         }else if(!editable(mesh))return Status::invalid_arguments;
@@ -503,7 +549,7 @@ public:
             if(!tag_verifier.prepare(mesh,selected_faces,mode==1))return Status::invalid_arguments;
         }
         BaseContainer options;
-        if(!target&&(!settings(*command,std::get<native_call::RealBuffer>(r.arguments[3]),options)||
+        if(!target&&!project&&!create&&(!settings(*command,std::get<native_call::RealBuffer>(r.arguments[3]),options)||
            !resolved_settings(*command)))return Status::invalid_arguments;
         if((command->id==MCOMMAND_UVUNWRAP&&options.GetBool(MDATA_UVUNWRAP_POLYGON)!=(mode==1))||
            (command->id==MCOMMAND_UVWELDRELAX&&options.GetBool(MDATA_UVWELDRELAX_POLYGON)!=(mode==1))||
@@ -582,6 +628,17 @@ public:
             []{return true;},
             [&]{invalidate();poisoned=true;},
             [&]{
+                if(create){
+                    AutoAlloc<Modeling> engine;
+                    if(!engine||!engine->InitObject(mesh))return false;
+                    // The returned index is local to the modeling engine.
+                    // Commit and verify the complete output independently.
+                    const auto index=engine->CreateNgon(mesh,loop.data(),static_cast<Int32>(loop.size()),0);
+                    (void)index;
+                    if(!engine->Commit(mesh))return false;
+                    mesh->Message(MSG_UPDATE);
+                    return true;
+                }
                 if(target){
                     AutoAlloc<Modeling> engine;
                     if(!engine||!engine->InitObject(mesh)||!engine->WeldPoints(mesh,indices[0],indices[1])||
@@ -589,6 +646,7 @@ public:
                     mesh->Message(MSG_UPDATE);
                     return true;
                 }
+                if(project)return projector.apply(mesh);
                 if(!selection->apply()||(uv&&!surface.initialize(mesh)))return false;
                 // Neighbor borrows the current polygon array. Even a selection
                 // command may replace storage while retaining identical values.
@@ -623,6 +681,13 @@ public:
                 }else if(face_edit||uv){
                     if(!face_edit_state(mesh)||(uv?before!=after:!face_verifier.verify(mesh->GetPolygonR(),mesh->GetPolygonCount(),before,after))||
                        !surface.verify(mesh))return false;
+                }else if(create){
+                    const auto point_end=2+3ull*mesh->GetPointCount();
+                    std::vector<Int32> actual;
+                    if(!static_leaf(mesh)||mesh->GetFirstTag()||before[0]!=after[0]||
+                       !std::equal(before.begin()+2,before.begin()+point_end,after.begin()+2)||
+                       !mesh_topology::groups(mesh,actual)||!created.verify(mesh->GetPolygonR(),actual)||
+                       !connected_groups(mesh->GetPolygonR(),actual))return false;
                 }else if(removing){
                     if(!editable(mesh)||before!=after)return false;
                 }else if(command->post==Post::ngon_merge){
