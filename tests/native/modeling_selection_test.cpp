@@ -81,6 +81,9 @@ int main(){
     assert(!edges.observe(Check::superset));
     mesh.hidden.Select(0);
     assert(!current_indices(&mesh,1,indices));
+    assert(current_indices(&mesh,5,indices)&&indices==std::vector<int>{0});
+    assert(current_indices(&mesh,6,indices)&&indices==std::vector<int>{0});
+    assert(ComponentSelection(&mesh,1).prepare({0},true));
     mesh.hidden.DeselectAll();
     indices={0,2,3};
     assert(project_groups({0,1,0,2},indices));

@@ -45,19 +45,25 @@ struct Track {
     Int32 after=0;
     Int32 evaluation=0;
     bool curve_present=false;
+    bool plugin=false;
     std::vector<Key> keys;
     bool equal(const Track& other)const {
-        if(category!=other.category||before!=other.before||after!=other.after||
+        if(plugin!=other.plugin||category!=other.category||before!=other.before||after!=other.after||
             evaluation!=other.evaluation||curve_present!=other.curve_present||keys.size()!=other.keys.size())return false;
         for(std::size_t i=0;i<keys.size();++i)if(!keys[i].equal(other.keys[i]))return false;
         return true;
     }
 };
 template<class ObserveData>
-inline bool collect(const CTrack* track,Track& out,std::size_t& budget,ObserveData observe_data){
+inline bool collect(const CTrack* track,Track& out,std::size_t& budget,ObserveData observe_data,bool plugin_payload=false){
     if(!track)return false;
     out={};
     out.category=track->GetTrackCategory();
+    if(plugin_payload){
+        if(out.category!=CTRACK_CATEGORY_PLUGIN)return false;
+        out.plugin=true;
+        out.category=CTRACK_CATEGORY_DATA;
+    }
     out.before=static_cast<Int32>(track->GetBefore());
     out.after=static_cast<Int32>(track->GetAfter());
     out.evaluation=static_cast<Int32>(track->GetEvaluationMode());

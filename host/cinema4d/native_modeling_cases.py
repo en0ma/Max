@@ -33,6 +33,10 @@ def cases():
         MDATA_EDGECUT_OFFSET=0.5,MDATA_EDGECUT_SCALE=1.,MDATA_EDGECUT_SUBDIV=2.)
     yield "select all","MCOMMAND_SELECTALL","polygon",[],{}
     yield "clear","MCOMMAND_DESELECTALL","polygon",[1,2],{}
+    yield "hide","MCOMMAND_HIDESELECTED","polygon",[4],{}
+    yield "isolate","MCOMMAND_HIDEUNSELECTED","polygon",[4],{}
+    yield "invert_hidden","MCOMMAND_HIDEINVERT","polygon",[],{}
+    yield "reveal","MCOMMAND_UNHIDE","polygon",[],{}
     yield "to_points","MCOMMAND_SELECTPOLYTOPOINT","polygon",[4],{}
     yield "to_faces","MCOMMAND_SELECTPOINTTOPOLY","point",[5,6,9,10],{}
     yield "loop","ID_MODELING_LOOP_TOOL","edge",[16],{}
@@ -103,6 +107,8 @@ def snapshot(call,item,label):
     if label in ("automatic","pack","unwrap","relax","tagged seam","projection","uv join","uv split"):
         result["uv"]=value(call,"mesh_uv_slice",item,0,f)
     if label in ("select all","clear"):result["selected"]=value(call,"mesh_selection_slice",item,"polygon",0,128)
+    if label in ("hide","isolate","invert_hidden","reveal"):
+        result["hidden"]=value(call,"mesh_selection_slice",item,"hidden_polygon",0,128)
     if label in ("to_points","to_faces"):
         result["selected"]=value(call,"mesh_selection_slice",item,"point" if label=="to_points" else "polygon",0,128)
     if label in ("loop","ring"):result["edges"]=value(call,"mesh_selection_slice",item,"edge",0,128)
@@ -130,7 +136,10 @@ def verify_case(label,before,after):
         "inward":min(pts[2::3])<0 and len(faces)>len(f),
         "remove group":pts==p and faces==f and len(set(after["groups"]))==len(f)//4,
     }
-    if label in ("loop","ring"):
+    if label in ("hide","isolate","invert_hidden","reveal"):
+        expected={"hide":[4],"isolate":[i for i in range(9) if i!=4],"invert_hidden":list(range(9)),"reveal":[]}
+        valid=pts==p and faces==f and after["hidden"]["indices"]==expected[label]
+    elif label in ("loop","ring"):
         valid=pts==p and faces==f and after["edges"]["count"]>1
     elif label in ("untriangulate","melt"):
         valid=pts==p and faces==f and len(set(after["groups"]))<len(f)//4
@@ -171,6 +180,7 @@ def run_cases(call,doc):
             child=insert(allocate(),mesh)
             call("set_pos",child,[0.,0.,200.])
         else:mesh=insert(allocate())
+        if label=="reveal":command(mesh,"MCOMMAND_HIDESELECTED","polygon",[4])
         if label=="remove group":command(mesh,"MCOMMAND_MELT","polygon",[0,1,2])
         if label in ("pack","unwrap","relax"):
             command(mesh,"MCOMMAND_AUTOMATICUV",MDATA_AUTOMATICUV_SPACING=0.02,MDATA_AUTOMATICUV_SPACINGASPECT=1.)

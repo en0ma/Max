@@ -636,6 +636,25 @@ int main(){
             manifest["reviews"][-1]["guard"]="polygon_buffer"
             with self.assertRaises(ValueError):generate(bindings,manifest,sha)
 
+    def test_line_object_review(self):
+        from binding_codegen.discovery_dispatch import generate_buffers
+        from binding_codegen.discovery_owner import generate
+        with tempfile.TemporaryDirectory() as tmp:
+            archive=Path(tmp)/"sdk.zip"
+            with zipfile.ZipFile(archive,"w") as z:
+                z.writestr("cinema.framework/source/line.h",
+                    "struct LineObject { const Segment* GetSegmentR() const; const Vector* GetPointR() const; };")
+            bindings=generate_buffers(plan(archive)[0])[1]
+            self.assertEqual(len(bindings),2)
+            for b in bindings:
+                review={"id":b["id"],"signature":b["signature"],"review_id":"fixture",
+                    "argument_bounds":[[0,100],[1,100]],"result_bounds":[-100,100],
+                    "guard":"segment_buffer" if b["components"]==2 else "point_buffer"}
+                manifest={"schema_version":1,"archive_sha256":"a"*64,"reviews":[review]}
+                self.assertIn("Receiver::line",generate(bindings,manifest,"a"*64)[0])
+                review["guard"]="tangent_buffer"
+                with self.assertRaises(ValueError):generate(bindings,manifest,"a"*64)
+
     def test_spline_counted_arrays_have_distinct_guards(self):
         import shutil
         import subprocess

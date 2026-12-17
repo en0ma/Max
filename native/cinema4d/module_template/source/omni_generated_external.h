@@ -4,10 +4,11 @@
 #define OMNI_MODELING_OBJECT_TYPES(X) X(Osplineprofile) X(Osplineflower) X(Osplinetext) X(Osplinenside) X(Ospline4side) X(Osplinecircle) X(Osplinearc) X(Osplinecissoid) X(Osplinecycloid) X(Osplinehelix) X(Osplinerectangle) X(Osplinestar) X(Osplinecogwheel) X(Onull) X(Ocamera) X(Olight) X(Ocube) X(Osphere) X(Ocone) X(Ocylinder) X(Oplane) X(Otorus) X(Odisc) X(Otube) X(Opyramid) X(Ocapsule) X(Oplatonic) X(Ooiltank) X(Osinglepoly) X(Oinstance) X(Osds) X(Oboole) X(Obooleangenerator) X(Osymmetry) X(Osymmetrygenerator) X(Oremesh) X(Oarray) X(Oloft) X(Olathe) X(Osweep) X(Oextrude) X(Obend) X(Obulge) X(Oshear) X(Otaper) X(Otwist) X(Osplinedeformer) X(Ospherify) X(Owrap) X(Omelt)
 #define OMNI_SPLINE_PRIMITIVES(X) X(Osplineprofile) X(Osplineflower) X(Osplinetext) X(Osplinenside) X(Ospline4side) X(Osplinecircle) X(Osplinearc) X(Osplinecissoid) X(Osplinecycloid) X(Osplinehelix) X(Osplinerectangle) X(Osplinestar) X(Osplinecogwheel)
 namespace omni::external {
-enum class Method { effective_take_camera, take_camera, set_take_camera, active_render_data, first_video_post, next_video_post, scene_camera, set_scene_camera, first_object, first_material, down, next_object, up, next_material, get_type, get_name, set_name, get_pos, set_pos, get_rot, set_rot, get_scale, set_scale, save_copy, get_time, set_time, get_graph, graph_root, graph_id, graph_kind, graph_find, graph_ports, graph_get_real, graph_set_real, graph_child_at, graph_connectable, graph_connect, graph_wires, get_fps, evaluate, polygonize, abs_pos, graph_create_empty, graph_asset_at, graph_add_child, description_at, parameter_get, parameter_set, graph_remove, graph_group, plugin_at, alloc_object, alloc_material, insert_object, insert_material, remove_element, free_object, free_material, first_tag, next_tag, cache_message, alloc_tag, insert_tag, free_tag, alloc_shader, free_shader, insert_shader, first_shader, next_shader, alloc_track, free_track, insert_track, first_track, next_track, track_curve, track_move_key, track_delete_key, track_set_key, track_add_key, track_description, shader_down, insert_under, modeling_command, alloc_spline, alloc_polygon, resize_polygon, mesh_point_count, mesh_face_count, mesh_create_ngon, mesh_project_uv, mesh_weld_points, mesh_weight_slice, spline_segment_slice, spline_tangent_slice, mesh_uv_slice, mesh_point_slice, mesh_face_slice, mesh_group_slice, mesh_selection_slice, spline_segment_write, spline_tangent_write, mesh_uv_write, mesh_weight_write, mesh_point_write, modeling_description };
+enum class Method { effective_take_camera, take_at, take_camera, set_take_camera, active_render_data, first_video_post, next_video_post, scene_camera, set_scene_camera, first_object, first_material, down, next_object, up, next_material, get_type, get_name, set_name, get_pos, set_pos, get_rot, set_rot, get_scale, set_scale, save_copy, get_time, set_time, get_graph, graph_root, graph_id, graph_kind, graph_find, graph_ports, graph_get_real, graph_set_real, graph_child_at, graph_connectable, graph_connect, graph_wires, get_fps, evaluate, polygonize, abs_pos, graph_create_empty, graph_asset_at, graph_add_child, description_at, parameter_get, parameter_set, graph_remove, graph_group, plugin_at, alloc_object, alloc_material, insert_object, insert_material, remove_element, free_object, free_material, first_tag, next_tag, cache_message, alloc_tag, insert_tag, free_tag, alloc_shader, free_shader, insert_shader, first_shader, next_shader, alloc_track, free_track, insert_track, first_track, next_track, track_curve, track_move_key, track_delete_key, track_set_key, track_add_key, track_description, shader_down, insert_under, modeling_command, alloc_spline, alloc_polygon, resize_polygon, mesh_point_count, mesh_face_count, mesh_create_ngon, mesh_project_uv, mesh_weld_points, mesh_weight_slice, spline_segment_slice, spline_tangent_slice, mesh_normal_slice, mesh_uv_slice, mesh_point_slice, mesh_face_slice, mesh_group_slice, mesh_selection_slice, spline_segment_write, spline_tangent_write, mesh_normal_write, mesh_uv_write, mesh_weight_write, mesh_point_write, modeling_description };
 struct Policy { std::string_view id; Method method; };
 inline constexpr Policy policies[]={
     {"ob:d6ec70a39e1422aca7473784e5324812",Method::effective_take_camera},
+    {"ob:d71b51520e9e3cd5ebf60c38662cfc5c",Method::take_at},
     {"ob:fdd0b29c6aa10337c4e2ea81c6f86caa",Method::take_camera},
     {"ob:0120968cc9fb0416b6c81a0f4d7c7cfa",Method::set_take_camera},
     {"ob:b251db3b72e3723b660ae6b821bee0ce",Method::active_render_data},
@@ -101,6 +102,7 @@ inline constexpr Policy policies[]={
     {"ob:9a7f57e43eb230e5b9a9e57c481629cd",Method::mesh_weight_slice},
     {"ob:e3de783af2cea35ececd8d0cc05a93d2",Method::spline_segment_slice},
     {"ob:665ddc67c1feffe8020a4b09f985982f",Method::spline_tangent_slice},
+    {"ob:61280889cbc50e23925164a1faca5b5f",Method::mesh_normal_slice},
     {"ob:469b43afff48b77c4ba8534add93b8a0",Method::mesh_uv_slice},
     {"ob:4ac46727730fb7a06cc7e6663bb55469",Method::mesh_point_slice},
     {"ob:f841f4a9b130432b0ca4d8c6d3f1a0e3",Method::mesh_face_slice},
@@ -108,6 +110,7 @@ inline constexpr Policy policies[]={
     {"ob:e5c5dc6ffe2bd881f874b7dfd6459f0b",Method::mesh_selection_slice},
     {"ob:f543a9faef426d80ecb71d42027b5829",Method::spline_segment_write},
     {"ob:94dbf84b680b07dcc5044e0e1173aba3",Method::spline_tangent_write},
+    {"ob:0ea8c12e14fc16fc8f889de67802e432",Method::mesh_normal_write},
     {"ob:90d8697b12e1a98f05e970cf45a27bf0",Method::mesh_uv_write},
     {"ob:663a30141cdb036d097aea889987eb64",Method::mesh_weight_write},
     {"ob:7d2acd2503c8b71884a9fc6ac3486edd",Method::mesh_point_write},

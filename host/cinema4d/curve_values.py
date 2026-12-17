@@ -29,6 +29,11 @@ def schemas(arguments,results,time):
         ("real",{"type":"number"}),("vector",{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3}),
         ("time",time),("int64",{"type":"string","pattern":"^-?(0|[1-9][0-9]{0,18})$"}),
         ("matrix",{"type":"array","items":{"type":"number"},"minItems":12,"maxItems":12}),
+        ("container",record(id={"type":"integer"},entries={"type":"array","maxItems":256,
+            "items":record(id={"type":"integer"},kind={"enum":["int32","int64","real","vector","matrix","text","time","link","container"]},value={})})),
+        ("pla",record(points={"type":"array","items":{"type":"number"},"minItems":3,"maxItems":2043},
+                      handles={"type":"array","items":{"type":"number"},"maxItems":1362})),
+        ("link",{"type":"string","pattern":"^[a-f0-9]{32}:e[1-9][0-9]{0,3}$"}),
         ("text",{"type":"string","maxLength":94}))]}
     arguments["timeline_key"]={"oneOf":[bounded,data]}
     key={"oneOf":[key,data]}
@@ -67,7 +72,7 @@ def encode(frame,value):
         args.append(RealBufferArgument((number(value["left"]["value"]),number(value["right"]["value"]))))
     return args
 
-def decode(result,offset,size):
+def decode(result,offset,size,namespace=None,depth=0):
     if len(result)!=1 or type(result[0]) is not RealBufferArgument:raise RuntimeError("curve receipt")
     data=result[0].values
     if len(data)<6 or any(type(v) is not float or not math.isfinite(v) for v in data):raise RuntimeError("curve values")
@@ -87,7 +92,12 @@ def decode(result,offset,size):
     for _ in range(min(size,count-start)):
         if i+4>len(data):raise RuntimeError("short key record")
         n,d,v,mode=data[i:i+4]
-        width=15 if mode==-6 else 4+integer(v) if mode==-7 else 10
+        width=15 if mode==-6 else 4+integer(v) if mode in (-7,-10) else 10
+        if mode==-9:
+            if i+5>len(data):raise RuntimeError("short PLA key")
+            points,tangents=integer(v),integer(data[i+4])
+            width=5+3*points+6*tangents
+            if points<1 or tangents not in (0,points) or width>2048:raise RuntimeError("PLA shape")
         if width<4 or i+width>len(data):raise RuntimeError("curve record width")
         fields=data[i+4:i+width]
         i+=width
@@ -95,6 +105,36 @@ def decode(result,offset,size):
         current=Fraction(at["numerator"],at["denominator"])
         if previous is not None and current<=previous:raise RuntimeError("key order")
         previous=current
+        if mode==-10:
+            if depth>=3 or not fields or width>2048:raise RuntimeError("container dimensions")
+            def identifier(x):
+                n=integer(x)
+                if not -2**31<=n<2**31:raise RuntimeError("container identifier")
+                return n
+            entries=[]
+            cursor=1
+            while cursor<len(fields):
+                if len(entries)>=256 or cursor+4>len(fields):raise RuntimeError("short container entry")
+                ident,length=identifier(fields[cursor]),integer(fields[cursor+1])
+                cursor+=2
+                if ident==-1 or length<2 or cursor+length>len(fields):raise RuntimeError("container entry length")
+                code,first=fields[cursor:cursor+2]
+                if code not in (-10,-8,-7,-6,-5,-4,-3,-2,-1):raise RuntimeError("container entry kind")
+                if code not in (-10,-7,-6) and length!=4:raise RuntimeError("container scalar width")
+                padding=() if code in (-10,-7,-6) else (0.,)*4
+                item=RealBufferArgument((1.,0.,1.,0.,0.,0.,0.,1.,first,code,*fields[cursor+2:cursor+length],*padding))
+                child=decode([item],0,1,namespace,depth+1)["keys"][0]
+                entries.append(dict(id=ident,kind=child["kind"],value=child["value"]))
+                cursor+=length
+            keys.append(dict(time=at,kind="container",value=dict(id=identifier(fields[0]),entries=entries)))
+            continue
+        if mode==-9:
+            keys.append(dict(time=at,kind="pla",value=dict(points=list(fields[1:1+3*points]),handles=list(fields[1+3*points:]))))
+            continue
+        if mode==-8:
+            if not namespace or not 1<=integer(v)<=9999 or any(fields):raise RuntimeError("invalid link key")
+            keys.append(dict(time=at,kind="link",value=namespace+":e"+str(int(v))))
+            continue
         if mode==-7:
             try:
                 if any(not 0<=x<=255 for x in fields):raise ValueError("byte")
@@ -150,11 +190,35 @@ def replacement(before,after):
     if prior.values[:2]!=desired.values[:2] or prior==desired:raise ValueError("expected a changed key at the same time")
     return [prior,desired]
 
-def timeline_edit(key,destination):
+def timeline_edit(key,destination,namespace=None,depth=0):
     if type(key) is dict and key.keys()=={"time","kind","value"}:
         at=rational(key["time"])
         kind,v=key["kind"],key["value"]
         if kind=="int32" and type(v) is int and -2**31<=v<2**31:payload=[v,-1]
+        elif kind=="container" and type(v) is dict and v.keys()=={"id","entries"}:
+            def valid_id(n):return type(n) is int and -2**31<=n<2**31
+            if depth>=3 or not valid_id(v["id"]) or type(v["entries"]) is not list or len(v["entries"])>256:
+                raise ValueError("container dimensions")
+            payload=[0,-10,v["id"]]
+            for entry in v["entries"]:
+                if (type(entry) is not dict or entry.keys()!={"id","kind","value"} or not valid_id(entry["id"])
+                        or entry["id"]==-1 or entry["kind"]=="pla"):raise ValueError("container entry")
+                child=dict(time=key["time"],kind=entry["kind"],value=entry["value"])
+                values=timeline_edit(child,[],namespace,depth+1)[0].values[2:]
+                if values[1] not in (-10,-7,-6):values=values[:4]
+                payload.extend([entry["id"],len(values),values[1],values[0],*values[2:]])
+                if len(payload)>2046:raise ValueError("container too large")
+            payload[0]=len(payload)-2
+        elif kind=="pla" and type(v) is dict and v.keys()=={"points","handles"}:
+            xyz,handles=v["points"],v["handles"]
+            if (type(xyz) is not list or type(handles) is not list or not xyz or len(xyz)%3
+                    or len(handles) not in (0,2*len(xyz)) or 5+len(xyz)+len(handles)>2048):raise ValueError("PLA shape")
+            payload=[len(xyz)//3,-9,len(handles)//6,*xyz,*handles]
+        elif kind=="link" and namespace and type(v) is str and v.startswith(namespace+":e"):
+            token=v[len(namespace)+2:]
+            if not 1<=len(token)<=4 or not token.isascii() or not token.isdigit() or token.startswith("0"):
+                raise ValueError("invalid link key")
+            payload=[int(token),-8]
         elif kind=="real":payload=[v,-2]
         elif kind=="vector" and type(v) is list and len(v)==3:payload=[v[0],-3,*v[1:]]
         elif kind=="matrix" and type(v) is list and len(v)==12:payload=[v[0],-6,*v[1:]]
@@ -170,7 +234,7 @@ def timeline_edit(key,destination):
         else:raise ValueError("unsupported data key")
         if any(type(x) not in (float,int) or not -1.7976931348623157e308<=x<=1.7976931348623157e308 for x in payload):
             raise ValueError("invalid data key")
-        before=RealBufferArgument(tuple(map(float,[at.numerator,at.denominator,*payload]+[0]*(0 if kind=="text" else 8-len(payload)))))
+        before=RealBufferArgument(tuple(map(float,[at.numerator,at.denominator,*payload]+[0]*(0 if kind in ("text","pla","container") else 8-len(payload)))))
     else:before=key_buffer(key)
     if not destination:return [before]
     t=rational(destination[0])
@@ -178,12 +242,12 @@ def timeline_edit(key,destination):
         raise ValueError("unchanged key time")
     return [before,t]
 
-def receipt(result,args):
+def receipt(result,args,namespace=None):
     width=len(args[0].values)
     if len(result)!=1 or type(result[0]) is not RealBufferArgument or len(result[0].values)!=2*width:
         raise RuntimeError("key replacement receipt")
     def unpack(values):
-        return decode([RealBufferArgument((1.,0.,1.,0.,0.,0.,*values))],0,1)["keys"][0]
+        return decode([RealBufferArgument((1.,0.,1.,0.,0.,0.,*values))],0,1,namespace)["keys"][0]
     old,new=result[0].values[:width],result[0].values[width:]
     if old!=args[0].values or old==new:raise RuntimeError("key replacement precondition")
     if type(args[1]) is TimeArgument:

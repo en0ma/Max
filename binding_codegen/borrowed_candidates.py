@@ -61,8 +61,9 @@ BUFFER_ELEMENTS={"Vector":("real_buffer",3),"CPolygon":("index_buffer",4),
 
 def buffer_candidate(row):
     return (not row["args"] and row["return"]=="const "+row["target"]+"*" and
-            ((row["target"]=="Vector" and row["class"] in ("PointObject","PolygonObject","SplineObject")) or
+            ((row["target"]=="Vector" and row["class"] in ("PointObject","PolygonObject","SplineObject","LineObject")) or
              (row["target"]=="CPolygon" and row["class"]=="PolygonObject") or
+             (row["class"]=="LineObject" and row["target"]=="Segment") or
              (row["class"]=="SplineObject" and row["target"] in ("Segment","Tangent"))))
 
 def discover(archive):

@@ -61,11 +61,11 @@ class CoverageTests(unittest.TestCase):
             archive=Path(tmp)/"sdk.zip"
             with zipfile.ZipFile(archive,"w") as z:
                 z.writestr("cinema.framework/source/fixture.h",
-                    "#define MCOMMAND_UNHIDE 9\nstruct OtherObject { Int32 GetSize() const; }; "
+                    "#define MCOMMAND_BREAKPHONG 9\nstruct OtherObject { Int32 GetSize() const; }; "
                     "struct InstanceObject { Int32 GetSize() const; };")
             summary,details=report(archive)
             self.assertEqual(summary["missing_receiver_families"],1)
             self.assertEqual(details["receiver_priorities"][0]["receiver"],"OtherObject")
-            pending=next(r for r in details["modeling_parity"] if r["symbol"]=="MCOMMAND_UNHIDE")
-            self.assertIn("visibility",pending["gap"])
+            pending=next(r for r in details["modeling_parity"] if r["symbol"]=="MCOMMAND_BREAKPHONG")
+            self.assertIn("Phong",pending["gap"])
             self.assertFalse(pending["bound"])

@@ -144,6 +144,10 @@ COMMANDS={
     "MCOMMAND_SELECTSHRINK":{"modes":("polygon","point","edge"),"settings":(),"post":"selection_shrink"},
     "MCOMMAND_SELECTPOINTTOPOLY":{"modes":("point",),"settings":(),"post":"selection_convert"},
     "MCOMMAND_SELECTPOLYTOPOINT":{"modes":("polygon",),"settings":(),"post":"selection_convert"},
+    "MCOMMAND_HIDESELECTED":{"modes":("polygon","point"),"settings":(),"post":"visibility"},
+    "MCOMMAND_HIDEUNSELECTED":{"modes":("polygon","point"),"settings":(),"post":"visibility"},
+    "MCOMMAND_HIDEINVERT":{"modes":("polygon","point"),"settings":(),"post":"visibility"},
+    "MCOMMAND_UNHIDE":{"modes":("polygon","point"),"settings":(),"post":"visibility"},
     "MCOMMAND_SELECTCONNECTED":{"modes":("polygon","point","edge"),"settings":(),"post":"selection_connected"},
     "MCOMMAND_DISCONNECT":{"modes":("polygon",),"settings":(
         ("MDATA_DISCONNECT_PRESERVEGROUPS","bool",0,1),
@@ -217,6 +221,9 @@ def request(command,mode,selection,settings):
     row=COMMANDS[command]
     if type(mode) is not str or mode not in row["modes"]:
         raise ValueError("invalid modeling mode")
+    if command in ("MCOMMAND_HIDEINVERT","MCOMMAND_UNHIDE"):
+        if selection!=[] or settings!={}:raise ValueError("visibility inversion and reset take empty operands")
+        return []
     current = type(selection) is str and selection == "current"
     if current:
         if mode == "all" or row["post"] in ("selection_path", "bridge"):
@@ -282,7 +289,7 @@ def generated_header():
     lines=["#pragma once","// Generated from capability_registry/modeling_commands.py.",
            "namespace omni::external::modeling {",
            "enum class SettingKind { boolean, integer, real, choice, vector, profile };",
-           "enum class Post { triangles, growth, non_growth, selection_all, selection_none, selection_inverse, shrink, detached_polygon, weld, point_growth, ngon_merge, bridge, selection_path, selection_grow, selection_shrink, selection_connected, selection_convert, disconnect, reverse_normals, align_normals, uv, mirror, ngon_remove, ngon_create };",
+           "enum class Post { triangles, growth, non_growth, selection_all, selection_none, selection_inverse, shrink, detached_polygon, weld, point_growth, ngon_merge, bridge, selection_path, selection_grow, selection_shrink, selection_connected, selection_convert, visibility, disconnect, reverse_normals, align_normals, uv, mirror, ngon_remove, ngon_create };",
            "struct Setting { Int32 id; SettingKind kind; double lo; double hi; std::array<Int32,4> choices{}; };",
            "struct Command { std::string_view name; Int32 id; bool all; bool polygon; bool point; bool edge; bool ngon; Post post; std::size_t count; std::array<Setting,24> settings; };",
            "inline constexpr Command commands[]={"]

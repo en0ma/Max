@@ -15,6 +15,7 @@ struct BaseTime {
 enum class CCURVE {CURVE};
 constexpr Int32 CTRACK_CATEGORY_VALUE=1;
 constexpr Int32 CTRACK_CATEGORY_DATA=2;
+constexpr Int32 CTRACK_CATEGORY_PLUGIN=3;
 struct CKey {
     BaseTime time{1,24};
     BaseTime left{-1,48};

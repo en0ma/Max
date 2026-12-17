@@ -1,6 +1,7 @@
 #pragma once
 #include <optional>
 #include "omni_spline_patch.h"
+#include "omni_mesh_attribute.h"
 #include "omni_selection_conversion.h"
 #include "modelingids.h"
 #include "lib_modeling.h"
@@ -399,7 +400,7 @@ public:
         return true;
     }
     template<class Invalidate>
-    Status write_points(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r,Method method,Result& out,Invalidate invalidate){
+    Status write_points(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r,Method method,Result& out,Invalidate invalidate,BaseTag* requested=nullptr){
         if(poisoned||!GeIsMainThread())return Status::failed;
         const auto* entry=scope.get(r.receiver);
         if(!entry||!entry->object||entry->object->GetType()!=Opolygon)return Status::invalid_receiver;
@@ -408,16 +409,14 @@ public:
         const auto offset=std::get<std::int32_t>(r.arguments[0]);
         const auto& values=std::get<native_call::RealBuffer>(r.arguments[1]).values;
         const bool uv=method==Method::mesh_uv_write,weights=method==Method::mesh_weight_write;
-        const unsigned width=uv?12:weights?1:3;
+        const bool normals=method==Method::mesh_normal_write;
+        const unsigned width=(uv||normals)?12:weights?1:3;
         BaseTag* selected=nullptr;
-        if(uv||weights){
-            for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext())if(tag->GetType()==(uv?Tuvw:Tvertexmap)){
-                if(selected)return Status::invalid_arguments;
-                selected=tag;
-            }
+        if(uv||weights||normals){
+            selected=attribute_tag(mesh->GetFirstTag(),uv?Tuvw:weights?Tvertexmap:Tnormal,requested);
             if(!selected)return Status::invalid_arguments;
         }
-        const auto live_count=uv?mesh->GetPolygonCount():mesh->GetPointCount();
+        const auto live_count=(uv||normals)?mesh->GetPolygonCount():mesh->GetPointCount();
         if(values.empty()||values.size()%width||live_count<0||offset<0||offset>live_count||
            values.size()/width>static_cast<std::size_t>(live_count-offset)||mesh->GetDocument()!=doc||
            !position_editable(mesh))return Status::invalid_arguments;
@@ -437,6 +436,32 @@ public:
             if(weights&&(values[i]<0||values[i]>1))return Status::invalid_arguments;
             destination[start+i]=weights?static_cast<Float32>(values[i]):values[i];
         }
+        std::vector<NormalStruct> prepared;
+        if(normals){
+            if(!normal_vectors(values))return Status::invalid_arguments;
+            // Round-trip through a private tag before touching the mesh.
+            OwnedResource<NormalTag,NormalTag::Free> scratch(NormalTag::Alloc(1));
+            if(!scratch)return Status::failed;
+            for(std::size_t i=0;i<values.size();i+=12){
+                NormalStruct corners,stored;
+                std::size_t j=i;
+                for(auto* v:{&corners.a,&corners.b,&corners.c,&corners.d}){
+                    *v=Vector(values[j],values[j+1],values[j+2]);j+=3;
+                }
+                auto handle=scratch.get()->GetDataAddressW();
+                if(!handle)return Status::failed;
+                NormalTag::Set(handle,0,corners);
+                auto read=scratch.get()->GetDataAddressR();
+                if(!read)return Status::failed;
+                NormalTag::Get(read,0,stored);
+                j=i;
+                for(const auto& v:{stored.a,stored.b,stored.c,stored.d})for(auto x:copied(v)){
+                    if(!std::isfinite(x)||std::abs(x-values[j])>1e-4)return Status::invalid_arguments;
+                    destination[start+j++]=x;
+                }
+                prepared.push_back(corners);
+            }
+        }
         std::vector<const BaseTag*> tags;
         for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext())tags.push_back(tag);
         const auto status=native_command::execute_checked(
@@ -453,6 +478,11 @@ public:
                         }
                         UVWTag::Set(handle,offset+static_cast<Int32>(i/12),corners);
                     }
+                }else if(normals){
+                    auto handle=static_cast<NormalTag*>(selected)->GetDataAddressW();
+                    if(!handle)return false;
+                    for(std::size_t i=0;i<prepared.size();++i)
+                        NormalTag::Set(handle,offset+static_cast<Int32>(i),prepared[i]);
                 }else if(weights){
                     auto* data=static_cast<VertexMapTag*>(selected)->GetDataAddressW();
                     if(!data)return false;
@@ -584,7 +614,10 @@ public:
         const bool whole=command->post==Post::selection_all||command->post==Post::selection_none;
         const bool convert=command->post==Post::selection_convert;
         std::vector<std::int32_t> converted;
-        const bool selection_only=convert||whole||path_selection||command->post==Post::selection_inverse||
+        const bool visibility=command->post==Post::visibility;
+        const bool global_visibility=command->id==MCOMMAND_HIDEINVERT||command->id==MCOMMAND_UNHIDE;
+        std::vector<Int32> hidden_result,prior_selection;
+        const bool selection_only=visibility||convert||whole||path_selection||command->post==Post::selection_inverse||
             command->post==Post::selection_grow||command->post==Post::selection_shrink||command->post==Post::selection_connected;
         const bool face_edit=command->post==Post::disconnect||command->post==Post::reverse_normals;
         const bool uv=command->post==Post::uv;
@@ -592,9 +625,10 @@ public:
         std::vector<std::int32_t> live_indices;
         const auto* explicit_indices=(target||project||create)?&operands:std::get_if<native_call::IndexBuffer>(&r.arguments[2]);
         if(!explicit_indices&&(path_selection||command->post==Post::bridge||
-           !current_indices(mesh,requested_mode,live_indices)))return Status::invalid_arguments;
+           !current_indices(mesh,requested_mode,live_indices,visibility)))return Status::invalid_arguments;
         const auto& indices=explicit_indices?explicit_indices->values:live_indices;
-        if((mode==0&&!indices.empty())||(mode!=0&&indices.empty()&&!whole&&command->post!=Post::selection_inverse)||
+        if(global_visibility&&(!explicit_indices||!indices.empty()))return Status::invalid_arguments;
+        if((mode==0&&!indices.empty())||(mode!=0&&indices.empty()&&!whole&&!global_visibility&&command->post!=Post::selection_inverse)||
            (command->post==Post::weld&&indices.size()<2))return Status::invalid_arguments;
         TaggedTriangulation tag_verifier;
         TaggedGrowth growth;
@@ -642,7 +676,18 @@ public:
             if((smart&&!boundary)||!bridge.prepare(mesh,indices,boundary,smart))return Status::invalid_arguments;
         }
         std::optional<ComponentSelection> selection(std::in_place,mesh,mode);
-        if(!selection->prepare(boundary?bridge.rings.selection:group_mode?group_faces:indices))return Status::invalid_arguments;
+        if(!selection->prepare(boundary?bridge.rings.selection:group_mode?group_faces:indices,visibility))return Status::invalid_arguments;
+        if(visibility){
+            std::vector<Int32> prior_hidden;
+            if(!hidden_indices(mesh,mode,prior_hidden)||!current_indices(mesh,mode,prior_selection,true))return Status::invalid_arguments;
+            const auto limit=mode==1?mesh->GetPolygonCount():mesh->GetPointCount();
+            for(Int32 i=0;i<limit;++i){
+                const bool hidden=std::binary_search(prior_hidden.begin(),prior_hidden.end(),i);
+                if(command->id==MCOMMAND_UNHIDE)continue;
+                if(command->id==MCOMMAND_HIDEINVERT?!hidden:
+                   (hidden||selection->selected(i)==(command->id==MCOMMAND_HIDESELECTED)))hidden_result.push_back(i);
+            }
+        }
         Int32 split_quads=0;
         Int32 previous_triangles=0;
         if(command->post==Post::triangles){
@@ -708,7 +753,7 @@ public:
             std::size_t budget=mesh_topology::observation_limit;
             if(convert&&(mesh->GetNgonCount()||!converted_selection(mesh->GetPolygonR(),mesh->GetPolygonCount(),
                 mesh->GetPointCount(),mode==1,indices,converted)))return Status::invalid_arguments;
-            if(!mesh_topology::observe(mesh,prior_topology,budget,convert?4:mode)||!Observation::observe_mesh_tags(mesh,prior_tags,budget))return Status::invalid_arguments;
+            if(!mesh_topology::observe(mesh,prior_topology,budget,convert?4:mode,visibility?mode:0)||!Observation::observe_mesh_tags(mesh,prior_tags,budget))return Status::invalid_arguments;
             for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext()){
                 prior_members.push_back(tag);prior_names.push_back(tag->GetName());
             }
@@ -756,7 +801,7 @@ public:
                     return true;
                 }
                 if(project)return projector.apply(mesh);
-                if(!selection->apply()||(uv&&!surface.initialize(mesh)))return false;
+                if((!global_visibility&&!selection->apply())||(uv&&!surface.initialize(mesh)))return false;
                 // Neighbor borrows the current polygon array. Even a selection
                 // command may replace storage while retaining identical values.
                 if(mode==3)selection.reset();
@@ -775,7 +820,7 @@ public:
                     std::vector<const BaseTag*> members;
                     std::vector<maxon::String> names;
                     std::size_t budget=mesh_topology::observation_limit;
-                    if(before!=after||!position_editable(mesh)||!mesh_topology::observe(mesh,actual_topology,budget,convert?4:mode)||
+                    if(before!=after||!position_editable(mesh)||!mesh_topology::observe(mesh,actual_topology,budget,convert?4:mode,visibility?mode:0)||
                        !Observation::observe_mesh_tags(mesh,actual_tags,budget)||actual_topology!=prior_topology||actual_tags!=prior_tags)return false;
                     for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext()){
                         members.push_back(tag);names.push_back(tag->GetName());
@@ -788,7 +833,19 @@ public:
                         command->post==Post::selection_shrink?Check::subset:
                         command->post==Post::selection_connected?Check::connected:Check::superset;
                     if(members!=prior_members||names!=prior_names)return false;
-                    if(convert){
+                    if(visibility){
+                        std::vector<Int32> actual_hidden,actual_selection;
+                        if(!hidden_indices(mesh,mode,actual_hidden)||actual_hidden!=hidden_result||
+                           !current_indices(mesh,mode,actual_selection,true))return false;
+                        if(!global_visibility){
+                            prior_selection=indices;
+                            std::sort(prior_selection.begin(),prior_selection.end());
+                        }
+                        // The SDK can deselect newly hidden components.
+                        if(!std::includes(prior_selection.begin(),prior_selection.end(),actual_selection.begin(),actual_selection.end()))return false;
+                        for(auto i:prior_selection)if(!std::binary_search(actual_selection.begin(),actual_selection.end(),i)&&
+                            !std::binary_search(hidden_result.begin(),hidden_result.end(),i))return false;
+                    }else if(convert){
                         std::vector<std::int32_t> source;
                         auto sorted=indices;
                         std::sort(sorted.begin(),sorted.end());
@@ -853,7 +910,7 @@ public:
                 return true;
             });
         if(status==Status::ok){
-            if(!selection_only)out=true;
+            if(!selection_only||visibility)out=true;
             else if(selected_result.size()<=native_call::bulk_limit)
                 out=native_call::IndexBuffer{std::move(selected_result)};
             else out=std::array<std::int32_t,1>{static_cast<std::int32_t>(selected_result.size())};

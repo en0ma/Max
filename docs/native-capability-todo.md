@@ -36,13 +36,21 @@ Reviewed the 263 commits from `6d900cf` through `57b1471`. The persistent sessio
 - [x] **Modeling**. Read and patch fixed-size segment and tangent arrays on existing static splines. Edit UV corners and vertex weights in bounded slices on supported tagged meshes. [Spline](../tests/native/spline_patch_test.cpp) and [wire tests](../tests/cinema4d/test_native_extensions.py).
 - [x] **Command review**. Add both point and polygon selection conversions with exact membership checks and [reference cases](../host/cinema4d/native_modeling_cases.py). Group remaining MCOMMAND candidates by missing contract in the [inventory](../host/cinema4d/modeling_parity.py). [Conversion tests](../tests/native/selection_conversion_test.cpp).
 
+### Next five-category pass (offline checks)
+
+- [x] **Property metadata**. Decode signed 64-bit, real, vector and time cycle values. Keep unrecognized payloads opaque. [Native cases](../tests/native/cycle_payload_test.cpp).
+- [x] **Shared bindings**. Generate checked LineObject point and segment access for the exact line receiver. Test indices and slices in the generator and receiver fixtures.
+- [x] **Animation**. Observe scoped links, ordered containers and point-level animation (PLA) for move, deletion and reopen checks. Include tangent pairs when present. The 2,048-value key limit permits up to 681 points or 227 with handles. Request one large key per page. [Payload tests](../tests/native/attribute_and_pla_test.cpp).
+- [x] **Cameras and lighting**. Discover named takes with `take_at` in depth-first order, including parent and current status. Edit supported renderer subcontainers through shared parameters. Pass the full value from `parameter_get` as `before`, up to three zero-based entry indices as `indices` and a same-type scalar as `after` in a `container_edit` value. Entry positions distinguish repeated IDs. Reject stale snapshots. [Wire tests](../tests/cinema4d/test_native_extensions.py).
+- [x] **Modeling**. Address UV, normal and weight tags individually when several match. Read and write four corner normals per face. Verify point and polygon visibility masks for four hide and unhide commands. [Selection tests](../tests/native/modeling_selection_test.cpp).
+
 ## Open work in priority order
 
 1. [ ] **Property metadata**. Additional plugin cycle payloads need evidence for their meaning. Unknown payloads remain opaque.
 2. [ ] **Shared bindings**. Run the ranked report against the private SDK archive and corresponding object and link receipts. Review remaining receiver, argument, compound result and array families individually. Synthetic fixture coverage cannot establish installed SDK linkage.
-3. [ ] **Animation**. Extend observation and persistence contracts for linked resources, containers and custom data keys, including PLA. Current typed edits reject unsupported curves as a whole.
-4. [ ] **Camera and lighting**. Extend renderer-specific custom codecs as public contracts become available. Take selection currently uses traversal indices. Named take discovery remains open.
-5. [ ] **Modeling**. Verify the [remaining command families](public-sdk-parity.md#modeling-command-review), multiple matching attribute tags, normal writes and topology-changing attribute remaps. Spline patches preserve array sizes.
+3. [ ] **Animation**. Extend observation to other custom data keys and PLA arrays beyond the bounded payload. Current typed edits reject unsupported curves as a whole.
+4. [ ] **Camera and lighting**. Extend renderer-specific custom codecs as public contracts become available.
+5. [ ] **Modeling**. Verify the [remaining command families](public-sdk-parity.md#modeling-command-review) and topology-changing attribute remaps. Spline patches preserve array sizes.
 6. [ ] **Materials and nodes**. Extend graph value codecs beyond real defaults, graph asset discovery and transactional disconnect with exact port ownership and rollback.
 7. [ ] **Procedural scenes and rigging**. Generalize dependency traversal to effector and field lists, instance arrays, joints, weights and constraints. Test invalid cycles, shared references and remapping.
 8. [ ] **Simulation**. Extend public cache and time evaluation contracts beyond the existing rigid-body path. Keep authored state separate from evaluated snapshots.

@@ -73,6 +73,26 @@ inline bool configure(const std::string& label,Int32& id,ModelingCommandData& da
         bc.SetInt32(MDATA_EDGECUT_NGONMODE,MDATA_EDGECUT_NGONMODE_NONE);
         return true;
     }
+    if(label=="hide"){
+        id=MCOMMAND_HIDESELECTED;
+        data.mode=MODELINGCOMMANDMODE::POLYGONSELECTION;
+        return seed(data,{4});
+    }
+    if(label=="isolate"){
+        id=MCOMMAND_HIDEUNSELECTED;
+        data.mode=MODELINGCOMMANDMODE::POLYGONSELECTION;
+        return seed(data,{4});
+    }
+    if(label=="invert_hidden"){
+        id=MCOMMAND_HIDEINVERT;
+        data.mode=MODELINGCOMMANDMODE::POLYGONSELECTION;
+        return true;
+    }
+    if(label=="reveal"){
+        id=MCOMMAND_UNHIDE;
+        data.mode=MODELINGCOMMANDMODE::POLYGONSELECTION;
+        return true;
+    }
     if(label=="to_points"){
         id=MCOMMAND_SELECTPOLYTOPOINT;
         data.mode=MODELINGCOMMANDMODE::POLYGONSELECTION;

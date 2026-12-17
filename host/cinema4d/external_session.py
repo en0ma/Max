@@ -50,6 +50,7 @@ ARG={"key_frame":{"type":"integer","minimum":0,"maximum":1000000},"description_m
           "required":["identifier_at"],"additionalProperties":False}]},"none_flags":{"type":"integer","const":0},
      "desc_path":{"type":"string","maxLength":94,"pattern":"^"+PATH+"$"},"parameter_value":PARAMETER_VALUE}
 INDEX = {"type":"integer","minimum":0,"maximum":MAX_INDEX}
+PAGE_MODES=(*COMPONENT_MODES,"hidden_polygon","hidden_point")
 COMPONENT = {"type":"string","enum":list(COMPONENT_MODES)}
 SELECTION = {"type":"array","items":INDEX,"maxItems":BULK_LIMIT,"uniqueItems":True}
 PAGED_SELECTION = {"type":"object","properties":{
@@ -61,7 +62,7 @@ ARG["description_index"]["oneOf"].extend(description_pages.schema(ARG["desc_path
 ARG["track_path"]={"oneOf":[ARG["desc_path"],{"type":"object","properties":{
     "path":ARG["desc_path"],"component":{"type":"string","enum":["x","y","z","r","g","b"]}},
     "required":["path","component"],"additionalProperties":False}]}
-ARG.update({"point_loop":{**SELECTION,"minItems":3},"component_mode":COMPONENT,"selection_page_size":{"type":"integer","minimum":1,"maximum":BULK_LIMIT-1}})
+ARG.update({"point_loop":{**SELECTION,"minItems":3},"component_mode":{"type":"string","enum":list(PAGE_MODES)},"selection_page_size":{"type":"integer","minimum":1,"maximum":BULK_LIMIT-1}})
 PROJECTIONS=("TEXTURETAG_PROJECTION_FLAT","TEXTURETAG_PROJECTION_CUBIC",
              "TEXTURETAG_PROJECTION_CYLINDRICAL","TEXTURETAG_PROJECTION_SPHERICAL")
 ARG.update({"texture_projection":{"type":"string","enum":list(PROJECTIONS)},
@@ -78,7 +79,8 @@ SPLINE_PROFILE={"type":"object","additionalProperties":False,"required":["points
         "handles":{**SPLINE_XYZ,"minItems":12,"maxItems":4092}}}
 ARG.update({"spline_points":{"oneOf":[SPLINE_XYZ,SPLINE_PROFILE]},
             "spline_type":{"type":"string","enum":list(SPLINE_TYPES)}})
-ATTRIBUTE_WRITES={"spline_segment_write":("segment_pairs",2),"spline_tangent_write":("tangents",6),
+TAG_ARRAYS={f"mesh_{family}_{action}" for family in ("normal","weight","uv") for action in ("slice","write")}
+ATTRIBUTE_WRITES={"mesh_normal_write":("normal_corners",12),"spline_segment_write":("segment_pairs",2),"spline_tangent_write":("tangents",6),
                   "mesh_uv_write":("uv_corners",12),"mesh_weight_write":("weights",1)}
 for name,width in ATTRIBUTE_WRITES.values():
     bounds={"segment_pairs":{"type":"integer","minimum":0,"maximum":MAX_INDEX},
@@ -96,6 +98,8 @@ def attribute_write(method,offset,values):
         return [offset,IndexBufferArgument(tuple(values))]
     lo,hi=(0,1) if name=="weights" else (-1e7,1e7)
     if any(type(x) not in (int,float) or not lo<=x<=hi for x in values):raise ValueError("attribute value")
+    if name=="normal_corners" and any(abs(math.hypot(*values[i:i+3])-1)>1e-4 for i in range(0,len(values),3)):
+        raise ValueError("expected unit corner normals")
     return [offset,RealBufferArgument(tuple(map(float,values)))]
 
 ARG.update({"mesh_write_coordinates":{"type":"array","minItems":3,"maxItems":4095,"items":{"type":"number","minimum":-1e7,"maximum":1e7}}})
@@ -126,10 +130,19 @@ RESULT["selection_page"]={"type":"object","properties":{"count":INDEX,"indices":
 RESULT["modeling_description"]={"type":"object","properties":{"registered_description_loaded":{"type":"boolean"},"description_source":{"enum":["tool_plugin","registered_resource"]},"settings":{"type":"array","items":{"type":"object","properties":{"symbol":{"type":"string"},"type_status":{"enum":["missing","matches","mismatch"]},"hidden":{"type":["boolean","null"]},"editable":{"type":["boolean","null"]},"choices_match":{"type":["boolean","null"]}},"required":["symbol","type_status","hidden","editable","choices_match"],"additionalProperties":False}}},"required":["registered_description_loaded","settings"],"additionalProperties":False}
 
 curve_values.schemas(ARG,RESULT,PARAMETER_TYPES["time"])
+CONTAINER=curve_values.record(id={"type":"integer"},entries={"type":"array","maxItems":256,
+    "items":curve_values.record(id={"type":"integer"},kind={"type":"string"},value={})})
+RESULT["parameter_value"]={"oneOf":[PARAMETER_VALUE,curve_values.record(kind={"const":"container"},value=CONTAINER)]}
+PATCH_TYPES=("int32","int64","real","time","vector","matrix","text")
+ARG["parameter_value"]={"oneOf":[PARAMETER_VALUE,curve_values.record(kind={"const":"container_edit"},value=curve_values.record(
+    before=CONTAINER,indices={"type":"array","minItems":1,"maxItems":3,"items":{"type":"integer","minimum":0,"maximum":255}},
+    after={"oneOf":[curve_values.record(kind={"const":k},value=PARAMETER_TYPES[k]) for k in PATCH_TYPES]}))]}
 EDITOR_CAMERA=0x1fffffff
 ARG["take_target"]=ARG["element_or_null"]
+RESULT["take_info"]={"oneOf":[{"type":"null"},curve_values.record(index=ARG["take_index"],
+    parent={"type":["integer","null"],"minimum":0,"maximum":1023},name={"type":["string","null"]},current={"type":"boolean"})]}
 RESULT["effective_camera"]=curve_values.record(camera={"type":"string"},source_take=ARG["take_index"])
-SLICE_WIDTH={"mesh_weight_slice":1,"spline_segment_slice":2,"spline_tangent_slice":6,"mesh_point_slice":3,"mesh_face_slice":4,"mesh_group_slice":1,"mesh_uv_slice":12}
+SLICE_WIDTH={"mesh_normal_slice":12,"mesh_weight_slice":1,"spline_segment_slice":2,"spline_tangent_slice":6,"mesh_point_slice":3,"mesh_face_slice":4,"mesh_group_slice":1,"mesh_uv_slice":12}
 
 TRACK_PARENTS=("first_track","alloc_track","insert_track")
 
@@ -149,6 +162,8 @@ class ExternalSession:
             if row["receiver"]=="render":receiver={"type":"string","pattern":"^"+self.namespace+r":r[0-9]{9}$"}
             if row["method"] in ("description_at","parameter_get","parameter_set"):
                 receiver={"oneOf":[receiver,{"type":"string","pattern":"^"+self.namespace+r":r[0-9]{9}$"}]}
+            if row["method"] in TAG_ARRAYS:
+                receiver={"type":"string","pattern":"^"+self.namespace+r":(e[1-9][0-9]{0,3}|t[0-9]{9})$"}
             if row["method"] in TRACK_PARENTS:
                 receiver={"type":"string","pattern":"^"+self.namespace+r":(e[1-9][0-9]{0,3}|[ts][0-9]{9})$"}
             args=[ARG[a] for a in row["arguments"]]
@@ -174,6 +189,7 @@ class ExternalSession:
             if row["method"] in ("insert_object","insert_material","insert_tag","insert_shader","insert_track","insert_under"):row["ownership_transfer_receipt"]=True
             if row["method"]=="description_at":row["native_symbols"]=list(MODELING_FIELDS)
             if row["method"]=="alloc_track":row["execution_constraint"]="Pass the visible description path or {path, component} for an animatable object, material, tag or shader vector (x/y/z) or color (r/g/b)."
+            if row["method"]=="take_at":row["result_projection"]="Depth-first take by index, parent index, current flag and name. Stop at null. Unrepresentable names return null."
             if row["method"] in ("take_camera","set_take_camera","effective_take_camera"):
                 row["execution_constraint"]="Zero-based depth-first take index starting at Main. Null on a child clears its local camera override. Use the session :editor token for the editor camera. Effective reads include the source take index."
             if row["method"]=="scene_camera":row["result_projection"]="Render view camera ID or null for the editor camera."
@@ -185,13 +201,13 @@ class ExternalSession:
                 row["execution_constraint"]="Pass a complete key from track_curve and its edited copy at the same time. Reacquire the track after each edit."
                 row["result_projection"]="Verified before and after keys. Reverse their order to undo on a fresh track lease."
             if row["method"]=="track_curve":
-                row["result_projection"]="Read-only numeric or typed int32, int64, real, vector, matrix, text and time data key CCURVE::CURVE snapshot by key offset and count. Times and tangent time offsets are rational seconds."
+                row["result_projection"]="Read-only numeric or typed int32, int64, real, vector, matrix, text, element link, PLA and time data key CCURVE::CURVE snapshot by key offset and count. Times and tangent time offsets are rational seconds."
             if row["method"]=="track_add_key":
                 row["execution_constraint"]="Insert at an integer frame or rational seconds on a real object, material, tag or shader track or verified component. Optional tangent offsets are relative to the key. Existing keys are protected. Reacquire the track after each write."
                 row["result_projection"]="Native key value read back at the exact document frame"
-            if row["method"]=="description_at":row["result_projection"]="Visible supported path and label by index or ident:RESOURCE_NAME. Use {identifier_at: index} for the SDK identifier instead of the label. Use {metadata: path} for live dtype, unit and animation IDs, enabled/editable flags, exclusive bounds, step and cycle IDs. Use {offset,count} for visible rows or add choices: path and optional group indices for cycle labels, SDK help symbols, native type IDs and integer payloads. Follow next_offset until null before editing. Null for absent properties."
-            if row["method"]=="parameter_get":row["result_projection"]="copied typed GeData value from exact currently visible description path"
-            if row["method"]=="parameter_set":row["verification_scope"]="native enabling check, exact declared/runtime type, post-write readback and reopened value"
+            if row["method"]=="description_at":row["result_projection"]="Visible supported path and label by index or ident:RESOURCE_NAME. Use {identifier_at: index} for the SDK identifier instead of the label. Use {metadata: path} for live dtype, unit and animation IDs, enabled/editable flags, exclusive bounds, step and cycle IDs. Use {offset,count} for visible rows or add choices: path and optional group indices for cycle labels, SDK help symbols, native type IDs and typed integer, real, vector or time payloads. Follow next_offset until null before editing. Null for absent properties."
+            if row["method"]=="parameter_get":row["result_projection"]="copied typed GeData value from the visible path, including ordered container entries with duplicate IDs"
+            if row["method"]=="parameter_set":row["verification_scope"]="native enabling check, exact declared/runtime type, post-write readback and reopened value. For container_edit supply before (the complete container value), indices (zero-based entry path) and after (same-type scalar)"
             if row["method"]=="graph_asset_at":row["result_projection"]="asset ID at zero-based native callback index; null at end"
             if row["method"]=="graph_add_child":row["execution_constraint"]="supported asset ID, explicit child ID, null for empty native DataDictionary; all prior graph leases expire"
             if row["method"]=="graph_child_at":row["result_projection"]="zero-based child selected by native callback; null at end"
@@ -219,13 +235,13 @@ class ExternalSession:
                 row["verification_scope"]="Destination position, unaffected points and every surviving oriented face"
             if row["method"] in ATTRIBUTE_WRITES:
                 name,width=ATTRIBUTE_WRITES[row["method"]]
-                row["execution_constraint"]=f"Zero-based offset and flat {name} with {width} numbers per record. Existing arrays only. Segment pairs are count and closed (0 or 1). Mesh writes require a unique matching tag."
+                row["execution_constraint"]=f"Zero-based offset and flat {name} with {width} numbers per record. Existing arrays only. Segment pairs are count and closed (0 or 1). Use a matching tag lease or an object with one matching tag. Normals must be unit vectors."
             if row["method"]=="mesh_point_write":
                 row["result_projection"]="Write a bounded XYZ slice through native writable points; offset/count inferred from typed buffer"
                 row["execution_constraint"]="Static polygon leaf; only UVW/Phong/normal/vertex map tags, no unobserved custom tag data; preserves topology and component state"
                 row["verification_scope"]="Complete mesh readback against expected coordinates; exact observed topology, selection and supported tag data preservation"
             if row["method"] in SLICE_WIDTH:
-                row["result_projection"]="Counted slice of current native data; point=3 components, face=4 indices (triangle repeats c), group=canonical N-gon group per face, UV=12 UVW components in a/b/c/d order from the sole UVW tag"
+                row["result_projection"]="Counted slice of current native data; point=3 components, face=4 indices (triangle repeats c), group=canonical N-gon group per face, UV and normal=12 components in a/b/c/d order, weight=1. Select a matching tag lease or an object with one matching tag"
                 row["execution_constraint"]="Use current point/face count before slicing; component indices expire when topology changes; no native pointers returned"
             if row["method"] in ("alloc_polygon","resize_polygon"):
                 row["native_symbols"]=["PolygonObject::Alloc" if row["method"]=="alloc_polygon" else "PolygonObject::ResizeObject","GetPointW","GetPolygonW","Message","GetPointR","GetPolygonR"]
@@ -245,7 +261,7 @@ class ExternalSession:
                     "User bevel profiles require 2 through 32 normalized [x,y] knots with strictly increasing x from 0 to 1. Round bevel uses an empty profile.",
                     "Mirror uses a unit plane normal. Polygon restriction flags must agree with mode for UV unwrap, weld/relax and plane cuts."]
                 row["output_schema"]["properties"]["value"]={"oneOf":[{"type":"boolean"},{"type":"string","pattern":"^"+self.namespace+r":d[0-9]{10}$"},SELECTION,PAGED_SELECTION]}
-                row["selection_projection"]="Point/polygon/N-gon group IDs or edges 4*face+side. Use current for the live selection except all mode, loop/ring seeds and ordered Bridge operands. Edge Bridge takes one seed per disjoint equal-length boundary loop with MDATA_BRIDGE_RESTRICT true. Selection commands return indices through 4096, otherwise {count,mode}. Read larger results with mesh_selection_slice."
+                row["selection_projection"]="Point/polygon/N-gon group IDs or edges 4*face+side. Use current for the live selection except all mode, loop/ring seeds and ordered Bridge operands. Edge Bridge takes one seed per disjoint equal-length boundary loop with MDATA_BRIDGE_RESTRICT true. Selection commands return indices through 4096, otherwise {count,mode}. Read larger results with mesh_selection_slice. Use hidden_point or hidden_polygon to inspect visibility. HIDEINVERT and UNHIDE require empty operands."
                 row["execution_constraint"]="Native policy-specific input, ownership, tag and topology verification; selected/all triangulation observes component state and supported corner/point tags, loop/ring use native edge seeds, other operations admit only reviewed remaps. Explicit settings; fail closed. See public-sdk-parity.md for outstanding restrictions."
                 row["verification_scope"]="Native geometry readback, command postconditions and independently reopened mesh comparison"
             self.rows[row["id"]]=row
@@ -270,7 +286,7 @@ class ExternalSession:
                 if 0x80000000<n<=0xffffffff:return n
         elif re.fullmatch(self.namespace+r":t[0-9]{9}",value):
             n=int(value.split(":t")[1])
-            if (row["receiver"]=="tag" or row.get("method") in TRACK_PARENTS or row.get("method") in ("get_type","description_at","parameter_get")) and 0x20000000<n<0x30000000:return n
+            if (row["receiver"]=="tag" or row.get("method") in TAG_ARRAYS or row.get("method") in TRACK_PARENTS or row.get("method") in ("get_type","description_at","parameter_get")) and 0x20000000<n<0x30000000:return n
         elif re.fullmatch(self.namespace+r":[sa][0-9]{9}",value):
             prefix=value[len(self.namespace)+1];n=int(value[len(self.namespace)+2:])
             family="shader" if prefix=="s" else "track"
@@ -298,7 +314,7 @@ class ExternalSession:
         values=args["arguments"]
         if type(values) is not list or len(values)!=len(row["arguments"]):raise ValueError("external argument arity")
         if row["method"] in ("track_move_key","track_delete_key"):
-            curve_values.timeline_edit(values[0],values[1:])
+            curve_values.timeline_edit(values[0],values[1:],self.namespace)
             return ident,args
         if row["method"]=="track_set_key":
             curve_values.replacement(*values)
@@ -320,7 +336,7 @@ class ExternalSession:
             return ident,args
         if row["method"]=="mesh_selection_slice":
             mode,offset,size=values
-            if (type(mode) is not str or mode not in COMPONENT_MODES or type(offset) is not int
+            if (type(mode) is not str or mode not in PAGE_MODES or type(offset) is not int
                     or not 0<=offset<=MAX_INDEX or type(size) is not int or not 1<=size<BULK_LIMIT):
                 raise ValueError("native selection page bounds")
             return ident,args
@@ -385,6 +401,9 @@ class ExternalSession:
             elif k=="none_flags":valid=type(v) is int and v==0
             elif k=="desc_path":valid=type(v) is str and len(v)<=94 and re.fullmatch(PATH,v) is not None
             elif k=="parameter_value":
+                if type(v) is dict and v.get("kind")=="container_edit":
+                    self.container_patch(v)
+                    continue
                 valid=self.valid_parameter(v)
                 if valid and v["kind"]=="shader_link":self.receiver({"receiver":"shader"},v["value"])
                 if valid and v["kind"]=="link" and v["value"] is not None:self.receiver({"receiver":"element"},v["value"])
@@ -504,8 +523,24 @@ class ExternalSession:
         if k=="int64":return Int64Argument(int(v))
         if k=="time":return TimeArgument(v["numerator"],v["denominator"])
         return v
+    def container_patch(self,item):
+        v=item.get("value")
+        if (item.keys()!={"kind","value"} or type(v) is not dict or v.keys()!={"before","indices","after"}
+                or type(v["indices"]) is not list or not 1<=len(v["indices"])<=3
+                or not self.valid_parameter(v["after"]) or v["after"]["kind"] not in PATCH_TYPES):
+            raise ValueError("invalid container edit")
+        current=dict(kind="container",value=v["before"],time=dict(numerator=0,denominator=1))
+        raw=curve_values.timeline_edit(current,[],self.namespace)[0].values
+        for index in v["indices"]:
+            if (type(index) is not int or current["kind"]!="container" or
+                    not 0<=index<len(current["value"]["entries"])):raise ValueError("container index")
+            current=current["value"]["entries"][index]
+        if current["kind"]!=v["after"]["kind"]:raise ValueError("container type change")
+        return IndexBufferArgument(tuple(v["indices"])),RealBufferArgument((raw[3],raw[2],*raw[4:]))
+
     def encode_scoped_parameter(self,item):
         k,v=item["kind"],item["value"]
+        if k=="container_edit":return item
         if k=="flagged_links":
             return FlaggedLinksArgument(v["flag_count"],v["default_flags"],
                 tuple((self.receiver({"receiver":"object"},x["receiver_id"]),x["flags"]) for x in v["items"]))
@@ -525,12 +560,16 @@ class ExternalSession:
     def invoke(self,ident,args):
         ident,args=self.prepare(ident,args);row=self.rows[ident]
         values=[self.encode_scoped_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"tag"},v)) if k=="tag_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"shader"},v)) if k in ("shader_or_null","shader_ref") and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
+        if row["method"]=="parameter_set" and args["arguments"][1]["kind"]=="container_edit":
+            item=values[1]
+            values[1]=self.encode_parameter(item["value"]["after"])
+            values.extend(self.container_patch(item))
         if row["method"]=="set_take_camera" and values[1] is not None:
             values[1]=ResourceArgument(EDITOR_CAMERA if values[1]==self.namespace+":editor" else self.receiver({"receiver":"element"},values[1]))
         if row["method"]=="description_at" and type(values[0]) is dict:
             if "offset" in values[0]:values=description_pages.encode(values[0])
             else:values[0]=values[0]["metadata"] if "metadata" in values[0] else "identifier_at:"+str(values[0]["identifier_at"])
-        if row["method"] in ("track_move_key","track_delete_key"):values=curve_values.timeline_edit(values[0],values[1:])
+        if row["method"] in ("track_move_key","track_delete_key"):values=curve_values.timeline_edit(values[0],values[1:],self.namespace)
         if row["method"]=="track_set_key":values=curve_values.replacement(*values)
         if row["method"]=="track_add_key":values=curve_values.encode(*values)
         if row["method"]=="alloc_track" and type(values[0]) is dict:
@@ -547,7 +586,7 @@ class ExternalSession:
             indices=None if selection=="current" else IndexBufferArgument(tuple(selection))
             values=[command,("all",*COMPONENT_MODES).index(mode),indices,RealBufferArgument(tuple(modeling_request(command,mode,selection,settings)))]
         if row["method"]=="mesh_selection_slice":
-            values[0]=1+COMPONENT_MODES.index(values[0])
+            values[0]=1+PAGE_MODES.index(values[0])
         receiver=self.receiver(row,args["receiver_id"])
         if row["method"] in ("alloc_polygon","resize_polygon"):
             status,result=self.mesh_exchange(ident,receiver,args)
@@ -600,6 +639,20 @@ class ExternalSession:
             n=result[0].id
             if not 0x10000000<n<=0x10000200 and (n or row["method"]=="active_render_data"):raise RuntimeError("render identity")
             value=self.namespace+":r"+str(n) if n else None
+        elif codec=="take_info":
+            value=None
+            if result:
+                if len(result)!=1 or type(result[0]) is not IndexBufferArgument:raise RuntimeError("take receipt")
+                raw=result[0].values
+                if len(raw)<4:raise RuntimeError("take shape")
+                index,parent,current,size=raw[:4]
+                if (index!=values[0] or not (-1<=parent<index) or (parent==-1)!=(index==0) or current not in (0,1)
+                        or size< -1 or len(raw)!=4+max(size,0)):raise RuntimeError("take identity")
+                try:
+                    name=None if size<0 else bytes(raw[4:]).decode("utf-8")
+                    if name is not None:utf8_bytes(name)
+                except ValueError as exc:raise RuntimeError("take name") from exc
+                value=dict(index=index,parent=None if parent<0 else parent,current=bool(current),name=name)
         elif codec=="effective_camera":
             if len(result)!=1 or type(result[0]) is not IndexBufferArgument or len(result[0].values)!=2:
                 raise RuntimeError("effective camera receipt")
@@ -612,8 +665,8 @@ class ExternalSession:
             if len(result)!=1 or type(result[0]) is not ResourceArgument or not 0<=result[0].id<=9999:
                 raise RuntimeError("invalid document camera receipt")
             value=self.namespace+":e"+str(result[0].id) if result[0].id else None
-        elif codec=="key_change":value=curve_values.receipt(result,values)
-        elif codec=="curve_page":value=curve_values.decode(result,*values)
+        elif codec=="key_change":value=curve_values.receipt(result,values,self.namespace)
+        elif codec=="curve_page":value=curve_values.decode(result,*values,namespace=self.namespace)
         elif codec=="description":
             selector=args["arguments"][0]
             if type(selector) is dict and "offset" in selector:value=description_pages.decode(selector,result,PATH)
@@ -628,7 +681,13 @@ class ExternalSession:
                 else:value={"path":path,"label":label}
             else:raise RuntimeError("native description receipt")
         elif codec=="parameter_value":
-            if len(result) in (3,12) and all(type(v) is float for v in result):value={"kind":"vector" if len(result)==3 else "matrix","value":result}
+            if len(result)==1 and type(result[0]) is RealBufferArgument:
+                raw=result[0].values
+                if len(raw)<3 or raw[0]!=-10:raise RuntimeError("invalid container receipt")
+                data=RealBufferArgument((1.,0.,1.,0.,0.,0.,0.,1.,raw[1],raw[0],*raw[2:]))
+                container=curve_values.decode([data],0,1,self.namespace)["keys"][0]
+                value=dict(kind="container",value=container["value"])
+            elif len(result) in (3,12) and all(type(v) is float for v in result):value={"kind":"vector" if len(result)==3 else "matrix","value":result}
             elif len(result)==1 and type(result[0]) is ResourceArgument:
                 n=result[0].id
                 if 0x30000000<n<0x34000000:value={"kind":"shader_link","value":self.namespace+":s"+str(n)}

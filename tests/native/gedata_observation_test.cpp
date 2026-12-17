@@ -61,6 +61,7 @@ namespace omni {
 inline Value convert_text(const maxon::String& s){return text_value(s.data(),s.size());}
 }
 #include "omni_gedata_observation.h"
+#include "omni_key_data.h"
 int main(){
     using namespace omni::gedata_observation;
     BaseDocument doc;
@@ -88,6 +89,18 @@ int main(){
     sub.items[2].second.link=&other;
     sub.items[0].second.type=999;
     b={};assert(!value(value_data,&doc,resolve,b));
+    std::vector<double> encoded;
+    BaseContainer record{17,{{2,text},{2,number},{9,link}}};
+    GeData container_value;container_value.type=DA_CONTAINER;container_value.bc=&record;
+    auto resource=[&](const BaseList2D* p){return p==&other?1u:0u;};
+    assert(omni::curve_observation::key_data(container_value,&doc,resource,encoded));
+    assert(encoded[0]==-10&&encoded[1]==encoded.size()-2&&encoded[2]==17&&encoded[3]==2);
+    omni::native_call::RealBuffer prior{encoded};
+    assert(omni::curve_observation::matches_container(prior,prior));
+    prior.values.back()+=1;
+    assert(!omni::curve_observation::matches_container(omni::native_call::RealBuffer{encoded},prior));
+    record.items.push_back({11,container_value});
+    assert(!omni::curve_observation::key_data(container_value,&doc,resource,encoded));
     GeData recursive;recursive.type=DA_CONTAINER;recursive.bc=&sub;
     sub.items={{1,recursive}};
     b={};assert(!value(value_data,&doc,resolve,b));

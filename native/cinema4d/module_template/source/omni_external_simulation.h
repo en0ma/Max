@@ -57,7 +57,7 @@ class TagOwner {
         return true;
     }
 public:
-    BaseTag* track_parent(const Scope& scope,std::uint32_t id)const{return resolve(scope,id);}
+    BaseTag* attached(const Scope& scope,std::uint32_t id)const{return resolve(scope,id);}
     bool baked()const{
         for(const auto& record:caches)if(record.enabled)return true;
         return false;

@@ -21,8 +21,6 @@ EPSILON=1e-7
 # Public MCOMMAND declarations identify candidates. Each remaining family
 # needs a specific observable postcondition before registration.
 PENDING_CONTRACTS={
-    "verify point and polygon visibility, hidden selections and edge propagation":
-        ("HIDESELECTED","HIDEUNSELECTED","HIDEINVERT","UNHIDE"),
     "verify unique shared edge IDs and the exact Phong break mask":
         ("BREAKPHONG","UNBREAKPHONG","PHONGTOSELECTION"),
     "define source and destination modes, adjacency and mixed selection semantics":

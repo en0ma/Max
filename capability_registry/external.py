@@ -16,6 +16,7 @@ OBJECT_TYPES=(
 
 SPECS = [
 {"method":"effective_take_camera","signature":"BaseTake::GetEffectiveCamera(TakeData*,BaseTake*&) -> BaseObject*","receiver":"document","effect":"read","args":["take_index"],"result":"effective_camera"},
+{"method":"take_at","signature":"TakeData::GetMainTake() -> BaseTake*","receiver":"document","effect":"read","args":["take_index"],"result":"take_info"},
 {"method":"take_camera","signature":"BaseTake::GetCamera(TakeData*) -> BaseObject*","receiver":"document","effect":"read","args":["take_index"],"result":"resource"},
 {"method":"set_take_camera","signature":"BaseTake::SetCamera(TakeData*,BaseObject*) -> void","receiver":"document","effect":"write","args":["take_index","take_target"],"result":"void"},
 {"method":"active_render_data","signature":"BaseDocument::GetActiveRenderData() -> RenderData*","receiver":"document","effect":"read","args":[],"result":"resource"},
@@ -246,6 +247,7 @@ SPECS = [
 {"method":"mesh_weight_slice","signature":"VertexMapTag::GetDataAddressR() const -> const Float32*","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"real_buffer"},
 {"method":"spline_segment_slice","signature":"SplineObject::GetSegmentR() const -> const Segment*","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"index_buffer"},
 {"method":"spline_tangent_slice","signature":"SplineObject::GetTangentR() const -> const Tangent*","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"real_buffer"},
+{"method":"mesh_normal_slice","signature":"NormalTag::Get(ConstNormalHandle,Int32,NormalStruct&) static -> void","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"real_buffer"},
 {"method":"mesh_uv_slice","signature":"UVWTag::Get(ConstUVWHandle,Int32,UVWStruct&) static -> void","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"real_buffer"},
 {"method":"mesh_point_slice","signature":"PointObject::GetPointR() const -> const Vector*","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"real_buffer"},
 {"method":"mesh_face_slice","signature":"PolygonObject::GetPolygonR() const -> const CPolygon*","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"index_buffer"},
@@ -253,6 +255,7 @@ SPECS = [
 {"method":"mesh_selection_slice","signature":"BaseSelect::IsSelected(Int32) const -> Bool","receiver":"object","effect":"read","args":["component_mode","mesh_offset","selection_page_size"],"result":"selection_page"},
 {"method":"spline_segment_write","signature":"SplineObject::GetSegmentW() -> Segment*","receiver":"object","effect":"write","args":["mesh_offset","segment_pairs"],"result":"bool"},
 {"method":"spline_tangent_write","signature":"SplineObject::GetTangentW() -> Tangent*","receiver":"object","effect":"write","args":["mesh_offset","tangents"],"result":"bool"},
+{"method":"mesh_normal_write","signature":"NormalTag::Set(NormalHandle,Int32,const NormalStruct&) static -> void","receiver":"object","effect":"write","args":["mesh_offset","normal_corners"],"result":"bool"},
 {"method":"mesh_uv_write","signature":"UVWTag::Set(UVWHandle,Int32,const UVWStruct&) static -> void","receiver":"object","effect":"write","args":["mesh_offset","uv_corners"],"result":"bool"},
 {"method":"mesh_weight_write","signature":"VertexMapTag::GetDataAddressW() -> Float32*","receiver":"object","effect":"write","args":["mesh_offset","weights"],"result":"bool"},
 {"method":"mesh_point_write","signature":"PointObject::GetPointW() -> Vector*","receiver":"object","effect":"write","args":["mesh_offset","mesh_write_coordinates"],"result":"bool"},

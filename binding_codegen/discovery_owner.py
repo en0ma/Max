@@ -63,13 +63,13 @@ def generate(bindings,manifest,archive_sha256,mutations=()):
         is_buffer=binding.get("projection")=="counted_slice"
         if is_buffer:
             shape=(binding["result_type"],binding["components"])
-            if not ((guard=="point_buffer" and receiver in ("PointObject","PolygonObject","SplineObject") and shape==("real_buffer",3)) or
+            if not ((guard=="point_buffer" and receiver in ("PointObject","PolygonObject","SplineObject","LineObject") and shape==("real_buffer",3)) or
                     (guard=="polygon_buffer" and receiver=="PolygonObject" and shape==("index_buffer",4)) or
-                    (guard=="segment_buffer" and receiver=="SplineObject" and shape==("index_buffer",2)) or
+                    (guard=="segment_buffer" and receiver in ("SplineObject","LineObject") and shape==("index_buffer",2)) or
                     (guard=="tangent_buffer" and receiver=="SplineObject" and shape==("real_buffer",6))):
                 raise ValueError("reviewed buffer count relation required")
         elif not ((args==[] and guard=="none") or
-                (args==["std::int32_t"] and ((guard=="point_index" and receiver in ("PointObject","PolygonObject","SplineObject")) or
+                (args==["std::int32_t"] and ((guard=="point_index" and receiver in ("PointObject","PolygonObject","SplineObject","LineObject")) or
                 (guard=="polygon_index" and receiver=="PolygonObject"))) or
                 (bool(args) and guard=="bounded_values")):
             raise ValueError("unsupported contextual guard")

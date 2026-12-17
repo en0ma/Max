@@ -1,4 +1,9 @@
 EXTRA={
+    "hide":"MCOMMAND_HIDESELECTED",
+    "isolate":"MCOMMAND_HIDEUNSELECTED",
+    "invert_hidden":"MCOMMAND_HIDEINVERT",
+    "reveal":"MCOMMAND_UNHIDE",
+
     "to_points":"MCOMMAND_SELECTPOLYTOPOINT",
     "to_faces":"MCOMMAND_SELECTPOINTTOPOLY",
     "inner":"ID_MODELING_EXTRUDE_INNER_TOOL",

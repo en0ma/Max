@@ -126,3 +126,75 @@ class NativeExtensions(unittest.TestCase):
         self.assertEqual(self.last,[1,ResourceArgument(0x1fffffff)])
         self.reply=[IndexBufferArgument((3,1))]
         with self.assertRaises(RuntimeError):self.invoke("effective_take_camera","document",2)
+
+    def test_named_take(self):
+        name="夕方".encode()
+        self.reply=[IndexBufferArgument((2,0,1,len(name),*name))]
+        self.assertEqual(self.invoke("take_at","document",2),dict(index=2,parent=0,current=True,name="夕方"))
+        self.reply=[]
+        self.assertIsNone(self.invoke("take_at","document",3))
+        for row in ((2,2,0,-1),(2,0,0,1,255),(3,0,0,-1)):
+            self.reply=[IndexBufferArgument(row)]
+            with self.assertRaises(RuntimeError):self.invoke("take_at","document",2)
+
+    def test_corner_normals_and_tag_receivers(self):
+        normals=[0.,0.,1.]*4
+        for receiver in ("e1","t536870913"):
+            for family,values in (("normal",normals),("uv",[0.]*12),("weight",[0.5])):
+                self.reply=[RealBufferArgument(tuple(values))]
+                self.assertEqual(self.invoke("mesh_"+family+"_slice",receiver,0,1),values)
+                self.reply=[True]
+                self.assertTrue(self.invoke("mesh_"+family+"_write",receiver,0,values))
+        with self.assertRaises(ValueError):self.invoke("mesh_normal_write","e1",0,[0.]*12)
+        with self.assertRaises(ValueError):self.invoke("mesh_point_slice","t536870913",0,1)
+
+    def test_pla_and_link_keys(self):
+        for fields,kind,value in (([2,-9,0,1,2,3,4,5,6],"pla",dict(points=[1,2,3,4,5,6],handles=[])),
+                                  ([2,-8,0,0,0,0,0,0],"link",self.namespace+":e2")):
+            raw=tuple(map(float,[1,24,*fields]))
+            self.reply=[RealBufferArgument((1.,0.,1.,0.,0.,0.)+raw)]
+            key=self.invoke("track_curve","a872415233",0,1)["keys"][0]
+            self.assertEqual((key["kind"],key["value"]),(kind,value))
+            self.reply=[RealBufferArgument(raw+(2.,24.)+raw[2:])]
+            self.invoke("track_move_key","a872415233",key,{"numerator":2,"denominator":24})
+            self.reply=[True]
+            self.invoke("track_delete_key","a872415233",key)
+            self.assertEqual(self.last,[RealBufferArgument(raw)])
+        with self.assertRaises(ValueError):
+            self.invoke("track_delete_key","a872415233",{**key,"value":"b"*32+":e2"})
+
+    def test_nested_container_key(self):
+        from host.cinema4d.curve_values import timeline_edit
+        entries=[dict(id=7,kind="text",value="abc"),dict(id=7,kind="int32",value=5)]
+        entries.append(dict(id=8,kind="container",value=dict(id=9,entries=[dict(id=2,kind="link",value=self.namespace+":e2")])))
+        key=dict(time=dict(numerator=1,denominator=24),kind="container",value=dict(id=12,entries=entries))
+        raw=timeline_edit(key,[],self.namespace)[0].values
+        self.reply=[RealBufferArgument((1.,0.,1.,0.,0.,0.)+raw)]
+        self.assertEqual(self.invoke("track_curve","a872415233",0,1)["keys"],[key])
+        self.reply=[RealBufferArgument(raw+(2.,24.)+raw[2:])]
+        self.invoke("track_move_key","a872415233",key,dict(numerator=2,denominator=24))
+        self.reply=[RealBufferArgument((1.,0.,1.,0.,0.,0.)+raw[:-1])]
+        with self.assertRaises(RuntimeError):self.invoke("track_curve","a872415233",0,1)
+
+    def test_visibility_masks(self):
+        for mode,code in (("polygon",5),("point",6)):
+            self.reply=[True]
+            for command,selection in (("HIDESELECTED",[2]),("HIDEUNSELECTED","current"),("UNHIDE",[]),("HIDEINVERT",[])):
+                self.invoke("modeling_command","e1","MCOMMAND_"+command,mode,selection,{})
+            with self.assertRaises(ValueError):self.invoke("modeling_command","e1","MCOMMAND_UNHIDE",mode,[1],{})
+            self.reply=[IndexBufferArgument((2,0,70000))]
+            self.assertEqual(self.invoke("mesh_selection_slice","e1","hidden_"+mode,0,2)["indices"],[0,70000])
+            self.assertEqual(self.last[0],code)
+
+    def test_render_container_patch(self):
+        raw=RealBufferArgument((-10.,13.,4.,7.,4.,-1.,2.,0.,0.,7.,4.,-2.,0.5,0.,0.))
+        self.reply=[raw]
+        before=self.invoke("parameter_get","r268435457","10:19:0",0)["value"]
+        self.assertEqual([v["id"] for v in before["entries"]],[7,7])
+        edit=dict(kind="container_edit",value=dict(before=before,indices=[1],after=dict(kind="real",value=0.75)))
+        self.reply=[True]
+        self.assertTrue(self.invoke("parameter_set","r268435457","10:19:0",edit,0))
+        self.assertEqual(self.last,["10:19:0",0.75,0,IndexBufferArgument((1,)),raw])
+        for indices in ([0],[2],[1,0],[-1],[],[True]):
+            edit["value"]["indices"]=indices
+            with self.assertRaises(ValueError):self.invoke("parameter_set","r268435457","10:19:0",edit,0)

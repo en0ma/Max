@@ -52,7 +52,7 @@ inline bool groups(PolygonObject* mesh,std::vector<Int32>& out){
     }
     return next==count;
 }
-inline bool observe(PolygonObject* mesh,std::vector<double>& out,std::size_t& budget,Int32 omit_selection=0){
+inline bool observe(PolygonObject* mesh,std::vector<double>& out,std::size_t& budget,Int32 omit_selection=0,Int32 omit_hidden=0){
     const auto points=mesh->GetPointCount();
     const auto faces=mesh->GetPolygonCount();
     const auto ngons=mesh->GetNgonCount();
@@ -66,9 +66,9 @@ inline bool observe(PolygonObject* mesh,std::vector<double>& out,std::size_t& bu
     if(ngons){mesh->GetNgonEdgesCompact(hidden.data);if(!hidden.data)return false;}
     for(Int32 i=0;i<faces;++i)out.push_back(hidden.data?hidden.data[i]:0);
     return (omit_selection==4||omit_selection==2||selection(mesh->GetPointS(),points,out,budget))&&
-           selection(mesh->GetPointH(),points,out,budget)&&
+           (omit_hidden==2||selection(mesh->GetPointH(),points,out,budget))&&
            (omit_selection==4||omit_selection==1||selection(mesh->GetPolygonS(),faces,out,budget))&&
-           selection(mesh->GetPolygonH(),faces,out,budget)&&
+           (omit_hidden==1||selection(mesh->GetPolygonH(),faces,out,budget))&&
            (omit_selection==3||selection(mesh->GetEdgeS(),4*faces,out,budget))&&
            selection(mesh->GetEdgeH(),4*faces,out,budget)&&
            selection(mesh->GetPhongBreak(),4*faces,out,budget);

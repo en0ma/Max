@@ -3,6 +3,7 @@
 // always carries opaque leases; the owner walks current membership again.
 #include "omni_track_parent.h"
 #include "omni_curve_values.h"
+#include "omni_key_data.h"
 namespace omni::external {
 template<class T,T* (*First)(BaseList2D*),std::uint32_t Begin,std::uint32_t End,T* (*Child)(T*)=nullptr>
 class BorrowedList {
@@ -116,7 +117,7 @@ public:
             if(!root||!shader_node||!native_call::MembershipPath<BaseShader>::locate(first_shader(root->node),
                shader_node,Parent::next_shader,child_shader,parent.shader))return false;
         }else if(TagOwner::is_tag(id)){
-            auto* tag=tags.track_parent(scope,id);
+            auto* tag=tags.attached(scope,id);
             if(!tag||!tag->GetObject())return false;
             parent.root=scope.identity(tag->GetObject());
             if(!parent.root||!native_call::MembershipPath<BaseTag>::locate(tag->GetObject()->GetFirstTag(),
@@ -250,45 +251,21 @@ public:
         }
         return Status::unknown_signature;
     }
-    static bool timeline_snapshot(const CTrack* t,curve_observation::Track& snapshot){
-        if(!t||t->GetTrackCategory()!=CTRACK_CATEGORY_DATA)return curve_observation::numeric_snapshot(t,snapshot);
+    static bool timeline_snapshot(const Scope& scope,const CTrack* t,curve_observation::Track& snapshot){
+        if(!t)return false;
+        if(t->GetTrackCategory()==CTRACK_CATEGORY_PLUGIN){
+            std::size_t keys=512,remaining=65536;
+            return curve_observation::collect(t,snapshot,keys,[&](const CKey* key,std::vector<double>& payload){
+                if(!curve_observation::pla_payload(key,t->GetObject(),payload)||payload.size()>remaining)return false;
+                remaining-=payload.size();return true;
+            },true);
+        }
+        if(t->GetTrackCategory()!=CTRACK_CATEGORY_DATA)return curve_observation::numeric_snapshot(t,snapshot);
         std::size_t budget=512;
-        return curve_observation::collect(t,snapshot,budget,[](const CKey* key,std::vector<double>& payload){
+        return curve_observation::collect(t,snapshot,budget,[&scope](const CKey* key,std::vector<double>& payload){
             const auto& value=key->GetGeData();
-            switch(value.GetType()){
-                case DA_LONG:payload={-1.,double(value.GetInt32()),0.,0.};break;
-                case DA_LLONG:{
-                    const auto n=static_cast<std::uint64_t>(value.GetInt64());
-                    payload={-5.,double(n>>32),double(n&0xffffffffu),0.};break;
-                }
-                case DA_MATRIX:{
-                    const auto& m=value.GetMatrix();
-                    payload={-6.};
-                    for(const auto& v:{m.off,m.sqmat.v1,m.sqmat.v2,m.sqmat.v3})
-                        payload.insert(payload.end(),{v.x,v.y,v.z});
-                    break;
-                }
-                case DA_STRING:{
-                    const auto text=omni::convert_text(value.GetString());
-                    if(text.kind!=omni::ValueKind::text||
-                       !native_call::valid_utf8({std::string(text.text.data(),text.text_size)}))return false;
-                    payload={-7.,double(text.text_size)};
-                    for(std::size_t i=0;i<text.text_size;++i)payload.push_back(static_cast<unsigned char>(text.text[i]));
-                    break;
-                }
-                case DA_REAL:payload={-2.,value.GetFloat(),0.,0.};break;
-                case DA_VECTOR:{
-                    const auto v=value.GetVector();
-                    payload={-3.,v.x,v.y,v.z};break;
-                }
-                case DA_TIME:{
-                    const auto t=value.GetTime();
-                    if(!native_call::valid_time({t.GetNumerator(),t.GetDenominator()}))return false;
-                    payload={-4.,t.GetNumerator(),t.GetDenominator(),0.};break;
-                }
-                default:return false;
-            }
-            return std::all_of(payload.begin(),payload.end(),[](double x){return std::isfinite(x);});
+            return curve_observation::key_data(value,scope.document,
+                [&](const BaseList2D* p){return scope.identity(p);},payload);
         });
     }
     Status edit_key(const Scope& scope,const typed_wire::Request& r,Result& out,GraphOwner& graphs,Method method){
@@ -302,9 +279,9 @@ public:
         curve_observation::Insertion edit;
         curve_observation::Track prior,live;
         const bool timeline=method==Method::track_move_key||method==Method::track_delete_key;
-        const bool data=target->GetTrackCategory()==CTRACK_CATEGORY_DATA;
+        const bool data=target->GetTrackCategory()==CTRACK_CATEGORY_DATA||target->GetTrackCategory()==CTRACK_CATEGORY_PLUGIN;
         if(!document||entry->node->FindCTrack(id)!=target||(data?!timeline:!ParameterOwner::real_track(entry->node,id))||
-           !timeline_snapshot(target,prior))return Status::invalid_arguments;
+           !timeline_snapshot(scope,target,prior))return Status::invalid_arguments;
         if(timeline){
             using native_call::RealBuffer;
             const bool moving=method==Method::track_move_key;
@@ -325,7 +302,7 @@ public:
                 if(curve->MoveKey(expected.keys[position].time,index,nullptr,false,false)!=position)return Status::failed;
             }else if(!curve->DelKey(index,false,false))return Status::failed;
             if(!live_scope(scope,document)||entry->node->FindCTrack(id)!=target||
-               target->GetCurve(CCURVE::CURVE,false)!=curve||!timeline_snapshot(target,live)||
+               target->GetCurve(CCURVE::CURVE,false)!=curve||!timeline_snapshot(scope,target,live)||
                !expected.equal(live))return Status::failed;
             if(!moving){out=true;return Status::ok;}
             RealBuffer moved,receipt=input;
@@ -411,7 +388,7 @@ public:
             if(r.count!=2||!valid_arg<Int32>(r.arguments[0])||!valid_arg<Int32>(r.arguments[1]))return Status::invalid_arguments;
             curve_observation::Track snapshot;
             native_call::RealBuffer buffer;
-            if(!timeline_snapshot(t,snapshot)||!curve_observation::page(snapshot,
+            if(!timeline_snapshot(scope,t,snapshot)||!curve_observation::page(snapshot,
                 std::get<Int32>(r.arguments[0]),std::get<Int32>(r.arguments[1]),buffer))return Status::invalid_arguments;
             out=std::move(buffer);
             return Status::ok;

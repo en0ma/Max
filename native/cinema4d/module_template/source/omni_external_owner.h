@@ -2,6 +2,13 @@
 // External document owner: no synthetic names, root or managed-kind requirement.
 // IDs are session-local monotonic element identities, never pointers or persisted claims.
 #include "omni_generated_external.h"
+#include "customgui_pla.h"
+#if __has_include("description/ckpla.h")
+#include "description/ckpla.h"
+#else
+#include "c4d_base/description/ckpla.h"
+#endif
+#include "omni_pla_keys.h"
 #include "omni_native_artifacts.h"
 #include "omni_cinema_parameters.h"
 #include "omni_native_command.h"
@@ -318,7 +325,13 @@ struct Observation {
                 row.track_parents.push_back(ordinal);
                 if(row.track_ids.size()>=1024)return false;
                 curve_observation::Track observed;
-                if(!curve_observation::collect(track,observed,key_budget,observe_data))return false;
+                const bool plugin=track->GetTrackCategory()==CTRACK_CATEGORY_PLUGIN;
+                auto capture=[&](const CKey* key,std::vector<double>& tokens){
+                    if(!plugin)return observe_data(key,tokens);
+                    if(!curve_observation::pla_payload(key,owner,tokens)||tokens.size()>data_budget)return false;
+                    data_budget-=tokens.size();return true;
+                };
+                if(!curve_observation::collect(track,observed,key_budget,capture,plugin))return false;
                 row.track_ids.push_back(track->GetDescriptionID());
                 row.tracks.push_back(std::move(observed));
               }
@@ -550,6 +563,19 @@ public:
             if(structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
             return modeling::describe(r,out);
         }
+        const bool tagged=method==Method::mesh_uv_slice||method==Method::mesh_weight_slice||method==Method::mesh_normal_slice||
+            method==Method::mesh_uv_write||method==Method::mesh_weight_write||method==Method::mesh_normal_write;
+        if(tagged&&TagOwner::is_tag(r.receiver)){
+            if(structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
+            auto* tag=tags.attached(scope,r.receiver);
+            if(!tag)return Status::invalid_receiver;
+            auto local=r;
+            local.receiver=scope.identity(tag->GetObject());
+            if(!local.receiver)return Status::invalid_receiver;
+            if(mesh_readers::handles(method))return mesh_readers::invoke(scope,method,local,out,tag);
+            if(evaluated()||cache_changed)return Status::invalid_arguments;
+            return modeling_owner.write_points(doc,scope,local,method,out,[&]{graphs.invalidate();tags.invalidate();nested.invalidate();},tag);
+        }
         if(mesh_readers::handles(method)){
             if(structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
             return mesh_readers::invoke(scope,method,r,out);
@@ -560,7 +586,7 @@ public:
             if(status==Status::failed)ready=false;
             return status;
         }
-        if(method==Method::mesh_point_write||method==Method::mesh_uv_write||method==Method::mesh_weight_write){
+        if(method==Method::mesh_point_write||tagged){
             if(evaluated()||cache_changed||structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
             return modeling_owner.write_points(doc,scope,r,method,out,[&]{graphs.invalidate();tags.invalidate();nested.invalidate();});
         }
@@ -669,6 +695,27 @@ public:
             unsigned id=0;
             if(!parameters.render.issue(doc,active?0:r.receiver,id))return Status::invalid_receiver;
             out=ResourceValue{id};return Status::ok;
+        }
+        if(method==Method::take_at){
+            if(r.receiver!=document_receiver)return Status::invalid_receiver;
+            if(r.count!=1||!valid_arg<Int32>(r.arguments[0]))return Status::invalid_arguments;
+            const auto index=std::get<Int32>(r.arguments[0]);
+            auto* data=doc->GetTakeData();
+            std::vector<BaseTake*> order;
+            if(index<0||index>=1024||!data||!TakeCameras::walk(data->GetMainTake(),order))return Status::invalid_arguments;
+            if(static_cast<std::size_t>(index)>=order.size()){out=VoidValue{};return Status::ok;}
+            auto* take=order[index];
+            auto* up=take->GetUp();
+            const auto it=std::find(order.begin(),order.begin()+index,up);
+            if(index&&it==order.begin()+index)return Status::failed;
+            const auto text=omni::convert_text(take->GetName());
+            native_call::IndexBuffer info{{index,index?static_cast<Int32>(it-order.begin()):-1,
+                take==data->GetCurrentTake()?1:0,-1}};
+            if(text.kind==omni::ValueKind::text&&native_call::valid_utf8({std::string(text.text.data(),text.text_size)})){
+                info.values[3]=static_cast<Int32>(text.text_size);
+                for(std::size_t i=0;i<text.text_size;++i)info.values.push_back(static_cast<unsigned char>(text.text[i]));
+            }
+            out=std::move(info);return Status::ok;
         }
         if(method==Method::effective_take_camera){
             if(r.receiver!=document_receiver)return Status::invalid_receiver;

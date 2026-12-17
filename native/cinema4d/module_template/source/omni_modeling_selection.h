@@ -38,7 +38,7 @@ public:
     ComponentSelection(const ComponentSelection&)=delete;
     ComponentSelection& operator=(const ComponentSelection&)=delete;
     ~ComponentSelection(){if(temporary)BaseSelect::Free(temporary);}
-    bool prepare(const std::vector<std::int32_t>& indices){
+    bool prepare(const std::vector<std::int32_t>& indices,bool visibility=false){
         if(!mesh||mode<0||mode>3||!mesh_topology::fits(mesh->GetPointCount(),mesh->GetPolygonCount()))return false;
         if(mode==0)return indices.empty();
         Int32 count=mode==1?mesh->GetPolygonCount():mesh->GetPointCount();
@@ -80,6 +80,7 @@ public:
             if(item<0||item>=count||desired[static_cast<std::size_t>(item)])return false;
             desired[static_cast<std::size_t>(item)]=true;
         }
+        if(visibility)return mode==1||mode==2;
         // Refuse hidden components: the native command operates on visible
         // selection and may otherwise produce a different complement.
         if(mode==1&&(!mesh->GetPolygonH()||mesh->GetPolygonH()->GetCount()))return false;
@@ -144,10 +145,20 @@ inline bool project_groups(const std::vector<Int32>& groups,std::vector<std::int
     for(std::size_t i=0;i<state.size();++i)if(state[i])indices.push_back(static_cast<std::int32_t>(i));
     return true;
 }
-inline bool current_indices(PolygonObject* mesh,Int32 mode,std::vector<std::int32_t>& out){
+inline bool hidden_indices(PolygonObject* mesh,Int32 mode,std::vector<std::int32_t>& out){
+    const auto* hidden=mode==1?mesh->GetPolygonH():mesh->GetPointH();
+    const auto limit=mode==1?mesh->GetPolygonCount():mesh->GetPointCount();
+    if(!hidden||(mode!=1&&mode!=2)||limit<0||static_cast<std::size_t>(limit)>mesh_topology::observation_limit)return false;
+    out.clear();
+    for(Int32 i=0;i<limit;++i)if(hidden->IsSelected(i))out.push_back(i);
+    return hidden->GetCount()==static_cast<Int32>(out.size());
+}
+
+inline bool current_indices(PolygonObject* mesh,Int32 mode,std::vector<std::int32_t>& out,bool visibility=false){
+    if(mode==5||mode==6)return hidden_indices(mesh,mode-4,out);
     if(mode<1||mode>4)return false;
     ComponentSelection live(mesh,mode==4?1:mode);
-    if(!live.prepare({})||!live.observe(ComponentSelection::Check::read,&out))return false;
+    if(!live.prepare({},visibility)||!live.observe(ComponentSelection::Check::read,&out))return false;
     if(mode!=4)return true;
     std::vector<Int32> groups;
     return mesh_topology::groups(mesh,groups)&&project_groups(groups,out);

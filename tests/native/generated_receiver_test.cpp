@@ -1,13 +1,14 @@
 #include "omni_discovery_owner_policy.h"
 #include <cassert>
 
-enum {Ospline=1,Ocamera,Oinstance};
+enum {Ospline=1,Ocamera,Oinstance,Oline};
 struct GeListNode {};
 struct BaseList2D : GeListNode {};
 struct BaseMaterial : BaseList2D {};
 struct BaseObject : BaseList2D {int type=0;int GetType()const{return type;}};
 struct PointObject : BaseObject {int GetPointCount()const{return 2;}};
 struct PolygonObject : PointObject {int GetPolygonCount()const{return 1;}};
+struct LineObject : PointObject {LineObject(){type=Oline;}int GetSegmentCount()const{return 1;}};
 struct SplineObject : PointObject {
     SplineObject(){type=Ospline;}
     int GetTangentCount()const{return 2;}
@@ -25,7 +26,7 @@ inline Status invoke(std::string_view,const Receivers& receiver,std::span<const 
 }
 }
 namespace ob_discovered_buffer {
-using Receivers=std::variant<const PointObject*,const SplineObject*>;
+using Receivers=std::variant<const PointObject*,const SplineObject*,const LineObject*>;
 inline auto invoke(std::string_view,const Receivers&,std::span<const omni::native_call::Scalar>,int count,omni::native_call::Result& result){
     if(count==1)result=omni::native_call::IndexBuffer{{2,1}};
     else result=omni::native_call::RealBuffer{{1,2,3,4,5,6}};
@@ -81,6 +82,15 @@ int main(){
     assert(read(&spline,true)==Status::ok);
     request.arguments[0]=1;
     assert(read(&spline,true)==Status::invalid_arguments);
+    policy.receiver=Receiver::line;
+    LineObject line;
+    assert(read(&line,true)==Status::invalid_arguments);
+    request.arguments[0]=0;
+    assert(read(&line,true)==Status::ok);
+    assert(read(&line,false)==Status::invalid_receiver);
+    assert(read(&spline,true)==Status::invalid_receiver);
+    policy.receiver=Receiver::spline;
+    request.arguments[0]=1;
     policy.guard=Guard::tangent_buffer;
     policy.components=6;
     policy.value=Value::real_buffer;
