@@ -2,6 +2,7 @@
 // Generic native description/GeData adapters. Included after external Scope.
 #include "customgui_inexclude.h"
 #include "omni_description_selector.h"
+#include "omni_description_page.h"
 #if __has_include("description/oremesh.h")
 #include "description/oremesh.h"
 #include "description/obend.h"
@@ -239,7 +240,7 @@ class ParameterOwner {
         bool matched=false;
         std::size_t visited=0;
         while(guard.desc->GetNext(guard.cursor,&info,id,group)){
-            if(visited++>=description_selector::limit)return Lookup::failed;
+            if(visited++>=description_selector::Page::scan_limit)return Lookup::failed;
             if(path_for(id)!=path)continue;
             if(matched||!info)return Lookup::failed;
             matched=true;
@@ -252,12 +253,59 @@ class ParameterOwner {
         return matched?Lookup::found:Lookup::absent;
     }
 #include "omni_property_metadata.h"
+    using Page=description_selector::Page;
+    static Status cycle_page(BaseList2D* node,const std::string& path,const native_call::IndexBuffer& args,Page& page,Result& out){
+        DescID id;
+        BaseContainer info;
+        Int32 dtype=0;
+        const auto lookup=resolve(node,path,id,info,dtype);
+        if(lookup==Lookup::failed)return Status::failed;
+        const auto* data=info.GetDataPointer(DESC_CYCLE);
+        if(lookup==Lookup::absent||!data){out=VoidValue{};return Status::ok;}
+        if(data->GetType()!=DA_CONTAINER||!data->GetContainer())return Status::failed;
+        const auto* cycle=data->GetContainer();
+        for(std::size_t i=2;i<args.values.size();++i){
+            const auto* entry=cycle->GetIndexData(args.values[i]);
+            if(!entry||entry->GetType()!=DA_CONTAINER||!entry->GetContainer())return Status::invalid_arguments;
+            cycle=entry->GetContainer();
+        }
+        for(Int32 i=page.offset;;++i){
+            const auto* entry=cycle->GetIndexData(i);
+            if(!entry)break;
+            if(i>=Page::scan_limit)return Status::failed;
+            if(page.full()){page.more();break;}
+            auto kind=Page::unknown;
+            std::string label;
+            bool present=false;
+            if(entry->GetType()==DA_CONTAINER&&entry->GetContainer())kind=Page::group;
+            if(entry->GetType()==DA_STRING){
+                const auto name=entry->GetString();
+                const auto text=omni::convert_text(name);
+                present=text.kind==omni::ValueKind::text;
+                if(present)label.assign(text.text.data(),text.text_size);
+                kind=name.GetLength()==0?Page::separator:Page::option;
+            }
+            if(!page.choice(cycle->GetIndexId(i),kind,label,present))return Status::failed;
+        }
+        out=std::move(page.buffer);
+        return Status::ok;
+    }
     static Status describe(BaseList2D* node,const typed_wire::Request& r,Result& out,bool buttons=false){
-        if(r.count!=2||!valid_arg<Int32>(r.arguments[1])||std::get<Int32>(r.arguments[1])!=0)return Status::invalid_arguments;
+        if((r.count!=2&&r.count!=3)||!valid_arg<Int32>(r.arguments[1])||std::get<Int32>(r.arguments[1])!=0)return Status::invalid_arguments;
+        Page page;
+        const bool paged=valid_arg<native_call::IndexBuffer>(r.arguments[0]);
+        if(r.count==3&&!paged)return Status::invalid_arguments;
         Int32 index=-1;
         Int32 symbol=0;
         description_selector::Query query;
-        if(valid_arg<TextValue>(r.arguments[0])){
+        if(paged){
+            const auto& args=std::get<native_call::IndexBuffer>(r.arguments[0]);
+            if(!page.begin(args,r.count==3))return Status::invalid_arguments;
+            if(r.count==3){
+                if(!valid_arg<TextValue>(r.arguments[2]))return Status::invalid_arguments;
+                return cycle_page(node,std::get<TextValue>(r.arguments[2]).value,args,page,out);
+            }
+        }else if(valid_arg<TextValue>(r.arguments[0])){
             const auto& name=std::get<TextValue>(r.arguments[0]).value;
             if(name.find(':')!=std::string::npos&&!name.empty()&&(name[0]=='-'||(name[0]>='0'&&name[0]<='9')))return property_metadata(node,name,out);
             if(node->GetType()==Obend&&name=="BENDOBJECT_STRENGTH")symbol=BENDOBJECT_STRENGTH;
@@ -281,10 +329,21 @@ class ParameterOwner {
         Int32 visible=0;
         std::string match;
         while(guard.desc->GetNext(guard.cursor,&info,id,group)){
-            if(visited++>=description_selector::limit)return Status::failed;
+            if(visited++>=description_selector::Page::scan_limit)return Status::failed;
             if(!info||info->GetBool(DESC_HIDE)||id.GetDepth()<1||(!supported(id[id.GetDepth()-1].dtype)&&!(buttons&&id.GetDepth()==1&&id[0].dtype==DTYPE_BUTTON&&(id[0].id==RIGIDBODY_PBD_DO_CALCULATE||id[0].id==RIGIDBODY_PBD_DELCACHE))))continue;
             auto path=path_for(id);
             if(path.empty()||path.size()>=TextValue::max_size)continue;
+            if(paged){
+                if(visible++<page.offset)continue;
+                if(page.full()){page.more();break;}
+                const auto key=omni::convert_text(info->GetString(DESC_IDENT));
+                std::string ident;
+                if(key.kind==omni::ValueKind::text)ident.assign(key.text.data(),key.text_size);
+                if(!description_selector::identifier(ident))ident.clear();
+                const auto label=omni::convert_text(info->GetString(DESC_NAME));
+                if(!page.append(path,ident,std::string(label.text.data(),label.text_size),label.kind==omni::ValueKind::text))return Status::failed;
+                continue;
+            }
             if(!query.ident.empty()){
                 const auto key=omni::convert_text(info->GetString(DESC_IDENT));
                 if(key.kind!=omni::ValueKind::text||std::string(key.text.data(),key.text_size)!=query.ident)continue;
@@ -300,6 +359,7 @@ class ParameterOwner {
             if(!query.ident.empty()){match=std::move(path);continue;}
             out=TextValue{std::move(path)};return Status::ok;
         }
+        if(paged){out=std::move(page.buffer);return Status::ok;}
         if(!match.empty()){out=TextValue{std::move(match)};return Status::ok;}
         out=VoidValue{};return Status::ok;
     }

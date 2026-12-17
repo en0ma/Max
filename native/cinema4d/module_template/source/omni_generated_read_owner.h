@@ -17,7 +17,7 @@ native_call::Status invoke_discovered_read(const discovery_owner::Policy& review
     using discovery_owner::Receiver;
     if(!object&&!material)return Status::invalid_receiver;
     std::int32_t points=0;
-    std::int32_t polygons=0;
+    std::int32_t polygons=0,spline_count=-1;
     auto select=[&](auto& receiver){
         switch(review.receiver){
             case Receiver::object:return assign_discovered_receiver(receiver,static_cast<const BaseObject*>(object));
@@ -33,6 +33,8 @@ native_call::Status invoke_discovered_read(const discovery_owner::Policy& review
             case Receiver::spline:{
                 if(!object||!point_family||object->GetType()!=Ospline)return false;
                 const auto* node=static_cast<const SplineObject*>(object);
+                if(review.guard==discovery_owner::Guard::segment_buffer)spline_count=node->GetSegmentCount();
+                if(review.guard==discovery_owner::Guard::tangent_buffer)spline_count=node->GetTangentCount();
                 points=node->GetPointCount();
                 return assign_discovered_receiver(receiver,node);
             }
@@ -52,8 +54,9 @@ native_call::Status invoke_discovered_read(const discovery_owner::Policy& review
     if(review.value==discovery_owner::Value::real_buffer||review.value==discovery_owner::Value::index_buffer){
         ob_discovered_buffer::Receivers receiver{};
         if(!select(receiver))return Status::invalid_receiver;
-        if(!discovery_owner::arguments(review,request,points,polygons))return Status::invalid_arguments;
-        const auto live_count=review.guard==discovery_owner::Guard::point_buffer?points:polygons;
+        if(!discovery_owner::counted(review.guard)||!discovery_owner::arguments(review,request,points,polygons,spline_count))return Status::invalid_arguments;
+        const auto live_count=review.guard==discovery_owner::Guard::point_buffer?points:
+                              review.guard==discovery_owner::Guard::polygon_buffer?polygons:spline_count;
         status=ob_discovered_buffer::invoke(request.identity(),receiver,args,live_count,result);
     }else if(review.value==discovery_owner::Value::resource){
         ob_discovered_borrowed::Receivers receiver{};

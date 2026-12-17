@@ -62,8 +62,11 @@ def generate(bindings,manifest,archive_sha256,mutations=()):
             raise ValueError("unsupported owner receiver")
         is_buffer=binding.get("projection")=="counted_slice"
         if is_buffer:
-            if not ((guard=="point_buffer" and receiver in ("PointObject","PolygonObject","SplineObject") and binding["result_type"]=="real_buffer") or
-                    (guard=="polygon_buffer" and receiver=="PolygonObject" and binding["result_type"]=="index_buffer")):
+            shape=(binding["result_type"],binding["components"])
+            if not ((guard=="point_buffer" and receiver in ("PointObject","PolygonObject","SplineObject") and shape==("real_buffer",3)) or
+                    (guard=="polygon_buffer" and receiver=="PolygonObject" and shape==("index_buffer",4)) or
+                    (guard=="segment_buffer" and receiver=="SplineObject" and shape==("index_buffer",2)) or
+                    (guard=="tangent_buffer" and receiver=="SplineObject" and shape==("real_buffer",6))):
                 raise ValueError("reviewed buffer count relation required")
         elif not ((args==[] and guard=="none") or
                 (args==["std::int32_t"] and ((guard=="point_index" and receiver in ("PointObject","PolygonObject","SplineObject")) or
@@ -101,8 +104,8 @@ def generate(bindings,manifest,archive_sha256,mutations=()):
         wide=(i64_literal(outlo),i64_literal(outhi)) if kind=="wide" else ("0","0")
         if kind=="wide":outlo,outhi=0,0
         args=available[row["id"]]["arguments"]
-        policies=", ".join(argument_policy(k,b) for k,b in zip(args,row["argument_bounds"])) if row["guard"] in ("bounded_values","point_buffer","polygon_buffer") else ""
-        count=len(args) if row["guard"] in ("bounded_values","point_buffer","polygon_buffer") else 0
+        policies=", ".join(argument_policy(k,b) for k,b in zip(args,row["argument_bounds"])) if row["guard"] in ("bounded_values","point_buffer","polygon_buffer","segment_buffer","tangent_buffer") else ""
+        count=len(args) if row["guard"] in ("bounded_values","point_buffer","polygon_buffer","segment_buffer","tangent_buffer") else 0
         lines.append(f'    {{"{row["id"]}", Receiver::{receiver}, Guard::{row["guard"]}, Value::{kind}, {row["components"]}, {lo}, {hi}, {float(outlo)!r}, {float(outhi)!r}, {wide[0]}, {wide[1]}, {count}, {{{policies}}}}},')
     lines.extend(['}};',f'inline constexpr std::array<MutationPolicy,{len(writes)}> mutations = {{{{'])
     for row in writes:

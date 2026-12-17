@@ -16,13 +16,16 @@ Reviewed the 263 commits from `6d900cf` through `57b1471`. The persistent sessio
 - [x] **Property metadata**. Read unit and animation IDs, scalar and vector limits, exclusive flags, step, current enablement, declared editability and numeric cycle IDs by exact path. [Native projection fixture](../tests/native/property_metadata_test.cpp) and [host codec tests](../tests/cinema4d/test_external_parameters.py) use synthetic descriptions.
 - [x] **Shared bindings**. Extend reviewed read dispatch to CameraObject and SplineObject, including point index bounds and counted spline Vector candidates. See [generator tests](../tests/binding_codegen/test_native_batch.py) and [receiver checks](../tests/native/generated_receiver_test.cpp). Individual methods still require review.
 
+- [x] **Property pages**. Read visible descriptions and UTF-8 cycle labels, including nested container groups, empty separator rows and unknown data. [Page tests](../tests/cinema4d/test_description_pages.py) cover the advertised schemas and malformed receipts.
+- [x] **Counted arrays**. Generate segment and tangent readers with separate live count guards. [Generator tests](../tests/binding_codegen/test_native_batch.py) compile both projections against synthetic declarations. Deployment requires matching reviewed signatures and link evidence.
+
 ## Open work in priority order
 
-1. [ ] **Property metadata**. Add localized choice labels, nested cycle groups and pagination for large descriptions. Distinguish separators from writable choices.
+1. [ ] **Property metadata**. Investigate plugin-specific non-string cycle entries and symbolic cycle identifiers. Keep unsupported values opaque.
 2. [ ] **Shared bindings**. Use the private SDK coverage report to prioritize missing receiver resolvers, owned and borrowed arguments, compound returns and counted arrays. Add declaration, link and stale-lease fixtures for each family.
 3. [ ] **Animation**. Generalize existing curve observation to typed key enumeration, interpolation, tangent handles, exact subframe times and reversible replacement. Include color and non-object channels. Preserve untouched keys and reject stale leases.
 4. [ ] **Camera and lighting**. Resolve the document render view and active camera through scoped references. Verify switching and restoring camera links. Cover light inclusion lists, shader links and renderer-specific settings through general property codecs.
-5. [ ] **Modeling**. Extend counted reads and writes to spline segments and tangents on existing objects. Cover component and attribute editing on large tagged meshes. Review unbound public command candidates against documented operation and selection contracts.
+5. [ ] **Modeling**. Extend verified writes to spline segments and tangents on existing objects. Cover component and attribute editing on large tagged meshes. Review unbound public command candidates against documented operation and selection contracts.
 6. [ ] **Materials and nodes**. Extend graph value codecs beyond real defaults, graph asset discovery and transactional disconnect with exact port ownership and rollback.
 7. [ ] **Procedural scenes and rigging**. Generalize dependency traversal to effector and field lists, instance arrays, joints, weights and constraints. Test invalid cycles, shared references and remapping.
 8. [ ] **Simulation**. Extend public cache and time evaluation contracts beyond the existing rigid-body path. Keep authored state separate from evaluated snapshots.

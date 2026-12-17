@@ -2,7 +2,7 @@
 #include "omni_typed_wire.h"
 namespace omni::discovery_owner {
 enum class Receiver { object,point,polygon,material,list_node,spline,camera };
-enum class Guard { none,point_index,polygon_index,bounded_values,point_buffer,polygon_buffer };
+enum class Guard { none,point_index,polygon_index,bounded_values,point_buffer,polygon_buffer,segment_buffer,tangent_buffer };
 enum class Value { integer,real,boolean,wide,resource,real_buffer,index_buffer };
 struct ArgumentPolicy {
     Value value=Value::integer;
@@ -100,16 +100,20 @@ inline bool argument(const ArgumentPolicy& p,const native_call::Scalar& scalar) 
         } else return false;
     },scalar);
 }
-inline bool arguments(const Policy& p,const typed_wire::Request& r,std::int32_t point_count,std::int32_t polygon_count) {
+inline bool counted(Guard guard){
+    return guard==Guard::point_buffer||guard==Guard::polygon_buffer||guard==Guard::segment_buffer||guard==Guard::tangent_buffer;
+}
+inline bool arguments(const Policy& p,const typed_wire::Request& r,std::int32_t point_count,std::int32_t polygon_count,
+                      std::int32_t spline_count=-1) {
     if(p.guard==Guard::none)return r.count==0;
-    if(p.guard==Guard::bounded_values||p.guard==Guard::point_buffer||p.guard==Guard::polygon_buffer) {
+    if(p.guard==Guard::bounded_values||counted(p.guard)) {
         if(!p.argument_count||r.count!=p.argument_count||r.count>p.argument_limits.size())return false;
         for(std::size_t i=0;i<r.count;++i)if(!argument(p.argument_limits[i],r.arguments[i]))return false;
-        if(p.guard==Guard::point_buffer||p.guard==Guard::polygon_buffer){
+        if(counted(p.guard)){
             if(r.count!=2||!std::holds_alternative<std::int32_t>(r.arguments[0])||!std::holds_alternative<std::int32_t>(r.arguments[1]))return false;
             const auto offset=std::get<std::int32_t>(r.arguments[0]);
             const auto count=std::get<std::int32_t>(r.arguments[1]);
-            const auto live=p.guard==Guard::point_buffer?point_count:polygon_count;
+            const auto live=p.guard==Guard::point_buffer?point_count:p.guard==Guard::polygon_buffer?polygon_count:spline_count;
             return offset>=0&&count>0&&offset<=live&&count<=live-offset&&p.components&&static_cast<std::size_t>(count)<=native_call::bulk_limit/p.components;
         }
         return true;

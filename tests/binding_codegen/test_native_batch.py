@@ -633,3 +633,64 @@ int main(){
             self.assertIn("Receiver::spline",code)
             manifest["reviews"][-1]["guard"]="polygon_buffer"
             with self.assertRaises(ValueError):generate(bindings,manifest,sha)
+
+    def test_spline_counted_arrays_have_distinct_guards(self):
+        import shutil
+        import subprocess
+        from binding_codegen.discovery_dispatch import generate_buffers
+        from binding_codegen.discovery_owner import generate
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            archive=root/"sdk.zip"
+            with zipfile.ZipFile(archive,"w") as z:
+                z.writestr("cinema.framework/source/spline.h",
+                    "struct SplineObject { const Segment* GetSegmentR() const; const Tangent* GetTangentR() const; };")
+            rows,_=plan(archive)
+            dispatch,bindings=generate_buffers(rows)
+            self.assertEqual(len(bindings),2)
+            ids={}
+            for binding in bindings:
+                kind="segment" if binding["components"]==2 else "tangent"
+                ids[kind]=binding["id"]
+                review={"id":binding["id"],"signature":binding["signature"],"review_id":"fixture",
+                        "argument_bounds":[[0,100],[1,100]],"result_bounds":[-100,100],"guard":kind+"_buffer"}
+                manifest={"schema_version":1,"archive_sha256":"a"*64,"reviews":[review]}
+                self.assertIn("Guard::"+kind+"_buffer",generate(bindings,manifest,"a"*64)[0])
+                for wrong in ("point_buffer","polygon_buffer","bounded_values"):
+                    review["guard"]=wrong
+                    with self.assertRaises(ValueError):generate(bindings,manifest,"a"*64)
+            if not shutil.which("g++"):self.skipTest("C++ compiler required")
+            (root/"c4d.h").write_text("""
+#pragma once
+namespace cinema {
+struct BaseObject {}; struct PointObject {}; struct PolygonObject {};
+struct Vector {double x,y,z;};
+struct Tangent {Vector vl,vr;};
+struct Segment {int cnt; bool closed;};
+struct SplineObject {
+    Segment segment{4,true};
+    Tangent tangent{{-1,-2,-3},{1,2,3}};
+    const Segment* GetSegmentR()const{return &segment;}
+    const Tangent* GetTangentR()const{return &tangent;}
+};
+}
+""")
+            source=root/"main.cpp"
+            source.write_text(render_batch(rows)+"\n"+dispatch+"""
+#include <cassert>
+int main(){
+    using namespace omni::native_call;
+    const cinema::SplineObject spline;
+    ob_discovered_buffer::Receivers receiver{&spline};
+    std::array<Scalar,2> args{std::int32_t(0),std::int32_t(1)};
+    Result out;
+    assert(ob_discovered_buffer::invoke("SEG",receiver,args,1,out)==Status::ok);
+    assert((std::get<IndexBuffer>(out).values==std::vector<std::int32_t>{4,1}));
+    assert(ob_discovered_buffer::invoke("TAN",receiver,args,1,out)==Status::ok);
+    assert((std::get<RealBuffer>(out).values==std::vector<double>{-1,-2,-3,1,2,3}));
+    assert(ob_discovered_buffer::invoke("TAN",receiver,args,0,out)==Status::invalid_arguments);
+}
+""".replace("SEG",ids["segment"]).replace("TAN",ids["tangent"]))
+            include=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source"
+            subprocess.run(["g++","-std=c++20","-Wall","-Wextra","-Werror","-I",str(root),"-I",str(include),str(source),"-o",str(root/"fixture")],check=True,timeout=60)
+            subprocess.run([str(root/"fixture")],check=True,timeout=10)

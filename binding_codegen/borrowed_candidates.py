@@ -56,12 +56,14 @@ def classes_and_rows(raw,root,header):
                          "target":ret,"args":args,"header":header,"line":child.start_point.row+1})
     return classes,rows
 
-BUFFER_ELEMENTS={"Vector":("real_buffer",3),"CPolygon":("index_buffer",4)}
+BUFFER_ELEMENTS={"Vector":("real_buffer",3),"CPolygon":("index_buffer",4),
+                 "Tangent":("real_buffer",6),"Segment":("index_buffer",2)}
 
 def buffer_candidate(row):
     return (not row["args"] and row["return"]=="const "+row["target"]+"*" and
             ((row["target"]=="Vector" and row["class"] in ("PointObject","PolygonObject","SplineObject")) or
-             (row["target"]=="CPolygon" and row["class"]=="PolygonObject")))
+             (row["target"]=="CPolygon" and row["class"]=="PolygonObject") or
+             (row["class"]=="SplineObject" and row["target"] in ("Segment","Tangent"))))
 
 def discover(archive):
     from tree_sitter import Language,Parser
@@ -122,7 +124,9 @@ def generate(row):
     if buffer_candidate(row):
         kind,width=BUFFER_ELEMENTS[target]
         codec="RealBuffer" if kind=="real_buffer" else "IndexBuffer"
-        fields="p.x,p.y,p.z" if kind=="real_buffer" else "p.a,p.b,p.c,p.d"
+        fields={"Vector":"p.x,p.y,p.z","CPolygon":"p.a,p.b,p.c,p.d",
+                "Segment":"p.cnt,p.closed?1:0",
+                "Tangent":"p.vl.x,p.vl.y,p.vl.z,p.vr.x,p.vr.y,p.vr.z"}[target]
         buffer=f"""inline std::array<{"double" if kind=="real_buffer" else "std::int32_t"},{width}> copy_element(const Target& p) {{return {{{fields}}};}}
 using CountedBinding = omni::native_call::CountedBufferBinding<borrow,copy_element,Obj,omni::native_call::{codec},{width}>;
 """

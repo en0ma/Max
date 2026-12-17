@@ -9,6 +9,7 @@ from host.cinema4d.native_wire import BULK_LIMIT,IndexBufferArgument,RealBufferA
 from host.cinema4d.native_wire import ResourceArgument,ResourceArrayArgument,Int64Argument,TimeArgument,Utf8Argument,FlaggedLinksArgument,valid_time,text_bytes,utf8_bytes
 from host.cinema4d.native_checkpoints import digest
 from host.cinema4d.property_metadata import decode_metadata
+from host.cinema4d import description_pages
 from capability_registry.scene_catalog import SCENE_LIMIT
 from host.cinema4d.contextual_session import DOCUMENT
 
@@ -55,6 +56,7 @@ PAGED_SELECTION = {"type":"object","properties":{
     "required":["count","mode"],"additionalProperties":False}
 ARG["description_index"]["oneOf"].append({"type":"object","properties":{"metadata":ARG["desc_path"]},
     "required":["metadata"],"additionalProperties":False})
+ARG["description_index"]["oneOf"].extend(description_pages.schema(ARG["desc_path"]))
 ARG["track_path"]={"oneOf":[ARG["desc_path"],{"type":"object","properties":{
     "path":ARG["desc_path"],"component":{"type":"string","enum":["x","y","z"]}},
     "required":["path","component"],"additionalProperties":False}]}
@@ -91,7 +93,7 @@ ARG.update({"modeling_symbol":{"type":"string","enum":list(COMMANDS)},
     "modeling_settings":{"type":"object","additionalProperties":{"anyOf":[{"type":["boolean","integer","number","string"]},{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}},
         {"type":"array","maxItems":32,"items":{"type":"array","minItems":2,"maxItems":2,
             "items":{"type":"number","minimum":0,"maximum":1}}}]}}})
-RESULT={"plugin_type":{"type":["integer","null"]},"description":{"oneOf":[{"type":"null"},{"type":"object","properties":{"path":{"type":"string"},"label":{"type":"string"}},"required":["path","label"],"additionalProperties":False}]},
+RESULT={"plugin_type":{"type":["integer","null"]},"description":description_pages.output_schema(ARG["desc_path"]),
         "parameter_value":PARAMETER_VALUE,"optional_text":{"type":["string","null"]},"text":{"type":"string"},"int32":{"type":"integer"},"resource":{"type":["string","null"]},
         "void":{"type":"null"},"vector":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
         "seconds":{"type":"number"},"real":{"type":"number"},"bool":{"type":"boolean"},
@@ -143,7 +145,7 @@ class ExternalSession:
             if row["method"]=="track_add_key":
                 row["execution_constraint"]="Insert a new frame on a real object track or a verified vector component. Existing keys are protected. Reacquire the track after each write."
                 row["result_projection"]="Native key value read back at the exact document frame"
-            if row["method"]=="description_at":row["result_projection"]="Visible supported path and label by index or ident:RESOURCE_NAME. Use {identifier_at: index} for the SDK identifier instead of the label. Use {metadata: path} for live dtype, unit and animation IDs, enabled/editable flags, exclusive bounds, step and cycle IDs. Null at end or if absent."
+            if row["method"]=="description_at":row["result_projection"]="Visible supported path and label by index or ident:RESOURCE_NAME. Use {identifier_at: index} for the SDK identifier instead of the label. Use {metadata: path} for live dtype, unit and animation IDs, enabled/editable flags, exclusive bounds, step and cycle IDs. Use {offset,count} for visible rows or add choices: path and optional group indices for cycle labels. Follow next_offset until null before editing. Null for absent properties."
             if row["method"]=="parameter_get":row["result_projection"]="copied typed GeData value from exact currently visible description path"
             if row["method"]=="parameter_set":row["verification_scope"]="native enabling check, exact declared/runtime type, post-write readback and reopened value"
             if row["method"]=="graph_asset_at":row["result_projection"]="asset ID at zero-based native callback index; null at end"
@@ -304,7 +306,7 @@ class ExternalSession:
                 valid=True
             elif k=="key_frame":valid=type(v) is int and 0<=v<=1000000
             elif k=="description_index":
-                valid=(type(v) is int and 0<=v<DESCRIPTION_LIMIT or
+                valid=(description_pages.valid(v,PATH) or type(v) is int and 0<=v<DESCRIPTION_LIMIT or
                        type(v) is str and (v in MODELING_FIELDS or re.fullmatch(IDENT,v)) or
                        type(v) is dict and v.keys()=={"metadata"} and type(v["metadata"]) is str and len(v["metadata"])<=94 and re.fullmatch(PATH,v["metadata"]) or
                        type(v) is dict and v.keys()=={"identifier_at"} and type(v["identifier_at"]) is int and 0<=v["identifier_at"]<DESCRIPTION_LIMIT)
@@ -453,7 +455,8 @@ class ExternalSession:
         ident,args=self.prepare(ident,args);row=self.rows[ident]
         values=[self.encode_scoped_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"tag"},v)) if k=="tag_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"shader"},v)) if k in ("shader_or_null","shader_ref") and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
         if row["method"]=="description_at" and type(values[0]) is dict:
-            values[0]=values[0]["metadata"] if "metadata" in values[0] else "identifier_at:"+str(values[0]["identifier_at"])
+            if "offset" in values[0]:values=description_pages.encode(values[0])
+            else:values[0]=values[0]["metadata"] if "metadata" in values[0] else "identifier_at:"+str(values[0]["identifier_at"])
         if row["method"]=="alloc_track" and type(values[0]) is dict:
             values=[values[0]["path"],"xyz".index(values[0]["component"])]
         if row["method"]=="alloc_spline":
@@ -515,7 +518,8 @@ class ExternalSession:
             if codec=="real_buffer" and any(type(x) is not float or not math.isfinite(x) for x in value):raise RuntimeError("native mesh coordinate bounds")
         elif codec=="description":
             selector=args["arguments"][0]
-            if type(selector) is dict and "metadata" in selector:value=decode_metadata(selector["metadata"],result)
+            if type(selector) is dict and "offset" in selector:value=description_pages.decode(selector,result,PATH)
+            elif type(selector) is dict and "metadata" in selector:value=decode_metadata(selector["metadata"],result)
             elif not result:value=None
             elif len(result)==1 and type(result[0]) is str and "|" in result[0]:
                 path,label=result[0].split("|",1)
