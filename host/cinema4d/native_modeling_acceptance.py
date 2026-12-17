@@ -317,12 +317,20 @@ def run_generators(call,doc):
     return results
 
 def run_advanced(args,expected_identity):
+    from host.cinema4d.modeling_comparison import Comparison
     local=copy(args)
+    local.compare_modeling=True
     with launch(local) as (worker,manifest,identity):
         if identity!=expected_identity:raise RuntimeError("advanced fixture binary mismatch")
         call,doc=bind(worker,manifest,identity)
+        call=Comparison(call,worker.directory)
         generators=run_generators(call,doc)
         results=run_cases(call,doc)
+        cube=value(call,"insert_object",doc,value(call,"alloc_object",doc,5159),None,None,False,True)
+        lease=value(call,"modeling_command",cube,"MCOMMAND_MAKEEDITABLE","all",[],{})
+        value(call,"insert_object",doc,lease,None,None,False,True)
+        timings=call.finish()
+        local.compare_modeling=False
         receipt=call("save_copy",doc)
         if receipt["value"] is not True:raise RuntimeError("advanced modeling save failed")
         local.input=Path(receipt["artifact"]["path"])
@@ -333,7 +341,7 @@ def run_advanced(args,expected_identity):
         for name,rows in generators.items():
             if observe_result(call,find_named(call,doc,name))!=rows:
                 raise RuntimeError("native generator result differs after reopen "+name)
-    return {"verified":sorted([*results,*generators]),"scene_sha256":receipt["artifact"]["sha256"]}
+    return {"comparisons":timings,"verified":sorted([*results,*generators]),"scene_sha256":receipt["artifact"]["sha256"]}
 
 def run_modeling(args,expected_identity):
     local=copy(args);local.input=None;local.resume=None

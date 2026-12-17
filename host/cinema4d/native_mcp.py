@@ -181,6 +181,8 @@ def launch(args):
         if digest(source,512*1024*1024)!=digest(directory/"external-input.c4d",512*1024*1024):raise ValueError("external input changed during staging")
     if getattr(args,"modeling_reference",False) and getattr(args,"input",None) is not None:
         (directory/"reference.request").touch(exist_ok=False)
+    if getattr(args,"compare_modeling",False) and getattr(args,"input",None) is not None:
+        (directory/"compare.request").touch(exist_ok=False)
     env={**rpc.child_environment(os.environ),"g_additionalModulePath":str(module)}
     with tempfile.TemporaryFile() as log:
         inventory=bool(getattr(args,"runtime_inventory",False))

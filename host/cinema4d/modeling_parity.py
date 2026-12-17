@@ -1,6 +1,8 @@
 """Compare independent raw SDK observations with external MCP readback."""
 from collections import Counter, defaultdict
 from itertools import product
+from time import perf_counter_ns
+from host.cinema4d.modeling_comparison import EXTRA
 from math import floor, isfinite, prod, pi
 from capability_registry.modeling_commands import COMMANDS
 
@@ -12,16 +14,17 @@ STEPS={
     "extrude":"ID_MODELING_EXTRUDE_TOOL","triangulate":"MCOMMAND_TRIANGULATE",
     "subdivide":"MCOMMAND_SUBDIVIDE",
 }
+FIXTURES={**STEPS,**EXTRA}
 CHAIN=("extrude","triangulate","subdivide")
 EPSILON=1e-7
 
 def inventory(symbols=None,passed=()):
     observed=set(symbols or ())
     passed=set(passed)
-    if not passed<=STEPS.keys():raise ValueError("unknown reference case")
+    if not passed<=FIXTURES.keys():raise ValueError("unknown reference case")
     rows=[]
     for name in sorted(observed|COMMANDS.keys()):
-        labels=[k for k,v in STEPS.items() if v==name]
+        labels=[k for k,v in FIXTURES.items() if v==name]
         rows.append({"symbol":name,"observed_in_headers":None if symbols is None else name in observed,
             "bound":name in COMMANDS,"modes":list(COMMANDS.get(name,{}).get("modes",())),
             "reference_cases":labels,"matched_cases":[k for k in labels if k in passed],
@@ -29,8 +32,8 @@ def inventory(symbols=None,passed=()):
                   "add independent fixture" if not labels else
                   "run licensed comparison" if not set(labels)<=passed else "other modes and parameters unverified"})
     return {"scope":"SDK identifier candidates and reviewed command policies",
-            "bound":len(COMMANDS),"reference_commands":len(set(STEPS.values())),
-            "matched_commands":len({STEPS[k] for k in passed}),
+            "bound":len(COMMANDS),"reference_commands":len(set(FIXTURES.values())),
+            "matched_commands":sum(bool(r["reference_cases"]) and r["matched_cases"]==r["reference_cases"] for r in rows),
             "workflow_matched":set(CHAIN)<=passed,"commands":rows}
 
 def decode(path):
@@ -118,6 +121,7 @@ def run(call,doc,reference):
         mesh=value(call,"insert_object",doc,owned,None,None,False,True)
         compare(reference["input"],read_mesh(call,mesh))
         return mesh
+    timings={}
     workflow=make()
     for label,symbol in STEPS.items():
         mesh=workflow if label in CHAIN else make()
@@ -125,7 +129,10 @@ def run(call,doc,reference):
         indices=[] if mode=="all" or label=="all" else [4]
         options={} if label!="extrude" else dict(MDATA_EXTRUDE_OFFSET=-10.,MDATA_EXTRUDE_SUBDIVISION=2.,
             MDATA_EXTRUDE_PRESERVEGROUPS=True,MDATA_EXTRUDE_ANGLE=pi)
-        receipt=value(call,"modeling_command",mesh,symbol,mode,indices,settings(symbol,**options))
+        params=settings(symbol,**options)
+        start=perf_counter_ns()
+        receipt=value(call,"modeling_command",mesh,symbol,mode,indices,params)
+        timings[label]={"mcp_ns":perf_counter_ns()-start}
         try:
             observed=read_mesh(call,mesh)
             compare(reference[label],observed)
@@ -135,6 +142,8 @@ def run(call,doc,reference):
         except ValueError as error:
             raise RuntimeError(f"reference mismatch at {symbol} ({label}) — {error}") from error
         if label not in CHAIN or label==CHAIN[-1]:call("set_name",mesh,"Parity "+label,True)
+
+    return timings
 
 def reopened(call,doc,reference):
     from host.cinema4d.native_external_acceptance import value
@@ -167,7 +176,10 @@ def licensed(args,source,identity):
         path=worker.directory/"reference.txt"
         reference=decode(path)
         digest=sha256(path.read_bytes()).hexdigest()
-        run(call,doc,reference)
+        timings=run(call,doc,reference)
+        for label,ns in zip(STEPS,(worker.directory/"reference.ns").read_text(encoding="ascii").split(),strict=True):
+            if not ns.isdecimal():raise ValueError("invalid SDK timing")
+            timings[label]["sdk_ns"]=int(ns)
         receipt=call("save_copy",doc)
         if receipt["value"] is not True:raise RuntimeError("comparison scene save failed")
         local.input=Path(receipt["artifact"]["path"])
@@ -176,6 +188,6 @@ def licensed(args,source,identity):
         if identity!=current:raise RuntimeError("comparison reopen binary mismatch")
         call,doc=bind(worker,manifest,current)
         reopened(call,doc,reference)
-    return {"reference_sha256":digest,"scene_sha256":receipt["artifact"]["sha256"],
+    return {"timings":timings,"reference_sha256":digest,"scene_sha256":receipt["artifact"]["sha256"],
             "dimensions":["positions","oriented faces","shared vertices","polygon selections","groups"],
             "fresh_process":True,**inventory(passed=STEPS)}

@@ -120,6 +120,10 @@ def run_native(args):
             args.proof["differential"]=licensed(args,path,identity)
             from host.cinema4d.native_modeling_acceptance import run_modeling
             args.proof["modeling"]=run_modeling(args,identity)
+            from host.cinema4d.modeling_parity import inventory
+            differential=args.proof["differential"]
+            differential["timings"].update(args.proof["modeling"]["advanced"]["comparisons"])
+            differential.update(inventory(passed=differential["timings"]))
             if getattr(args,"discovery_object_evidence",None):
                 from host.cinema4d.native_generated_acceptance import run_generated
                 args.proof["generated"]=run_generated(args,identity)

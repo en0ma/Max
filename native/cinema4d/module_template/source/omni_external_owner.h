@@ -357,8 +357,10 @@ public:
 #include "omni_modeling_results.h"
 #include "omni_mesh_readers.h"
 #include "omni_modeling_reference.h"
+#include "omni_reference_cases.h"
 namespace omni::external {
 class Owner {
+    reference::Comparison comparison;
     BaseDocument* doc;
     fs::path directory;
     Scope initial;
@@ -481,6 +483,7 @@ class Owner {
     }
 public:
     Owner(BaseDocument* document,const fs::path& workspace):doc(document),directory(workspace){ready=initial.collect(doc);
+        comparison.enabled=fs::exists(directory/"compare.request");
         if(ready&&fs::exists(directory/"reference.request"))ready=reference::run(directory);
     }
     bool valid()const{return ready;}
@@ -682,6 +685,7 @@ public:
         }
         if(method==Method::get_type){
             if(r.count)return Status::invalid_arguments;
+            if(!comparison.observe(directory,doc,scope,r.receiver,e->object))return Status::failed;
             out=std::array<std::int32_t,1>{e->node->GetType()};return Status::ok;
         }
         if(method==Method::next_material){

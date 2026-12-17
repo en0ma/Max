@@ -74,3 +74,54 @@ class DifferentialTests(unittest.TestCase):
         self.assertEqual(len({receivers[STEPS[k]] for k in CHAIN}),1)
         expected["reverse"]["selected"]=[0]
         with self.assertRaisesRegex(RuntimeError,"MCOMMAND_REVERSENORMALS"):run(call,"doc",expected)
+
+
+class ExtendedComparisonTests(unittest.TestCase):
+    def setUp(self):
+        from host.cinema4d.modeling_comparison import Comparison
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.status="matched"
+        self.events=[]
+        def invoke(method,item,*args):
+            if method=="get_type":
+                label=self.compare.marker.read_text()
+                self.events.append((label,item))
+                if label=="read":
+                    self.compare.output.write_text(f"{self.events[-2][0]} 42 {self.status}")
+            return {"value":"inserted" if method=="insert_object" else "lease"}
+        self.compare=Comparison(invoke,Path(tmp.name))
+
+    def test_complete_policy_coverage_requires_every_sample(self):
+        from host.cinema4d.modeling_comparison import EXTRA,DETACHED
+        from capability_registry.modeling_commands import COMMANDS
+        self.assertEqual(set(STEPS.values())|set(EXTRA.values()),set(COMMANDS))
+        for label,symbol in EXTRA.items():
+            self.compare("modeling_command","source",symbol,"polygon",[],{})
+            if label in DETACHED:
+                self.compare("insert_object","doc","lease")
+                self.assertEqual(self.events[-1],("read","inserted"))
+            else:self.assertEqual(self.events[-1],("read","source"))
+            self.assertEqual(self.events[-2],(label,"source"))
+        timings=self.compare.finish()
+        self.assertTrue(all(t["sdk_ns"]==42 and t["mcp_ns"]>=0 for t in timings.values()))
+        self.assertEqual(inventory(passed=STEPS|EXTRA)["matched_commands"],len(COMMANDS))
+        self.assertEqual(inventory(passed=(STEPS|EXTRA).keys()-{"bend1"})["matched_commands"],len(COMMANDS)-1)
+
+    def test_skip_edge_bridge_and_reject_mismatch(self):
+        from host.cinema4d.modeling_comparison import EXTRA
+        self.compare("modeling_command","source",EXTRA["bridge"],"edge",[],{})
+        self.assertFalse(self.events)
+        self.status="attributes"
+        with self.assertRaisesRegex(RuntimeError,"attributes"):
+            self.compare("modeling_command","source",EXTRA["bridge"],"polygon",[],{})
+        self.assertFalse(self.compare.marker.exists())
+        self.assertFalse(self.compare.timings)
+
+    def test_wrong_lease_and_incomplete_run(self):
+        from host.cinema4d.modeling_comparison import EXTRA
+        self.compare("modeling_command","source",EXTRA["split"],"polygon",[4],{})
+        with self.assertRaisesRegex(RuntimeError,"insertion"):
+            self.compare("insert_object","doc","different")
+        with self.assertRaisesRegex(RuntimeError,"incomplete"):
+            self.compare.finish()

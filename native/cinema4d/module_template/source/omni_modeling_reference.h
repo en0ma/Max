@@ -1,4 +1,5 @@
 #pragma once
+#include <chrono>
 #include <fstream>
 #include <iomanip>
 #include <locale>
@@ -41,6 +42,7 @@ inline bool snapshot(std::ostream& stream,const char* label,PolygonObject* mesh)
     return stream.good();
 }
 inline bool run(const fs::path& directory){
+    std::ofstream timing(directory/"reference.ns");
     std::ofstream stream(directory/"reference.txt",std::ios::out|std::ios::trunc);
     stream.imbue(std::locale::classic());
     stream<<std::setprecision(17);
@@ -94,10 +96,15 @@ inline bool run(const fs::path& directory){
         data.doc=doc;data.op=mesh;data.bc=&options;
         data.mode=step.component?MODELINGCOMMANDMODE::POLYGONSELECTION:MODELINGCOMMANDMODE::ALL;
         data.flags=MODELINGCOMMANDFLAGS::NONE;
-        if(!SendModelingCommand(step.id,data)||(data.result&&data.result->GetCount())||
+        const auto start=std::chrono::steady_clock::now();
+        const bool ok=SendModelingCommand(step.id,data);
+        timing<<std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count()<<"\n";
+        if(!ok||(data.result&&data.result->GetCount())||
            doc->GetFirstObject()!=mesh||!snapshot(stream,step.label,mesh))return false;
     }
     stream.close();
+    timing.close();
+    if(!timing.good())return false;
     return stream.good();
 }
 }
