@@ -11,11 +11,11 @@ enum class DESCFLAGS_GET {NONE};
 struct DescLevel {DescLevel(int,int,int){}};
 using ConstDescID=DescLevel;
 struct BaseList2D {bool IsInstanceOf(int type)const{return type==Opoint;}};
-struct PointObject:BaseList2D {int GetPointCount()const{return 2;}};
+struct PointObject:BaseList2D {int count=2;int GetPointCount()const{return count;}};
 struct Vector {double x=0,y=0,z=0;};
 struct Tangent {Vector vl,vr;};
 template<class T>struct Array {
-    T values[2]{};
+    T values[1362]{};
     int count=2;
     int GetDataCount(){return count;}
     const T* GetDataAddressR(){return values;}
@@ -61,6 +61,16 @@ int main(){
     assert(!pla_payload(&key,&owner,values));
     pla.tangents=nullptr;
     assert(pla_payload(&key,&owner,values)&&values.size()==9&&values[6]==10);
+    owner.count=points.count=1361;
+    assert(pla_payload(&key,&owner,values)&&values.size()==4086);
+    owner.count=points.count=1362;
+    assert(!pla_payload(&key,&owner,values));
+    pla.tangents=&tangents;
+    owner.count=points.count=tangents.count=453;
+    assert(pla_payload(&key,&owner,values)&&values.size()==4080);
+    owner.count=points.count=tangents.count=454;
+    assert(!pla_payload(&key,&owner,values));
+    owner.count=2;pla.tangents=nullptr;
     points.count=1;
     assert(!pla_payload(&key,&owner,values));
 }

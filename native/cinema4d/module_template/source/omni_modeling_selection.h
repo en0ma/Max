@@ -115,6 +115,38 @@ public:
         }
         return actual->GetCount()==count;
     }
+    // Decode raw half-edges independently of the SDK selection projection.
+    // Require agreement across both sides, including when clearing a break.
+    enum class Phong { read, set, clear };
+    bool phong(Phong action,std::vector<Int32>& out)const{
+        if(mode!=3||representatives.empty())return false;
+        const auto* mask=mesh->GetPhongBreak();
+        const auto* faces=mesh->GetPolygonR();
+        if(!mask||!faces)return false;
+        std::vector<int> state(desired.size(),-1);
+        Int32 seen=0;
+        for(Int32 i=0;i<mesh->GetPolygonCount();++i){
+            const auto* info=neighbor.GetPolyInfo(i);
+            if(!info)return false;
+            for(Int32 side=0;side<4;++side){
+                if(side==2&&faces[i].c==faces[i].d)continue;
+                const auto edge=info->edge[side];
+                if(edge<0||static_cast<std::size_t>(edge)>=state.size())return false;
+                const bool active=mask->IsSelected(4*i+side);
+                if(state[edge]>=0&&state[edge]!=int(active))return false;
+                state[edge]=int(active);
+                seen+=active;
+            }
+        }
+        if(seen!=mask->GetCount())return false;
+        out.clear();
+        for(std::size_t i=0;i<state.size();++i){
+            if(state[i]<0)return false;
+            if((action!=Phong::read&&desired[i])?action==Phong::set:state[i]!=0)
+                out.push_back(representatives[i]);
+        }
+        return true;
+    }
     bool apply(){
         if(mode==0)return true;
         BaseSelect* target=mode==1?mesh->GetWritablePolygonS():mode==2?mesh->GetWritablePointS():temporary;
@@ -155,6 +187,10 @@ inline bool hidden_indices(PolygonObject* mesh,Int32 mode,std::vector<std::int32
 }
 
 inline bool current_indices(PolygonObject* mesh,Int32 mode,std::vector<std::int32_t>& out,bool visibility=false){
+    if(mode==7){
+        ComponentSelection edges(mesh,3);
+        return edges.prepare({})&&edges.phong(ComponentSelection::Phong::read,out);
+    }
     if(mode==5||mode==6)return hidden_indices(mesh,mode-4,out);
     if(mode<1||mode>4)return false;
     ComponentSelection live(mesh,mode==4?1:mode);

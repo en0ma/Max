@@ -29,7 +29,7 @@ inline bool page(const Track& track,Int32 offset,Int32 count,native_call::RealBu
             if(kind==-10){
                 if(key.data.size()<3||key.data.size()>2046||key.data[1]!=static_cast<double>(key.data.size()-2))return false;
             }else if(kind==-9){
-                if(!track.plugin||key.data.size()<6||key.data.size()>2046||
+                if(!track.plugin||key.data.size()<6||key.data.size()>native_call::bulk_limit-8||
                    key.data[1]<1||(key.data[2]!=0&&key.data[2]!=key.data[1])||
                    3+3*key.data[1]+6*key.data[2]!=key.data.size())return false;
             }else if(kind==-7){
@@ -149,7 +149,7 @@ struct Replacement {
         Key original;
         if(prior.category==CTRACK_CATEGORY_DATA){
             const auto& v=expected.values;
-            if(v.size()<4||v.size()>2048||!native_call::valid_time({v[0],v[1]}))return false;
+            if(v.size()<4||v.size()>(prior.plugin?native_call::bulk_limit-6:2048)||!native_call::valid_time({v[0],v[1]}))return false;
             original.time=BaseTime(v[0],v[1]);
         }else if(!decode(expected,original))return false;
         index=prior.keys.size();

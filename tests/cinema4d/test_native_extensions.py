@@ -148,6 +148,23 @@ class NativeExtensions(unittest.TestCase):
         with self.assertRaises(ValueError):self.invoke("mesh_normal_write","e1",0,[0.]*12)
         with self.assertRaises(ValueError):self.invoke("mesh_point_slice","t536870913",0,1)
 
+    def test_large_pla_move(self):
+        for points,tangents in ((1361,0),(453,453)):
+            raw=(1.,24.,float(points),-9.,float(tangents))+(0.25,)*(3*points+6*tangents)
+            self.reply=[RealBufferArgument((1.,0.,1.,0.,0.,0.)+raw)]
+            key=self.invoke("track_curve","a872415233",0,1)["keys"][0]
+            target={"numerator":2,"denominator":24}
+            self.reply=[RealBufferArgument(raw+(2.,24.))]
+            change=self.invoke("track_move_key","a872415233",key,target)
+            self.assertEqual(change["before"],key)
+            self.assertEqual(change["after"]["value"],key["value"])
+            for malformed in (raw+(3.,24.),raw[:-1]+(1.,2.,24.),raw):
+                self.reply=[RealBufferArgument(malformed)]
+                with self.assertRaises(RuntimeError):self.invoke("track_move_key","a872415233",key,target)
+            key["value"]["points"].extend([0.]*3)
+            if tangents:key["value"]["handles"].extend([0.]*6)
+            with self.assertRaises(ValueError):self.invoke("track_delete_key","a872415233",key)
+
     def test_pla_and_link_keys(self):
         for fields,kind,value in (([2,-9,0,1,2,3,4,5,6],"pla",dict(points=[1,2,3,4,5,6],handles=[])),
                                   ([2,-8,0,0,0,0,0,0],"link",self.namespace+":e2")):
@@ -175,6 +192,20 @@ class NativeExtensions(unittest.TestCase):
         self.invoke("track_move_key","a872415233",key,dict(numerator=2,denominator=24))
         self.reply=[RealBufferArgument((1.,0.,1.,0.,0.,0.)+raw[:-1])]
         with self.assertRaises(RuntimeError):self.invoke("track_curve","a872415233",0,1)
+
+    def test_phong_masks(self):
+        self.reply=[True]
+        for name in ("BREAKPHONG","UNBREAKPHONG"):
+            for selection in ([4],"current"):
+                self.invoke("modeling_command","e1","MCOMMAND_"+name,"edge",selection,{})
+            with self.assertRaises(ValueError):self.invoke("modeling_command","e1","MCOMMAND_"+name,"edge",[],{})
+        self.reply=[IndexBufferArgument((3,))]
+        self.assertEqual(self.invoke("modeling_command","e1","MCOMMAND_PHONGTOSELECTION","edge",[],{}),[3])
+        for selection in ("current",[3]):
+            with self.assertRaises(ValueError):self.invoke("modeling_command","e1","MCOMMAND_PHONGTOSELECTION","edge",selection,{})
+        self.reply=[IndexBufferArgument((1,3))]
+        self.assertEqual(self.invoke("mesh_selection_slice","e1","phong_break",0,1)["indices"],[3])
+        self.assertEqual(self.last[0],7)
 
     def test_visibility_masks(self):
         for mode,code in (("polygon",5),("point",6)):

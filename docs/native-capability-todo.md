@@ -40,9 +40,14 @@ Reviewed the 263 commits from `6d900cf` through `57b1471`. The persistent sessio
 
 - [x] **Property metadata**. Decode signed 64-bit, real, vector and time cycle values. Keep unrecognized payloads opaque. [Native cases](../tests/native/cycle_payload_test.cpp).
 - [x] **Shared bindings**. Generate checked LineObject point and segment access for the exact line receiver. Test indices and slices in the generator and receiver fixtures.
-- [x] **Animation**. Observe scoped links, ordered containers and point-level animation (PLA) for move, deletion and reopen checks. Include tangent pairs when present. The 2,048-value key limit permits up to 681 points or 227 with handles. Request one large key per page. [Payload tests](../tests/native/attribute_and_pla_test.cpp).
+- [x] **Animation**. Observe scoped links, ordered containers and point-level animation (PLA) for move, deletion and reopen checks. Include tangent pairs when present. Request one large key per page. [Payload tests](../tests/native/attribute_and_pla_test.cpp).
 - [x] **Cameras and lighting**. Discover named takes with `take_at` in depth-first order, including parent and current status. Edit supported renderer subcontainers through shared parameters. Pass the full value from `parameter_get` as `before`, up to three zero-based entry indices as `indices` and a same-type scalar as `after` in a `container_edit` value. Entry positions distinguish repeated IDs. Reject stale snapshots. [Wire tests](../tests/cinema4d/test_native_extensions.py).
 - [x] **Modeling**. Address UV, normal and weight tags individually when several match. Read and write four corner normals per face. Verify point and polygon visibility masks for four hide and unhide commands. [Selection tests](../tests/native/modeling_selection_test.cpp).
+
+### Phong edges and larger animation keys (offline checks)
+
+- [x] **Modeling**. Break and unbreak selected edges, select broken edges and page unique Phong breaks. Reject inconsistent shared sides and collapsed triangle slots. [Native tests](../tests/native/modeling_selection_test.cpp).
+- [x] **Animation**. Read, move and delete PLA keys up to 1,361 points or 453 points with tangent pairs. For large moves, verify the entire payload before and after the move and return it once alongside both times. Keep the existing 4,096-value wire limit. [Boundary tests](../tests/native/attribute_and_pla_test.cpp) and [receipt tests](../tests/cinema4d/test_native_extensions.py).
 
 ## Open work in priority order
 

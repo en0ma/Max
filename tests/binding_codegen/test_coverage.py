@@ -67,5 +67,6 @@ class CoverageTests(unittest.TestCase):
             self.assertEqual(summary["missing_receiver_families"],1)
             self.assertEqual(details["receiver_priorities"][0]["receiver"],"OtherObject")
             pending=next(r for r in details["modeling_parity"] if r["symbol"]=="MCOMMAND_BREAKPHONG")
-            self.assertIn("Phong",pending["gap"])
-            self.assertFalse(pending["bound"])
+            self.assertEqual(pending["gap"],"run licensed comparison")
+            self.assertTrue(pending["bound"])
+            self.assertEqual(pending["reference_cases"],["break_phong"])

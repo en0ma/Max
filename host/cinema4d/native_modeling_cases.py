@@ -33,6 +33,9 @@ def cases():
         MDATA_EDGECUT_OFFSET=0.5,MDATA_EDGECUT_SCALE=1.,MDATA_EDGECUT_SUBDIV=2.)
     yield "select all","MCOMMAND_SELECTALL","polygon",[],{}
     yield "clear","MCOMMAND_DESELECTALL","polygon",[1,2],{}
+    yield "break_phong","MCOMMAND_BREAKPHONG","edge",[16],{}
+    yield "clear_phong","MCOMMAND_UNBREAKPHONG","edge",[16],{}
+    yield "select_phong","MCOMMAND_PHONGTOSELECTION","edge",[],{}
     yield "hide","MCOMMAND_HIDESELECTED","polygon",[4],{}
     yield "isolate","MCOMMAND_HIDEUNSELECTED","polygon",[4],{}
     yield "invert_hidden","MCOMMAND_HIDEINVERT","polygon",[],{}
@@ -111,6 +114,9 @@ def snapshot(call,item,label):
         result["hidden"]=value(call,"mesh_selection_slice",item,"hidden_polygon",0,128)
     if label in ("to_points","to_faces"):
         result["selected"]=value(call,"mesh_selection_slice",item,"point" if label=="to_points" else "polygon",0,128)
+    if label.endswith("_phong"):
+        result["breaks"]=value(call,"mesh_selection_slice",item,"phong_break",0,128)
+        result["edges"]=value(call,"mesh_selection_slice",item,"edge",0,128)
     if label in ("loop","ring"):result["edges"]=value(call,"mesh_selection_slice",item,"edge",0,128)
     return result
 
@@ -139,6 +145,10 @@ def verify_case(label,before,after):
     if label in ("hide","isolate","invert_hidden","reveal"):
         expected={"hide":[4],"isolate":[i for i in range(9) if i!=4],"invert_hidden":list(range(9)),"reveal":[]}
         valid=pts==p and faces==f and after["hidden"]["indices"]==expected[label]
+    elif label.endswith("_phong"):
+        # Face 4 side 0 shares face 1 side 2 on the fixture grid.
+        valid=(pts==p and faces==f and after["edges"]["indices"]==[6] and
+               after["breaks"]["indices"]==([] if label=="clear_phong" else [6]))
     elif label in ("loop","ring"):
         valid=pts==p and faces==f and after["edges"]["count"]>1
     elif label in ("untriangulate","melt"):
@@ -180,12 +190,15 @@ def run_cases(call,doc):
             child=insert(allocate(),mesh)
             call("set_pos",child,[0.,0.,200.])
         else:mesh=insert(allocate())
+        if label in ("clear_phong","select_phong"):command(mesh,"MCOMMAND_BREAKPHONG","edge",[16])
         if label=="reveal":command(mesh,"MCOMMAND_HIDESELECTED","polygon",[4])
         if label=="remove group":command(mesh,"MCOMMAND_MELT","polygon",[0,1,2])
         if label in ("pack","unwrap","relax"):
             command(mesh,"MCOMMAND_AUTOMATICUV",MDATA_AUTOMATICUV_SPACING=0.02,MDATA_AUTOMATICUV_SPACINGASPECT=1.)
         result=command(mesh,symbol,mode,indices,**options)
         if label in ("split","join"):mesh=insert(result)
+        elif label=="select_phong":
+            if result!=[6]:raise RuntimeError("wrong Phong edge")
         elif label in ("to_points","to_faces"):
             if result!=([5,6,9,10] if label=="to_points" else [4]):raise RuntimeError("selection conversion differs")
         elif label in ("select all","clear"):

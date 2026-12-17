@@ -30,7 +30,7 @@ enum class EDGESELECTIONTYPE { SELECTION };
 struct PolygonObject {
     Poly faces[2]={{0,1,2,2},{0,2,3,3}};
     Int32 points=4,count=2;
-    BaseSelect p,f,e,hidden;
+    BaseSelect p,f,e,hidden,breaks;
     Int32 GetPointCount()const{return points;}
     Int32 GetPolygonCount()const{return count;}
     const Poly* GetPolygonR()const{return faces;}
@@ -43,7 +43,7 @@ struct PolygonObject {
     BaseSelect* GetPolygonH(){return &hidden;}
     BaseSelect* GetPointH(){return &hidden;}
     BaseSelect* GetEdgeH(){return &hidden;}
-    BaseSelect* GetPhongBreak(){return &hidden;}
+    BaseSelect* GetPhongBreak(){return &breaks;}
     BaseSelect* GetWritablePointS(){return &p;}
     BaseSelect* GetWritablePolygonS(){return &f;}
     BaseSelect* GetSelectedEdges(const Neighbor*,EDGESELECTIONTYPE){return new BaseSelect(e);}
@@ -68,6 +68,17 @@ int main(){
     mesh.faces[1]={0,2,3,3};
     ComponentSelection edges(&mesh,3);
     assert(edges.prepare({4})&&edges.apply()); // second side of shared edge
+    using Phong=ComponentSelection::Phong;
+    mesh.breaks.Select(0);
+    assert(edges.phong(Phong::set,indices)&&(indices==std::vector<Int32>{0,3}));
+    mesh.breaks.Select(3);
+    assert(!current_indices(&mesh,7,indices)); // only one side marked
+    mesh.breaks.Select(4);
+    assert(current_indices(&mesh,7,indices)&&(indices==std::vector<Int32>{0,3}));
+    assert(edges.phong(Phong::clear,indices)&&(indices==std::vector<Int32>{0}));
+    mesh.breaks.Select(2);
+    assert(!edges.phong(Phong::read,indices)); // collapsed triangle side
+    mesh.breaks.DeselectAll();
     assert(current_indices(&mesh,3,indices)&&indices==std::vector<Int32>{3});
     assert(!ComponentSelection(&mesh,3).prepare({3,4}));
     assert(!ComponentSelection(&mesh,3).prepare({2})); // collapsed triangle edge

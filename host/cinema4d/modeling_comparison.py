@@ -1,4 +1,7 @@
 EXTRA={
+    "break_phong":"MCOMMAND_BREAKPHONG",
+    "clear_phong":"MCOMMAND_UNBREAKPHONG",
+    "select_phong":"MCOMMAND_PHONGTOSELECTION",
     "hide":"MCOMMAND_HIDESELECTED",
     "isolate":"MCOMMAND_HIDEUNSELECTED",
     "invert_hidden":"MCOMMAND_HIDEINVERT",

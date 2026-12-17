@@ -73,6 +73,12 @@ inline bool configure(const std::string& label,Int32& id,ModelingCommandData& da
         bc.SetInt32(MDATA_EDGECUT_NGONMODE,MDATA_EDGECUT_NGONMODE_NONE);
         return true;
     }
+    if(label=="break_phong"||label=="clear_phong"||label=="select_phong"){
+        data.mode=MODELINGCOMMANDMODE::EDGESELECTION;
+        id=label=="break_phong"?MCOMMAND_BREAKPHONG:label=="clear_phong"?MCOMMAND_UNBREAKPHONG:MCOMMAND_PHONGTOSELECTION;
+        if(label=="select_phong")return seed(data,{});
+        return seed(data,{16});
+    }
     if(label=="hide"){
         id=MCOMMAND_HIDESELECTED;
         data.mode=MODELINGCOMMANDMODE::POLYGONSELECTION;

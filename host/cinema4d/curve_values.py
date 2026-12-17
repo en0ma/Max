@@ -31,8 +31,8 @@ def schemas(arguments,results,time):
         ("matrix",{"type":"array","items":{"type":"number"},"minItems":12,"maxItems":12}),
         ("container",record(id={"type":"integer"},entries={"type":"array","maxItems":256,
             "items":record(id={"type":"integer"},kind={"enum":["int32","int64","real","vector","matrix","text","time","link","container"]},value={})})),
-        ("pla",record(points={"type":"array","items":{"type":"number"},"minItems":3,"maxItems":2043},
-                      handles={"type":"array","items":{"type":"number"},"maxItems":1362})),
+        ("pla",record(points={"type":"array","items":{"type":"number"},"minItems":3,"maxItems":4083},
+                      handles={"type":"array","items":{"type":"number"},"maxItems":2718})),
         ("link",{"type":"string","pattern":"^[a-f0-9]{32}:e[1-9][0-9]{0,3}$"}),
         ("text",{"type":"string","maxLength":94}))]}
     arguments["timeline_key"]={"oneOf":[bounded,data]}
@@ -97,7 +97,7 @@ def decode(result,offset,size,namespace=None,depth=0):
             if i+5>len(data):raise RuntimeError("short PLA key")
             points,tangents=integer(v),integer(data[i+4])
             width=5+3*points+6*tangents
-            if points<1 or tangents not in (0,points) or width>2048:raise RuntimeError("PLA shape")
+            if points<1 or tangents not in (0,points) or width>4090:raise RuntimeError("PLA shape")
         if width<4 or i+width>len(data):raise RuntimeError("curve record width")
         fields=data[i+4:i+width]
         i+=width
@@ -212,7 +212,7 @@ def timeline_edit(key,destination,namespace=None,depth=0):
         elif kind=="pla" and type(v) is dict and v.keys()=={"points","handles"}:
             xyz,handles=v["points"],v["handles"]
             if (type(xyz) is not list or type(handles) is not list or not xyz or len(xyz)%3
-                    or len(handles) not in (0,2*len(xyz)) or 5+len(xyz)+len(handles)>2048):raise ValueError("PLA shape")
+                    or len(handles) not in (0,2*len(xyz)) or 5+len(xyz)+len(handles)>4090):raise ValueError("PLA shape")
             payload=[len(xyz)//3,-9,len(handles)//6,*xyz,*handles]
         elif kind=="link" and namespace and type(v) is str and v.startswith(namespace+":e"):
             token=v[len(namespace)+2:]
@@ -244,11 +244,13 @@ def timeline_edit(key,destination,namespace=None,depth=0):
 
 def receipt(result,args,namespace=None):
     width=len(args[0].values)
-    if len(result)!=1 or type(result[0]) is not RealBufferArgument or len(result[0].values)!=2*width:
+    compact=width>2048 and type(args[1]) is TimeArgument and args[0].values[3]==-9
+    if len(result)!=1 or type(result[0]) is not RealBufferArgument or len(result[0].values)!=(width+2 if compact else 2*width):
         raise RuntimeError("key replacement receipt")
     def unpack(values):
         return decode([RealBufferArgument((1.,0.,1.,0.,0.,0.,*values))],0,1,namespace)["keys"][0]
     old,new=result[0].values[:width],result[0].values[width:]
+    if compact:new=(*new,*old[2:])
     if old!=args[0].values or old==new:raise RuntimeError("key replacement precondition")
     if type(args[1]) is TimeArgument:
         moved=unpack(new)

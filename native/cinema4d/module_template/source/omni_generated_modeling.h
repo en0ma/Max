@@ -2,7 +2,7 @@
 // Generated from capability_registry/modeling_commands.py.
 namespace omni::external::modeling {
 enum class SettingKind { boolean, integer, real, choice, vector, profile };
-enum class Post { triangles, growth, non_growth, selection_all, selection_none, selection_inverse, shrink, detached_polygon, weld, point_growth, ngon_merge, bridge, selection_path, selection_grow, selection_shrink, selection_connected, selection_convert, visibility, disconnect, reverse_normals, align_normals, uv, mirror, ngon_remove, ngon_create };
+enum class Post { triangles, growth, non_growth, selection_all, selection_none, selection_inverse, shrink, detached_polygon, weld, point_growth, ngon_merge, bridge, selection_path, selection_grow, selection_shrink, selection_connected, selection_convert, phong, selection_phong, visibility, disconnect, reverse_normals, align_normals, uv, mirror, ngon_remove, ngon_create };
 struct Setting { Int32 id; SettingKind kind; double lo; double hi; std::array<Int32,4> choices{}; };
 struct Command { std::string_view name; Int32 id; bool all; bool polygon; bool point; bool edge; bool ngon; Post post; std::size_t count; std::array<Setting,24> settings; };
 inline constexpr Command commands[]={
@@ -30,6 +30,9 @@ inline constexpr Command commands[]={
     {"MCOMMAND_SELECTSHRINK", MCOMMAND_SELECTSHRINK, false, true, true, true, false, Post::selection_shrink, 0, {{}}},
     {"MCOMMAND_SELECTPOINTTOPOLY", MCOMMAND_SELECTPOINTTOPOLY, false, false, true, false, false, Post::selection_convert, 0, {{}}},
     {"MCOMMAND_SELECTPOLYTOPOINT", MCOMMAND_SELECTPOLYTOPOINT, false, true, false, false, false, Post::selection_convert, 0, {{}}},
+    {"MCOMMAND_BREAKPHONG", MCOMMAND_BREAKPHONG, false, false, false, true, false, Post::phong, 0, {{}}},
+    {"MCOMMAND_UNBREAKPHONG", MCOMMAND_UNBREAKPHONG, false, false, false, true, false, Post::phong, 0, {{}}},
+    {"MCOMMAND_PHONGTOSELECTION", MCOMMAND_PHONGTOSELECTION, false, false, false, true, false, Post::selection_phong, 0, {{}}},
     {"MCOMMAND_HIDESELECTED", MCOMMAND_HIDESELECTED, false, true, true, false, false, Post::visibility, 0, {{}}},
     {"MCOMMAND_HIDEUNSELECTED", MCOMMAND_HIDEUNSELECTED, false, true, true, false, false, Post::visibility, 0, {{}}},
     {"MCOMMAND_HIDEINVERT", MCOMMAND_HIDEINVERT, false, true, true, false, false, Post::visibility, 0, {{}}},

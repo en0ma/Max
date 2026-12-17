@@ -8,7 +8,7 @@ import math
 
 MAX_INDEX = 2**31 - 1
 COMPONENT_MODES = ("polygon", "point", "edge", "ngon")
-SELECTION_POSTS = ("selection_all", "selection_none", "selection_inverse", "selection_path", "selection_grow", "selection_shrink", "selection_connected","selection_convert")
+SELECTION_POSTS = ("selection_all", "selection_none", "selection_inverse", "selection_path", "selection_grow", "selection_shrink", "selection_connected","selection_convert","selection_phong")
 
 # SDK symbols are resolved by the C++ compiler, not copied numeric IDs.
 # Every setting is explicit to avoid inheriting GUI preferences.
@@ -144,6 +144,9 @@ COMMANDS={
     "MCOMMAND_SELECTSHRINK":{"modes":("polygon","point","edge"),"settings":(),"post":"selection_shrink"},
     "MCOMMAND_SELECTPOINTTOPOLY":{"modes":("point",),"settings":(),"post":"selection_convert"},
     "MCOMMAND_SELECTPOLYTOPOINT":{"modes":("polygon",),"settings":(),"post":"selection_convert"},
+    "MCOMMAND_BREAKPHONG":{"modes":("edge",),"settings":(),"post":"phong"},
+    "MCOMMAND_UNBREAKPHONG":{"modes":("edge",),"settings":(),"post":"phong"},
+    "MCOMMAND_PHONGTOSELECTION":{"modes":("edge",),"settings":(),"post":"selection_phong"},
     "MCOMMAND_HIDESELECTED":{"modes":("polygon","point"),"settings":(),"post":"visibility"},
     "MCOMMAND_HIDEUNSELECTED":{"modes":("polygon","point"),"settings":(),"post":"visibility"},
     "MCOMMAND_HIDEINVERT":{"modes":("polygon","point"),"settings":(),"post":"visibility"},
@@ -221,8 +224,8 @@ def request(command,mode,selection,settings):
     row=COMMANDS[command]
     if type(mode) is not str or mode not in row["modes"]:
         raise ValueError("invalid modeling mode")
-    if command in ("MCOMMAND_HIDEINVERT","MCOMMAND_UNHIDE"):
-        if selection!=[] or settings!={}:raise ValueError("visibility inversion and reset take empty operands")
+    if command in ("MCOMMAND_PHONGTOSELECTION","MCOMMAND_HIDEINVERT","MCOMMAND_UNHIDE"):
+        if selection!=[] or settings!={}:raise ValueError("command takes empty operands")
         return []
     current = type(selection) is str and selection == "current"
     if current:
@@ -289,7 +292,7 @@ def generated_header():
     lines=["#pragma once","// Generated from capability_registry/modeling_commands.py.",
            "namespace omni::external::modeling {",
            "enum class SettingKind { boolean, integer, real, choice, vector, profile };",
-           "enum class Post { triangles, growth, non_growth, selection_all, selection_none, selection_inverse, shrink, detached_polygon, weld, point_growth, ngon_merge, bridge, selection_path, selection_grow, selection_shrink, selection_connected, selection_convert, visibility, disconnect, reverse_normals, align_normals, uv, mirror, ngon_remove, ngon_create };",
+           "enum class Post { triangles, growth, non_growth, selection_all, selection_none, selection_inverse, shrink, detached_polygon, weld, point_growth, ngon_merge, bridge, selection_path, selection_grow, selection_shrink, selection_connected, selection_convert, phong, selection_phong, visibility, disconnect, reverse_normals, align_normals, uv, mirror, ngon_remove, ngon_create };",
            "struct Setting { Int32 id; SettingKind kind; double lo; double hi; std::array<Int32,4> choices{}; };",
            "struct Command { std::string_view name; Int32 id; bool all; bool polygon; bool point; bool edge; bool ngon; Post post; std::size_t count; std::array<Setting,24> settings; };",
            "inline constexpr Command commands[]={"]

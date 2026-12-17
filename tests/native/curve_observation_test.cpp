@@ -171,4 +171,15 @@ int main(){
     assert(!patch.locate(a,original));
     a.keys[0].data={-6,1,2,3,4,5,6,7,8,9,10,11,12};
     assert(page(a,0,1,values)&&values.values.size()==21);
+    a.plugin=true;
+    a.keys[0].data={-9,1361,0};
+    a.keys[0].data.resize(4086,0.25);
+    assert(page(a,0,1,values)&&values.values.size()==4094);
+    original.values.assign(values.values.begin()+6,values.values.end());
+    assert(patch.locate(a,original));
+    original.values.back()=1;
+    assert(!patch.locate(a,original));
+    a.keys[0].data[1]=1362;
+    a.keys[0].data.resize(4089,0.25);
+    assert(!page(a,0,1,values));
 }

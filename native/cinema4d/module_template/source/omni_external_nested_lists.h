@@ -308,7 +308,10 @@ public:
             RealBuffer moved,receipt=input;
             if(!curve_observation::page(live,position,1,moved)||moved.values.size()!=6+input.values.size()||
                !std::equal(input.values.begin()+2,input.values.end(),moved.values.begin()+8))return Status::failed;
-            receipt.values.insert(receipt.values.end(),moved.values.begin()+6,moved.values.end());
+            // Large PLA keys share the verified payload. Append only the new time.
+            const bool compact=input.values.size()>native_call::bulk_limit/2;
+            receipt.values.insert(receipt.values.end(),moved.values.begin()+6,
+                                  compact?moved.values.begin()+8:moved.values.end());
             out=std::move(receipt);return Status::ok;
         }
         if(method==Method::track_set_key){

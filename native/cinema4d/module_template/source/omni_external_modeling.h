@@ -614,10 +614,13 @@ public:
         const bool whole=command->post==Post::selection_all||command->post==Post::selection_none;
         const bool convert=command->post==Post::selection_convert;
         std::vector<std::int32_t> converted;
+        const bool phong=command->post==Post::phong;
+        const bool from_phong=command->post==Post::selection_phong;
+        std::vector<Int32> expected_breaks;
         const bool visibility=command->post==Post::visibility;
         const bool global_visibility=command->id==MCOMMAND_HIDEINVERT||command->id==MCOMMAND_UNHIDE;
         std::vector<Int32> hidden_result,prior_selection;
-        const bool selection_only=visibility||convert||whole||path_selection||command->post==Post::selection_inverse||
+        const bool selection_only=phong||from_phong||visibility||convert||whole||path_selection||command->post==Post::selection_inverse||
             command->post==Post::selection_grow||command->post==Post::selection_shrink||command->post==Post::selection_connected;
         const bool face_edit=command->post==Post::disconnect||command->post==Post::reverse_normals;
         const bool uv=command->post==Post::uv;
@@ -627,8 +630,8 @@ public:
         if(!explicit_indices&&(path_selection||command->post==Post::bridge||
            !current_indices(mesh,requested_mode,live_indices,visibility)))return Status::invalid_arguments;
         const auto& indices=explicit_indices?explicit_indices->values:live_indices;
-        if(global_visibility&&(!explicit_indices||!indices.empty()))return Status::invalid_arguments;
-        if((mode==0&&!indices.empty())||(mode!=0&&indices.empty()&&!whole&&!global_visibility&&command->post!=Post::selection_inverse)||
+        if((from_phong||global_visibility)&&(!explicit_indices||!indices.empty()))return Status::invalid_arguments;
+        if((mode==0&&!indices.empty())||(mode!=0&&indices.empty()&&!whole&&!from_phong&&!global_visibility&&command->post!=Post::selection_inverse)||
            (command->post==Post::weld&&indices.size()<2))return Status::invalid_arguments;
         TaggedTriangulation tag_verifier;
         TaggedGrowth growth;
@@ -677,6 +680,11 @@ public:
         }
         std::optional<ComponentSelection> selection(std::in_place,mesh,mode);
         if(!selection->prepare(boundary?bridge.rings.selection:group_mode?group_faces:indices,visibility))return Status::invalid_arguments;
+        if(phong||from_phong){
+            using Phong=ComponentSelection::Phong;
+            if(mesh->GetNgonCount()!=0||!selection->phong(from_phong?Phong::read:
+                command->id==MCOMMAND_BREAKPHONG?Phong::set:Phong::clear,expected_breaks))return Status::invalid_arguments;
+        }
         if(visibility){
             std::vector<Int32> prior_hidden;
             if(!hidden_indices(mesh,mode,prior_hidden)||!current_indices(mesh,mode,prior_selection,true))return Status::invalid_arguments;
@@ -753,7 +761,7 @@ public:
             std::size_t budget=mesh_topology::observation_limit;
             if(convert&&(mesh->GetNgonCount()||!converted_selection(mesh->GetPolygonR(),mesh->GetPolygonCount(),
                 mesh->GetPointCount(),mode==1,indices,converted)))return Status::invalid_arguments;
-            if(!mesh_topology::observe(mesh,prior_topology,budget,convert?4:mode,visibility?mode:0)||!Observation::observe_mesh_tags(mesh,prior_tags,budget))return Status::invalid_arguments;
+            if(!mesh_topology::observe(mesh,prior_topology,budget,convert?4:mode,visibility?mode:0,phong)||!Observation::observe_mesh_tags(mesh,prior_tags,budget))return Status::invalid_arguments;
             for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext()){
                 prior_members.push_back(tag);prior_names.push_back(tag->GetName());
             }
@@ -820,7 +828,7 @@ public:
                     std::vector<const BaseTag*> members;
                     std::vector<maxon::String> names;
                     std::size_t budget=mesh_topology::observation_limit;
-                    if(before!=after||!position_editable(mesh)||!mesh_topology::observe(mesh,actual_topology,budget,convert?4:mode,visibility?mode:0)||
+                    if(before!=after||!position_editable(mesh)||!mesh_topology::observe(mesh,actual_topology,budget,convert?4:mode,visibility?mode:0,phong)||
                        !Observation::observe_mesh_tags(mesh,actual_tags,budget)||actual_topology!=prior_topology||actual_tags!=prior_tags)return false;
                     for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext()){
                         members.push_back(tag);names.push_back(tag->GetName());
@@ -833,7 +841,13 @@ public:
                         command->post==Post::selection_shrink?Check::subset:
                         command->post==Post::selection_connected?Check::connected:Check::superset;
                     if(members!=prior_members||names!=prior_names)return false;
-                    if(visibility){
+                    if(phong||from_phong){
+                        std::vector<Int32> observed;
+                        if(!selection->phong(ComponentSelection::Phong::read,observed)||observed!=expected_breaks)return false;
+                        if(from_phong){
+                            if(!selection->observe(Check::read,&selected_result)||selected_result!=expected_breaks)return false;
+                        }else if(!selection->observe(Check::exact))return false;
+                    }else if(visibility){
                         std::vector<Int32> actual_hidden,actual_selection;
                         if(!hidden_indices(mesh,mode,actual_hidden)||actual_hidden!=hidden_result||
                            !current_indices(mesh,mode,actual_selection,true))return false;
@@ -910,7 +924,7 @@ public:
                 return true;
             });
         if(status==Status::ok){
-            if(!selection_only||visibility)out=true;
+            if(!selection_only||visibility||phong)out=true;
             else if(selected_result.size()<=native_call::bulk_limit)
                 out=native_call::IndexBuffer{std::move(selected_result)};
             else out=std::array<std::int32_t,1>{static_cast<std::int32_t>(selected_result.size())};

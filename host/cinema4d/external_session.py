@@ -50,7 +50,7 @@ ARG={"key_frame":{"type":"integer","minimum":0,"maximum":1000000},"description_m
           "required":["identifier_at"],"additionalProperties":False}]},"none_flags":{"type":"integer","const":0},
      "desc_path":{"type":"string","maxLength":94,"pattern":"^"+PATH+"$"},"parameter_value":PARAMETER_VALUE}
 INDEX = {"type":"integer","minimum":0,"maximum":MAX_INDEX}
-PAGE_MODES=(*COMPONENT_MODES,"hidden_polygon","hidden_point")
+PAGE_MODES=(*COMPONENT_MODES,"hidden_polygon","hidden_point","phong_break")
 COMPONENT = {"type":"string","enum":list(COMPONENT_MODES)}
 SELECTION = {"type":"array","items":INDEX,"maxItems":BULK_LIMIT,"uniqueItems":True}
 PAGED_SELECTION = {"type":"object","properties":{
@@ -261,7 +261,7 @@ class ExternalSession:
                     "User bevel profiles require 2 through 32 normalized [x,y] knots with strictly increasing x from 0 to 1. Round bevel uses an empty profile.",
                     "Mirror uses a unit plane normal. Polygon restriction flags must agree with mode for UV unwrap, weld/relax and plane cuts."]
                 row["output_schema"]["properties"]["value"]={"oneOf":[{"type":"boolean"},{"type":"string","pattern":"^"+self.namespace+r":d[0-9]{10}$"},SELECTION,PAGED_SELECTION]}
-                row["selection_projection"]="Point/polygon/N-gon group IDs or edges 4*face+side. Use current for the live selection except all mode, loop/ring seeds and ordered Bridge operands. Edge Bridge takes one seed per disjoint equal-length boundary loop with MDATA_BRIDGE_RESTRICT true. Selection commands return indices through 4096, otherwise {count,mode}. Read larger results with mesh_selection_slice. Use hidden_point or hidden_polygon to inspect visibility. HIDEINVERT and UNHIDE require empty operands."
+                row["selection_projection"]="Point/polygon/N-gon group IDs or edges 4*face+side. Use current for the live selection except all mode, loop/ring seeds and ordered Bridge operands. Edge Bridge takes one seed per disjoint equal-length boundary loop with MDATA_BRIDGE_RESTRICT true. Selection commands return indices through 4096, otherwise {count,mode}. Read larger results with mesh_selection_slice. Use hidden_point or hidden_polygon to inspect visibility. Use phong_break to read unique broken edges. PHONGTOSELECTION, HIDEINVERT and UNHIDE require empty operands."
                 row["execution_constraint"]="Native policy-specific input, ownership, tag and topology verification; selected/all triangulation observes component state and supported corner/point tags, loop/ring use native edge seeds, other operations admit only reviewed remaps. Explicit settings; fail closed. See public-sdk-parity.md for outstanding restrictions."
                 row["verification_scope"]="Native geometry readback, command postconditions and independently reopened mesh comparison"
             self.rows[row["id"]]=row
