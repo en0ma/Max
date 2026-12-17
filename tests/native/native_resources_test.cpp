@@ -8,6 +8,20 @@ struct Node {static inline int live=0;int value;static Node* Alloc(int value){++
 struct GraphValue {int id=0;};
 using Factory=FactoryBinding<Node,&Node::Alloc,&Node::Free>;
 int main(){
+    {
+        omni::OwnedResource<Node,Node::Free> owned(Node::Alloc(3));
+        assert(owned_argument(ResourceValue{4},4,owned)==owned.get());
+        assert(!owned_argument(ResourceValue{5},4,owned)&&!owned_argument(std::int32_t{4},4,owned));
+        Node* value=nullptr;
+        auto resolve=[&](unsigned id){return id==4?owned.get():nullptr;};
+        auto member=[](Node* n){return n->value==3;};
+        assert(borrowed_argument(ResourceValue{4},resolve,member,value)==Status::ok&&value==owned.get());
+        assert(borrowed_argument(ResourceValue{5},resolve,member,value)==Status::invalid_receiver&&!value);
+        assert(borrowed_argument(NullValue{},resolve,member,value,true)==Status::ok&&!value);
+        owned.reset();
+        assert(!owned_argument(ResourceValue{4},4,owned));
+        assert(borrowed_argument(ResourceValue{4},resolve,member,value)==Status::invalid_receiver&&!value);
+    }
     Doc a,b;ResourceLeases<Doc,Node*,GraphValue> leases(&a);
     Node* node=nullptr;ResourceValue id{};
     auto valid=[](const Doc*,Node* p){return p!=nullptr;};

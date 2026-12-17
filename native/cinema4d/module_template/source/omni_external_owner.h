@@ -5,6 +5,7 @@
 #include "omni_native_artifacts.h"
 #include "omni_cinema_parameters.h"
 #include "omni_native_command.h"
+#include "omni_native_resources.h"
 #include <vector>
 #include "description/trigidbody.h"
 #if __has_include("description/tphong.h")
@@ -43,6 +44,7 @@ struct Element {
     std::uint32_t id=0;
 };
 struct Scope {
+    BaseDocument* document=nullptr;
     std::vector<Element> entries;
     std::uint32_t high_water=0;
     bool add(Element item,const Scope* prior) {
@@ -61,7 +63,7 @@ struct Scope {
         return true;
     }
     bool collect(BaseDocument* doc,const Scope* prior=nullptr) {
-        entries.clear();high_water=prior?prior->high_water:0;
+        document=doc;entries.clear();high_water=prior?prior->high_water:0;
         if(!doc||!objects(doc->GetFirstObject(),0,0,prior))return false;
         for(auto* p=doc->GetFirstMaterial();p;p=p->GetNext())
             if(!add({p,nullptr,p,0,0},prior))return false;
@@ -210,12 +212,13 @@ struct Observation {
     }
     // Copy only documented public UVW corner data and Phong settings.
     // Unknown tag payloads remain outside this observation contract.
-    static bool observe_mesh_tags(BaseObject* object,std::vector<double>& out,std::size_t& budget){
+    static bool observe_mesh_tags(BaseObject* object,std::vector<double>& out,std::size_t& budget,const BaseTag* selected=nullptr,std::size_t* start=nullptr){
         if(object->GetType()!=Opolygon)return true;
         const auto* mesh=static_cast<const PolygonObject*>(object);
         std::size_t seen=0;
         for(auto* tag=object->GetFirstTag();tag;tag=tag->GetNext()){
             if(++seen>1024)return false;
+            if(selected==tag&&start)*start=out.size()+2;
             if(tag->GetType()==Tuvw){
                 auto* uvw=static_cast<UVWTag*>(tag);
                 const auto count=uvw->GetDataCount();
@@ -365,6 +368,8 @@ public:
 #endif
 #include "omni_external_parameters.h"
 #include "omni_modeling_bulk.h"
+#include "lib_takesystem.h"
+#include "omni_take_camera.h"
 #include "omni_scene_camera.h"
 #include "omni_external_structure.h"
 #include "omni_external_simulation.h"
@@ -384,6 +389,7 @@ class Owner {
     ParameterOwner parameters;
     StructureOwner structure;
     SceneCamera camera;
+    TakeCameras takes;
     TagOwner tags;
     NestedLists nested;
     modeling::Owner modeling_owner;
@@ -456,7 +462,7 @@ class Owner {
         if(saved||evaluated()||!cache_changed||!tags.baked()||structure.pending()||tags.pending()||nested.pending()||!tags.verify_caches(scope))return false;
         Observation before;
         Observation after;
-        if(!before.collect(doc,scope)||!graphs.verify(scope)||!parameters.verify(scope)||!modeling_owner.verify(scope)||!camera.verify(doc,scope))return false;
+        if(!before.collect(doc,scope)||!graphs.verify(scope)||!parameters.verify(scope)||!modeling_owner.verify(scope)||!(camera.verify(doc,scope)&&takes.verify(doc,scope)))return false;
         const auto temp=directory/"cache-staged.c4d";
         const auto target=directory/"external-cached.c4d";
         if(fs::exists(temp)||fs::is_symlink(temp)||fs::exists(target)||fs::is_symlink(target))return false;
@@ -469,9 +475,9 @@ class Owner {
         Scope check;
         if(!check.collect(loaded)||!check.align(scope)||!after.collect(loaded,check)||!before.equal(after)||
             doc->GetMinTime()!=loaded->GetMinTime()||doc->GetMaxTime()!=loaded->GetMaxTime()||
-            !tags.verify_caches(check)||!graphs.verify(check)||!parameters.verify(check)||!modeling_owner.verify(check)||!camera.verify(loaded,check))return false;
+            !tags.verify_caches(check)||!graphs.verify(check)||!parameters.verify(check)||!modeling_owner.verify(check)||!(camera.verify(loaded,check)&&takes.verify(loaded,check)))return false;
         Scope live;
-        if(!live.collect(doc,&scope)||!live.same_members(scope)||!tags.verify_caches(live)||!camera.verify(doc,live))return false;
+        if(!live.collect(doc,&scope)||!live.same_members(scope)||!tags.verify_caches(live)||!(camera.verify(doc,live)&&takes.verify(doc,live)))return false;
         std::vector<double> expected;
         std::vector<double> actual;
         if(!tags.observe_cached_playback(doc,live,expected)||!tags.observe_cached_playback(loaded,check,actual)||
@@ -482,7 +488,7 @@ class Owner {
         Observation before;
         Observation after;
         Observation current;
-        if(saved||cache_changed||structure.pending()||tags.pending()||nested.pending()||!before.collect(doc,scope)||!graphs.verify(scope)||!parameters.verify(scope)||!modeling_owner.verify(scope)||!camera.verify(doc,scope))return false;
+        if(saved||cache_changed||structure.pending()||tags.pending()||nested.pending()||!before.collect(doc,scope)||!graphs.verify(scope)||!parameters.verify(scope)||!modeling_owner.verify(scope)||!(camera.verify(doc,scope)&&takes.verify(doc,scope)))return false;
         const auto temp=directory/"external-staged.c4d";
         const auto target=directory/"external-result.c4d";
         if(fs::exists(temp)||fs::is_symlink(temp)||fs::exists(target)||fs::is_symlink(target))return false;
@@ -492,10 +498,10 @@ class Owner {
         auto* loaded=LoadDocument(path,SCENEFILTER::OBJECTS|SCENEFILTER::MATERIALS,nullptr);
         if(!loaded)return false;
         Scope reloaded;
-        const bool same=reloaded.collect(loaded)&&reloaded.align(scope)&&after.collect(loaded,reloaded)&&before.equal(after)&&graphs.verify(reloaded)&&parameters.verify(reloaded)&&modeling_owner.verify(reloaded)&&camera.verify(loaded,reloaded);
+        const bool same=reloaded.collect(loaded)&&reloaded.align(scope)&&after.collect(loaded,reloaded)&&before.equal(after)&&graphs.verify(reloaded)&&parameters.verify(reloaded)&&modeling_owner.verify(reloaded)&&(camera.verify(loaded,reloaded)&&takes.verify(loaded,reloaded));
         BaseDocument::Free(loaded);
         Scope live;
-        if(!same||!live.collect(doc,&initial)||!initial.same_members(live)||!current.collect(doc,live)||!before.equal(current)||!graphs.verify(live)||!parameters.verify(live)||!modeling_owner.verify(live)||!camera.verify(doc,live))return false;
+        if(!same||!live.collect(doc,&initial)||!initial.same_members(live)||!current.collect(doc,live)||!before.equal(current)||!graphs.verify(live)||!parameters.verify(live)||!modeling_owner.verify(live)||!(camera.verify(doc,live)&&takes.verify(doc,live)))return false;
         fs::rename(temp,target);saved=true;return true;
     }
 public:
@@ -548,9 +554,15 @@ public:
             if(structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
             return mesh_readers::invoke(scope,method,r,out);
         }
-        if(method==Method::mesh_point_write){
+        if(method==Method::spline_segment_write||method==Method::spline_tangent_write){
             if(evaluated()||cache_changed||structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
-            return modeling_owner.write_points(doc,scope,r,out,[&]{graphs.invalidate();tags.invalidate();nested.invalidate();});
+            auto status=modeling::write_spline(doc,scope,r,method,out,[&]{graphs.invalidate();tags.invalidate();nested.invalidate();});
+            if(status==Status::failed)ready=false;
+            return status;
+        }
+        if(method==Method::mesh_point_write||method==Method::mesh_uv_write||method==Method::mesh_weight_write){
+            if(evaluated()||cache_changed||structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
+            return modeling_owner.write_points(doc,scope,r,method,out,[&]{graphs.invalidate();tags.invalidate();nested.invalidate();});
         }
         if(method==Method::alloc_polygon||method==Method::resize_polygon){
             const auto* entry=scope.get(r.receiver);
@@ -613,6 +625,14 @@ public:
             if(structure.pending())return Status::invalid_arguments;
             return tags.read(scope,method,r,out,parameters,graphs);
         }
+        BaseShader* shader_argument=nullptr;
+        if(method==Method::parameter_set&&r.count==3&&valid_arg<ResourceValue>(r.arguments[1])){
+            const auto resource=std::get<ResourceValue>(r.arguments[1]).id;
+            if(resource>max_element_id){
+                shader_argument=nested.linked_shader(scope,resource,r.receiver);
+                if(!shader_argument)return Status::invalid_arguments;
+            }
+        }
         // Invalidate borrowed tag identities before every possible mutation.
         if(method==Method::set_name||method==Method::set_pos||method==Method::set_rot||
            method==Method::set_scale||method==Method::set_time||method==Method::parameter_set||
@@ -630,12 +650,53 @@ public:
         }
         if(structure.pending()&&method!=Method::first_object&&method!=Method::first_material&&method!=Method::get_type&&method!=Method::get_name&&
             method!=Method::down&&method!=Method::up&&method!=Method::next_object&&method!=Method::next_material)return Status::invalid_arguments;
-        if(method==Method::description_at||method==Method::parameter_get||method==Method::parameter_set)return parameters.invoke(scope,method,r,out,graphs);
+        if(method==Method::description_at||method==Method::parameter_get||method==Method::parameter_set){
+            BaseShader* linked=nullptr;
+            const auto status=parameters.invoke(scope,method,r,out,graphs,shader_argument,&linked);
+            if(status==Status::failed&&method==Method::parameter_set)ready=false;
+            return status==Status::ok&&linked?nested.shader_result(scope,r.receiver,linked,out):status;
+        }
         if(method==Method::get_graph||method==Method::graph_root||method==Method::graph_id||method==Method::graph_kind||
            method==Method::graph_find||method==Method::graph_ports||method==Method::graph_get_real||method==Method::graph_set_real||
            method==Method::graph_child_at||method==Method::graph_connectable||method==Method::graph_connect||
            method==Method::graph_wires||method==Method::graph_create_empty||method==Method::graph_asset_at||
            method==Method::graph_add_child||method==Method::graph_remove||method==Method::graph_group)return graphs.invoke(scope,method,r,out);
+        if(method==Method::active_render_data||method==Method::first_video_post||method==Method::next_video_post){
+            const bool active=method==Method::active_render_data;
+            if(r.count||structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
+            if(active?r.receiver!=document_receiver:(!r.receiver||parameters.render.settings(r.receiver)!=(method==Method::first_video_post)))
+                return Status::invalid_receiver;
+            unsigned id=0;
+            if(!parameters.render.issue(doc,active?0:r.receiver,id))return Status::invalid_receiver;
+            out=ResourceValue{id};return Status::ok;
+        }
+        if(method==Method::effective_take_camera){
+            if(r.receiver!=document_receiver)return Status::invalid_receiver;
+            if(r.count!=1||!valid_arg<Int32>(r.arguments[0]))return Status::invalid_arguments;
+            int source=0;
+            unsigned id=0;
+            if(!TakeCameras::effective(doc,scope,std::get<Int32>(r.arguments[0]),source,id))return Status::invalid_arguments;
+            out=native_call::IndexBuffer{{source,static_cast<Int32>(id)}};return Status::ok;
+        }
+        if(method==Method::take_camera||method==Method::set_take_camera){
+            if(r.receiver!=document_receiver)return Status::invalid_receiver;
+            const bool write=method==Method::set_take_camera;
+            if(r.count!=(write?2u:1u)||!valid_arg<Int32>(r.arguments[0]))return Status::invalid_arguments;
+            const auto index=std::get<Int32>(r.arguments[0]);
+            unsigned id=0;
+            if(!write){
+                if(!TakeCameras::read(doc,scope,index,id))return Status::invalid_arguments;
+                out=ResourceValue{id};return Status::ok;
+            }
+            if(evaluated()||cache_changed||structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
+            if(valid_arg<ResourceValue>(r.arguments[1]))id=std::get<ResourceValue>(r.arguments[1]).id;
+            else if(!valid_arg<native_call::NullValue>(r.arguments[1]))return Status::invalid_arguments;
+            tags.invalidate();nested.invalidate();graphs.invalidate();
+            const auto status=takes.set(doc,scope,index,id);
+            if(status==Status::failed)ready=false;
+            if(status==Status::ok)out=VoidValue{};
+            return status;
+        }
         if(method==Method::scene_camera||method==Method::set_scene_camera){
             if(r.receiver!=document_receiver)return Status::invalid_receiver;
             std::uint32_t id=0;

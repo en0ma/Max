@@ -7,6 +7,7 @@
 #if __has_include("omni_discovery_owner.h")
 #include "omni_discovery_owner.h"
 #define OMNI_REVIEWED_DISCOVERY_OWNER 1
+#include "lib_instanceobject.h"
 #include "omni_generated_read_owner.h"
 #endif
 #include "omni_generated_scalar_parameters.h"

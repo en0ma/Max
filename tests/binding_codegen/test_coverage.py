@@ -53,3 +53,19 @@ class CoverageTests(unittest.TestCase):
             self.assertEqual(details["declarations"][0]["line"],2)
             self.assertTrue(all(not r["runtime_verified"] for r in details["declarations"]))
             self.assertEqual(set(details["candidate_operations"]),{"description_at","parameter_get","parameter_set"})
+
+    def test_receiver_priorities_and_command_reviews(self):
+        from host.cinema4d.modeling_parity import COMMAND_GAPS,COMMANDS
+        self.assertFalse(COMMAND_GAPS.keys() & COMMANDS.keys())
+        with tempfile.TemporaryDirectory() as tmp:
+            archive=Path(tmp)/"sdk.zip"
+            with zipfile.ZipFile(archive,"w") as z:
+                z.writestr("cinema.framework/source/fixture.h",
+                    "#define MCOMMAND_UNHIDE 9\nstruct OtherObject { Int32 GetSize() const; }; "
+                    "struct InstanceObject { Int32 GetSize() const; };")
+            summary,details=report(archive)
+            self.assertEqual(summary["missing_receiver_families"],1)
+            self.assertEqual(details["receiver_priorities"][0]["receiver"],"OtherObject")
+            pending=next(r for r in details["modeling_parity"] if r["symbol"]=="MCOMMAND_UNHIDE")
+            self.assertIn("visibility",pending["gap"])
+            self.assertFalse(pending["bound"])

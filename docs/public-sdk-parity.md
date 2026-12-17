@@ -183,7 +183,7 @@ Point positions have an absolute tolerance of 1e-7 per axis. The comparator requ
 
 The SDK coverage job reports candidate, binding and fixture counts in `coverage-summary.json` under `modeling_parity`. The private coverage file lists per-symbol gaps for reviewed policies and header definition candidates with `MCOMMAND_` or `ID_MODELING_` prefixes. Header scans cannot establish availability or enumerate all UI features. Offline runs always report zero matches. Successful licensed runs record matching cases, workflow status, reference digest and saved scene digest under `native_proof.differential` in `native-license-summary.json`. A match applies only to the tested fixture and settings.
 
-The other 25 command policies use [pinned SDK settings](../native/cinema4d/module_template/source/omni_reference_cases.h) on a copy of the advanced fixture document immediately before MCP executes. A test-only marker pairs a reference with the live result after mutation or insertion. The two runs share the fixture input and bounded native observation code. This comparison can expose differences in command dispatch, evaluation and transfer. It cannot catch a shared observer bug or an incorrectly authored input. It requires identical component order and topology, and allows 1e-7 absolute drift in floating-point values. Equivalent reordered meshes can fail.
+The other 27 command policies use [pinned SDK settings](../native/cinema4d/module_template/source/omni_reference_cases.h) on a copy of the advanced fixture document immediately before MCP executes. A test-only marker pairs a reference with the live result after mutation or insertion. The two runs share the fixture input and bounded native observation code. This comparison can expose differences in command dispatch, evaluation and transfer. It cannot catch a shared observer bug or an incorrectly authored input. It requires identical component order and topology, and allows 1e-7 absolute drift in floating-point values. Equivalent reordered meshes can fail.
 
 The comparison includes hierarchy order, relative and frozen transforms, component selections, hidden components, N-gons, Phong breaks and supported attributes where present (UVs, pins, normals, vertex weights and Phong settings). Current State to Object needs five matches covering Bend at zero and one second, Boolean, Symmetry and guided Remesh. The existing reopen checks run separately. The inventory has 40 cases for 36 policies. Other modes, parameter ranges, tag combinations and large scenes remain open.
 
@@ -232,3 +232,38 @@ Use a live tag or shader handle for `first_track` or `alloc_track`. For insertio
 Use `scene_camera` on the external document with no arguments and retain the returned resource ID or null. Pass a live camera ID to `set_scene_camera`, then restore the saved selection with the same operation. Null selects the editor camera. The native owner resolves the render view for each operation and checks the selected logical camera after reopening an authored copy. Switch away from a camera before removing it or its parent hierarchy.
 
 For a [standard light](https://developers.maxon.net/docs/cpp/2027_0_0/page_resource_olight.html), inspect `ident:LIGHT_EXCLUSION_MODE` and `ident:LIGHT_EXCLUSION_LIST` with `description_at`. Use live cycle values for the mode. Read the list with `parameter_get`, retain its flag count and defaults, edit the ordered items and write the complete flagged-link value through `parameter_set`. The shared codec supports up to eight distinct object references. Lists with opaque item data permit only flag changes on unchanged membership.
+
+### Cycle symbols and renderer properties
+
+Cycle pages expose the SDK data type, optional integer payload and optional help symbol. The symbol comes from the top-level `DESC_CYCLESYMBOLS` entry with the same numeric ID. Nested choices have no inferred symbol. Use the choice ID as the property value. Unknown payloads remain opaque.
+
+Call `active_render_data` on the document, then `first_video_post` on its result. Follow `next_video_post` until null. These handles accept `description_at`, `parameter_get` and `parameter_set` for visible supported parameters. Reacquire handles after changing renderers. The owner checks current membership, type, name and ordinal, and compares edited values after reopening. A renderer must expose a supported public description and value type.
+
+Use `first_shader` and the shader traversal bindings on the light or material. Pass `{"kind":"shader_link","value":"<shader lease>"}` to `parameter_set` for a link on the same owner. Read the parameter again after the write to obtain a fresh lease. Clear it with `{"kind":"link","value":null}`. A shader from a different owner is rejected.
+
+### Take cameras
+
+Use `take_camera` with a zero-based depth-first index on the document. Index zero is the main take. Pass the index and a live document camera to `set_take_camera`. Null on a child restores inheritance. The binding reads the local override and leaves the current take unchanged. Use `effective_take_camera` for the inherited camera and its source take index. A session-scoped `:editor` token selects the render view’s editor camera. Traversal is bounded to 1,024 takes and 64 levels. See [BaseTake](https://developers.maxon.net/docs/cpp/2027_0_0/classcinema_1_1_base_take.html).
+
+### Typed animation data
+
+On a data track, `track_curve` returns records with `time`, `kind` and `value`. The supported kinds are `int32`, `int64` (decimal string), `real`, `vector`, `matrix`, `time` and `text` (94 UTF-8 bytes). Matrices use offset followed by three basis vectors. Pass the complete record to `track_delete_key` or append a destination time for `track_move_key`. Numeric key replacement remains specific to numeric curves. Each page must fit 4,096 real values. Use at most 41 keys per request for maximum-length text keys. Unknown data fails observation before the write.
+
+### Existing spline and mesh arrays
+
+Each slice accepts an offset and record count. Each write accepts an offset and flat values. The limit is 4,096 numbers per call. Writes preserve array sizes and compare the complete observed geometry after the update.
+
+| Slice | Write | Record |
+|---|---|---|
+| `spline_segment_slice` | `spline_segment_write` | Point count and closed flag 0 or 1. All segments together must still cover every point. |
+| `spline_tangent_slice` | `spline_tangent_write` | Incoming XYZ and outgoing XYZ relative to the knot |
+| `mesh_uv_slice` | `mesh_uv_write` | Four UVW triples in polygon corner order |
+| `mesh_weight_slice` | `mesh_weight_write` | One weight from 0 through 1 per point |
+
+Use an existing untagged spline without animation and explicit arrays. For mesh attributes, use one matching tag on a static leaf with supported UVW, vertex map, normal or Phong tags. The owner verifies other observed attributes, selections and topology. The observation budget still applies to the entire mesh.
+
+### Modeling command review
+
+The [public MCOMMAND index](https://developers.maxon.net/docs/cpp/2027_0_0/group___m_c_o_m_m_a_n_d.html) lists 56 symbols in the reviewed snapshot. The 38 registered policies include 27 of those symbols and 11 other tools. The [review ledger](../host/cinema4d/modeling_parity.py) groups the other 29 symbols by required checks for hidden components, Phong edges, selection semantics, generated hierarchies, matrix extrusion, axis changes and spline remapping.
+
+Use `MCOMMAND_SELECTPOLYTOPOINT` with polygon mode for the union of selected vertices and `MCOMMAND_SELECTPOINTTOPOLY` with point mode for fully selected faces. Both take empty settings and accept either explicit indices or `current`. The current policy excludes N-gons and checks that source membership is preserved. Page large results in the destination mode. The independent reference cases use the four vertices of the central quad on a 3-by-3 grid. Their licensed runs remain pending.

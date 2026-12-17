@@ -152,4 +152,22 @@ int main(){
     assert(!patch.timeline(a,&destination,24,b,position));
     assert(patch.timeline(a,nullptr,24,b,position)&&b.keys.size()==1);
     assert(b.keys.front().time==a.keys[1].time&&!patch.locate(b,original));
+    a.category=CTRACK_CATEGORY_DATA;
+    for(auto& k:a.keys){k.data_key=true;k.data={-3,4,5,6};}
+    assert(page(a,0,1,values));
+    original.values.assign(values.values.begin()+6,values.values.end());
+    assert(original.values[3]==-3&&patch.locate(a,original));
+    destination={7,24};
+    assert(patch.timeline(a,&destination,24,b,position)&&position==1&&b.keys[1].data==a.keys[0].data);
+    assert(patch.timeline(a,nullptr,24,b,position)&&b.keys.size()==1&&b.keys[0].equal(a.keys[1]));
+    original.values[4]+=1;
+    assert(!patch.locate(a,original));
+    a.keys[0].data={-7,3,97,98,99};
+    assert(page(a,0,1,values)&&values.values.size()==13);
+    original.values.assign(values.values.begin()+6,values.values.end());
+    assert(patch.locate(a,original));
+    original.values.push_back(0);
+    assert(!patch.locate(a,original));
+    a.keys[0].data={-6,1,2,3,4,5,6,7,8,9,10,11,12};
+    assert(page(a,0,1,values)&&values.values.size()==21);
 }

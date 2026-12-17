@@ -15,6 +15,12 @@ OBJECT_TYPES=(
 )
 
 SPECS = [
+{"method":"effective_take_camera","signature":"BaseTake::GetEffectiveCamera(TakeData*,BaseTake*&) -> BaseObject*","receiver":"document","effect":"read","args":["take_index"],"result":"effective_camera"},
+{"method":"take_camera","signature":"BaseTake::GetCamera(TakeData*) -> BaseObject*","receiver":"document","effect":"read","args":["take_index"],"result":"resource"},
+{"method":"set_take_camera","signature":"BaseTake::SetCamera(TakeData*,BaseObject*) -> void","receiver":"document","effect":"write","args":["take_index","take_target"],"result":"void"},
+{"method":"active_render_data","signature":"BaseDocument::GetActiveRenderData() -> RenderData*","receiver":"document","effect":"read","args":[],"result":"resource"},
+{"method":"first_video_post","signature":"RenderData::GetFirstVideoPost() -> BaseVideoPost*","receiver":"render","effect":"read","args":[],"result":"resource"},
+{"method":"next_video_post","signature":"BaseVideoPost::GetNext() const -> BaseVideoPost*","receiver":"render","effect":"read","args":[],"result":"resource"},
 {"method":"scene_camera","signature":"BaseDraw::GetSceneCamera(BaseDocument*) const -> BaseObject*","receiver":"document","effect":"read","args":[],"result":"resource"},
 {"method":"set_scene_camera","signature":"BaseDraw::SetSceneCamera(BaseObject*,Bool) -> void","receiver":"document","effect":"write","args":["element_or_null"],"result":"void"},
   {
@@ -221,8 +227,8 @@ SPECS = [
 {"method":"first_track","signature":"BaseList2D::GetFirstCTrack() const -> const CTrack*","receiver":"element","effect":"read","args":[],"result":"resource"},
 {"method":"next_track","signature":"CTrack::GetNext() const -> CTrack*","receiver":"track","effect":"read","args":[],"result":"resource"},
 {"method":"track_curve","signature":"CTrack::GetCurve(CCURVE) const -> const CCurve*","receiver":"track","effect":"read","args":["key_offset","key_count"],"result":"curve_page"},
-{"method":"track_move_key","signature":"CCurve::MoveKey(const BaseTime&,Int32,CCurve*,Bool,Bool) -> Int32","receiver":"track","effect":"write","args":["numeric_key","key_time"],"result":"key_change"},
-{"method":"track_delete_key","signature":"CCurve::DelKey(Int32,Bool,Bool) -> Bool","receiver":"track","effect":"write","args":["numeric_key"],"result":"bool"},
+{"method":"track_move_key","signature":"CCurve::MoveKey(const BaseTime&,Int32,CCurve*,Bool,Bool) -> Int32","receiver":"track","effect":"write","args":["timeline_key","key_time"],"result":"key_change"},
+{"method":"track_delete_key","signature":"CCurve::DelKey(Int32,Bool,Bool) -> Bool","receiver":"track","effect":"write","args":["timeline_key"],"result":"bool"},
 {"method":"track_set_key","signature":"CKey::SetValue(CCurve*,Float) -> void","receiver":"track","effect":"write","args":["numeric_key","numeric_key"],"result":"key_change"},
 {"method":"track_add_key","signature":"CCurve::AddKey(const BaseTime&,Int32*,Bool,Bool) -> CKey*","receiver":"track","effect":"write","args":["key_frame","key_value"],"result":"real"},
 {"method":"track_description","signature":"CTrack::GetDescriptionID() const -> const DescID&","receiver":"track","effect":"read","args":[],"result":"text"},
@@ -237,11 +243,18 @@ SPECS = [
 {"method":"mesh_create_ngon","signature":"Modeling::CreateNgon(C4DAtom*,Int32*,Int32,Int32) -> Int32","receiver":"object","effect":"write","args":["point_loop"],"result":"bool"},
 {"method":"mesh_project_uv","signature":"GenerateUVW(const BaseObject*,const Matrix&,const TextureTag*,const Matrix&,BaseView*) -> UVWTag*","receiver":"object","effect":"write","args":["texture_projection","vector","vector","projection_scale"],"result":"bool"},
 {"method":"mesh_weld_points","signature":"Modeling::WeldPoints(C4DAtom*,Int32,Int32) -> Bool","receiver":"object","effect":"write","args":["mesh_offset","mesh_offset"],"result":"bool"},
+{"method":"mesh_weight_slice","signature":"VertexMapTag::GetDataAddressR() const -> const Float32*","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"real_buffer"},
+{"method":"spline_segment_slice","signature":"SplineObject::GetSegmentR() const -> const Segment*","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"index_buffer"},
+{"method":"spline_tangent_slice","signature":"SplineObject::GetTangentR() const -> const Tangent*","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"real_buffer"},
 {"method":"mesh_uv_slice","signature":"UVWTag::Get(ConstUVWHandle,Int32,UVWStruct&) static -> void","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"real_buffer"},
 {"method":"mesh_point_slice","signature":"PointObject::GetPointR() const -> const Vector*","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"real_buffer"},
 {"method":"mesh_face_slice","signature":"PolygonObject::GetPolygonR() const -> const CPolygon*","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"index_buffer"},
 {"method":"mesh_group_slice","signature":"PolygonObject::GetPolygonTranslationMap(Int32&,Int32*&) -> Bool","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"index_buffer"},
 {"method":"mesh_selection_slice","signature":"BaseSelect::IsSelected(Int32) const -> Bool","receiver":"object","effect":"read","args":["component_mode","mesh_offset","selection_page_size"],"result":"selection_page"},
+{"method":"spline_segment_write","signature":"SplineObject::GetSegmentW() -> Segment*","receiver":"object","effect":"write","args":["mesh_offset","segment_pairs"],"result":"bool"},
+{"method":"spline_tangent_write","signature":"SplineObject::GetTangentW() -> Tangent*","receiver":"object","effect":"write","args":["mesh_offset","tangents"],"result":"bool"},
+{"method":"mesh_uv_write","signature":"UVWTag::Set(UVWHandle,Int32,const UVWStruct&) static -> void","receiver":"object","effect":"write","args":["mesh_offset","uv_corners"],"result":"bool"},
+{"method":"mesh_weight_write","signature":"VertexMapTag::GetDataAddressW() -> Float32*","receiver":"object","effect":"write","args":["mesh_offset","weights"],"result":"bool"},
 {"method":"mesh_point_write","signature":"PointObject::GetPointW() -> Vector*","receiver":"object","effect":"write","args":["mesh_offset","mesh_write_coordinates"],"result":"bool"},
 {"method":"modeling_description","signature":"Description::LoadDescription(Int32) -> Bool","receiver":"document","effect":"read","args":["modeling_symbol"],"result":"modeling_description"}
 ]

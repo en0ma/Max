@@ -42,6 +42,15 @@ def report(archive,object_evidence=(),link_evidence=()):
             "framework":framework(s["header"]),"source":s,"stage":stage,"next_gate":next_gate,
             "compile_statuses":sorted(statuses[r["id"]]),"linked_binaries":sorted(binaries[r["id"]]),
             "runtime_verified":False})
+    # Keep concrete receiver names private. Rank missing adapters by linked
+    # evidence first, then object compilation and finally candidate count.
+    missing=defaultdict(Counter)
+    for row in generated:
+        if row["next_gate"]=="extend_receiver_resolver":
+            missing[row["source"]["class"]][row["stage"]]+=1
+    priorities=[{"receiver":name,"stages":dict(counts),"total":sum(counts.values())}
+                for name,counts in sorted(missing.items(),key=lambda pair:(
+                    -pair[1]["linked_export"],-pair[1]["object_compiled"],-sum(pair[1].values()),pair[0]))]
     gaps=[]
     matched=0
     for header in headers:
@@ -80,7 +89,8 @@ def report(archive,object_evidence=(),link_evidence=()):
         "syntax_gap_reasons":dict(Counter(r["reason"] for r in gaps)),
         "runtime_verified_signatures":0,"runtime_coverage_measured":False,
         "denominator":"Unpreprocessed syntax observations may include duplicates, nonpublic declarations and inactive branches; not all Cinema 4D features."}
-    return summary,{"property_inventory":property_rows,"modeling_parity":policies,"candidates":generated,"unmatched_observations":gaps,"command_identifiers":command_rows,"modeling_descriptions":modeling_rows}
+    summary["missing_receiver_families"]=len(priorities)
+    return summary,{"receiver_priorities":priorities,"property_inventory":property_rows,"modeling_parity":policies,"candidates":generated,"unmatched_observations":gaps,"command_identifiers":command_rows,"modeling_descriptions":modeling_rows}
 
 def main():
     p=argparse.ArgumentParser()

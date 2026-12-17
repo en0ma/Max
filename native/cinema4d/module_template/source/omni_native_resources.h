@@ -8,6 +8,23 @@
 #include <exception>
 
 namespace omni::native_call {
+// Validate without releasing ownership. Only transfer_to_host may consume
+// the allocation, after the remaining arguments have also been checked.
+template<class T,void (*Free)(T*&)>
+T* owned_argument(const Scalar& arg,std::uint32_t current,const OwnedResource<T,Free>& owned){
+    const auto* token=std::get_if<ResourceValue>(&arg);
+    return current&&token&&token->id==current?owned.get():nullptr;
+}
+template<class T,class Resolve,class Member>
+Status borrowed_argument(const Scalar& arg,Resolve resolve,Member member,T*& result,bool nullable=false){
+    result=nullptr;
+    if(nullable&&std::holds_alternative<NullValue>(arg))return Status::ok;
+    if(!valid_arg<ResourceValue>(arg))return Status::invalid_arguments;
+    auto* candidate=resolve(std::get<ResourceValue>(arg).id);
+    if(!candidate||!member(candidate))return Status::invalid_receiver;
+    result=candidate;
+    return Status::ok;
+}
 template<class Document,class... Native>
 class ResourceLeases {
     using Value=std::variant<Native...>;

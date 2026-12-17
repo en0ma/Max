@@ -1,4 +1,6 @@
 EXTRA={
+    "to_points":"MCOMMAND_SELECTPOLYTOPOINT",
+    "to_faces":"MCOMMAND_SELECTPOINTTOPOLY",
     "inner":"ID_MODELING_EXTRUDE_INNER_TOOL",
     "bevel":"ID_XBEVELTOOL",
     "edge_cut":"ID_MODELING_EDGECUT_TOOL",

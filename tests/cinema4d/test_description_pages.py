@@ -64,3 +64,12 @@ class Pages(unittest.TestCase):
             inputs.validate({"receiver_id":self.namespace+":e1","arguments":[selector,0]})
             outputs.validate({"value":value})
         self.assertFalse(outputs.is_valid({"value":{"rows":[]}}))
+
+    def test_cycle_symbols_and_opaque_payloads(self):
+        selector={"offset":0,"count":2,"choices":self.path}
+        rows=self.read(selector,[2,1,0,-1,2,7,0,-1,*text("PLUGIN_MODE"),15,1,-4,9,0,-1,-1,9999,0])["rows"]
+        self.assertEqual(rows[0]["symbol"],"PLUGIN_MODE")
+        self.assertEqual(rows[0]["integer"],-4)
+        self.assertEqual(rows[1]["kind"],"unknown")
+        self.assertIsNone(rows[1]["integer"])
+        with self.assertRaises(RuntimeError):self.read(selector,[2,1,0,-1,1,7,0,-1,-1,15,1])

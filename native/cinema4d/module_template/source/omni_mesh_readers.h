@@ -1,12 +1,43 @@
 #pragma once
 namespace omni::external::mesh_readers {
 inline bool handles(Method m){
-    return m==Method::mesh_uv_slice||m==Method::mesh_selection_slice||m==Method::mesh_point_count||m==Method::mesh_face_count||
+    return m==Method::spline_segment_slice||m==Method::spline_tangent_slice||m==Method::mesh_weight_slice||
+        m==Method::mesh_uv_slice||m==Method::mesh_selection_slice||m==Method::mesh_point_count||m==Method::mesh_face_count||
         m==Method::mesh_point_slice||m==Method::mesh_face_slice||m==Method::mesh_group_slice;
 }
 inline Status invoke(const Scope& scope,Method method,const typed_wire::Request& r,Result& out){
     const auto* entry=scope.get(r.receiver);
     if(!entry||!entry->object||!entry->object->IsInstanceOf(Opoint))return Status::invalid_receiver;
+    if(method==Method::spline_segment_slice||method==Method::spline_tangent_slice){
+        if(entry->object->GetType()!=Ospline)return Status::invalid_receiver;
+        if(r.count!=2||!valid_arg<Int32>(r.arguments[0])||!valid_arg<Int32>(r.arguments[1]))return Status::invalid_arguments;
+        auto* spline=static_cast<const SplineObject*>(entry->object);
+        const auto offset=std::get<Int32>(r.arguments[0]),count=std::get<Int32>(r.arguments[1]);
+        const bool segments=method==Method::spline_segment_slice;
+        const auto live=segments?spline->GetSegmentCount():spline->GetTangentCount();
+        if(offset<0||offset>live||count<1||count>live-offset||
+           static_cast<std::size_t>(count)>native_call::bulk_limit/(segments?2:6))return Status::invalid_arguments;
+        if(segments){
+            const auto* p=spline->GetSegmentR();
+            if(!p)return Status::failed;
+            native_call::IndexBuffer buffer;
+            for(Int32 i=offset;i<offset+count;++i){
+                if(p[i].cnt<0||p[i].cnt>spline->GetPointCount())return Status::failed;
+                buffer.values.push_back(p[i].cnt);
+                buffer.values.push_back(p[i].closed?1:0);
+            }
+            out=std::move(buffer);
+        }else{
+            const auto* p=spline->GetTangentR();
+            if(!p)return Status::failed;
+            native_call::RealBuffer buffer;
+            for(Int32 i=offset;i<offset+count;++i)for(const auto& v:{p[i].vl,p[i].vr})
+                for(auto x:copied(v))buffer.values.push_back(x);
+            if(!native_call::valid_buffer(buffer))return Status::failed;
+            out=std::move(buffer);
+        }
+        return Status::ok;
+    }
     const bool point=method==Method::mesh_point_slice||method==Method::mesh_point_count;
     if(!point&&!entry->object->IsInstanceOf(Opolygon))return Status::invalid_receiver;
     auto* points=static_cast<PointObject*>(entry->object);
@@ -22,7 +53,7 @@ inline Status invoke(const Scope& scope,Method method,const typed_wire::Request&
         out=std::move(page);
         return Status::ok;
     }
-    const auto live=point?points->GetPointCount():polygons->GetPolygonCount();
+    const auto live=(point||method==Method::mesh_weight_slice)?points->GetPointCount():polygons->GetPolygonCount();
     if(live<0)return Status::invalid_arguments;
     if(method==Method::mesh_point_count||method==Method::mesh_face_count){
         if(r.count)return Status::invalid_arguments;
@@ -33,6 +64,20 @@ inline Status invoke(const Scope& scope,Method method,const typed_wire::Request&
     const auto count=std::get<std::int32_t>(r.arguments[1]);
     const std::size_t width=method==Method::mesh_uv_slice?12:point?3:method==Method::mesh_face_slice?4:1;
     if(offset<0||offset>live||count<1||count>live-offset||static_cast<std::size_t>(count)>native_call::bulk_limit/width)return Status::invalid_arguments;
+    if(method==Method::mesh_weight_slice){
+        const VertexMapTag* tag=nullptr;
+        for(auto* t=polygons->GetFirstTag();t;t=t->GetNext())if(t->GetType()==Tvertexmap){
+            if(tag)return Status::invalid_arguments;
+            tag=static_cast<const VertexMapTag*>(t);
+        }
+        if(!tag||tag->GetDataCount()!=live)return Status::invalid_arguments;
+        const auto* data=tag->GetDataAddressR();
+        if(!data)return Status::failed;
+        native_call::RealBuffer page;
+        page.values.assign(data+offset,data+offset+count);
+        if(!native_call::valid_buffer(page))return Status::failed;
+        out=std::move(page);return Status::ok;
+    }
     if(method==Method::mesh_uv_slice){
         UVWTag* tag=nullptr;
         for(auto* t=polygons->GetFirstTag();t;t=t->GetNext())if(t->GetType()==Tuvw){

@@ -615,11 +615,11 @@ int main(){
             archive=Path(tmp)/"sdk.zip"
             with zipfile.ZipFile(archive,"w") as z:
                 z.writestr("cinema.framework/source/fixture.h",
-                    "struct CameraObject { Float GetLens() const; }; struct SplineObject { Int32 GetSegmentCount() const; const Vector* GetPoints() const; };")
+                    "struct InstanceObject { Float GetSize() const; }; struct GeListNode { Int32 GetFlags() const; }; struct CameraObject { Float GetLens() const; }; struct SplineObject { Int32 GetSegmentCount() const; const Vector* GetPoints() const; };")
             sha=hashlib.sha256(archive.read_bytes()).hexdigest()
             rows,_=plan(archive)
             bindings=dispatch(rows)[1]+generate_buffers(rows)[1]
-            self.assertEqual(len(bindings),3)
+            self.assertEqual(len(bindings),5)
             manifest={"schema_version":1,"archive_sha256":sha,"reviews":[]}
             self.assertEqual(generate(bindings,manifest,sha)[1],[])
             for row in bindings:
@@ -628,7 +628,9 @@ int main(){
                     "argument_bounds":[[0,100],[1,100]] if buffer else [],"result_bounds":[0,100],
                     "guard":"point_buffer" if buffer else "none"})
             code,reviews=generate(bindings,manifest,sha)
-            self.assertEqual(len(reviews),3)
+            self.assertEqual(len(reviews),5)
+            self.assertIn("Receiver::instance",code)
+            self.assertIn("Receiver::list_member",code)
             self.assertIn("Receiver::camera",code)
             self.assertIn("Receiver::spline",code)
             manifest["reviews"][-1]["guard"]="polygon_buffer"
@@ -644,7 +646,7 @@ int main(){
             archive=root/"sdk.zip"
             with zipfile.ZipFile(archive,"w") as z:
                 z.writestr("cinema.framework/source/spline.h",
-                    "struct SplineObject { const Segment* GetSegmentR() const; const Tangent* GetTangentR() const; };")
+                    "struct SplineObject { const Segment* GetFixtureSegmentR() const; const Tangent* GetFixtureTangentR() const; };")
             rows,_=plan(archive)
             dispatch,bindings=generate_buffers(rows)
             self.assertEqual(len(bindings),2)
@@ -670,8 +672,8 @@ struct Segment {int cnt; bool closed;};
 struct SplineObject {
     Segment segment{4,true};
     Tangent tangent{{-1,-2,-3},{1,2,3}};
-    const Segment* GetSegmentR()const{return &segment;}
-    const Tangent* GetTangentR()const{return &tangent;}
+    const Segment* GetFixtureSegmentR()const{return &segment;}
+    const Tangent* GetFixtureTangentR()const{return &tangent;}
 };
 }
 """)

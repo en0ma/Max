@@ -8,7 +8,7 @@ import math
 
 MAX_INDEX = 2**31 - 1
 COMPONENT_MODES = ("polygon", "point", "edge", "ngon")
-SELECTION_POSTS = ("selection_all", "selection_none", "selection_inverse", "selection_path", "selection_grow", "selection_shrink", "selection_connected")
+SELECTION_POSTS = ("selection_all", "selection_none", "selection_inverse", "selection_path", "selection_grow", "selection_shrink", "selection_connected","selection_convert")
 
 # SDK symbols are resolved by the C++ compiler, not copied numeric IDs.
 # Every setting is explicit to avoid inheriting GUI preferences.
@@ -142,6 +142,8 @@ COMMANDS={
     "MCOMMAND_SELECTINVERSE":{"modes":COMPONENT_MODES,"settings":(),"post":"selection_inverse"},
     "MCOMMAND_SELECTGROW":{"modes":("polygon","point","edge"),"settings":(),"post":"selection_grow"},
     "MCOMMAND_SELECTSHRINK":{"modes":("polygon","point","edge"),"settings":(),"post":"selection_shrink"},
+    "MCOMMAND_SELECTPOINTTOPOLY":{"modes":("point",),"settings":(),"post":"selection_convert"},
+    "MCOMMAND_SELECTPOLYTOPOINT":{"modes":("polygon",),"settings":(),"post":"selection_convert"},
     "MCOMMAND_SELECTCONNECTED":{"modes":("polygon","point","edge"),"settings":(),"post":"selection_connected"},
     "MCOMMAND_DISCONNECT":{"modes":("polygon",),"settings":(
         ("MDATA_DISCONNECT_PRESERVEGROUPS","bool",0,1),
@@ -280,7 +282,7 @@ def generated_header():
     lines=["#pragma once","// Generated from capability_registry/modeling_commands.py.",
            "namespace omni::external::modeling {",
            "enum class SettingKind { boolean, integer, real, choice, vector, profile };",
-           "enum class Post { triangles, growth, non_growth, selection_all, selection_none, selection_inverse, shrink, detached_polygon, weld, point_growth, ngon_merge, bridge, selection_path, selection_grow, selection_shrink, selection_connected, disconnect, reverse_normals, align_normals, uv, mirror, ngon_remove, ngon_create };",
+           "enum class Post { triangles, growth, non_growth, selection_all, selection_none, selection_inverse, shrink, detached_polygon, weld, point_growth, ngon_merge, bridge, selection_path, selection_grow, selection_shrink, selection_connected, selection_convert, disconnect, reverse_normals, align_normals, uv, mirror, ngon_remove, ngon_create };",
            "struct Setting { Int32 id; SettingKind kind; double lo; double hi; std::array<Int32,4> choices{}; };",
            "struct Command { std::string_view name; Int32 id; bool all; bool polygon; bool point; bool edge; bool ngon; Post post; std::size_t count; std::array<Setting,24> settings; };",
            "inline constexpr Command commands[]={"]

@@ -1,7 +1,7 @@
 """Typed numeric curve snapshots and exact key times on the existing track lease."""
 from fractions import Fraction
 import math
-from host.cinema4d.native_wire import TimeArgument,RealBufferArgument,valid_time
+from host.cinema4d.native_wire import TimeArgument,RealBufferArgument,valid_time,utf8_bytes
 
 MODES=("SPLINE","LINEAR","STEP")
 MAX_KEYS=512
@@ -24,6 +24,14 @@ def schemas(arguments,results,time):
     bounded=record(time=time,value=number,interpolation={"enum":list(MODES)},left=timing,right=timing)
     arguments["numeric_key"]=bounded
     arguments["key_time"]=time
+    data={"oneOf":[record(time=time,kind={"const":name},value=schema) for name,schema in (
+        ("int32",{"type":"integer","minimum":-2147483648,"maximum":2147483647}),
+        ("real",{"type":"number"}),("vector",{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3}),
+        ("time",time),("int64",{"type":"string","pattern":"^-?(0|[1-9][0-9]{0,18})$"}),
+        ("matrix",{"type":"array","items":{"type":"number"},"minItems":12,"maxItems":12}),
+        ("text",{"type":"string","maxLength":94}))]}
+    arguments["timeline_key"]={"oneOf":[bounded,data]}
+    key={"oneOf":[key,data]}
     results["key_change"]=record(before=key,after=key)
     results["curve_page"]=record(count=integer,next_offset={"type":["integer","null"]},before=integer,after=integer,
         evaluation=integer,curve_present={"type":"boolean"},keys={"type":"array","items":key,"maxItems":PAGE})
@@ -72,18 +80,52 @@ def decode(result,offset,size):
         return {"numerator":n,"denominator":d}
     count,start,present,before,after,evaluation=map(integer,data[:6])
     if (start!=offset or not 0<=start<=count<=MAX_KEYS or present not in (0,1) or count and not present
-            or len(data)!=6+10*min(size,count-start)):raise RuntimeError("curve shape")
+            or len(data)>4096):raise RuntimeError("curve shape")
     keys=[]
     previous=None
-    for i in range(6,len(data),10):
-        n,d,v,mode,ln,ld,lv,rn,rd,rv=data[i:i+10]
+    i=6
+    for _ in range(min(size,count-start)):
+        if i+4>len(data):raise RuntimeError("short key record")
+        n,d,v,mode=data[i:i+4]
+        width=15 if mode==-6 else 4+integer(v) if mode==-7 else 10
+        if width<4 or i+width>len(data):raise RuntimeError("curve record width")
+        fields=data[i+4:i+width]
+        i+=width
         at=time(n,d)
         current=Fraction(at["numerator"],at["denominator"])
-        if integer(mode) not in range(len(MODES)) or previous is not None and current<=previous:
+        if previous is not None and current<=previous:raise RuntimeError("key order")
+        previous=current
+        if mode==-7:
+            try:
+                if any(not 0<=x<=255 for x in fields):raise ValueError("byte")
+                text=bytes(integer(x) for x in fields).decode("utf-8")
+                utf8_bytes(text)
+            except ValueError as exc:raise RuntimeError("invalid text key") from exc
+            keys.append(dict(time=at,kind="text",value=text))
+            continue
+        if mode==-6:
+            keys.append(dict(time=at,kind="matrix",value=[v,*fields]))
+            continue
+        ln,ld,lv,rn,rd,rv=fields
+        if mode==-5:
+            hi,lo=integer(v),integer(ln)
+            if not 0<=hi<2**32 or not 0<=lo<2**32 or any(fields[1:]):raise RuntimeError("int64 key")
+            value=(hi<<32)+lo
+            keys.append(dict(time=at,kind="int64",value=str(value if value<2**63 else value-2**64)))
+            continue
+        if integer(mode) in (-1,-2,-3,-4):
+            kind=("int32","real","vector","time")[-int(mode)-1]
+            payload=[v,ln,ld,lv,rn,rd,rv]
+            if any(payload[{"int32":1,"real":1,"vector":3,"time":2}[kind]:]):raise RuntimeError("data key padding")
+            value=integer(v) if kind=="int32" else time(v,ln) if kind=="time" else payload[:3] if kind=="vector" else v
+            if kind=="int32" and not -2**31<=value<2**31:raise RuntimeError("data key range")
+            keys.append(dict(time=at,kind=kind,value=value))
+            continue
+        if integer(mode) not in range(len(MODES)):
             raise RuntimeError("curve order or interpolation")
         keys.append(dict(time=at,value=v,interpolation=MODES[int(mode)],left=dict(time=time(ln,ld),value=lv),
                          right=dict(time=time(rn,rd),value=rv)))
-        previous=current
+    if i!=len(data):raise RuntimeError("curve trailing fields")
     end=start+len(keys)
     return dict(count=count,next_offset=end if end<count else None,before=before,after=after,evaluation=evaluation,
                 curve_present=bool(present),keys=keys)
@@ -109,7 +151,27 @@ def replacement(before,after):
     return [prior,desired]
 
 def timeline_edit(key,destination):
-    before=key_buffer(key)
+    if type(key) is dict and key.keys()=={"time","kind","value"}:
+        at=rational(key["time"])
+        kind,v=key["kind"],key["value"]
+        if kind=="int32" and type(v) is int and -2**31<=v<2**31:payload=[v,-1]
+        elif kind=="real":payload=[v,-2]
+        elif kind=="vector" and type(v) is list and len(v)==3:payload=[v[0],-3,*v[1:]]
+        elif kind=="matrix" and type(v) is list and len(v)==12:payload=[v[0],-6,*v[1:]]
+        elif kind=="text":
+            raw=utf8_bytes(v)
+            payload=[len(raw),-7,*raw]
+        elif kind=="int64" and type(v) is str and len(v)<=20 and str(int(v))==v and -2**63<=int(v)<2**63:
+            n=int(v)%2**64
+            payload=[n>>32,-5,n&0xffffffff]
+        elif kind=="time":
+            t=rational(v)
+            payload=[t.numerator,-4,t.denominator]
+        else:raise ValueError("unsupported data key")
+        if any(type(x) not in (float,int) or not -1.7976931348623157e308<=x<=1.7976931348623157e308 for x in payload):
+            raise ValueError("invalid data key")
+        before=RealBufferArgument(tuple(map(float,[at.numerator,at.denominator,*payload]+[0]*(0 if kind=="text" else 8-len(payload)))))
+    else:before=key_buffer(key)
     if not destination:return [before]
     t=rational(destination[0])
     if Fraction(t.numerator,t.denominator)==Fraction(int(before.values[0]),int(before.values[1])):
@@ -117,11 +179,12 @@ def timeline_edit(key,destination):
     return [before,t]
 
 def receipt(result,args):
-    if len(result)!=1 or type(result[0]) is not RealBufferArgument or len(result[0].values)!=20:
+    width=len(args[0].values)
+    if len(result)!=1 or type(result[0]) is not RealBufferArgument or len(result[0].values)!=2*width:
         raise RuntimeError("key replacement receipt")
     def unpack(values):
         return decode([RealBufferArgument((1.,0.,1.,0.,0.,0.,*values))],0,1)["keys"][0]
-    old,new=result[0].values[:10],result[0].values[10:]
+    old,new=result[0].values[:width],result[0].values[width:]
     if old!=args[0].values or old==new:raise RuntimeError("key replacement precondition")
     if type(args[1]) is TimeArgument:
         moved=unpack(new)

@@ -38,7 +38,7 @@ def decode(selector,result,path_pattern):
     if not 5<=len(data)<=BULK_LIMIT or any(type(x) is not int or not -2**31<=x<2**31 for x in data):
         raise RuntimeError("description page dimensions")
     version,kind,offset,cursor,count=data[:5]
-    if (version!=1 or kind!=int(cycle) or offset!=selector["offset"] or not 0<=count<=selector["count"]
+    if (version not in ((1,2) if cycle else (1,)) or kind!=int(cycle) or offset!=selector["offset"] or not 0<=count<=selector["count"]
             or offset+count>LIMIT or cursor!=-1 and (count!=selector["count"] or cursor!=offset+count or cursor>=LIMIT)):
         raise RuntimeError("description page identity")
     i=5
@@ -65,6 +65,11 @@ def decode(selector,result,path_pattern):
             if tag not in range(4) or tag in (0,3) and label is not None or tag==2 and label!="" or tag==1 and label=="":
                 raise RuntimeError("description choice kind")
             row={"index":index,"id":ident,"kind":("unknown","option","separator","group")[tag],"label":label}
+            if version==2:
+                symbol,dtype,flag=text(),take(),take()
+                if flag not in (0,1) or flag and tag!=0:raise RuntimeError("invalid cycle payload")
+                row.update(symbol=symbol,data_type=dtype,integer=take() if flag else None)
+                if flag:row["kind"]="integer"
         else:
             path,ident,label=text(),text(),text()
             if not path or not re.fullmatch(path_pattern,path) or ident is not None and not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]{0,87}",ident):
@@ -87,7 +92,9 @@ def output_schema(path):
                   cycle_ids={"type":["array","null"],"items":{"type":"integer"},"uniqueItems":True,"maxItems":BULK_LIMIT})
     entry=record(index=INDEX,path=path,identifier=label,label=label)
     choice=record(index=INDEX,id={"type":"integer"},kind={"enum":["unknown","option","separator","group"]},label=label)
-    page=record(rows={"type":"array","items":{"oneOf":[entry,choice]},"maxItems":PAGE_SIZE},
+    extended=record(index=INDEX,id={"type":"integer"},kind={"enum":["unknown","option","separator","group","integer"]},
+                    label=label,symbol=label,data_type={"type":"integer"},integer={"type":["integer","null"]})
+    page=record(rows={"type":"array","items":{"oneOf":[entry,choice,extended]},"maxItems":PAGE_SIZE},
                 next_offset={"oneOf":[INDEX,{"type":"null"}]})
     return {"oneOf":[{"type":"null"},record(path=path,label={"type":"string"}),
                      record(path=path,identifier=label),detail,page]}

@@ -8,7 +8,7 @@ inline bool numeric_snapshot(const CTrack* track,Track& snapshot){
 }
 
 inline bool page(const Track& track,Int32 offset,Int32 count,native_call::RealBuffer& out){
-    if(track.category!=CTRACK_CATEGORY_VALUE||offset<0||static_cast<std::size_t>(offset)>track.keys.size()||
+    if((track.category!=CTRACK_CATEGORY_VALUE&&track.category!=CTRACK_CATEGORY_DATA)||offset<0||static_cast<std::size_t>(offset)>track.keys.size()||
        count<1||count>256||track.keys.size()>512)return false;
     auto& data=out.values;
     data={static_cast<double>(track.keys.size()),static_cast<double>(offset),track.curve_present?1.:0.,
@@ -21,7 +21,22 @@ inline bool page(const Track& track,Int32 offset,Int32 count,native_call::RealBu
     };
     for(std::size_t i=offset;i<track.keys.size()&&i<static_cast<std::size_t>(offset+count);++i){
         const auto& key=track.keys[i];
-        if(key.data_key||!append(key.time,key.value))return false;
+        if(key.data_key){
+            if(track.category!=CTRACK_CATEGORY_DATA||key.data.size()<2||!append(key.time,key.data[1]))return false;
+            const auto kind=key.data[0];
+            data.push_back(kind);
+            data.insert(data.end(),key.data.begin()+2,key.data.end());
+            if(kind==-7){
+                if(key.data.size()>96||key.data[1]!=static_cast<double>(key.data.size()-2))return false;
+            }else if(kind==-6){
+                if(key.data.size()!=13)return false;
+            }else{
+                if(key.data.size()!=4)return false;
+                data.insert(data.end(),4,0.);
+            }
+            continue;
+        }
+        if(track.category!=CTRACK_CATEGORY_VALUE||!append(key.time,key.value))return false;
         switch(static_cast<CINTERPOLATION>(key.interpolation)){
             case CINTERPOLATION::SPLINE:data.push_back(0.);break;
             case CINTERPOLATION::LINEAR:data.push_back(1.);break;
@@ -126,7 +141,11 @@ struct Replacement {
     }
     bool locate(const Track& prior,const native_call::RealBuffer& expected){
         Key original;
-        if(!decode(expected,original))return false;
+        if(prior.category==CTRACK_CATEGORY_DATA){
+            const auto& v=expected.values;
+            if(v.size()<4||v.size()>98||!native_call::valid_time({v[0],v[1]}))return false;
+            original.time=BaseTime(v[0],v[1]);
+        }else if(!decode(expected,original))return false;
         index=prior.keys.size();
         for(std::size_t i=0;i<prior.keys.size();++i)if(prior.keys[i].time==original.time){
             if(index!=prior.keys.size())return false;
@@ -134,7 +153,7 @@ struct Replacement {
         }
         native_call::RealBuffer current;
         return index<prior.keys.size()&&page(prior,static_cast<Int32>(index),1,current)&&
-            std::equal(expected.values.begin(),expected.values.end(),current.values.begin()+6);
+            current.values.size()==expected.values.size()+6&&std::equal(expected.values.begin(),expected.values.end(),current.values.begin()+6);
     }
     bool timeline(const Track& prior,const native_call::TimeValue* destination,Int32 fps,
                   Track& expected,Int32& position)const{

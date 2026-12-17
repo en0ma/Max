@@ -1,5 +1,7 @@
 #pragma once
 #include <optional>
+#include "omni_spline_patch.h"
+#include "omni_selection_conversion.h"
 #include "modelingids.h"
 #include "lib_modeling.h"
 #include "customgui_splinecontrol.h"
@@ -328,6 +330,48 @@ inline bool face_edit_state(PolygonObject* mesh){
         mesh->GetPolygonH()&&!mesh->GetPolygonH()->GetCount()&&mesh->GetEdgeH()&&!mesh->GetEdgeH()->GetCount()&&
         mesh->GetPhongBreak()&&!mesh->GetPhongBreak()->GetCount();
 }
+template<class Invalidate>
+Status write_spline(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r,Method method,Result& out,Invalidate invalidate){
+    const auto* entry=scope.get(r.receiver);
+    if(!entry||!entry->object||entry->object->GetType()!=Ospline)return Status::invalid_receiver;
+    auto* spline=static_cast<SplineObject*>(entry->object);
+    if(!GeIsMainThread()||spline->GetDocument()!=doc||spline->GetFirstCTrack()||spline->GetFirstTag()||
+       r.count!=2||!valid_arg<Int32>(r.arguments[0]))return Status::invalid_arguments;
+    const auto offset=std::get<Int32>(r.arguments[0]);
+    std::vector<double> expected,actual;
+    std::size_t budget=mesh_topology::observation_limit;
+    if(!Observation::observe_mesh(spline,expected,budget))return Status::invalid_arguments;
+    if(method==Method::spline_segment_write){
+        if(!valid_arg<native_call::IndexBuffer>(r.arguments[1]))return Status::invalid_arguments;
+        const auto& values=std::get<native_call::IndexBuffer>(r.arguments[1]).values;
+        if(!SplinePatch::prepare(expected,true,offset,values))return Status::invalid_arguments;
+        auto* segments=spline->GetSegmentW();
+        if(!segments)return Status::invalid_arguments;
+        invalidate();
+        for(std::size_t i=0;i<values.size();i+=2){
+            segments[offset+i/2].cnt=values[i];
+            segments[offset+i/2].closed=values[i+1]!=0;
+        }
+    }else{
+        if(!valid_arg<native_call::RealBuffer>(r.arguments[1]))return Status::invalid_arguments;
+        const auto& v=std::get<native_call::RealBuffer>(r.arguments[1]).values;
+        if(!SplinePatch::prepare(expected,false,offset,v))return Status::invalid_arguments;
+        auto* tangents=spline->GetTangentW();
+        if(!tangents)return Status::invalid_arguments;
+        invalidate();
+        for(std::size_t i=0;i<v.size();i+=6){
+            tangents[offset+i/6].vl=Vector(v[i],v[i+1],v[i+2]);
+            tangents[offset+i/6].vr=Vector(v[i+3],v[i+4],v[i+5]);
+        }
+    }
+    Scope live;
+    budget=mesh_topology::observation_limit;
+    if(!spline->Message(MSG_UPDATE)||!live.collect(doc,&scope)||!scope.same_members(live)||
+       !Observation::observe_mesh(spline,actual,budget)||actual.size()!=expected.size())return Status::failed;
+    for(std::size_t i=0;i<actual.size();++i)if(!near(actual[i],expected[i]))return Status::failed;
+    out=true;return Status::ok;
+}
+
 class Owner {
     struct Edit {std::uint32_t id;std::vector<double> mesh;std::vector<double> topology;std::vector<double> tags;};
     std::vector<Edit> edits;
@@ -355,7 +399,7 @@ public:
         return true;
     }
     template<class Invalidate>
-    Status write_points(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r,Result& out,Invalidate invalidate){
+    Status write_points(BaseDocument* doc,const Scope& scope,const typed_wire::Request& r,Method method,Result& out,Invalidate invalidate){
         if(poisoned||!GeIsMainThread())return Status::failed;
         const auto* entry=scope.get(r.receiver);
         if(!entry||!entry->object||entry->object->GetType()!=Opolygon)return Status::invalid_receiver;
@@ -363,29 +407,63 @@ public:
         auto* mesh=static_cast<PolygonObject*>(entry->object);
         const auto offset=std::get<std::int32_t>(r.arguments[0]);
         const auto& values=std::get<native_call::RealBuffer>(r.arguments[1]).values;
-        const auto live_count=mesh->GetPointCount();
-        if(values.empty()||values.size()%3||live_count<0||offset<0||offset>live_count||
-           values.size()/3>static_cast<std::size_t>(live_count-offset)||mesh->GetDocument()!=doc||
+        const bool uv=method==Method::mesh_uv_write,weights=method==Method::mesh_weight_write;
+        const unsigned width=uv?12:weights?1:3;
+        BaseTag* selected=nullptr;
+        if(uv||weights){
+            for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext())if(tag->GetType()==(uv?Tuvw:Tvertexmap)){
+                if(selected)return Status::invalid_arguments;
+                selected=tag;
+            }
+            if(!selected)return Status::invalid_arguments;
+        }
+        const auto live_count=uv?mesh->GetPolygonCount():mesh->GetPointCount();
+        if(values.empty()||values.size()%width||live_count<0||offset<0||offset>live_count||
+           values.size()/width>static_cast<std::size_t>(live_count-offset)||mesh->GetDocument()!=doc||
            !position_editable(mesh))return Status::invalid_arguments;
         for(auto v:values)if(!std::isfinite(v)||std::abs(v)>1e7)return Status::invalid_arguments;
         std::vector<double> expected;
         std::vector<double> topology;
         std::vector<double> tag_values;
         std::size_t budget=mesh_topology::observation_limit;
+        std::size_t base=0;
         if(!geometry(mesh,expected)||!mesh_topology::observe(mesh,topology,budget)||
-           !Observation::observe_mesh_tags(mesh,tag_values,budget)||!verify(scope))return Status::invalid_arguments;
+           !Observation::observe_mesh_tags(mesh,tag_values,budget,selected,&base)||!verify(scope))return Status::invalid_arguments;
         auto prior=std::find_if(edits.begin(),edits.end(),[&](const Edit& e){return e.id==r.receiver;});
-        const auto start=2+3*static_cast<std::size_t>(offset);
-        std::copy(values.begin(),values.end(),expected.begin()+start);
+        const auto start=(selected?base:2)+width*static_cast<std::size_t>(offset);
+        auto& destination=selected?tag_values:expected;
+        if((selected&&!base)||start+values.size()>destination.size())return Status::invalid_arguments;
+        for(std::size_t i=0;i<values.size();++i){
+            if(weights&&(values[i]<0||values[i]>1))return Status::invalid_arguments;
+            destination[start+i]=weights?static_cast<Float32>(values[i]):values[i];
+        }
         std::vector<const BaseTag*> tags;
         for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext())tags.push_back(tag);
         const auto status=native_command::execute_checked(
             []{return true;},[&]{invalidate();poisoned=true;},
             [&]{
-                auto* points=mesh->GetPointW();
-                if(!points)return false;
-                for(std::size_t i=0;i<values.size()/3;++i)
-                    points[offset+i]=Vector(values[3*i],values[3*i+1],values[3*i+2]);
+                if(uv){
+                    auto handle=static_cast<UVWTag*>(selected)->GetDataAddressW();
+                    if(!handle)return false;
+                    for(std::size_t i=0;i<values.size();i+=12){
+                        UVWStruct corners;
+                        auto j=i;
+                        for(auto* v:{&corners.a,&corners.b,&corners.c,&corners.d}){
+                            *v=Vector(values[j],values[j+1],values[j+2]);j+=3;
+                        }
+                        UVWTag::Set(handle,offset+static_cast<Int32>(i/12),corners);
+                    }
+                }else if(weights){
+                    auto* data=static_cast<VertexMapTag*>(selected)->GetDataAddressW();
+                    if(!data)return false;
+                    for(std::size_t i=0;i<values.size();++i)data[offset+i]=static_cast<Float32>(values[i]);
+                }else{
+                    auto* points=mesh->GetPointW();
+                    if(!points)return false;
+                    for(std::size_t i=0;i<values.size()/3;++i)
+                        points[offset+i]=Vector(values[3*i],values[3*i+1],values[3*i+2]);
+                }
+                if(selected&&!selected->Message(MSG_UPDATE))return false;
                 return mesh->Message(MSG_UPDATE);
             },
             [&]{
@@ -402,7 +480,11 @@ public:
                 std::size_t remaining=mesh_topology::observation_limit;
                 if(!geometry(mesh,actual)||actual.size()!=expected.size()||
                    !mesh_topology::observe(mesh,actual_topology,remaining)||actual_topology!=topology||
-                   !Observation::observe_mesh_tags(mesh,actual_tags,remaining)||actual_tags!=tag_values)return false;
+                   !Observation::observe_mesh_tags(mesh,actual_tags,remaining)||actual_tags.size()!=tag_values.size())return false;
+                for(std::size_t i=0;i<tag_values.size();++i){
+                    const bool changed=uv&&i>=start&&i<start+values.size();
+                    if(changed?!near(actual_tags[i],tag_values[i]):actual_tags[i]!=tag_values[i])return false;
+                }
                 for(std::size_t i=0;i<actual.size();++i)if(!near(actual[i],expected[i]))return false;
                 if(prior==edits.end())edits.push_back({r.receiver,std::move(actual),std::move(topology),std::move(actual_tags)});
                 else {prior->mesh=std::move(actual);prior->topology=std::move(topology);prior->tags=std::move(actual_tags);}
@@ -500,7 +582,9 @@ public:
         if(mesh->GetDocument()!=doc||!geometry(mesh,before)||!verify(scope))return Status::invalid_arguments;
         const bool path_selection=command->post==Post::selection_path;
         const bool whole=command->post==Post::selection_all||command->post==Post::selection_none;
-        const bool selection_only=whole||path_selection||command->post==Post::selection_inverse||
+        const bool convert=command->post==Post::selection_convert;
+        std::vector<std::int32_t> converted;
+        const bool selection_only=convert||whole||path_selection||command->post==Post::selection_inverse||
             command->post==Post::selection_grow||command->post==Post::selection_shrink||command->post==Post::selection_connected;
         const bool face_edit=command->post==Post::disconnect||command->post==Post::reverse_normals;
         const bool uv=command->post==Post::uv;
@@ -622,7 +706,9 @@ public:
         }
         if(selection_only){
             std::size_t budget=mesh_topology::observation_limit;
-            if(!mesh_topology::observe(mesh,prior_topology,budget,mode)||!Observation::observe_mesh_tags(mesh,prior_tags,budget))return Status::invalid_arguments;
+            if(convert&&(mesh->GetNgonCount()||!converted_selection(mesh->GetPolygonR(),mesh->GetPolygonCount(),
+                mesh->GetPointCount(),mode==1,indices,converted)))return Status::invalid_arguments;
+            if(!mesh_topology::observe(mesh,prior_topology,budget,convert?4:mode)||!Observation::observe_mesh_tags(mesh,prior_tags,budget))return Status::invalid_arguments;
             for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext()){
                 prior_members.push_back(tag);prior_names.push_back(tag->GetName());
             }
@@ -689,7 +775,7 @@ public:
                     std::vector<const BaseTag*> members;
                     std::vector<maxon::String> names;
                     std::size_t budget=mesh_topology::observation_limit;
-                    if(before!=after||!position_editable(mesh)||!mesh_topology::observe(mesh,actual_topology,budget,mode)||
+                    if(before!=after||!position_editable(mesh)||!mesh_topology::observe(mesh,actual_topology,budget,convert?4:mode)||
                        !Observation::observe_mesh_tags(mesh,actual_tags,budget)||actual_topology!=prior_topology||actual_tags!=prior_tags)return false;
                     for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext()){
                         members.push_back(tag);names.push_back(tag->GetName());
@@ -701,8 +787,15 @@ public:
                         command->post==Post::selection_inverse?Check::inverse:
                         command->post==Post::selection_shrink?Check::subset:
                         command->post==Post::selection_connected?Check::connected:Check::superset;
-                    if(members!=prior_members||names!=prior_names||!selection->observe(check,&selected_result)||
-                       (group_mode&&!project_groups(groups,selected_result)))return false;
+                    if(members!=prior_members||names!=prior_names)return false;
+                    if(convert){
+                        std::vector<std::int32_t> source;
+                        auto sorted=indices;
+                        std::sort(sorted.begin(),sorted.end());
+                        if(!current_indices(mesh,mode,source)||source!=sorted||
+                           !current_indices(mesh,mode==1?2:1,selected_result)||selected_result!=converted)return false;
+                    }else if(!selection->observe(check,&selected_result)||
+                             (group_mode&&!project_groups(groups,selected_result)))return false;
                 }else if(face_edit||uv){
                     if(!face_edit_state(mesh)||(uv?before!=after:!face_verifier.verify(mesh->GetPolygonR(),mesh->GetPolygonCount(),before,after))||
                        !surface.verify(mesh))return false;

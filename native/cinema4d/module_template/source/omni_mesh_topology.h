@@ -65,9 +65,9 @@ inline bool observe(PolygonObject* mesh,std::vector<double>& out,std::size_t& bu
     ArrayOwner<UChar> hidden;
     if(ngons){mesh->GetNgonEdgesCompact(hidden.data);if(!hidden.data)return false;}
     for(Int32 i=0;i<faces;++i)out.push_back(hidden.data?hidden.data[i]:0);
-    return (omit_selection==2||selection(mesh->GetPointS(),points,out,budget))&&
+    return (omit_selection==4||omit_selection==2||selection(mesh->GetPointS(),points,out,budget))&&
            selection(mesh->GetPointH(),points,out,budget)&&
-           (omit_selection==1||selection(mesh->GetPolygonS(),faces,out,budget))&&
+           (omit_selection==4||omit_selection==1||selection(mesh->GetPolygonS(),faces,out,budget))&&
            selection(mesh->GetPolygonH(),faces,out,budget)&&
            (omit_selection==3||selection(mesh->GetEdgeS(),4*faces,out,budget))&&
            selection(mesh->GetEdgeH(),4*faces,out,budget)&&

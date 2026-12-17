@@ -1,0 +1,30 @@
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <vector>
+namespace omni::external::modeling {
+// Patch the same flattened layout used by Observation::observe_mesh.
+// No allocation or topology resizing is permitted on an attached spline.
+struct SplinePatch {
+    template<class T>
+    static bool prepare(std::vector<double>& expected,bool segments,int offset,const std::vector<T>& values){
+        if(expected.size()<5||offset<0||values.empty())return false;
+        for(int i=0;i<3;++i)if(!(expected[i]>=0&&expected[i]<=expected.size()&&std::floor(expected[i])==expected[i]))return false;
+        const std::size_t points=expected[0],count=expected[1],handles=expected[2];
+        if(expected.size()!=5+3*points+2*count+6*handles)return false;
+        const auto width=segments?2u:6u;
+        if(values.size()%width||offset+values.size()/width>(segments?count:handles))return false;
+        const auto start=5+3*points+(segments?0:2*count)+static_cast<std::size_t>(offset)*width;
+        for(auto x:values)if(!std::isfinite(double(x))||std::abs(double(x))>1e7)return false;
+        std::copy(values.begin(),values.end(),expected.begin()+start);
+        if(!segments)return handles==points;
+        std::size_t total=0;
+        for(std::size_t i=5+3*points;i<expected.size()-6*handles;i+=2){
+            const auto n=expected[i],closed=expected[i+1];
+            if((closed!=0&&closed!=1)||n<2+closed||n>points||std::floor(n)!=n)return false;
+            total+=static_cast<std::size_t>(n);
+        }
+        return total==points;
+    }
+};
+}

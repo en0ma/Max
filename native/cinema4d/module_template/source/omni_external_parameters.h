@@ -3,6 +3,7 @@
 #include "customgui_inexclude.h"
 #include "omni_description_selector.h"
 #include "omni_description_page.h"
+#include "omni_render_resources.h"
 #if __has_include("description/oremesh.h")
 #include "description/oremesh.h"
 #include "description/obend.h"
@@ -14,6 +15,19 @@ namespace omni::external {
 namespace modeling { class ClosedSource; }
 class ParameterOwner {
     friend class modeling::ClosedSource;
+    // Reserve a disjoint internal range for the shader's preorder position.
+    // The session lease itself must never be compared across document reloads.
+    static constexpr std::uint32_t shader_base=0x30000000u;
+    static std::uint32_t shader_position(BaseList2D* root,const BaseList2D* value,BaseShader*& result){
+        if(!value)return 0;
+        Observation::Row row;
+        std::vector<BaseShader*> seen;
+        if(!Observation::observe_shaders(root->GetFirstShader(),0,row,seen))return 0;
+        for(std::size_t i=0;i<seen.size();++i)if(seen[i]==value&&seen[i]->GetDocument()==root->GetDocument()){
+            result=seen[i];return shader_base+1+static_cast<std::uint32_t>(i);
+        }
+        return 0;
+    }
     struct Edit {
         std::uint32_t receiver=0;
         std::string path;
@@ -269,6 +283,10 @@ class ParameterOwner {
             if(!entry||entry->GetType()!=DA_CONTAINER||!entry->GetContainer())return Status::invalid_arguments;
             cycle=entry->GetContainer();
         }
+        // Symbols are help-export identifiers. Only pair them by exact ID
+        // on the top-level cycle, never by ordinal or translated label.
+        const auto* symbols=info.GetDataPointer(DESC_CYCLESYMBOLS);
+        page.buffer.values[0]=2;
         for(Int32 i=page.offset;;++i){
             const auto* entry=cycle->GetIndexData(i);
             if(!entry)break;
@@ -285,7 +303,21 @@ class ParameterOwner {
                 if(present)label.assign(text.text.data(),text.text_size);
                 kind=name.GetLength()==0?Page::separator:Page::option;
             }
-            if(!page.choice(cycle->GetIndexId(i),kind,label,present))return Status::failed;
+            const auto id=cycle->GetIndexId(i);
+            if(!page.choice(id,kind,label,present))return Status::failed;
+            std::string symbol;
+            if(args.values.size()==2&&symbols&&symbols->GetType()==DA_CONTAINER&&symbols->GetContainer()){
+                const auto* name=symbols->GetContainer()->GetDataPointer(id);
+                if(name&&name->GetType()==DA_STRING){
+                    const auto text=omni::convert_text(name->GetString());
+                    if(text.kind==omni::ValueKind::text)symbol.assign(text.text.data(),text.text_size);
+                }
+            }
+            page.text(symbol,!symbol.empty());
+            page.buffer.values.push_back(entry->GetType());
+            page.buffer.values.push_back(entry->GetType()==DA_LONG?1:0);
+            if(entry->GetType()==DA_LONG)page.buffer.values.push_back(entry->GetInt32());
+            if(!native_call::valid_buffer(page.buffer))return Status::failed;
         }
         out=std::move(page.buffer);
         return Status::ok;
@@ -363,7 +395,15 @@ class ParameterOwner {
         if(!match.empty()){out=TextValue{std::move(match)};return Status::ok;}
         out=VoidValue{};return Status::ok;
     }
+    const Element* property_owner(const Scope& scope,unsigned id,Element& transient,bool reopen=false)const{
+        if(const auto* e=scope.get(id))return e;
+        auto* node=render.resolve(scope.document,id,reopen);
+        if(!node)return nullptr;
+        transient={node,nullptr,nullptr,0,id};
+        return &transient;
+    }
 public:
+    RenderResources render;
     static std::string description_path(const DescID& id){return path_for(id);}
     static bool track_description(BaseList2D* node,const std::string& path,DescID& id){
         BaseContainer metadata;Int32 dtype=0;
@@ -410,7 +450,8 @@ public:
     }
     bool verify(const Scope& scope)const{
         for(const auto& edit:edits){
-            const auto* e=scope.get(edit.receiver);
+            Element transient;
+            const auto* e=property_owner(scope,edit.receiver,transient,true);
             DescID id;
             BaseContainer metadata;
             Int32 dtype=0;
@@ -420,7 +461,10 @@ public:
             if(dtype==DTYPE_BASELISTLINK){
                 if(actual.GetType()!=DA_ALIASLINK||!e->node->GetDocument())return false;
                 const auto* target=actual.GetLink(e->node->GetDocument());
-                if(edit.link_target){const auto* expected=scope.get(edit.link_target);if(!expected||target!=expected->node)return false;}
+                if(edit.link_target>shader_base){
+                    BaseShader* shader=nullptr;
+                    if(shader_position(e->node,target,shader)!=edit.link_target)return false;
+                }else if(edit.link_target){const auto* expected=scope.get(edit.link_target);if(!expected||target!=expected->node)return false;}
                 else if(target)return false;
             }else if(dtype==CUSTOMDATATYPE_INEXCLUDE_LIST){
                 native_call::FlaggedLinks actual_links;
@@ -432,8 +476,9 @@ public:
         }
         return true;
     }
-    Status invoke(const Scope& scope,Method method,const typed_wire::Request& r,Result& out,GraphOwner& graphs){
-        const auto* e=scope.get(r.receiver);
+    Status invoke(const Scope& scope,Method method,const typed_wire::Request& r,Result& out,GraphOwner& graphs,BaseShader* shader=nullptr,BaseShader** linked_read=nullptr){
+        Element transient;
+        const auto* e=property_owner(scope,r.receiver,transient);
         if(!e)return Status::invalid_receiver;
         if(method==Method::description_at)return describe(e->node,r,out);
         const bool write=method==Method::parameter_set;
@@ -450,16 +495,30 @@ public:
         GeData before;
         if(!e->node->GetParameter(id,before,DESCFLAGS_GET::NONE))return Status::failed;
         Result copied_value;
-        if(!scalar_result(dtype,before,copied_value,scope,e->node->GetDocument()))return Status::invalid_arguments;
+        if(!scalar_result(dtype,before,copied_value,scope,e->node->GetDocument())){
+            BaseShader* linked=nullptr;
+            if(dtype!=DTYPE_BASELISTLINK||before.GetType()!=DA_ALIASLINK||
+               !shader_position(e->node,before.GetLink(e->node->GetDocument()),linked))return Status::invalid_arguments;
+            if(!write){
+                if(!linked_read)return Status::invalid_arguments;
+                *linked_read=linked;return Status::ok;
+            }
+        }
         if(!write){out=std::move(copied_value);return Status::ok;}
         GeData desired;
         bool empty_data=false;
         auto* document=e->node->GetDocument();
         if(!document)return Status::invalid_receiver;
+        BaseShader* resolved_shader=nullptr;
+        const auto position=shader_position(e->node,shader,resolved_shader);
+        if(shader){
+            if(!position||dtype!=DTYPE_BASELISTLINK)return Status::invalid_arguments;
+            desired.SetBaseList2D(resolved_shader);
+        }
         const auto* editable=metadata.GetDataPointer(DESC_EDITABLE);
         if((editable&&(editable->GetType()!=DA_LONG||!editable->GetInt32()))||
            !e->node->GetEnabling(id,before,DESCFLAGS_ENABLE::NONE,&metadata)||
-           !(dtype==CUSTOMDATATYPE_INEXCLUDE_LIST?prepare_links(before,r.arguments[1],scope,document,desired,empty_data):to_data(dtype,r.arguments[1],desired,scope))||
+           !(shader|| (dtype==CUSTOMDATATYPE_INEXCLUDE_LIST?prepare_links(before,r.arguments[1],scope,document,desired,empty_data):to_data(dtype,r.arguments[1],desired,scope)))||
            desired.GetType()!=before.GetType()||edits.size()>=256)return Status::invalid_arguments;
         gedata_observation::Snapshot expected_snapshot;
         if(dtype==CUSTOMDATATYPE_INEXCLUDE_LIST&&!link_snapshot(desired,scope,document,expected_snapshot))return Status::invalid_arguments;
@@ -469,7 +528,8 @@ public:
         // dereferencing the receiver after a plugin parameter callback.
         Scope live;
         if(!live.collect(document,&scope)||!scope.same_members(live))return Status::failed;
-        const auto* target=live.get(r.receiver);
+        Element refreshed;
+        const auto* target=property_owner(live,r.receiver,refreshed);
         DescID current_id;
         BaseContainer current_metadata;
         Int32 current_dtype=0;
@@ -485,6 +545,10 @@ public:
             const auto* actual_node=actual.GetLink(document);
             if(desired_node!=actual_node)return Status::failed;
             link_target=live.identity(actual_node);
+            if(shader){
+                if(actual_node!=shader||shader_position(target->node,actual_node,resolved_shader)!=position)return Status::failed;
+                link_target=position;
+            }
             if(actual_node&&!link_target)return Status::failed;
         }else if(dtype==CUSTOMDATATYPE_INEXCLUDE_LIST){
             if(!copy_links(actual,live,document,links)||!native_call::same_links(std::get<native_call::FlaggedLinks>(r.arguments[1]),links)||

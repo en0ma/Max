@@ -32,9 +32,6 @@ class StructureOwner {
         if(!e||(want_object?!e->object:!e->material))return false;
         out=e->node;return true;
     }
-    static bool owned_arg(const native_call::Scalar& value,std::uint32_t id){
-        return id&&valid_arg<ResourceValue>(value)&&std::get<ResourceValue>(value).id==id;
-    }
     static bool flag(const native_call::Scalar& value,bool expected){
         return valid_arg<bool>(value)&&std::get<bool>(value)==expected;
     }
@@ -141,7 +138,9 @@ public:
             return issue(out,1)?Status::ok:Status::failed;
         }
         if(m==Method::free_object||m==Method::free_material){
-            if(r.count!=1||!owned_arg(r.arguments[0],detached_id))return Status::invalid_arguments;
+            if(r.count!=1||(m==Method::free_object?
+                !native_call::owned_argument(r.arguments[0],detached_id,object):
+                !native_call::owned_argument(r.arguments[0],detached_id,material)))return Status::invalid_arguments;
             if(m==Method::free_object&&!object)return Status::invalid_receiver;
             if(m==Method::free_material&&!material)return Status::invalid_receiver;
             graphs.invalidate();object.reset();material.reset();clear_id();
@@ -174,7 +173,7 @@ public:
             return issue(out,removed.size())?Status::ok:Status::failed;
         }
         if(m==Method::insert_object){
-            if(!object||r.count!=5||!owned_arg(r.arguments[0],detached_id)||!flag(r.arguments[3],false)||!flag(r.arguments[4],true))return Status::invalid_arguments;
+            if(r.count!=5||!native_call::owned_argument(r.arguments[0],detached_id,object)||!flag(r.arguments[3],false)||!flag(r.arguments[4],true))return Status::invalid_arguments;
             BaseList2D* parent=nullptr;
             BaseList2D* predecessor=nullptr;
             if(!reference(before,r.arguments[1],true,parent)||!reference(before,r.arguments[2],true,predecessor))return Status::invalid_receiver;
@@ -196,7 +195,7 @@ public:
             out=ResourceValue{after.identity(target)};owner=std::move(after);return Status::ok;
         }
         if(m==Method::insert_material){
-            if(!material||r.count!=3||!owned_arg(r.arguments[0],detached_id)||!flag(r.arguments[2],false))return Status::invalid_arguments;
+            if(r.count!=3||!native_call::owned_argument(r.arguments[0],detached_id,material)||!flag(r.arguments[2],false))return Status::invalid_arguments;
             BaseList2D* predecessor=nullptr;
             if(!reference(before,r.arguments[1],false,predecessor))return Status::invalid_receiver;
             auto* pred=static_cast<BaseMaterial*>(predecessor);

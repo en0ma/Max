@@ -1,8 +1,9 @@
 #include "omni_discovery_owner_policy.h"
 #include <cassert>
 
-enum {Ospline=1,Ocamera};
-struct BaseList2D {};
+enum {Ospline=1,Ocamera,Oinstance};
+struct GeListNode {};
+struct BaseList2D : GeListNode {};
 struct BaseMaterial : BaseList2D {};
 struct BaseObject : BaseList2D {int type=0;int GetType()const{return type;}};
 struct PointObject : BaseObject {int GetPointCount()const{return 2;}};
@@ -12,11 +13,12 @@ struct SplineObject : PointObject {
     int GetTangentCount()const{return 2;}
     int GetSegmentCount()const{return 1;}
 };
+struct InstanceObject : BaseObject {InstanceObject(){type=Oinstance;}};
 struct CameraObject : BaseObject {CameraObject(){type=Ocamera;}};
 
 namespace ob_discovered {
 using namespace omni::native_call;
-using Receivers=std::variant<const CameraObject*,const SplineObject*>;
+using Receivers=std::variant<const CameraObject*,const SplineObject*,const InstanceObject*,const GeListNode*>;
 inline Status invoke(std::string_view,const Receivers& receiver,std::span<const Scalar>,Result& out){
     out=std::array<std::int32_t,1>{std::holds_alternative<const CameraObject*>(receiver)?1:2};
     return Status::ok;
@@ -52,6 +54,13 @@ int main(){
     };
     assert(read(&camera,false)==Status::ok);
     assert(read(&spline,true)==Status::invalid_receiver);
+    InstanceObject instance;
+    policy.receiver=Receiver::instance;
+    assert(read(&instance,false)==Status::ok);
+    assert(read(&camera,false)==Status::invalid_receiver);
+    policy.receiver=Receiver::list_member;
+    assert(read(&camera,false)==Status::ok);
+    assert(read(nullptr,false)==Status::invalid_receiver);
     policy.receiver=Receiver::spline;
     policy.guard=Guard::point_index;
     request.count=1;

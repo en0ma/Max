@@ -27,6 +27,11 @@ native_call::Status invoke_discovered_read(const discovery_owner::Policy& review
                 points=node->GetPointCount();
                 return assign_discovered_receiver(receiver,node);
             }
+            case Receiver::instance:
+                if(!object||object->GetType()!=Oinstance)return false;
+                return assign_discovered_receiver(receiver,static_cast<const InstanceObject*>(object));
+            case Receiver::list_member:
+                return assign_discovered_receiver(receiver,object?static_cast<const GeListNode*>(object):static_cast<const GeListNode*>(material));
             case Receiver::camera:
                 if(!object||object->GetType()!=Ocamera)return false;
                 return assign_discovered_receiver(receiver,static_cast<const CameraObject*>(object));

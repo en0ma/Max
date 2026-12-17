@@ -18,6 +18,28 @@ FIXTURES={**STEPS,**EXTRA}
 CHAIN=("extrude","triangulate","subdivide")
 EPSILON=1e-7
 
+# Public MCOMMAND declarations identify candidates. Each remaining family
+# needs a specific observable postcondition before registration.
+PENDING_CONTRACTS={
+    "verify point and polygon visibility, hidden selections and edge propagation":
+        ("HIDESELECTED","HIDEUNSELECTED","HIDEINVERT","UNHIDE"),
+    "verify unique shared edge IDs and the exact Phong break mask":
+        ("BREAKPHONG","UNBREAKPHONG","PHONGTOSELECTION"),
+    "define source and destination modes, adjacency and mixed selection semantics":
+        ("CONVERTSELECTION","GENERATESELECTION","MIRRORSELECTION","SELECTADJACENT"),
+    "verify result ownership, hierarchy and source retention":
+        ("EDGE_TO_SPLINE","EXPLODESEGMENTS"),
+    "verify transform order, generated topology and attribute remapping":("MATRIXEXTRUDE",),
+    "verify world-space invariance and child transforms":("RESETSYSTEM",),
+    "verify spline point remapping, segment boundaries and resulting handles":
+        ("SPLINE_ADDPOINT","SPLINE_BREAKSEGMENT","SPLINE_CREATEOUTLINE","SPLINE_JOINSEGMENT",
+         "SPLINE_MOVEDOWN","SPLINE_MOVEUP","SPLINE_REORDER","SPLINE_REVERSE"),
+    "verify selected knot interpolation, tangent constraints and projection space":
+        ("SPLINE_EQUALDIRECTION","SPLINE_EQUALLENGTH","SPLINE_HARDINTERPOLATION",
+         "SPLINE_LINEUP","SPLINE_PROJECT","SPLINE_SOFTINTERPOLATION"),
+}
+COMMAND_GAPS={"MCOMMAND_"+suffix:reason for reason,names in PENDING_CONTRACTS.items() for suffix in names}
+
 def inventory(symbols=None,passed=()):
     observed=set(symbols or ())
     passed=set(passed)
@@ -28,7 +50,7 @@ def inventory(symbols=None,passed=()):
         rows.append({"symbol":name,"observed_in_headers":None if symbols is None else name in observed,
             "bound":name in COMMANDS,"modes":list(COMMANDS.get(name,{}).get("modes",())),
             "reference_cases":labels,"matched_cases":[k for k in labels if k in passed],
-            "gap":"review invocation contract" if name not in COMMANDS else
+            "gap":COMMAND_GAPS.get(name,"review invocation contract") if name not in COMMANDS else
                   "add independent fixture" if not labels else
                   "run licensed comparison" if not set(labels)<=passed else "other modes and parameters unverified"})
     return {"scope":"SDK identifier candidates and reviewed command policies",

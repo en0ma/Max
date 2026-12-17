@@ -73,6 +73,16 @@ inline bool configure(const std::string& label,Int32& id,ModelingCommandData& da
         bc.SetInt32(MDATA_EDGECUT_NGONMODE,MDATA_EDGECUT_NGONMODE_NONE);
         return true;
     }
+    if(label=="to_points"){
+        id=MCOMMAND_SELECTPOLYTOPOINT;
+        data.mode=MODELINGCOMMANDMODE::POLYGONSELECTION;
+        return seed(data,{4});
+    }
+    if(label=="to_faces"){
+        id=MCOMMAND_SELECTPOINTTOPOLY;
+        data.mode=MODELINGCOMMANDMODE::POINTSELECTION;
+        return seed(data,{5,6,9,10});
+    }
     if(label=="loop"){
         id=ID_MODELING_LOOP_TOOL;
         data.mode=MODELINGCOMMANDMODE::EDGESELECTION;

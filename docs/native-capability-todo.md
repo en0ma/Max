@@ -4,7 +4,7 @@ The agent chooses the scene and composes public SDK operations. Keep one Applica
 
 ## Decisions from PR 11
 
-Reviewed the 263 commits from `6d900cf` through `57b1471`. The persistent session and compositional work established identity, undo and readback. The earlier Python implementations of features such as rendering and rigging are historical. The native migration at `b723a22` and `1da6b61` changed what counts as current support. Reverts `398f372` and `d235a8a` rule out adding a separate runtime route per creative task. The generated receiver work at `0663806` and [public native parity decision](public-sdk-parity.md) at `890d32c` guide new work. The 36 modeling command policies are one family within this architecture.
+Reviewed the 263 commits from `6d900cf` through `57b1471`. The persistent session and compositional work established identity, undo and readback. The earlier Python implementations of features such as rendering and rigging are historical. The native migration at `b723a22` and `1da6b61` changed what counts as current support. Reverts `398f372` and `d235a8a` rule out adding a separate runtime route per creative task. The generated receiver work at `0663806` and [public native parity decision](public-sdk-parity.md) at `890d32c` guide new work. The 38 modeling command policies are one family within this architecture.
 
 ## Implemented and checked offline
 
@@ -29,17 +29,24 @@ Reviewed the 263 commits from `6d900cf` through `57b1471`. The persistent sessio
 - [x] **Numeric key timing and deletion**. Require the observed key and verify the full resulting curve. [Native tests](../tests/native/curve_observation_test.cpp) cover crossing keys, collisions and stale input. [Host tests](../tests/cinema4d/test_curve_values.py) check returned key data.
 - [x] **Tag and shader animation**. Extend the shared track operations and reopen comparisons to nested owners. [Membership tests](../tests/native/track_parent_test.cpp) cover replaced ancestors, reordered tags and wrong documents.
 
+- [x] **Cycle metadata**. Pair top-level help symbols by numeric ID, distinguish integer payloads from labels and preserve the native type of opaque rows. [Page tests](../tests/cinema4d/test_description_pages.py).
+- [x] **SDK bindings**. Resolve reviewed InstanceObject and GeListNode receivers. Share detached and borrowed argument checks across resource families. Rank outstanding receiver families in private coverage reports. [Generator](../tests/binding_codegen/test_native_batch.py), [coverage](../tests/binding_codegen/test_coverage.py), [resource](../tests/native/native_resources_test.cpp) and [receiver](../tests/native/generated_receiver_test.cpp) fixtures.
+- [x] **Data keys**. Inspect, move and remove integer, real, vector, matrix, text and rational time keys. Match the observed payload before editing and the complete resulting curve afterwards. [Native](../tests/native/curve_observation_test.cpp) and [wire tests](../tests/cinema4d/test_native_extensions.py).
+- [x] **Cameras and lighting**. Get, set and clear child take camera overrides. Read the effective camera and its source take, including the editor camera. Bind same-owner shader links and route active render settings and video posts through shared property codecs. [Camera](../tests/native/scene_camera_test.cpp), [renderer](../tests/native/render_resources_test.cpp) and [wire tests](../tests/cinema4d/test_native_extensions.py).
+- [x] **Modeling**. Read and patch fixed-size segment and tangent arrays on existing static splines. Edit UV corners and vertex weights in bounded slices on supported tagged meshes. [Spline](../tests/native/spline_patch_test.cpp) and [wire tests](../tests/cinema4d/test_native_extensions.py).
+- [x] **Command review**. Add both point and polygon selection conversions with exact membership checks and [reference cases](../host/cinema4d/native_modeling_cases.py). Group remaining MCOMMAND candidates by missing contract in the [inventory](../host/cinema4d/modeling_parity.py). [Conversion tests](../tests/native/selection_conversion_test.cpp).
+
 ## Open work in priority order
 
-1. [ ] **Property metadata**. Investigate plugin-specific non-string cycle entries and symbolic cycle identifiers. Keep unsupported values opaque.
-2. [ ] **Shared bindings**. Use the private SDK coverage report to prioritize missing receiver resolvers, owned and borrowed arguments, compound returns and counted arrays. Add declaration, link and stale-lease fixtures for each family.
-3. [ ] **Animation**. Add typed data-key observation, retiming and deletion. Preserve untouched keys and reject stale leases.
-4. [ ] **Camera and lighting**. Cover camera switching by take, light shader links and renderer-specific settings through general property codecs.
-5. [ ] **Modeling**. Extend verified writes to spline segments and tangents on existing objects. Cover component and attribute editing on large tagged meshes. Review unbound public command candidates against documented operation and selection contracts.
+1. [ ] **Property metadata**. Additional plugin cycle payloads need evidence for their meaning. Unknown payloads remain opaque.
+2. [ ] **Shared bindings**. Run the ranked report against the private SDK archive and corresponding object and link receipts. Review remaining receiver, argument, compound result and array families individually. Synthetic fixture coverage cannot establish installed SDK linkage.
+3. [ ] **Animation**. Extend observation and persistence contracts for linked resources, containers and custom data keys, including PLA. Current typed edits reject unsupported curves as a whole.
+4. [ ] **Camera and lighting**. Extend renderer-specific custom codecs as public contracts become available. Take selection currently uses traversal indices. Named take discovery remains open.
+5. [ ] **Modeling**. Verify the [remaining command families](public-sdk-parity.md#modeling-command-review), multiple matching attribute tags, normal writes and topology-changing attribute remaps. Spline patches preserve array sizes.
 6. [ ] **Materials and nodes**. Extend graph value codecs beyond real defaults, graph asset discovery and transactional disconnect with exact port ownership and rollback.
 7. [ ] **Procedural scenes and rigging**. Generalize dependency traversal to effector and field lists, instance arrays, joints, weights and constraints. Test invalid cycles, shared references and remapping.
 8. [ ] **Simulation**. Extend public cache and time evaluation contracts beyond the existing rigid-body path. Keep authored state separate from evaluated snapshots.
-9. [ ] **Rendering and delivery**. Bind render settings, takes, multipass outputs and asset references to scoped document resources. Verify output containment and artifact manifests.
+9. [ ] **Rendering and delivery**. Extend render settings and take traversal to multipass outputs and asset references to scoped document resources. Verify output containment and artifact manifests.
 10. [ ] **Persistence**. Expand checkpoint and reopen observation for new nested values and resource links. Test staged recovery after partial writes and multi-document isolation.
 
 For each change, update the relevant row with its exact scope and test path. Split partially finished rows. Report missing public contracts separately. The SDK coverage summary measures evidence and outstanding work, never a percentage of creative parity.

@@ -112,8 +112,7 @@ public:
             if(detached.get()->GetType()!=type||detached.get()->GetDocument()||detached.get()->GetObject())return Status::failed;
             detached_id=++next_owned;out=ResourceValue{detached_id};return Status::ok;
         }
-        if(!detached||!r.count||!valid_arg<ResourceValue>(r.arguments[0])||
-            std::get<ResourceValue>(r.arguments[0]).id!=detached_id)return Status::invalid_arguments;
+        if(!r.count||!native_call::owned_argument(r.arguments[0],detached_id,detached))return Status::invalid_arguments;
         if(m==Method::free_tag){
             if(r.count!=1)return Status::invalid_arguments;
             graphs.invalidate();invalidate();detached.reset();detached_id=0;out=VoidValue{};return Status::ok;
@@ -122,11 +121,9 @@ public:
         if(!owner||!owner->object)return Status::invalid_receiver;
         if(r.count!=2)return Status::invalid_arguments;
         BaseTag* pred=nullptr;
-        if(!valid_arg<native_call::NullValue>(r.arguments[1])){
-            if(!valid_arg<ResourceValue>(r.arguments[1]))return Status::invalid_arguments;
-            pred=resolve(scope,std::get<ResourceValue>(r.arguments[1]).id);
-            if(!pred||pred->GetObject()!=owner->object)return Status::invalid_receiver;
-        }
+        const auto resolved=native_call::borrowed_argument(r.arguments[1],
+            [&](auto id){return resolve(scope,id);},[&](auto* p){return p->GetObject()==owner->object;},pred,true);
+        if(resolved!=Status::ok)return resolved;
         auto* object=owner->object;
         auto* doc=object->GetDocument();
         if(!doc)return Status::invalid_receiver;

@@ -77,9 +77,6 @@ class NestedLists {
     std::uint32_t shader_id=0,track_id=0,track_owner=0;
     std::uint32_t next_shader_id=0x60000000u,next_track_id=0x70000000u;
     DescID track_path;
-    static bool owned_arg(const native_call::Scalar& v,std::uint32_t id){
-        return id&&valid_arg<ResourceValue>(v)&&std::get<ResourceValue>(v).id==id;
-    }
     bool live_scope(const Scope& scope,BaseDocument* doc)const{
         Scope actual;
         if(!doc||!actual.collect(doc,&scope))return false;
@@ -92,6 +89,14 @@ public:
     void invalidate(std::uint32_t keep=0){
         shaders.invalidate();tracks.invalidate();
         parents.erase(std::remove_if(parents.begin(),parents.end(),[&](const Parent& p){return p.id!=keep;}),parents.end());
+    }
+    BaseShader* linked_shader(const Scope& scope,std::uint32_t id,std::uint32_t receiver)const{
+        std::uint32_t owner=0;
+        auto* value=shaders.resolve(scope,id,owner);
+        return owner==receiver?value:nullptr;
+    }
+    Status shader_result(const Scope& scope,std::uint32_t receiver,BaseShader* node,Result& out){
+        return shaders.issue(scope,receiver,node,out);
     }
     bool track_scope(Scope& scope,const TagOwner& tags,Method method,std::uint32_t receiver){
         const bool borrowed=Tracks::contains(receiver);
@@ -146,7 +151,9 @@ public:
         }
         if(m==Method::free_shader||m==Method::free_track){
             if(r.receiver!=document_receiver)return Status::invalid_receiver;
-            if(r.count!=1||!owned_arg(r.arguments[0],m==Method::free_shader?shader_id:track_id))return Status::invalid_arguments;
+            if(r.count!=1||(m==Method::free_shader?
+                !native_call::owned_argument(r.arguments[0],shader_id,shader):
+                !native_call::owned_argument(r.arguments[0],track_id,track)))return Status::invalid_arguments;
             graphs.invalidate();invalidate();
             if(m==Method::free_shader){shader.reset();shader_id=0;}
             else {track.reset();track_id=0;track_owner=0;track_path=DescID();}
@@ -210,7 +217,7 @@ public:
             out=ResourceValue{track_id};return Status::ok;
         }
         if(m==Method::insert_track){
-            if(!track||r.count!=1||!owned_arg(r.arguments[0],track_id)||track_owner!=owner->id||root->FindCTrack(track_path))return Status::invalid_arguments;
+            if(!track||r.count!=1||!native_call::owned_argument(r.arguments[0],track_id,track)||track_owner!=owner->id||root->FindCTrack(track_path))return Status::invalid_arguments;
             std::vector<CTrack*> before;
             if(!Tracks::snapshot(root,before)||before.size()>=1024)return Status::invalid_arguments;
             auto* item=track.get();
@@ -223,14 +230,13 @@ public:
             return tracks.issue(scope,owner->id,item,out);
         }
         if(m==Method::insert_shader){
-            if(!shader||r.count!=2||!owned_arg(r.arguments[0],shader_id))return Status::invalid_arguments;
+            if(!shader||r.count!=2||!native_call::owned_argument(r.arguments[0],shader_id,shader))return Status::invalid_arguments;
             BaseShader* predecessor=nullptr;
-            if(!valid_arg<native_call::NullValue>(r.arguments[1])){
-                if(!valid_arg<ResourceValue>(r.arguments[1]))return Status::invalid_arguments;
-                std::uint32_t parent=0;
-                predecessor=shaders.resolve(scope,std::get<ResourceValue>(r.arguments[1]).id,parent);
-                if(!predecessor||parent!=owner->id||!Shaders::top_level(root,predecessor))return Status::invalid_receiver;
-            }
+            std::uint32_t parent=0;
+            const auto resolved=native_call::borrowed_argument(r.arguments[1],
+                [&](auto id){return shaders.resolve(scope,id,parent);},
+                [&](auto* p){return parent==owner->id&&Shaders::top_level(root,p);},predecessor,true);
+            if(resolved!=Status::ok)return resolved;
             std::vector<BaseShader*> before;
             if(!Shaders::snapshot(root,before)||before.size()>=1024)return Status::invalid_arguments;
             auto* item=shader.get();
@@ -244,6 +250,47 @@ public:
         }
         return Status::unknown_signature;
     }
+    static bool timeline_snapshot(const CTrack* t,curve_observation::Track& snapshot){
+        if(!t||t->GetTrackCategory()!=CTRACK_CATEGORY_DATA)return curve_observation::numeric_snapshot(t,snapshot);
+        std::size_t budget=512;
+        return curve_observation::collect(t,snapshot,budget,[](const CKey* key,std::vector<double>& payload){
+            const auto& value=key->GetGeData();
+            switch(value.GetType()){
+                case DA_LONG:payload={-1.,double(value.GetInt32()),0.,0.};break;
+                case DA_LLONG:{
+                    const auto n=static_cast<std::uint64_t>(value.GetInt64());
+                    payload={-5.,double(n>>32),double(n&0xffffffffu),0.};break;
+                }
+                case DA_MATRIX:{
+                    const auto& m=value.GetMatrix();
+                    payload={-6.};
+                    for(const auto& v:{m.off,m.sqmat.v1,m.sqmat.v2,m.sqmat.v3})
+                        payload.insert(payload.end(),{v.x,v.y,v.z});
+                    break;
+                }
+                case DA_STRING:{
+                    const auto text=omni::convert_text(value.GetString());
+                    if(text.kind!=omni::ValueKind::text||
+                       !native_call::valid_utf8({std::string(text.text.data(),text.text_size)}))return false;
+                    payload={-7.,double(text.text_size)};
+                    for(std::size_t i=0;i<text.text_size;++i)payload.push_back(static_cast<unsigned char>(text.text[i]));
+                    break;
+                }
+                case DA_REAL:payload={-2.,value.GetFloat(),0.,0.};break;
+                case DA_VECTOR:{
+                    const auto v=value.GetVector();
+                    payload={-3.,v.x,v.y,v.z};break;
+                }
+                case DA_TIME:{
+                    const auto t=value.GetTime();
+                    if(!native_call::valid_time({t.GetNumerator(),t.GetDenominator()}))return false;
+                    payload={-4.,t.GetNumerator(),t.GetDenominator(),0.};break;
+                }
+                default:return false;
+            }
+            return std::all_of(payload.begin(),payload.end(),[](double x){return std::isfinite(x);});
+        });
+    }
     Status edit_key(const Scope& scope,const typed_wire::Request& r,Result& out,GraphOwner& graphs,Method method){
         if(pending())return Status::invalid_arguments;
         std::uint32_t owner=0;
@@ -254,9 +301,11 @@ public:
         auto* document=entry->node->GetDocument();
         curve_observation::Insertion edit;
         curve_observation::Track prior,live;
-        if(!document||!ParameterOwner::real_track(entry->node,id)||
-           !curve_observation::numeric_snapshot(target,prior))return Status::invalid_arguments;
-        if(method==Method::track_move_key||method==Method::track_delete_key){
+        const bool timeline=method==Method::track_move_key||method==Method::track_delete_key;
+        const bool data=target->GetTrackCategory()==CTRACK_CATEGORY_DATA;
+        if(!document||entry->node->FindCTrack(id)!=target||(data?!timeline:!ParameterOwner::real_track(entry->node,id))||
+           !timeline_snapshot(target,prior))return Status::invalid_arguments;
+        if(timeline){
             using native_call::RealBuffer;
             const bool moving=method==Method::track_move_key;
             if(r.count!=(moving?2u:1u)||!valid_arg<RealBuffer>(r.arguments[0])||
@@ -276,11 +325,11 @@ public:
                 if(curve->MoveKey(expected.keys[position].time,index,nullptr,false,false)!=position)return Status::failed;
             }else if(!curve->DelKey(index,false,false))return Status::failed;
             if(!live_scope(scope,document)||entry->node->FindCTrack(id)!=target||
-               target->GetCurve(CCURVE::CURVE,false)!=curve||!curve_observation::numeric_snapshot(target,live)||
+               target->GetCurve(CCURVE::CURVE,false)!=curve||!timeline_snapshot(target,live)||
                !expected.equal(live))return Status::failed;
             if(!moving){out=true;return Status::ok;}
             RealBuffer moved,receipt=input;
-            if(!curve_observation::page(live,position,1,moved)||
+            if(!curve_observation::page(live,position,1,moved)||moved.values.size()!=6+input.values.size()||
                !std::equal(input.values.begin()+2,input.values.end(),moved.values.begin()+8))return Status::failed;
             receipt.values.insert(receipt.values.end(),moved.values.begin()+6,moved.values.end());
             out=std::move(receipt);return Status::ok;
@@ -362,7 +411,7 @@ public:
             if(r.count!=2||!valid_arg<Int32>(r.arguments[0])||!valid_arg<Int32>(r.arguments[1]))return Status::invalid_arguments;
             curve_observation::Track snapshot;
             native_call::RealBuffer buffer;
-            if(!curve_observation::numeric_snapshot(t,snapshot)||!curve_observation::page(snapshot,
+            if(!timeline_snapshot(t,snapshot)||!curve_observation::page(snapshot,
                 std::get<Int32>(r.arguments[0]),std::get<Int32>(r.arguments[1]),buffer))return Status::invalid_arguments;
             out=std::move(buffer);
             return Status::ok;
