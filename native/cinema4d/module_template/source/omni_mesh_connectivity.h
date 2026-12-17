@@ -24,6 +24,28 @@ public:
     }
 };
 
+// Neighbor requires valid point indices and at most two polygons per edge.
+// The collapsed c/d slot of a triangle does not represent a fourth edge.
+template<class Polygon>
+bool valid_edge_source(const Polygon* faces,std::int32_t count,std::int32_t points){
+    if(!faces||count<1||points<3)return false;
+    std::vector<std::array<std::int32_t,2>> edges;
+    edges.reserve(4ull*count);
+    for(std::int32_t i=0;i<count;++i){
+        const auto& p=faces[i];
+        const std::int32_t v[]={p.a,p.b,p.c,p.d};
+        const int n=p.c==p.d?3:4;
+        for(int j=0;j<n;++j){
+            const auto a=v[j],b=v[(j+1)%n];
+            if(a<0||a>=points||std::find(v,v+j,a)!=v+j)return false;
+            edges.push_back({std::min(a,b),std::max(a,b)});
+        }
+    }
+    std::sort(edges.begin(),edges.end());
+    for(std::size_t i=2;i<edges.size();++i)if(edges[i]==edges[i-2])return false;
+    return true;
+}
+
 // Verify shared, oppositely directed edges within each observed native
 // N-gon. Sorting the edge records avoids quadratic face-pair scans.
 template<class Polygon>

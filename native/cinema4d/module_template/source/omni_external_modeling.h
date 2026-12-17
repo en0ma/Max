@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include "modelingids.h"
 #if __has_include("description/toolextrude.h")
 #include "description/toolextrude.h"
@@ -468,8 +469,8 @@ public:
         std::vector<std::int32_t> group_faces;
         std::vector<Int32> groups;
         if(group_mode&&!group_selection(mesh,indices,group_faces,groups))return Status::invalid_arguments;
-        ComponentSelection selection(mesh,mode);
-        if(!selection.prepare(group_mode?group_faces:indices))return Status::invalid_arguments;
+        std::optional<ComponentSelection> selection(std::in_place,mesh,mode);
+        if(!selection->prepare(group_mode?group_faces:indices))return Status::invalid_arguments;
         Int32 split_quads=0;
         Int32 previous_triangles=0;
         if(command->post==Post::triangles){
@@ -477,7 +478,7 @@ public:
             if(!polys)return Status::invalid_arguments;
             std::vector<bool> selected_faces;
             for(Int32 i=0;i<face_count;++i){
-                const bool selected=mode==0||selection.selected(i);
+                const bool selected=mode==0||selection->selected(i);
                 if(polys[i].c==polys[i].d)++previous_triangles;
                 else if(selected)++split_quads;
                 selected_faces.push_back(selected);
@@ -491,7 +492,7 @@ public:
         if(face_edit){
             const bool separate=command->post==Post::disconnect;
             if(!face_edit_state(mesh)||!face_verifier.prepare(mesh->GetPolygonR(),face_count,mesh->GetPointCount(),
-               [&](Int32 i){return mode==0||selection.selected(i);},separate,
+               [&](Int32 i){return mode==0||selection->selected(i);},separate,
                separate&&options.GetBool(MDATA_DISCONNECT_PRESERVEGROUPS)))return Status::invalid_arguments;
         }
         std::vector<double> prior_topology,prior_tags;
@@ -542,7 +543,10 @@ public:
             []{return true;},
             [&]{invalidate();poisoned=true;},
             [&]{
-                if(!selection.apply())return false;
+                if(!selection->apply())return false;
+                // Neighbor borrows the current polygon array. Even a selection
+                // command may replace storage while retaining identical values.
+                if(mode==3)selection.reset();
                 return SendModelingCommand(command->id,data);
             },
             [&]{
@@ -563,11 +567,12 @@ public:
                     for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext()){
                         members.push_back(tag);names.push_back(tag->GetName());
                     }
+                    if(mode==3&&!selection.emplace(mesh,mode).prepare(indices))return false;
                     using Check=ComponentSelection::Check;
                     const auto check=command->post==Post::selection_inverse?Check::inverse:
                         command->post==Post::selection_shrink?Check::subset:
                         command->post==Post::selection_connected?Check::connected:Check::superset;
-                    if(members!=prior_members||names!=prior_names||!selection.observe(check,&selected_result)||
+                    if(members!=prior_members||names!=prior_names||!selection->observe(check,&selected_result)||
                        (group_mode&&!project_groups(groups,selected_result)))return false;
                 }else if(face_edit){
                     if(!face_edit_state(mesh)||!face_verifier.verify(mesh->GetPolygonR(),mesh->GetPolygonCount(),before,after))

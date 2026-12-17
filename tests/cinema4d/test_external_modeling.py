@@ -412,3 +412,59 @@ class ModelingTests(unittest.TestCase):
                 verify_face_edits([{**row,"polygons":bad+row["polygons"][4:]}],points,source)
         row["points"][-1]=1.
         with self.assertRaises(RuntimeError):verify_face_edits([row],points,source)
+
+    def test_paged_selection_batch_uses_existing_mcp_tools_and_wire(self):
+        import struct
+        import tempfile
+        from host.cinema4d.native_mcp import NativeProcess,Session
+        from host.cinema4d.native_wire import RESULT_HEADER,HEADER
+        from host.cinema4d.native_jobs import LocalTools
+        from host.cinema4d.scene_mcp import register,BatchItem,GENERIC
+
+        class Fixture(NativeProcess):
+            def wait(self,name,limit):
+                raw=(self.directory/name.replace("response","request")).read_bytes()
+                _,seq,key,receiver,_=HEADER.unpack_from(raw)
+                if seq==1:
+                    tag,body=1,struct.pack("<i",4225)
+                elif seq in (2,3):
+                    start=0 if seq==2 else 4095
+                    stop=min(start+4095,4225)
+                    tag=15
+                    body=struct.pack("<Ii"+"i"*(stop-start),1+stop-start,4225,*range(start,stop))
+                elif seq==4:
+                    # Null selection operand followed by an empty real buffer.
+                    self.reuse=raw.endswith(bytes((8,14,0,0,0,0)))
+                    tag,body=15,struct.pack("<I",0)
+                else:
+                    raise AssertionError("unexpected native sequence")
+                return RESULT_HEADER.pack(b"OR03",seq,key,receiver,0,tag)+body
+            def close(self):pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            directory=Path(tmp)/("omni-"+"e"*32)
+            directory.mkdir()
+            worker=Fixture(directory,None,external=True)
+            session=Session(worker,None,("a"*64,"2027100","b"*64))
+            tools=LocalTools()
+            session.discovery=ExternalSession(worker)
+            register(tools,session,None,namespace=worker.namespace,enabled_opcodes=[],discovery=session.discovery)
+            api=tools.functions
+            self.assertEqual(set(api),GENERIC)
+            def step(query,args):
+                row,=api["search_capabilities"](query).capabilities
+                self.assertTrue(row["acceptance_only"])
+                self.assertFalse(row["runtime_enabled"])
+                return BatchItem(capability_id=row["id"],arguments={
+                    "receiver_id":worker.namespace+":e1","arguments":args})
+            calls=[step("SendModelingCommand",["MCOMMAND_SELECTINVERSE","point",[],{}]),
+                   step("BaseSelect::IsSelected",["point",0,4095]),
+                   step("BaseSelect::IsSelected",["point",4095,4095]),
+                   step("SendModelingCommand",["MCOMMAND_SELECTINVERSE","point","current",{}])]
+            results=api["invoke_batch"](calls).structuredContent
+            self.assertTrue(results["completed"])
+            summary,first,last,empty=[o["result"]["value"] for o in results["outcomes"]]
+            self.assertEqual(summary,{"mode":"point","count":4225})
+            self.assertEqual(first["indices"]+last["indices"],list(range(4225)))
+            self.assertTrue(worker.reuse)
+            self.assertEqual(empty,[])

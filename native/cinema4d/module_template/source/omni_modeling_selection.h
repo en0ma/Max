@@ -43,7 +43,7 @@ public:
         if(mode==0)return indices.empty();
         Int32 count=mode==1?mesh->GetPolygonCount():mesh->GetPointCount();
         if(mode==3){
-            if(mesh->GetPolygonCount()<1||!mesh->GetPolygonR())return false;
+            if(!valid_edge_source(mesh->GetPolygonR(),mesh->GetPolygonCount(),mesh->GetPointCount()))return false;
             if(!neighbor.Init(mesh->GetPointCount(),mesh->GetPolygonR(),mesh->GetPolygonCount(),nullptr))return false;
             count=neighbor.GetEdgeCount();
             // Half-edge IDs are encoded as 4*face+side in the existing wire domain.

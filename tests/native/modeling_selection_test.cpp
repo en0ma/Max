@@ -57,6 +57,15 @@ int main(){
     PolygonObject mesh;
     using Check=ComponentSelection::Check;
     std::vector<Int32> indices;
+    const Poly three_sides[]={{0,1,2,2},{1,0,3,3},{0,1,4,4}};
+    assert(valid_edge_source(three_sides,2,5));
+    assert(!valid_edge_source(three_sides,3,5));
+    mesh.faces[0].a=4;
+    assert(!ComponentSelection(&mesh,3).prepare({0}));
+    mesh.faces[0].a=0;
+    mesh.faces[1]={0,2,0,3};
+    assert(!ComponentSelection(&mesh,3).prepare({0}));
+    mesh.faces[1]={0,2,3,3};
     ComponentSelection edges(&mesh,3);
     assert(edges.prepare({4})&&edges.apply()); // second side of shared edge
     assert(current_indices(&mesh,3,indices)&&indices==std::vector<Int32>{3});
