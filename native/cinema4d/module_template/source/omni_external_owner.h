@@ -356,6 +356,7 @@ public:
 #include "omni_external_modeling.h"
 #include "omni_modeling_results.h"
 #include "omni_mesh_readers.h"
+#include "omni_modeling_reference.h"
 namespace omni::external {
 class Owner {
     BaseDocument* doc;
@@ -479,7 +480,9 @@ class Owner {
         fs::rename(temp,target);saved=true;return true;
     }
 public:
-    Owner(BaseDocument* document,const fs::path& workspace):doc(document),directory(workspace){ready=initial.collect(doc);}
+    Owner(BaseDocument* document,const fs::path& workspace):doc(document),directory(workspace){ready=initial.collect(doc);
+        if(ready&&fs::exists(directory/"reference.request"))ready=reference::run(directory);
+    }
     bool valid()const{return ready;}
     bool complete()const{return saved;}
     Status invoke(const typed_wire::Request& r,Result& out){

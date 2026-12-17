@@ -62,7 +62,14 @@ def report(archive,object_evidence=(),link_evidence=()):
                 "scope":m["scope"],"name":m["name"],"reason":reason})
     command_summary,command_rows=command_inventory(archive)
     modeling_summary,modeling_rows=modeling_inventory(archive)
-    summary={"modeling_description_inventory":modeling_summary,"command_identifier_inventory":command_summary,"archive_sha256":digest,"evidence":"sdk_syntax_and_exact_candidate_receipts",
+    from host.cinema4d.modeling_parity import inventory as parity_inventory
+    parity=parity_inventory(r["symbol"] for r in command_rows if
+        r["symbol"].startswith(("MCOMMAND_","ID_MODELING_")) and
+        any(loc["kind"]!="reference" for loc in r["locations"]))
+    policies=parity.pop("commands")
+    parity["observed_candidates"]=sum(row["observed_in_headers"] for row in policies)
+    parity["unbound_candidates"]=sum(not row["bound"] for row in policies)
+    summary={"modeling_parity":parity,"modeling_description_inventory":modeling_summary,"command_identifier_inventory":command_summary,"archive_sha256":digest,"evidence":"sdk_syntax_and_exact_candidate_receipts",
         "syntax_method_observations":syntax["counts"].get("semantic_method_observations",0),
         "matched_syntax_observations":matched,"unmatched_syntax_observations":len(gaps),
         "unique_generated_signatures":len(generated),"candidate_exclusions":excluded,
@@ -71,7 +78,7 @@ def report(archive,object_evidence=(),link_evidence=()):
         "syntax_gap_reasons":dict(Counter(r["reason"] for r in gaps)),
         "runtime_verified_signatures":0,"runtime_coverage_measured":False,
         "denominator":"Unpreprocessed syntax observations may include duplicates, nonpublic declarations and inactive branches; not all Cinema 4D features."}
-    return summary,{"candidates":generated,"unmatched_observations":gaps,"command_identifiers":command_rows,"modeling_descriptions":modeling_rows}
+    return summary,{"modeling_parity":policies,"candidates":generated,"unmatched_observations":gaps,"command_identifiers":command_rows,"modeling_descriptions":modeling_rows}
 
 def main():
     p=argparse.ArgumentParser()

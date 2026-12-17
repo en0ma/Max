@@ -179,6 +179,8 @@ def launch(args):
             shutil.copyfileobj(src,dst,1024*1024)
         from host.cinema4d.native_checkpoints import digest
         if digest(source,512*1024*1024)!=digest(directory/"external-input.c4d",512*1024*1024):raise ValueError("external input changed during staging")
+    if getattr(args,"modeling_reference",False) and getattr(args,"input",None) is not None:
+        (directory/"reference.request").touch(exist_ok=False)
     env={**rpc.child_environment(os.environ),"g_additionalModulePath":str(module)}
     with tempfile.TemporaryFile() as log:
         inventory=bool(getattr(args,"runtime_inventory",False))

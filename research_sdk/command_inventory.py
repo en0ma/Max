@@ -6,7 +6,7 @@ from pathlib import PurePosixPath
 
 # Mask comments and literals while preserving newlines and source offsets.
 MASK=re.compile(r'/\*[\s\S]*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'')
-TOKEN=re.compile(r"\b(?:MCOMMAND_|MDATA_|MSG_|IDM_)[A-Z0-9_]+\b")
+TOKEN=re.compile(r"\b(?:MCOMMAND_|ID_MODELING_|MDATA_|MSG_|IDM_)[A-Z0-9_]+\b")
 DEFINE=re.compile(r"^\s*#\s*define\s+([A-Z][A-Z0-9_]*)\b")
 ENUM_ENTRY=re.compile(r"^\s*([A-Z][A-Z0-9_]*)\s*(?:=|,|$)")
 
