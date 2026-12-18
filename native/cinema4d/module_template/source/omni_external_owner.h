@@ -774,6 +774,12 @@ public:
             if(structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
             return parameters.read_fields(scope,r,out);
         }
+        if(method==Method::set_field_strength||method==Method::set_field_channel){
+            if(evaluated()||cache_changed||structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
+            const auto status=parameters.edit_field(scope,r,method,out,[&]{ready=false;graphs.invalidate();tags.invalidate();nested.invalidate();});
+            if(status==Status::ok)ready=true;
+            return status;
+        }
         if(method==Method::modeling_description){
             if(structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
             return modeling::describe(r,out);

@@ -156,6 +156,8 @@ field_row=curve_values.record(index=ARG["field_offset"],parent={"type":["integer
     linked={"type":["string","null"]},secondary_type=ARG["int32"])
 RESULT["field_page"]=curve_values.record(count=ARG["field_offset"],offset=ARG["field_offset"],flags=ARG["int32"],
     layers={"type":"array","maxItems":128,"items":field_row})
+ARG["field_prior"]=RESULT["field_page"]
+ARG["field_channel"]={"enum":["enable","value","color"]}
 ARG["joint_rest"]={"type":"array","minItems":49,"maxItems":49,"items":PARAMETER_TYPES["real"]|{"minimum":-1e12,"maximum":1e12},
                    "description":"Bone global, bone inverse, joint global, joint inverse matrices, then bone length. Each matrix is offset, v1, v2, v3."}
 RESULT["joint_rest"]=ARG["joint_rest"]
@@ -500,6 +502,26 @@ class ExternalSession:
             elif k=="joint_ref":self.receiver({"receiver":"object"},v);valid=True
             elif k in ("joint_index","point_index"):valid=type(v) is int and 0<=v<=(1023 if k=="joint_index" else MAX_INDEX)
             elif k in ("field_offset","field_count"):valid=type(v) is int and ARG[k]["minimum"]<=v<=ARG[k]["maximum"]
+            elif k=="field_prior":
+                valid=(type(v) is dict and v.keys()=={"count","offset","flags","layers"} and
+                       type(v["count"]) is int and 1<=v["count"]<=128 and type(v["offset"]) is int and v["offset"]==0 and
+                       type(v["flags"]) is int and -2**31<=v["flags"]<2**31 and
+                       type(v["layers"]) is list and len(v["layers"])==v["count"])
+                if valid:
+                    for i,l in enumerate(v["layers"]):
+                        if (type(l) is not dict or l.keys()!=field_row["properties"].keys() or
+                            type(l["index"]) is not int or l["index"]!=i or
+                            l["branch"] not in ("root","child","mask") or
+                            (l["parent"] is None)!=(l["branch"]=="root") or
+                            (l["parent"] is not None and (type(l["parent"]) is not int or not 0<=l["parent"]<i)) or
+                            type(l["sibling"]) is not int or not 0<=l["sibling"]<1024 or
+                            type(l["type"]) is not int or not 0<l["type"]<2**31 or
+                            type(l["has_mask"]) is not bool or
+                            any(type(l[x]) is not int or not -2**31<=l[x]<2**31 for x in ("flags","channels","blending_mode","secondary_type")) or
+                            type(l["strength"]) not in (int,float) or not math.isfinite(l["strength"])):
+                            valid=False;break
+                        if l["linked"] is not None:self.receiver({"receiver":"element"},l["linked"])
+            elif k=="field_channel":valid=v in ARG[k]["enum"]
             elif k=="joint_map_count":valid=type(v) is int and 1<=v<=4096
             elif k=="joint_rest":valid=type(v) is list and len(v)==49 and all(type(x) in (int,float) and -1e12<=x<=1e12 for x in v)
             elif k=="joint_maps":
@@ -747,6 +769,17 @@ class ExternalSession:
             if values[0]==values[1] or values[1]<=0:raise ValueError("camera value")
         if row["method"] in ("set_texture_material","set_material_channel") and values[-2]==values[-1]:
             raise ValueError("no material change")
+        if row["method"] in ("set_field_strength","set_field_channel"):
+            path,index,prior=values[:3]
+            if not 0<=index<prior["count"]:raise ValueError("field layer index")
+            raw=[prior["flags"]]
+            for l in prior["layers"]:
+                raw.extend((-1 if l["parent"] is None else l["parent"],("root","child","mask").index(l["branch"]),
+                    l["sibling"],l["type"],int(l["has_mask"]),l["flags"],l["channels"],l["strength"],l["blending_mode"],
+                    0 if l["linked"] is None else self.receiver({"receiver":"element"},l["linked"]),l["secondary_type"]))
+            tail=[float(values[3])] if row["method"]=="set_field_strength" else [("enable","value","color").index(values[3]),values[4]]
+            if row["method"]=="set_field_strength" and prior["layers"][index]["strength"]==tail[0]:raise ValueError("unchanged field strength")
+            values=[path,index,RealBufferArgument(tuple(map(float,raw))),*tail]
         if row["method"]=="set_joint_rest_state":
             if values[2]==values[3]:raise ValueError("unchanged rest state")
             values=[values[0],ResourceArgument(self.receiver({"receiver":"object"},values[1])),RealBufferArgument(tuple(map(float,values[2]+values[3])))]

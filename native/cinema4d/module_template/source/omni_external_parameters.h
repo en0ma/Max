@@ -464,6 +464,66 @@ public:
         out=std::move(page);return Status::ok;
     }
     template<class Invalidate>
+    static Status edit_field(const Scope& scope,const typed_wire::Request& r,Method method,Result& out,Invalidate invalidate){
+        const auto* e=scope.get(r.receiver);
+        if(!e||!e->object)return Status::invalid_receiver;
+        const bool strength=method==Method::set_field_strength;
+        if(e->object->GetFirstCTrack()||r.count!=(strength?4:5)||
+           !valid_arg<TextValue>(r.arguments[0])||!valid_arg<Int32>(r.arguments[1])||
+           !valid_arg<native_call::RealBuffer>(r.arguments[2]))return Status::invalid_arguments;
+        const auto index=std::get<Int32>(r.arguments[1]);
+        DescID id;BaseContainer metadata;Int32 dtype=0;
+        if(resolve(e->node,std::get<TextValue>(r.arguments[0]).value,id,metadata,dtype,true)!=Lookup::found)return Status::invalid_arguments;
+        auto snapshot=[&](const GeData& value,std::vector<double>& rows){
+            return field_values(value,scope.document,[&](const BaseList2D* target){return scope.identity(target);},rows,true);
+        };
+        GeData before;
+        const auto* editable=metadata.GetDataPointer(DESC_EDITABLE);
+        if(!e->node->GetParameter(id,before,DESCFLAGS_GET::NONE)||
+           (editable&&(editable->GetType()!=DA_LONG||!editable->GetInt32()))||
+           !e->node->GetEnabling(id,before,DESCFLAGS_ENABLE::NONE,&metadata))return Status::invalid_arguments;
+        std::vector<double> original,actual;
+        if(!snapshot(before,original)||!field_edit_prior(original,std::get<native_call::RealBuffer>(r.arguments[2]).values,index))return Status::invalid_arguments;
+        auto expected=original;
+        FIELDLAYER_CHANNELFLAG channel=FIELDLAYER_CHANNELFLAG::ENABLE;
+        bool state=false;
+        double next=0;
+        if(strength){
+            if(!valid_arg<double>(r.arguments[3]))return Status::invalid_arguments;
+            next=std::get<double>(r.arguments[3]);
+            if(next<0||next>1||!field_patch(expected,index,7,next))return Status::invalid_arguments;
+        }else{
+            if(!valid_arg<Int32>(r.arguments[3])||!valid_arg<Bool>(r.arguments[4]))return Status::invalid_arguments;
+            const auto code=std::get<Int32>(r.arguments[3]);
+            if(code<0||code>2)return Status::invalid_arguments;
+            const FIELDLAYER_CHANNELFLAG channels[]={FIELDLAYER_CHANNELFLAG::ENABLE,FIELDLAYER_CHANNELFLAG::VALUE,FIELDLAYER_CHANNELFLAG::COLOR};
+            channel=channels[code];state=std::get<Bool>(r.arguments[4]);
+            const auto mask=static_cast<Int32>(channel);
+            const auto prior=static_cast<Int32>(original[1+11*index+6]);
+            if(!field_patch(expected,index,6,state?(prior|mask):(prior&~mask)))return Status::invalid_arguments;
+        }
+        GeData desired=before;
+        auto* list=desired.GetCustomDataTypeWritable<FieldList>();
+        if(!list||!list->GetLayersRoot())return Status::failed;
+        auto first=[](GeListHead* h)->FieldLayer*{return h?static_cast<FieldLayer*>(h->GetFirst()):nullptr;};
+        FieldLayer* layer=nullptr;
+        if(!walk_field_tree<FieldLayer>(first(list->GetLayersRoot()),[&](FieldLayer* x){return first(x->GetMaskHead());},
+           [&](FieldLayer* x,int i,int,int,int){if(i==index)layer=x;return true;})||!layer)return Status::failed;
+        // From this point on a failed observation invalidates the owning session.
+        invalidate();
+        if(strength)layer->SetStrength(next);
+        else layer->SetChannelFlag(channel,state);
+        GeData unchanged;
+        if(!snapshot(desired,actual)||actual!=expected||!e->node->GetParameter(id,unchanged,DESCFLAGS_GET::NONE)||
+           !snapshot(unchanged,actual)||actual!=original)return Status::failed;
+        if(!e->node->SetParameter(id,desired,DESCFLAGS_SET::NONE))return Status::failed;
+        GeData readback;
+        if(!e->node->GetParameter(id,readback,DESCFLAGS_GET::NONE)||!snapshot(readback,actual)||actual!=expected)return Status::failed;
+        Scope live;
+        if(!live.collect(scope.document,&scope)||!scope.same_members(live))return Status::failed;
+        out=VoidValue{};return Status::ok;
+    }
+    template<class Invalidate>
     static Status set_constraint_target(const Scope& scope,BaseTag* tag,const typed_wire::Request& r,Result& out,Invalidate invalidate){
         if(!tag||tag->GetType()!=Tcaconstraint||!tag->GetObject()||tag->GetFirstCTrack()||r.count!=4||
            !valid_arg<TextValue>(r.arguments[0])||!valid_arg<Int32>(r.arguments[2])||std::get<Int32>(r.arguments[2])!=0)return Status::invalid_arguments;

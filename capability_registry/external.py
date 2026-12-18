@@ -280,6 +280,8 @@ SPECS = [
 {"method":"set_instance_matrix","signature":"InstanceObject::SetInstanceMatrix(UInt,const Matrix&) -> Result<void>","receiver":"object","effect":"write","args":["instance_index","matrix","matrix"],"result":"bool"},
 {"method":"instance_colors","signature":"InstanceObject::GetInstanceColors() const -> const BaseArray<Color64>*","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"real_buffer"},
 {"method":"field_layers","signature":"FieldList::GetLayersRoot() const -> GeListHead*","receiver":"object","effect":"read","args":["desc_path","field_offset","field_count"],"result":"field_page"},
+{"method":"set_field_strength","signature":"FieldLayer::SetStrength(Float) -> void","receiver":"object","effect":"write","args":["desc_path","field_offset","field_prior","weight"],"result":"void"},
+{"method":"set_field_channel","signature":"FieldLayer::SetChannelFlag(FIELDLAYER_CHANNELFLAG,Bool) -> void","receiver":"object","effect":"write","args":["desc_path","field_offset","field_prior","field_channel","bool"],"result":"void"},
 {"method":"joint_rest_state","signature":"CAWeightTag::GetJointRestState(Int32) const -> JointRestState","receiver":"tag","effect":"read","args":["joint_index"],"result":"joint_rest"},
 {"method":"set_joint_rest_state","signature":"CAWeightTag::SetJointRestState(Int32,const JointRestState&) -> void","receiver":"tag","effect":"write","args":["joint_index","joint_ref","joint_rest","joint_rest"],"result":"void"},
 {"method":"weight_geometry_matrix","signature":"CAWeightTag::GetGeomMg() const -> Matrix","receiver":"tag","effect":"read","args":[],"result":"matrix"},

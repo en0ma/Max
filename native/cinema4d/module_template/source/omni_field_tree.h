@@ -41,6 +41,18 @@ bool field_tree(const List& list,First first,Doc* doc,Resolve resolve,std::vecto
             return true;
         });
 }
+// A write requires the complete projected tree, not a potentially stale page.
+inline bool field_edit_prior(const std::vector<double>& tree,const std::vector<double>& prior,int index){
+    return !tree.empty()&&(tree.size()-1)%11==0&&tree.size()<=1+128*11&&
+        index>=0&&static_cast<std::size_t>(index)<(tree.size()-1)/11&&tree==prior;
+}
+inline bool field_patch(std::vector<double>& tree,int index,int column,double value){
+    if(tree.empty()||(tree.size()-1)%11||index<0||static_cast<std::size_t>(index)>=(tree.size()-1)/11||
+       (column!=6&&column!=7)||!std::isfinite(value))return false;
+    auto& old=tree[1+11*index+column];
+    if(old==value)return false;
+    old=value;return true;
+}
 inline bool field_page(const std::vector<double>& tree,int offset,int count,std::vector<double>& result){
     if(tree.empty()||(tree.size()-1)%11||offset<0||count<1||count>128)return false;
     const int total=static_cast<int>((tree.size()-1)/11);
