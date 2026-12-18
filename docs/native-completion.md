@@ -22,3 +22,9 @@ A command registration alone does not complete a feature. Do not report unverifi
 - [x] Pair `plugin_at` with `plugin_name` to identify installed cloners, matrix objects and effectors before allocating by ID. Names are descriptive and can be localized. Use object descriptions for supported parameters and inclusion lists.
 - [x] After evaluation, use `mo_count` with set 0 or another motion data index. Page `mo_matrix`, `mo_vector`, `mo_long` and `mo_real` with set, SDK channel, offset and count. The host schema enumerates 13 channels including current, previous and initial matrices, colors, UVW, size, flags, weight and time. Missing arrays fail. Motion data remains local to the message lifetime. See `tests/native/motion_page_test.cpp`.
 - [ ] Nested field stacks and authored effector falloff data require dedicated field layer adapters.
+
+### Materials
+
+- [x] Allocate standard materials and texture tags by symbol, inspect and assign scoped materials, and protect assigned materials from detachment. Read channel preview averages. Switch a channel using its previous enabled state and verify the full supported channel mask. Compare material references on reopen.
+- [x] For connections with shared peers at both endpoints use the documented value wire REMOVE mode. Compare both neighbor lists before commit and after commit. Creation accepts default, minimum, normal and maximum priorities. Test paths include `tests/native/wire_removal_test.cpp` and `tests/cinema4d/test_external_graph_connections.py`.
+- [ ] Repository-specific asset references, dependency wires and custom renderer data remain outside these contracts.

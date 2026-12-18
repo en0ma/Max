@@ -26,7 +26,10 @@ struct WireRemoval {
     bool prepare(const Path& source,const Path& target,const Wires& wires){
         if(!drop(incoming,source,wires)||!drop(outgoing,target,wires))return false;
         from_output=!incoming.empty();
-        return !from_output||outgoing.empty();
+        return true;
+    }
+    bool selective()const{
+        return !incoming.empty()&&!outgoing.empty();
     }
 };
 }

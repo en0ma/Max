@@ -101,7 +101,7 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 3. [ ] **Animation**. Add codecs for further custom data keys and stream tracks exceeding the new aggregate observation budget. Current typed edits reject unsupported curves as a whole.
 4. [ ] **Camera and lighting**. Extend renderer-specific custom codecs as public contracts become available.
 5. [ ] **Modeling**. Verify the [remaining command families](public-sdk-parity.md#modeling-command-review) and topology-changing attribute remaps. Spline patches preserve array sizes.
-6. [ ] **Materials and nodes**. Resolve additional graph resource values and asset repositories. Support selective removal when both endpoints have multiple peers. Verify rollback and persistence for additional graph families.
+6. [ ] **Materials and nodes**. Resolve additional graph resource values and asset repositories. Verify rollback and persistence for additional graph families.
 7. [ ] **Procedural scenes and rigging**. Handle nested field layers, constraint targets, rest states, weight normalization and joint remapping across topology changes.
 8. [ ] **Simulation**. Extend public cache and time evaluation contracts beyond the existing rigid-body path. Keep authored state separate from evaluated snapshots.
 9. [ ] **Rendering and delivery**. Extend output edits to nested groups and existing passes with ownership and dependency checks. Resolve asset references to scoped document resources and verify rendered output paths.

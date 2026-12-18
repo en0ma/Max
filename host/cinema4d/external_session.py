@@ -40,7 +40,7 @@ ARG={"key_frame":{"type":"integer","minimum":0,"maximum":1000000},"description_m
      "seconds":{"type":"number","minimum":0,"maximum":3600},
      "real":{"type":"number","minimum":-1e9,"maximum":1e9},"index":{"type":"integer","minimum":0,"maximum":511},
      "port_dir":{"type":"integer","enum":[0,1],"description":"0=input, 1=output"},
-     "graph_ref":{"type":"string"},"wire_mode":{"type":"integer","const":0,"description":"SDK default value wire"},
+     "graph_ref":{"type":"string"},"wire_mode":{"type":"integer","enum":[0,1,2,3],"description":"Value wire priority 0 default, 1 minimum, 2 normal, 3 maximum"},
      "false":{"type":"boolean","const":False},"null":{"type":"null"},
      "evaluation_flags":{"type":"integer","enum":[0,1],"description":"0=NONE, 1=INTERNALRENDERER"},
      "sdk_id":{"type":"string","minLength":1,"maxLength":94,"pattern":"^[A-Za-z0-9._@-]+$"},
@@ -127,6 +127,7 @@ RESULT={"plugin_type":{"type":["integer","null"]},"description":description_page
         "seconds":{"type":"number"},"real":{"type":"number"},"bool":{"type":"boolean"},
         "real_buffer":{"type":"array","items":{"type":"number"},"maxItems":4096},
         "index_buffer":{"type":"array","items":INDEX,"maxItems":BULK_LIMIT}}
+ARG["channel"]={"type":"string","enum":["CHANNEL_COLOR", "CHANNEL_DIFFUSION", "CHANNEL_LUMINANCE", "CHANNEL_TRANSPARENCY", "CHANNEL_REFLECTION", "CHANNEL_ENVIRONMENT", "CHANNEL_FOG", "CHANNEL_BUMP", "CHANNEL_NORMAL", "CHANNEL_ALPHA", "CHANNEL_GLOW", "CHANNEL_DISPLACEMENT"]}
 ARG["mo_index"]={"type":"integer","minimum":0,"maximum":255}
 MOTION_WIDTH={}
 ARG["mo_matrix"]={"type":"string","enum":["MODATA_MATRIX", "MODATA_LASTMAT", "MODATA_STARTMAT"]}
@@ -137,7 +138,8 @@ ARG["mo_real"]={"type":"string","enum":["MODATA_WEIGHT", "MODATA_CLONE", "MODATA
 MOTION_WIDTH["mo_real"]=1
 ARG["mo_long"]={"type":"string","enum":["MODATA_FLAGS", "MODATA_ALT_INDEX"]}
 MOTION_WIDTH["mo_long"]=1
-ARG["tag_type"]={"oneOf":[ARG["positive_int32"],{"enum":["Tweights","Trigidbody"]}]}
+ARG["material_type"]={"oneOf":[ARG["positive_int32"],{"const":"Mmaterial"}]}
+ARG["tag_type"]={"oneOf":[ARG["positive_int32"],{"enum":["Tweights","Trigidbody","Ttexture"]}]}
 ARG["node_asset_index"]={"oneOf":[ARG["asset_index"],curve_values.record(version=ARG["asset_index"])]}
 ARG["pass_type"]={"type":"string","enum":["VPBUFFER_RGBA","VPBUFFER_ALPHA","VPBUFFER_DEPTH","VPBUFFER_DIFFUSE","VPBUFFER_SPECULAR","VPBUFFER_SHADOW"]}
 ARG.update(joint_index={"type":"integer","minimum":0,"maximum":1023},point_index=INDEX,
@@ -256,6 +258,8 @@ class ExternalSession:
             if row["method"]=="free_multipass":row["execution_constraint"]="Only the most recently appended unedited pass can be removed. Use its render lease."
             if row["method"] in ("set_camera_focus","set_camera_zoom","set_camera_aperture"):
                 row["execution_constraint"]="Supply the current reading and a new positive value for a static camera."
+            if row["method"]=="set_material_channel":row["execution_constraint"]="Supply a standard material channel, current enabled state and new state."
+            if row["method"]=="set_texture_material":row["execution_constraint"]="Supply current and replacement material leases, or null for an unassigned slot. Reacquire the texture tag after assignment."
             if row["method"]=="set_joint_weight":row["execution_constraint"]="Supply joint ordinal, point index, prior weight and new weight. Reacquire tag leases after changes."
             if row["method"]=="remove_joint":row["execution_constraint"]="Only an attached joint with zero weights can be removed."
             if row["method"]=="set_instance_matrix":row["execution_constraint"]="Multi-instance index, exact prior global matrix from instance_matrix_slice and replacement. The whole array is checked after writing."
@@ -266,7 +270,7 @@ class ExternalSession:
             if row["method"] in ("graph_set_bool","graph_set_int32","graph_set_string","graph_set_vector","graph_set_color","graph_set_matrix","graph_set_real","graph_disconnect","graph_connect","graph_add_child","graph_remove","graph_group"):row["transaction"]="native begin/commit; readback; leases expire"
             if row["method"]=="graph_group":row["execution_constraint"]="selected live sibling nodes at any editable depth; journaled crossing wires require separate route verification"
             if row["method"]=="graph_remove":row["execution_constraint"]="editable nested node; subtree and affected journal entries removed; root is protected"
-            if row["method"]=="graph_disconnect":row["execution_constraint"]="Supply the input port on this graph. Either the source output or the destination input must have only this connection."
+            if row["method"]=="graph_disconnect":row["execution_constraint"]="Supply the input port on this graph. Only the exact value wire is removed. All other peer connections must remain intact."
             if row["method"]=="graph_wires":row["result_projection"]="SDK value wire mode, not the full Wires struct"
             if row["method"]=="mesh_selection_slice":
                 row["result_projection"]="Live selection count and up to 4095 selected indices from a zero-based selection offset. Read consecutive pages before any mutation."
@@ -470,7 +474,9 @@ class ExternalSession:
                 valid=(type(v) is list and len(v)<=ARG[k]["maxItems"] and len(v)%width==0 and
                        all(type(x) in (float,int) and limits["minimum"]<=x<=limits["maximum"] for x in v))
             elif k=="instance_index":valid=type(v) is int and 0<=v<174762
-            elif k=="tag_type":valid=(type(v) is int and 1<=v<2**31) or v in ("Tweights","Trigidbody")
+            elif k=="channel":valid=v in ARG["channel"]["enum"]
+            elif k=="material_type":valid=(type(v) is int and 1<=v<2**31) or v=="Mmaterial"
+            elif k=="tag_type":valid=(type(v) is int and 1<=v<2**31) or v in ("Tweights","Trigidbody","Ttexture")
             elif k=="positive_int32":valid=type(v) is int and 1<=v<2**31
             elif k=="detached_ref":self.detached(v);valid=True
             elif k=="take_target":
@@ -506,7 +512,7 @@ class ExternalSession:
             elif k=="false":valid=v is False
             elif k=="null":valid=v is None
             elif k=="evaluation_flags":valid=type(v) is int and v in (0,1)
-            elif k=="wire_mode":valid=type(v) is int and v==0
+            elif k=="wire_mode":valid=type(v) is int and 0<=v<=3
             elif k=="graph_ref":self.receiver({"receiver":"graph_node"},v);valid=True
             elif k=="graph_array":
                 valid=type(v) is list and 1<=len(v)<=16 and all(type(x) is str for x in v) and len(set(v))==len(v)
@@ -680,6 +686,8 @@ class ExternalSession:
             values=[ResourceArgument(self.receiver({"receiver":"object"},values[0]))]
         if row["method"] in ("set_camera_focus","set_camera_zoom","set_camera_aperture"):
             if values[0]==values[1] or values[1]<=0:raise ValueError("camera value")
+        if row["method"] in ("set_texture_material","set_material_channel") and values[-2]==values[-1]:
+            raise ValueError("no material change")
         if row["method"]=="set_joint_weight":values=[*values[:2],float(values[2]),float(values[3])]
         if row["method"] in ("set_instance_colors","set_instance_matrices"):
             if values[0]==values[1]:raise ValueError("unchanged instance array")

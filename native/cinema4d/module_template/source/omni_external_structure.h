@@ -118,6 +118,7 @@ public:
             const bool obj=m==Method::alloc_object;
             Int32 type=0;
             if(valid_arg<std::int32_t>(r.arguments[0]))type=std::get<std::int32_t>(r.arguments[0]);
+            else if(!obj&&valid_arg<TextValue>(r.arguments[0])&&std::get<TextValue>(r.arguments[0]).value=="Mmaterial")type=Mmaterial;
             else if(obj&&valid_arg<TextValue>(r.arguments[0])){
                 const auto& symbol=std::get<TextValue>(r.arguments[0]).value;
 #define OMNI_RESOLVE_OBJECT(id) if(symbol==#id)type=id;
@@ -150,6 +151,14 @@ public:
             const auto* e=before.get(r.receiver);
             if(!e)return Status::invalid_receiver;
             if(r.count||pending())return Status::invalid_arguments;
+            if(e->material)for(const auto& item:before.entries)if(item.object){
+                int count=0;
+                for(auto* tag=item.object->GetFirstTag();tag;tag=tag->GetNext()){
+                    if(++count>1024)return Status::invalid_arguments;
+                    if(tag->GetType()==Ttexture&&static_cast<TextureTag*>(tag)->GetMaterial()==e->material)
+                        return Status::invalid_arguments;
+                }
+            }
             std::vector<std::uint32_t> removed{e->id};
             for(const auto& item:before.entries)
                 if(item.parent&&std::find(removed.begin(),removed.end(),item.parent)!=removed.end())removed.push_back(item.id);

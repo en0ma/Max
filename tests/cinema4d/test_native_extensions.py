@@ -407,3 +407,20 @@ class NativeExtensions(unittest.TestCase):
         self.reply=[]
         self.assertIsNone(self.invoke("plugin_name","document",100,1))
         with self.assertRaises(ValueError):self.invoke("plugin_name","document",0,1)
+
+    def test_material_channels_and_texture_links(self):
+        self.reply=[ResourceArgument(0x40000001)]
+        self.assertEqual(self.invoke("alloc_material","document","Mmaterial"),self.namespace+":d1073741825")
+        self.reply=[True]
+        self.assertTrue(self.invoke("material_channel","e1","CHANNEL_COLOR"))
+        self.reply=[.5,.25,.125]
+        self.assertEqual(self.invoke("material_average","e1","CHANNEL_COLOR"),self.reply)
+        self.reply=[]
+        self.invoke("set_material_channel","e1","CHANNEL_BUMP",False,True)
+        with self.assertRaises(ValueError):self.invoke("set_material_channel","e1","CHANNEL_BUMP",True,True)
+        self.reply=[ResourceArgument(2)]
+        mat=self.invoke("texture_material","t536870913")
+        self.reply=[]
+        self.invoke("set_texture_material","t536870913",mat,None)
+        self.assertEqual(self.last,[ResourceArgument(2),None])
+        with self.assertRaises(ValueError):self.invoke("set_texture_material","t536870913",None,"a"*32+":e1")

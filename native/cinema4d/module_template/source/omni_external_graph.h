@@ -529,7 +529,7 @@ public:
         if(method==Method::graph_connectable||method==Method::graph_disconnect||method==Method::graph_connect||method==Method::graph_wires){
             const bool connect=method==Method::graph_connect;
             if(r.count!=(connect?3u:1u)||!valid_arg<ResourceValue>(r.arguments[0]))return Status::invalid_arguments;
-            if(connect&&(!valid_arg<std::int32_t>(r.arguments[1])||std::get<std::int32_t>(r.arguments[1])!=0||
+            if(connect&&(!valid_arg<std::int32_t>(r.arguments[1])||std::get<std::int32_t>(r.arguments[1])<0||std::get<std::int32_t>(r.arguments[1])>3||
                 !valid_arg<bool>(r.arguments[2])||std::get<bool>(r.arguments[2])))return Status::invalid_arguments;
             const auto target_id=std::get<ResourceValue>(r.arguments[0]).id;
             const Lease* target_lease=nullptr;
@@ -570,7 +570,8 @@ public:
                     Plan seen;
                     return collect(src,dst,seen)&&expected.incoming==seen.incoming&&expected.outgoing==seen.outgoing;
                 };
-                auto result=expected.from_output?node.RemoveConnections(maxon::PORT_DIR::OUTPUT):
+                auto result=expected.selective()?node.Connect(target,maxon::WIRE_MODE::REMOVE,false):
+                            expected.from_output?node.RemoveConnections(maxon::PORT_DIR::OUTPUT):
                                                  target.RemoveConnections(maxon::PORT_DIR::INPUT);
                 if(result==maxon::FAILED||!matches(node,target))return Status::failed;
                 auto removed=node.GetWires(target);
@@ -601,12 +602,15 @@ public:
             const auto dst_path=target.GetPath();
             auto tx=current.BeginTransaction();
             if(tx==maxon::FAILED)return Status::failed;
-            if(node.Connect(target,maxon::WIRE_MODE::CONNECT_DEFAULT,false)==maxon::FAILED)return Status::failed;
+            const auto priority=std::get<Int32>(r.arguments[1]);
+            const auto mode=priority==1?maxon::WIRE_MODE::MIN:priority==2?maxon::WIRE_MODE::NORMAL:
+                            priority==3?maxon::WIRE_MODE::MAX:maxon::WIRE_MODE::CONNECT_DEFAULT;
+            if(node.Connect(target,mode,false)==maxon::FAILED)return Status::failed;
             auto actual=node.GetWires(target);
-            if(actual==maxon::FAILED||!explicit_value_wire(actual.GetValue()))return Status::failed;
+            if(actual==maxon::FAILED||!explicit_value_wire(actual.GetValue())||(priority&&actual.GetValue().value!=mode))return Status::failed;
             if(tx.GetValue().Commit()==maxon::FAILED)return Status::failed;
             auto verified=current.GetNode(src_path,false).GetWires(current.GetNode(dst_path,false));
-            if(verified==maxon::FAILED||!explicit_value_wire(verified.GetValue()))return Status::failed;
+            if(verified==maxon::FAILED||verified.GetValue()!=actual.GetValue())return Status::failed;
             remember_connection(lease,src_path,dst_path,verified.GetValue());
             invalidate();out=VoidValue{};return Status::ok;
         }

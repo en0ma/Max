@@ -17,7 +17,7 @@ class TagFactoryTests(unittest.TestCase):
         def call(method,receiver,args):
             ident=next(r["id"] for r in s.rows.values() if r["method"]==method)
             return s.invoke(ident,{"receiver_id":receiver,"arguments":args})["result"]["value"]
-        for symbol in ("Tweights","Trigidbody"):
+        for symbol in ("Tweights","Trigidbody","Ttexture"):
             owned=call("alloc_tag",doc,[symbol])
             self.assertEqual(w.last[1],[symbol])
             call("free_tag",doc,[owned])

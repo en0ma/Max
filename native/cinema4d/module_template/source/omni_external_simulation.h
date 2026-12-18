@@ -110,6 +110,7 @@ public:
                 const auto& name=std::get<native_call::TextValue>(r.arguments[0]).value;
                 if(name=="Tweights")type=Tweights;
                 else if(name=="Trigidbody")type=Trigidbody;
+                else if(name=="Ttexture")type=Ttexture;
             }
             if(type<=0||!FindPlugin(type,PLUGINTYPE::TAG))return Status::invalid_arguments;
             graphs.invalidate();invalidate();

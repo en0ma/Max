@@ -7,7 +7,7 @@ int main(){
     Plan fan{{{1,3}},{{2,3},{6,7}}};
     assert(fan.prepare(1,2,3)&&!fan.from_output&&fan.outgoing.size()==1);
     Plan both{{{1,3},{4,5}},{{2,3},{6,7}}};
-    assert(!both.prepare(1,2,3));
+    assert(both.prepare(1,2,3)&&both.selective()&&!fan.selective()&&!plan.selective());
     Plan duplicate{{{1,3},{1,3}},{{2,3}}};
     assert(!duplicate.prepare(1,2,3));
     Plan stale{{{1,3}},{{2,4}}};

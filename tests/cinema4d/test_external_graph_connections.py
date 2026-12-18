@@ -22,5 +22,6 @@ class ConnectionTests(unittest.TestCase):
         self.assertIsNone(call("graph_connect",[b,0,False]))
         self.assertEqual(w.last,(2147483649,[ResourceArgument(2147483650),0,False]))
         self.assertEqual(call("graph_wires",[b]),1)
-        for bad in ([2147483650,0,False],["b"*32+":g2147483650",0,False],[b,1,False],[b,0,True]):
+        for mode in (1,2,3):self.assertIsNone(call("graph_connect",[b,mode,False]))
+        for bad in ([2147483650,0,False],["b"*32+":g2147483650",0,False],[b,4,False],[b,0,True]):
             with self.assertRaises(ValueError):call("graph_connect",bad)

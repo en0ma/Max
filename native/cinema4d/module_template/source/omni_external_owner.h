@@ -183,11 +183,19 @@ inline bool equal_vector(const VectorValue& a,const VectorValue& b){
     for(std::size_t i=0;i<3;++i)if(!near(a[i],b[i]))return false;
     return true;
 }
+inline constexpr Int32 material_channels[]={CHANNEL_COLOR,CHANNEL_DIFFUSION,CHANNEL_LUMINANCE,CHANNEL_TRANSPARENCY,CHANNEL_REFLECTION,CHANNEL_ENVIRONMENT,CHANNEL_FOG,CHANNEL_BUMP,CHANNEL_NORMAL,CHANNEL_ALPHA,CHANNEL_GLOW,CHANNEL_DISPLACEMENT};
+inline unsigned channel_mask(Material* material){
+    unsigned mask=0;
+    for(auto channel:material_channels)mask=mask*2+unsigned(material->GetChannelState(channel));
+    return mask;
+}
 struct Observation {
     struct Row {
         maxon::String name;
         Int32 type=0;
         bool multi_instance=false;
+        unsigned channels=0;
+        std::vector<unsigned> assignments;
         std::vector<WeightSnapshot> rigs;
         std::vector<double> optics;
         std::vector<double> light;
@@ -360,6 +368,8 @@ struct Observation {
         if(!std::isfinite(seconds)||fps<=0)return false;
         for(const auto& item:scope.entries){
             Row row;
+            if(item.material&&item.material->GetType()==Mmaterial)
+                row.channels=channel_mask(static_cast<Material*>(item.material));
             row.name=item.node->GetName();row.type=item.node->GetType();row.parent=item.parent;row.object=item.object!=nullptr;
             if(item.object){
                 if(item.object->GetType()==Ocamera){
@@ -396,6 +406,12 @@ struct Observation {
                 row.pos=copied(item.object->GetRelPos());row.rot=copied(item.object->GetRelRot());row.scale=copied(item.object->GetRelScale());
                 for(auto* tag=item.object->GetFirstTag();tag;tag=tag->GetNext()){
                     if(row.tag_types.size()>=1024)return false;
+                    if(tag->GetType()==Ttexture){
+                        auto* material=static_cast<TextureTag*>(tag)->GetMaterial();
+                        const auto id=scope.identity(material);
+                        if(material&&!id)return false;
+                        row.assignments.push_back(id);
+                    }
                     if(tag->GetType()==Tweights){
                         if(!item.object->IsInstanceOf(Opoint))return false;
                         row.rigs.emplace_back();
@@ -445,6 +461,7 @@ struct Observation {
             const auto& a=rows[i];const auto& b=other.rows[i];
             if(a.light!=b.light||a.optics.size()!=b.optics.size())return false;
             for(std::size_t j=0;j<a.optics.size();++j)if(!near(a.optics[j],b.optics[j]))return false;
+            if(a.channels!=b.channels||a.assignments!=b.assignments)return false;
             if(a.rigs!=b.rigs||a.instance_colors.size()!=b.instance_colors.size())return false;
             for(std::size_t j=0;j<a.instance_colors.size();++j)if(!near(a.instance_colors[j],b.instance_colors[j]))return false;
             if(a.multi_instance!=b.multi_instance||a.instance_matrices.size()!=b.instance_matrices.size())return false;
@@ -755,6 +772,29 @@ public:
             if(evaluated()||structure.pending())return Status::invalid_arguments;
             nested.invalidate();
             return tags.message(doc,scope,r,out,graphs,cache_changed);
+        }
+        if(method==Method::texture_material||method==Method::set_texture_material){
+            if(structure.pending())return Status::invalid_arguments;
+            auto* tag=tags.attached(scope,r.receiver);
+            if(!tag||tag->GetType()!=Ttexture)return Status::invalid_receiver;
+            auto* texture=static_cast<TextureTag*>(tag);
+            if(method==Method::texture_material)return r.count?Status::invalid_arguments:resource(scope,texture->GetMaterial(),out);
+            if(evaluated()||cache_changed||r.count!=2||texture->GetFirstCTrack())return Status::invalid_arguments;
+            BaseMaterial* links[2]={};
+            for(int i=0;i<2;++i){
+                if(valid_arg<native_call::NullValue>(r.arguments[i]))continue;
+                if(!valid_arg<ResourceValue>(r.arguments[i]))return Status::invalid_arguments;
+                const auto* ref=scope.get(std::get<ResourceValue>(r.arguments[i]).id);
+                if(!ref||!ref->material)return Status::invalid_arguments;
+                links[i]=ref->material;
+            }
+            if(texture->GetMaterial()!=links[0]||links[0]==links[1])return Status::invalid_arguments;
+            ready=false;graphs.invalidate();nested.invalidate();
+            texture->SetMaterial(links[1]);
+            Scope live;
+            if(!live.collect(doc,&scope)||!scope.same_members(live)||tags.attached(live,r.receiver)!=texture||
+               texture->GetMaterial()!=links[1])return Status::failed;
+            tags.invalidate();ready=true;out=VoidValue{};return Status::ok;
         }
         if(method==Method::joint_count||method==Method::weight_joint||method==Method::joint_weight||
            method==Method::set_joint_weight||method==Method::add_joint||method==Method::remove_joint){
@@ -1084,6 +1124,46 @@ public:
         }
         const auto* e=scope.get(r.receiver);
         if(!e)return Status::invalid_receiver;
+        if(method==Method::material_channel||method==Method::material_average||method==Method::set_material_channel){
+            if(!e->material||e->material->GetType()!=Mmaterial)return Status::invalid_receiver;
+            const bool write=method==Method::set_material_channel;
+            if(structure.pending()||r.count!=(write?3u:1u)||!valid_arg<TextValue>(r.arguments[0]))return Status::invalid_arguments;
+            auto* material=static_cast<Material*>(e->material);
+            const auto& name=std::get<TextValue>(r.arguments[0]).value;
+            Int32 channel=-1;
+            if(name=="CHANNEL_COLOR")channel=CHANNEL_COLOR;
+            if(name=="CHANNEL_DIFFUSION")channel=CHANNEL_DIFFUSION;
+            if(name=="CHANNEL_LUMINANCE")channel=CHANNEL_LUMINANCE;
+            if(name=="CHANNEL_TRANSPARENCY")channel=CHANNEL_TRANSPARENCY;
+            if(name=="CHANNEL_REFLECTION")channel=CHANNEL_REFLECTION;
+            if(name=="CHANNEL_ENVIRONMENT")channel=CHANNEL_ENVIRONMENT;
+            if(name=="CHANNEL_FOG")channel=CHANNEL_FOG;
+            if(name=="CHANNEL_BUMP")channel=CHANNEL_BUMP;
+            if(name=="CHANNEL_NORMAL")channel=CHANNEL_NORMAL;
+            if(name=="CHANNEL_ALPHA")channel=CHANNEL_ALPHA;
+            if(name=="CHANNEL_GLOW")channel=CHANNEL_GLOW;
+            if(name=="CHANNEL_DISPLACEMENT")channel=CHANNEL_DISPLACEMENT;
+            if(channel<0)return Status::invalid_arguments;
+            if(method==Method::material_average){
+                const auto color=copied(material->GetAverageColor(channel));
+                if(!equal_vector(color,color))return Status::failed;
+                out=color;return Status::ok;
+            }
+            const bool prior=material->GetChannelState(channel);
+            if(!write){out=prior;return Status::ok;}
+            if(evaluated()||cache_changed||material->GetFirstCTrack()||!valid_arg<bool>(r.arguments[1])||
+               !valid_arg<bool>(r.arguments[2])||prior!=std::get<bool>(r.arguments[1])||prior==std::get<bool>(r.arguments[2]))
+                return Status::invalid_arguments;
+            unsigned bit=0;
+            for(auto id:material_channels)bit=bit*2+unsigned(channel==id);
+            const auto expected=channel_mask(material)^bit;
+            ready=false;graphs.invalidate();tags.invalidate();nested.invalidate();
+            material->SetChannelState(channel,!prior);
+            Scope live;
+            if(!material->Message(MSG_UPDATE)||!live.collect(doc,&scope)||!scope.same_members(live)||
+               channel_mask(material)!=expected)return Status::failed;
+            out=VoidValue{};ready=true;return Status::ok;
+        }
         if(method==Method::get_name){
             if(r.count)return Status::invalid_arguments;
             const auto name=e->node->GetName();
