@@ -383,6 +383,17 @@ class NativeExtensions(unittest.TestCase):
         self.assertEqual(result["layers"][1]["branch"],"mask")
         self.assertEqual(result["layers"][1]["parent"],0)
         self.assertEqual(self.last,[path,0,2])
+        self.reply=[]
+        self.assertIsNone(self.invoke("set_field_blend","e1",path,1,result,"multiply"))
+        self.assertEqual(self.last,[path,1,RealBufferArgument(tuple(map(float,[1]+root+mask))),1])
+        self.assertIsNone(self.invoke("append_field_folder","e1",path,result))
+        self.assertEqual(self.last[:2],[path,2])
+        empty=dict(count=0,offset=0,flags=1,layers=[])
+        self.assertIsNone(self.invoke("append_field_folder","e1",path,empty))
+        self.assertEqual(self.last,[path,0,RealBufferArgument((1.,))])
+        with self.assertRaises(ValueError):self.invoke("set_field_blend","e1",path,0,empty,"normal")
+        with self.assertRaises(ValueError):self.invoke("set_field_blend","e1",path,1,result,"unknown")
+        with self.assertRaises(ValueError):self.invoke("append_field_folder","e1",path,{**result,"offset":1})
         broken=mask.copy();broken[0]=1
         self.reply=[RealBufferArgument(tuple(map(float,[2,0,1]+root+broken)))]
         with self.assertRaises(RuntimeError):self.invoke("field_layers","e1",path,0,2)

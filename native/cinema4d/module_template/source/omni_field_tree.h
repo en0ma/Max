@@ -26,8 +26,8 @@ bool walk_field_tree(Layer* root,First mask_first,Visit visit){
 template<class List,class Layer,class First,class Doc,class Resolve>
 bool field_tree(const List& list,First first,Doc* doc,Resolve resolve,std::vector<double>& out,bool strict_links=false,int nil_type=0){
     out={static_cast<double>(static_cast<std::int32_t>(list.GetFlags()))};
-    auto* head=list.GetLayersRoot();
-    if(!head)return false;
+    auto* head=list.GetLayersRootConst();
+    if(!head)return list.GetCount()==0;
     return walk_field_tree<Layer>(first(head),[&](Layer* p){return first(p->GetMaskHead());},
         [&](Layer* layer,int,int parent,int branch,int sibling){
             const auto link=layer->GetLinkedObject(doc);
@@ -48,10 +48,18 @@ inline bool field_edit_prior(const std::vector<double>& tree,const std::vector<d
 }
 inline bool field_patch(std::vector<double>& tree,int index,int column,double value){
     if(tree.empty()||(tree.size()-1)%11||index<0||static_cast<std::size_t>(index)>=(tree.size()-1)/11||
-       (column!=6&&column!=7)||!std::isfinite(value))return false;
+       (column!=6&&column!=7&&column!=8)||!std::isfinite(value))return false;
     auto& old=tree[1+11*index+column];
     if(old==value)return false;
     old=value;return true;
+}
+inline bool appended_folder(const std::vector<double>& prior,const std::vector<double>& after,int folder_type,int nil_type){
+    if(prior.empty()||(prior.size()-1)%11||prior.size()>=1+128*11||after.size()!=prior.size()+11||
+       !std::equal(prior.begin(),prior.end(),after.begin()))return false;
+    int roots=0;
+    for(size_t row=1;row<prior.size();row+=11)if(prior[row]==-1)++roots;
+    const auto row=after.begin()+prior.size();
+    return row[0]==-1&&row[1]==0&&row[2]==roots&&row[3]==folder_type&&row[9]==0&&row[10]==nil_type;
 }
 inline bool field_page(const std::vector<double>& tree,int offset,int count,std::vector<double>& result){
     if(tree.empty()||(tree.size()-1)%11||offset<0||count<1||count>128)return false;

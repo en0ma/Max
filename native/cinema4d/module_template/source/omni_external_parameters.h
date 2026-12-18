@@ -468,7 +468,9 @@ public:
         const auto* e=scope.get(r.receiver);
         if(!e||!e->object)return Status::invalid_receiver;
         const bool strength=method==Method::set_field_strength;
-        if(e->object->GetFirstCTrack()||r.count!=(strength?4:5)||
+        const bool blend=method==Method::set_field_blend;
+        const bool folder=method==Method::append_field_folder;
+        if(e->object->GetFirstCTrack()||r.count!=(folder?3:strength||blend?4:5)||
            !valid_arg<TextValue>(r.arguments[0])||!valid_arg<Int32>(r.arguments[1])||
            !valid_arg<native_call::RealBuffer>(r.arguments[2]))return Status::invalid_arguments;
         const auto index=std::get<Int32>(r.arguments[1]);
@@ -483,7 +485,11 @@ public:
            (editable&&(editable->GetType()!=DA_LONG||!editable->GetInt32()))||
            !e->node->GetEnabling(id,before,DESCFLAGS_ENABLE::NONE,&metadata))return Status::invalid_arguments;
         std::vector<double> original,actual;
-        if(!snapshot(before,original)||!field_edit_prior(original,std::get<native_call::RealBuffer>(r.arguments[2]).values,index))return Status::invalid_arguments;
+        const auto& prior_tree=std::get<native_call::RealBuffer>(r.arguments[2]).values;
+        if(!snapshot(before,original))return Status::failed;
+        if(folder){
+            if(index<0||index>=128||original.size()!=1+11*static_cast<size_t>(index)||original!=prior_tree)return Status::invalid_arguments;
+        }else if(!field_edit_prior(original,prior_tree,index))return Status::invalid_arguments;
         auto expected=original;
         FIELDLAYER_CHANNELFLAG channel=FIELDLAYER_CHANNELFLAG::ENABLE;
         bool state=false;
@@ -492,7 +498,15 @@ public:
             if(!valid_arg<double>(r.arguments[3]))return Status::invalid_arguments;
             next=std::get<double>(r.arguments[3]);
             if(next<0||next>1||!field_patch(expected,index,7,next))return Status::invalid_arguments;
-        }else{
+        }else if(blend){
+            if(!valid_arg<Int32>(r.arguments[3]))return Status::invalid_arguments;
+            const auto code=std::get<Int32>(r.arguments[3]);
+            const Int32 modes[]={ID_FIELDLAYER_BLENDINGMODE_NORMAL,ID_FIELDLAYER_BLENDINGMODE_MULTIPLY,ID_FIELDLAYER_BLENDINGMODE_ADD,
+                ID_FIELDLAYER_BLENDINGMODE_SCREEN,ID_FIELDLAYER_BLENDINGMODE_OVERLAY,ID_FIELDLAYER_BLENDINGMODE_DARKEN,
+                ID_FIELDLAYER_BLENDINGMODE_LIGHTEN,ID_FIELDLAYER_BLENDINGMODE_TRUESUBTRACT,ID_FIELDLAYER_BLENDINGMODE_LAYERMASK};
+            if(code<0||code>=9||!field_patch(expected,index,8,modes[code]))return Status::invalid_arguments;
+            next=modes[code];
+        }else if(!folder){
             if(!valid_arg<Int32>(r.arguments[3])||!valid_arg<Bool>(r.arguments[4]))return Status::invalid_arguments;
             const auto code=std::get<Int32>(r.arguments[3]);
             if(code<0||code>2)return Status::invalid_arguments;
@@ -504,14 +518,24 @@ public:
         }
         GeData desired=before;
         auto* list=desired.GetCustomDataTypeWritable<FieldList>();
-        if(!list||!list->GetLayersRoot())return Status::failed;
+        auto* root=list?list->GetLayersRootWritable(folder):nullptr;
+        if(!root)return Status::failed;
         auto first=[](GeListHead* h)->FieldLayer*{return h?static_cast<FieldLayer*>(h->GetFirst()):nullptr;};
         FieldLayer* layer=nullptr;
-        if(!walk_field_tree<FieldLayer>(first(list->GetLayersRoot()),[&](FieldLayer* x){return first(x->GetMaskHead());},
-           [&](FieldLayer* x,int i,int,int,int){if(i==index)layer=x;return true;})||!layer)return Status::failed;
+        if(!folder&&(!walk_field_tree<FieldLayer>(first(root),[&](FieldLayer* x){return first(x->GetMaskHead());},
+           [&](FieldLayer* x,int i,int,int,int){if(i==index)layer=x;return true;})||!layer))return Status::failed;
         // From this point on a failed observation invalidates the owning session.
         invalidate();
-        if(strength)layer->SetStrength(next);
+        if(folder){
+            auto* previous=static_cast<FieldLayer*>(root->GetLast());
+            auto* added=FieldLayer::Alloc(FLfolder);
+            if(!added)return Status::failed;
+            if(list->InsertLayer(added,nullptr,previous)==maxon::FAILED){
+                FieldLayer::Free(added);return Status::failed;
+            }
+            if(root->GetLast()!=added||!snapshot(desired,expected)||!appended_folder(original,expected,FLfolder,DA_NIL))return Status::failed;
+        }else if(blend)layer->SetBlendingMode(static_cast<Int32>(next));
+        else if(strength)layer->SetStrength(next);
         else layer->SetChannelFlag(channel,state);
         GeData unchanged;
         if(!snapshot(desired,actual)||actual!=expected||!e->node->GetParameter(id,unchanged,DESCFLAGS_GET::NONE)||

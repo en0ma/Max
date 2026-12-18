@@ -108,6 +108,7 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 
 ### Field trees, constraint targets, graph IDs and cache discovery
 
+- [x] Set nine symbolic blend modes on existing layers and append a folder to the root of an empty or populated list. Both writes compare the full prior projection and read back the published tree, with a maximum of 128 resulting layers. Offline coverage: `tests/native/field_tree_test.cpp` and `tests/cinema4d/test_native_extensions.py`. Licensed save/reopen remains pending.
 - [x] Edit field-layer strength and enable, value, or color channel flags using a complete prior page of up to 128 layers. Verify the projected tree after publication. Licensed runtime verification is pending.
 - [x] **Procedural scenes**. Inspect the visible object FieldList by depth-first pages, including child and mask branches, flags, strength, blend mode and scoped linked objects. Compare the projected authored field trees on reopen; include direct object field links in dependency and deletion checks. Unreviewed secondary data blocks dependency-sensitive edits; only its type is exposed during inspection.
 - [x] **Rigging**. Recognize the public Constraint tag and extend the existing parameter binding with a prior-value guarded edit of a visible, existing single-level object link slot. Check owner scope and dependency cycles, preserve the stored alias-link membership, and compare constraint links on reopen. Dynamic target slot creation, grouping and constraint-specific evaluation remain open.
@@ -124,7 +125,7 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 4. [ ] **Camera and lighting**. Extend renderer-specific custom codecs as public contracts become available.
 5. [ ] **Modeling**. Verify the [remaining command families](public-sdk-parity.md#modeling-command-review) and topology-changing attribute remaps. Spline patches preserve array sizes.
 6. [ ] **Materials and nodes**. Resolve additional graph resource values and asset repositories beyond typed identifier defaults. Verify rollback and persistence for additional graph families.
-7. [ ] **Procedural scenes and rigging**. Handle field-layer creation, blend modes and structural edits, constraint target slot allocation and evaluated behavior, computed bind/rest authoring, large weight maps, automatic normalization if supported by a reviewed SDK contract, and joint remapping across topology changes.
+7. [ ] **Procedural scenes and rigging**. Handle other field-layer types, nested insertion, reordering and removal, constraint target slot allocation and evaluated behavior, computed bind/rest authoring, large weight maps, automatic normalization if supported by a reviewed SDK contract, and joint remapping across topology changes.
 8. [ ] **Simulation**. Extend public cache and time evaluation contracts beyond hierarchy/geometry inspection and the existing rigid-body path. Keep authored state separate from evaluated snapshots.
 9. [ ] **Rendering and delivery**. Extend output edits to additional nested group types, folder creation and existing passes with ownership and dependency checks. Resolve asset references to scoped document resources and verify rendered output paths.
 10. [ ] **Persistence**. Extend reopen checks to newly supported custom types and verify interrupted native saves across processes.

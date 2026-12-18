@@ -21,6 +21,11 @@
 #endif
 #include "lib_ca.h"
 #include "customgui_field.h"
+#if __has_include("description/flbase.h")
+#include "description/flbase.h"
+#else
+#include "c4dplugin/description/flbase.h"
+#endif
 #include "c4d_fielddata.h"
 #include "omni_field_tree.h"
 #include "omni_constraint_targets.h"
@@ -77,10 +82,10 @@ inline bool field_values(const GeData& data,const BaseDocument* doc,auto resolve
     if(data.GetType()!=CUSTOMDATATYPE_FIELDLIST||!doc)return false;
     const auto* fields=data.GetCustomDataType<FieldList>();
     if(!fields)return false;
-    auto first=[](GeListHead* h)->FieldLayer*{
-        return h?static_cast<FieldLayer*>(h->GetFirst()):nullptr;
+    auto first=[](const GeListHead* h)->const FieldLayer*{
+        return h?static_cast<const FieldLayer*>(h->GetFirst()):nullptr;
     };
-    return field_tree<FieldList,FieldLayer>(*fields,first,doc,resolve,out,strict,DA_NIL);
+    return field_tree<FieldList,const FieldLayer>(*fields,first,doc,resolve,out,strict,DA_NIL);
 }
 template<class Resolve>
 bool constraint_links(const BaseTag* tag,const BaseDocument* doc,Resolve resolve,std::vector<std::pair<Int32,unsigned>>& out){
@@ -774,7 +779,8 @@ public:
             if(structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
             return parameters.read_fields(scope,r,out);
         }
-        if(method==Method::set_field_strength||method==Method::set_field_channel){
+        if(method==Method::set_field_strength||method==Method::set_field_channel||
+           method==Method::set_field_blend||method==Method::append_field_folder){
             if(evaluated()||cache_changed||structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
             const auto status=parameters.edit_field(scope,r,method,out,[&]{ready=false;graphs.invalidate();tags.invalidate();nested.invalidate();});
             if(status==Status::ok)ready=true;

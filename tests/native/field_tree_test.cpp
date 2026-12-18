@@ -22,7 +22,8 @@ struct Layer {
 };
 struct List {
     Layer* first;
-    Layer* GetLayersRoot()const{return first;}
+    int GetCount()const{return first?1:0;}
+    Layer* GetLayersRootConst()const{return first;}
     int GetFlags()const{return 2;}
 };
 int main(){
@@ -40,6 +41,16 @@ int main(){
     assert(!field_edit_prior(tree,edited,2)&&!field_patch(edited,2,7,.25));
     assert(field_patch(edited,1,6,0)&&edited[18]==0);
     assert(!field_edit_prior(tree,tree,4)&&!field_patch(edited,-1,6,0));
+    auto blended=tree;
+    assert(field_patch(blended,2,8,4));
+    for(size_t i=0;i<tree.size();++i)assert(blended[i]==(i==31?4:tree[i]));
+    assert(!field_edit_prior(blended,tree,2));
+    auto appended=tree;
+    appended.insert(appended.end(),{-1,0,2,101,0,0,3,1,0,0,0});
+    assert(appended_folder(tree,appended,101,0));
+    appended[31]=7;assert(!appended_folder(tree,appended,101,0));
+    appended[31]=tree[31];appended[tree.size()+2]=1;assert(!appended_folder(tree,appended,101,0));
+    assert(appended_folder({2},{2,-1,0,0,101,0,0,3,1,0,0,0},101,0));
     child.target=nullptr;child.secondary=3;
     assert(collect()&&!collect(true));child.secondary=0;child.target=&target;
     target=0;assert(!collect());target=4;

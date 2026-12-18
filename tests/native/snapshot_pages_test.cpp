@@ -45,7 +45,8 @@ struct Layer {
 };
 struct List {
     Layer* first;
-    Layer* GetLayersRoot()const{return first;}
+    int GetCount()const{return first?1:0;}
+    Layer* GetLayersRootConst()const{return first;}
     int GetFlags()const{return 2;}
 };
 void field_tree_test(){
