@@ -9,6 +9,7 @@
 #include "c4d_base/description/ckpla.h"
 #endif
 #include "omni_snapshot_pages.h"
+#include "omni_pla_upload.h"
 #include "omni_pla_keys.h"
 #include "omni_native_artifacts.h"
 #include "omni_cinema_parameters.h"
@@ -304,7 +305,7 @@ struct Observation {
     bool collect(BaseDocument* doc,const Scope& scope){
         rows.clear();std::size_t budget=mesh_topology::observation_limit;
         std::size_t key_budget=8192;
-        std::size_t data_budget=65536;
+        std::size_t data_budget=1048576;
         auto resolve=[&](const BaseList2D* p){return scope.identity(p);};
         auto observe_data=[&](const CKey* key,std::vector<double>& tokens){
             gedata_observation::Snapshot snapshot;
@@ -430,6 +431,7 @@ class Owner {
     TagOwner tags;
     NestedLists nested;
     modeling::Owner modeling_owner;
+    PlaUpload pla_upload;
     modeling::MeshUpload upload;
     bool cache_changed=false;
     bool ready=false;
@@ -551,6 +553,8 @@ public:
     Status invoke(const typed_wire::Request& r,Result& out){
         if(!GeIsMainThread()||!ready||saved||!modeling_owner.valid())return Status::failed;
         const auto* policy=find(r.identity());
+        if(pla_upload.pending()&&(!policy||(policy->method!=Method::track_move_key&&policy->method!=Method::track_delete_key)||
+           r.count<3)){pla_upload.reset();return Status::invalid_arguments;}
         if(upload.pending()&&(!policy||(policy->method!=Method::alloc_polygon&&policy->method!=Method::resize_polygon))){
             upload.reset();
             return Status::invalid_arguments;
@@ -643,8 +647,16 @@ public:
         if(!nested.track_scope(scope,tags,method,r.receiver))return Status::invalid_receiver;
         if(method==Method::track_add_key||method==Method::track_set_key||method==Method::track_move_key||method==Method::track_delete_key){
             if(evaluated()||cache_changed||structure.pending()||tags.pending())return Status::invalid_arguments;
+            native_call::RealBuffer assembled;
+            if((method==Method::track_move_key||method==Method::track_delete_key)&&r.count>=3){
+                const auto state=pla_upload.accept(r,method==Method::track_move_key,assembled);
+                if(state==PlaUpload::State::rejected)return Status::invalid_arguments;
+                if(state==PlaUpload::State::pending){
+                    out=std::array<Int32,1>{static_cast<Int32>(r.sequence)};return Status::ok;
+                }
+            }
             tags.invalidate();
-            const auto status=nested.edit_key(scope,r,out,graphs,method);
+            const auto status=nested.edit_key(scope,r,out,graphs,method,assembled);
             // Do not publish a document if a key edit could not be verified.
             if(status==Status::failed)ready=false;
             return status;
@@ -718,18 +730,19 @@ public:
            method==Method::graph_get_bool||method==Method::graph_get_int32||method==Method::graph_get_string||
            method==Method::graph_get_vector||method==Method::graph_get_color||method==Method::graph_get_matrix||
            method==Method::graph_get_real||method==Method::graph_child_at||method==Method::graph_connectable||
-           method==Method::graph_wires||method==Method::graph_asset_at){
+           method==Method::graph_node_asset_at||method==Method::graph_parent||method==Method::graph_wires||method==Method::graph_asset_at){
             const auto status=graphs.invoke(scope,method,r,out);
             if(graph_write&&status==Status::failed)ready=false;
             return status;
         }
-        if(method==Method::first_multipass||method==Method::next_multipass||method==Method::active_render_data||method==Method::first_video_post||method==Method::next_video_post){
+        if(method==Method::multipass_child||method==Method::first_multipass||method==Method::next_multipass||method==Method::active_render_data||method==Method::first_video_post||method==Method::next_video_post){
             const bool active=method==Method::active_render_data;
             if(r.count||structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
             if(active?r.receiver!=document_receiver:(!r.receiver||parameters.render.settings(r.receiver)!=(method==Method::first_video_post||method==Method::first_multipass)))
                 return Status::invalid_receiver;
             unsigned id=0;
-            if(!parameters.render.issue(doc,active?0:r.receiver,id,method==Method::first_multipass||method==Method::next_multipass))return Status::invalid_receiver;
+            if(!parameters.render.issue(doc,active?0:r.receiver,id,method==Method::first_multipass||method==Method::next_multipass||method==Method::multipass_child,
+                                        nullptr,-1,false,method==Method::multipass_child))return Status::invalid_receiver;
             out=ResourceValue{id};return Status::ok;
         }
         if(method==Method::take_render_data||method==Method::effective_take_render_data){
@@ -903,6 +916,57 @@ public:
         }
         auto* object=e->object;
         if(!object)return Status::invalid_receiver;
+        if(method==Method::camera_projection||method==Method::camera_zoom||
+           method==Method::camera_offset||method==Method::camera_aperture){
+            if(object->GetType()!=Ocamera)return Status::invalid_receiver;
+            if(r.count)return Status::invalid_arguments;
+            const auto* cam=static_cast<const CameraObject*>(object);
+            if(method==Method::camera_projection)out=std::array<Int32,1>{cam->GetProjection()};
+            else if(method==Method::camera_offset){
+                const auto v=copied(cam->GetOffset());
+                for(auto x:v)if(!std::isfinite(x))return Status::failed;
+                out=v;
+            }else{
+                const double x=method==Method::camera_zoom?cam->GetZoom():cam->GetAperture();
+                if(!std::isfinite(x))return Status::failed;
+                out=std::array<double,1>{x};
+            }
+            return Status::ok;
+        }
+        if(method==Method::set_instance_matrix){
+            if(object->GetType()!=Oinstance)return Status::invalid_receiver;
+            if(evaluated()||cache_changed||object->GetFirstCTrack()||r.count!=2||!valid_arg<Int32>(r.arguments[0])||
+               !valid_arg<native_call::RealBuffer>(r.arguments[1]))return Status::invalid_arguments;
+            auto* inst=static_cast<InstanceObject*>(object);
+            const auto index=std::get<Int32>(r.arguments[0]);
+            const auto& values=std::get<native_call::RealBuffer>(r.arguments[1]).values;
+            if(values.size()!=24)return Status::invalid_arguments;
+            native_call::MatrixValue prior{},v{};
+            std::copy_n(values.begin(),12,prior.begin());
+            std::copy_n(values.begin()+12,12,v.begin());
+            const auto count=inst->GetInstanceCount();
+            std::size_t budget=mesh_topology::observation_limit;
+            std::vector<double> expected,actual;
+            if(!inst->IsMultiInstance()||!observe_matrices(inst->GetInstanceMatrices(),count,budget,expected)||
+               !patch_matrix(expected,index,prior,v))return Status::invalid_arguments;
+            Matrix m;m.off=Vector(v[0],v[1],v[2]);
+            m.sqmat.v1=Vector(v[3],v[4],v[5]);m.sqmat.v2=Vector(v[6],v[7],v[8]);m.sqmat.v3=Vector(v[9],v[10],v[11]);
+            graphs.invalidate();tags.invalidate();nested.invalidate();ready=false;
+            budget=mesh_topology::observation_limit;
+            Scope live;
+            if(inst->SetInstanceMatrix(index,m)==maxon::FAILED||!inst->Message(MSG_UPDATE)||
+               !live.collect(doc,&scope)||!scope.same_members(live)||inst->GetInstanceCount()!=count||
+               !observe_matrices(inst->GetInstanceMatrices(),count,budget,actual)||actual!=expected)return Status::failed;
+            ready=true;out=true;return Status::ok;
+        }
+        if(method==Method::instance_colors){
+            if(object->GetType()!=Oinstance)return Status::invalid_receiver;
+            if(r.count!=2||!valid_arg<Int32>(r.arguments[0])||!valid_arg<Int32>(r.arguments[1]))return Status::invalid_arguments;
+            native_call::RealBuffer buffer;
+            if(!color_page(static_cast<const InstanceObject*>(object)->GetInstanceColors(),std::get<Int32>(r.arguments[0]),
+                           std::get<Int32>(r.arguments[1]),buffer))return Status::invalid_arguments;
+            out=std::move(buffer);return Status::ok;
+        }
         if(method==Method::instance_reference||method==Method::instance_count||method==Method::instance_multi||
            method==Method::instance_matrix_slice||method==Method::instance_deformed_slice||
            method==Method::instance_original_slice||method==Method::instance_local_slice){
@@ -926,12 +990,19 @@ public:
         }
         if(method==Method::cache_points||method==Method::deform_cache_points){
             if(!evaluated()||evaluation_fps!=doc->GetFps()||!near(doc->GetTime().Get(),BaseTime(evaluated_frame,evaluation_fps).Get())||
-               r.count!=2||!valid_arg<Int32>(r.arguments[0])||!valid_arg<Int32>(r.arguments[1]))return Status::invalid_arguments;
+               (r.count!=2&&(r.count!=3||!valid_arg<bool>(r.arguments[2])||!std::get<bool>(r.arguments[2])))||
+               !valid_arg<Int32>(r.arguments[0])||!valid_arg<Int32>(r.arguments[1]))return Status::invalid_arguments;
             const auto start=std::get<Int32>(r.arguments[0]),size=std::get<Int32>(r.arguments[1]);
             if(start<0||size<1||size>454)return Status::invalid_arguments;
             const auto* cache=method==Method::cache_points?object->GetCache():object->GetDeformCache();
             if(!cache){out=VoidValue{};return Status::ok;}
             if(!cache->IsInstanceOf(Opoint)||cache==object)return Status::invalid_receiver;
+            if(r.count==3){
+                native_call::IndexBuffer faces;
+                if(!cache->IsInstanceOf(Opolygon)||!cache_faces(static_cast<const PolygonObject*>(cache),evaluated_frame,
+                     evaluation_fps,start,size,faces))return Status::invalid_arguments;
+                out=std::move(faces);return Status::ok;
+            }
             native_call::RealBuffer buffer;
             if(!cache_page(static_cast<const PointObject*>(cache),evaluated_frame,evaluation_fps,start,size,buffer))return Status::invalid_arguments;
             out=std::move(buffer);return Status::ok;

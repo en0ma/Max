@@ -1,4 +1,7 @@
 EXTRA={
+    "spline_equallength":"MCOMMAND_SPLINE_EQUALLENGTH",
+    "spline_equaldirection":"MCOMMAND_SPLINE_EQUALDIRECTION",
+    "spline_softinterpolation":"MCOMMAND_SPLINE_SOFTINTERPOLATION",
     "spline_reverse":"MCOMMAND_SPLINE_REVERSE",
     "spline_moveup":"MCOMMAND_SPLINE_MOVEUP",
     "spline_movedown":"MCOMMAND_SPLINE_MOVEDOWN",

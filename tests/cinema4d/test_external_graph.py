@@ -16,6 +16,7 @@ class Worker:
             "graph_get_color":[1.,0.,0.],"graph_set_color":[True],
             "graph_get_vector":[1.,2.,3.],"graph_set_vector":[True],
             "graph_get_matrix":list(map(float,range(12))),"graph_set_matrix":[True],
+            "graph_parent":[ResourceArgument(0x80000002)],"graph_node_asset_at":["net.test"],
             "graph_disconnect":[]}[method]
 
 class ExternalGraphTest(unittest.TestCase):
@@ -28,6 +29,9 @@ class ExternalGraphTest(unittest.TestCase):
         self.assertEqual(graph,worker.namespace+":g2147483649")
         root=call("graph_root",graph,[])
         child=call("graph_child_at",root,[0])
+        self.assertEqual(call("graph_parent",child,[]),root)
+        self.assertEqual(call("graph_node_asset_at",child,[0]),"net.test")
+        with self.assertRaises(ValueError):call("graph_node_asset_at",child,[-1])
         self.assertEqual(call("graph_get_real",child,[]),0.25)
         self.assertTrue(call("graph_set_real",child,[1]))
         self.assertEqual(worker.last[2],[1.0])

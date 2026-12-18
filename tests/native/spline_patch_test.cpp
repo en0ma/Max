@@ -5,6 +5,17 @@ int main(){
     using namespace omni::external::modeling;
     std::vector<double> knots={3,1,3,0,0, 0,0,0, 1,0,0, 2,0,0, 3,0,
         -1,0,0,1,0,0, -2,0,0,2,0,0, -3,0,0,3,0,0};
+    assert(check_handles(knots,knots,TangentRule::direction));
+    assert(check_handles(knots,knots,TangentRule::length));
+    auto changed=knots;
+    changed[25]=5;
+    assert(!check_handles(knots,changed,TangentRule::length));
+    assert(check_handles(knots,changed,TangentRule::direction));
+    changed[26]=1;
+    assert(!check_handles(knots,changed,TangentRule::direction));
+    assert(!check_handles(knots,changed,TangentRule::soft));
+    changed=knots;changed[5]=7;
+    assert(!check_handles(knots,changed,TangentRule::length));
     auto original=knots;
     assert(remap_knots(knots,KnotOrder::reverse)&&knots[5]==2&&knots[16]==3&&knots[19]==-3);
     assert(remap_knots(knots,KnotOrder::reverse)&&knots==original);

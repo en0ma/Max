@@ -2,7 +2,8 @@
 #include <cassert>
 
 enum {Ospline=1,Ocamera,Oinstance,Oline,Mmaterial};
-struct GeListNode {};
+struct C4DAtom {};
+struct GeListNode : C4DAtom {};
 struct BaseList2D : GeListNode {};
 struct BaseMaterial : BaseList2D {int type=0;int GetType()const{return type;}};
 struct Material:BaseMaterial {Material(){type=Mmaterial;}};
@@ -20,7 +21,7 @@ struct CameraObject : BaseObject {CameraObject(){type=Ocamera;}};
 
 namespace ob_discovered {
 using namespace omni::native_call;
-using Receivers=std::variant<const Material*,const CameraObject*,const SplineObject*,const InstanceObject*,const GeListNode*>;
+using Receivers=std::variant<const C4DAtom*,const Material*,const CameraObject*,const SplineObject*,const InstanceObject*,const GeListNode*>;
 inline Status invoke(std::string_view,const Receivers& receiver,std::span<const Scalar>,Result& out){
     out=std::array<std::int32_t,1>{std::holds_alternative<const CameraObject*>(receiver)?1:2};
     return Status::ok;
@@ -65,6 +66,9 @@ int main(){
     policy.receiver=Receiver::instance;
     assert(read(&instance,false)==Status::ok);
     assert(read(&camera,false)==Status::invalid_receiver);
+    policy.receiver=Receiver::atom;
+    assert(read(&camera,false)==Status::ok);
+    assert(invoke_discovered_read(policy,request,nullptr,&other,false,false,nullptr,result)==Status::ok);
     policy.receiver=Receiver::list_member;
     assert(read(&camera,false)==Status::ok);
     assert(read(nullptr,false)==Status::invalid_receiver);

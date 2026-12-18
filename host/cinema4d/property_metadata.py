@@ -16,18 +16,20 @@ def decode_metadata(path,result):
         if v not in (0.,1.):raise RuntimeError("property metadata flag")
         return bool(v)
     version,dtype,enabled=values[:3]
-    if version!=1 or integer(dtype)!=int(path.split("/")[-1].split(":")[1]):
+    if version not in (1,2) or integer(dtype)!=int(path.split("/")[-1].split(":")[1]):
         raise RuntimeError("property metadata identity")
     row={"path":path,"dtype":int(dtype),"enabled":flag(enabled)}
     i=3
-    for field in ("unit","animation","editable","minimum_exclusive","maximum_exclusive","minimum","maximum","step"):
+    fields=("unit","animation","editable","minimum_exclusive","maximum_exclusive","minimum","maximum","step")
+    if version==2:fields+=("slider_minimum","slider_maximum","default")
+    for field in fields:
         if i>=len(values):raise RuntimeError("missing property metadata")
         width=integer(values[i])
         i+=1
         if width not in (0,1,3) or i+width>=len(values):raise RuntimeError("property metadata width")
         if width==0:row[field]=None
         elif width==3:
-            if field not in ("minimum","maximum","step"):raise RuntimeError("unexpected vector metadata")
+            if field not in ("minimum","maximum","step","slider_minimum","slider_maximum","default"):raise RuntimeError("unexpected vector metadata")
             row[field]=list(values[i:i+3])
         elif field in ("unit","animation"):row[field]=integer(values[i])
         elif field in ("editable","minimum_exclusive","maximum_exclusive"):row[field]=flag(values[i])

@@ -64,17 +64,32 @@ These checks use offline fixtures. Native SDK linkage and installed runtime beha
 9. [x] **Rendering**. Traverse top-level multipass siblings and publish separate manifests for authored, cached and evaluated outputs. [Render resources](../tests/native/render_resources_test.cpp) and [cache tests](../tests/cinema4d/test_external_simulation_cache.py).
 10. [x] **Persistence**. Verify authored artifact manifests on resume. Compare instance targets and multi-instance matrices on reopen. [Isolation tests](../tests/cinema4d/test_external_jobs.py) and [matrix tests](../tests/native/snapshot_pages_test.cpp).
 
+### Large key edits, spline constraints and resource traversal
+
+1. [x] **Metadata**. Read numeric and vector defaults and slider bounds with a versioned decoder. [Projection tests](../tests/native/property_metadata_test.cpp).
+2. [x] **SDK bindings**. Resolve reviewed C4DAtom reads through live objects and materials. Exclude generic atom pointer returns from automatic membership resolution. [Receiver tests](../tests/native/generated_receiver_test.cpp).
+3. [x] **Animation**. Move and delete large PLA keys with ordered upload, exact preconditions and verified readback. [Staging](../tests/native/pla_upload_test.cpp), [curve](../tests/native/curve_observation_test.cpp) and [wire tests](../tests/cinema4d/test_native_extensions.py).
+4. [x] **Cameras**. Read projection, zoom, offset and aperture directly on camera receivers. [Wire tests](../tests/cinema4d/test_native_extensions.py).
+5. [x] **Modeling**. Add three spline interpolation policies with geometry and tangent constraint checks. [Handle tests](../tests/native/spline_patch_test.cpp).
+6. [x] **Graphs**. Resolve node parents and enumerate asset IDs on a selected node. [Graph tests](../tests/cinema4d/test_external_graph.py).
+7. [x] **Procedural**. Read instance colors and edit one multi-instance global matrix with an exact prior value. [Matrix tests](../tests/native/snapshot_pages_test.cpp).
+8. [x] **Simulation**. Page polygon connectivity on evaluated point caches and deformation caches. [Cache tests](../tests/native/snapshot_pages_test.cpp).
+9. [x] **Rendering**. Traverse nested multipass children and siblings. Revalidate the full parent chain on reopen. [Render tests](../tests/native/render_resources_test.cpp).
+10. [x] **Recovery**. Bind pending stages to the plan, source and previous checkpoint. Recheck the committed chain before advancing. [Interrupted external job tests](../tests/cinema4d/test_external_jobs.py).
+
+The [projection limits](public-sdk-parity.md#additional-native-projections) supersede earlier batch limits. The checks above are offline. The native SDK build and licensed runtime results remain separate evidence.
+
 ## Open work in priority order
 
 1. [ ] **Property metadata**. Additional plugin cycle payloads need evidence for their meaning. Unknown payloads remain opaque.
 2. [ ] **Shared bindings**. Run the ranked report against the private SDK archive and corresponding object and link receipts. Review remaining receiver, argument, compound result and array families individually. Synthetic fixture coverage cannot establish installed SDK linkage.
-3. [ ] **Animation**. Extend observation to other custom data keys, editing beyond the single-key PLA limit and tracks exceeding the aggregate observation budget. Current typed edits reject unsupported curves as a whole.
+3. [ ] **Animation**. Extend observation to other custom data keys, PLA beyond the staged key size and tracks exceeding the aggregate observation budget. Current typed edits reject unsupported curves as a whole.
 4. [ ] **Camera and lighting**. Extend renderer-specific custom codecs as public contracts become available.
 5. [ ] **Modeling**. Verify the [remaining command families](public-sdk-parity.md#modeling-command-review) and topology-changing attribute remaps. Spline patches preserve array sizes.
 6. [ ] **Materials and nodes**. Extend graph asset and resource value codecs, asset discovery and multi-wire editing. Verify rollback and persistence for additional graph families.
-7. [ ] **Procedural scenes and rigging**. Generalize dependency traversal to effector and field lists, writable instance arrays, joints, weights and constraints. Test invalid cycles, shared references and remapping.
+7. [ ] **Procedural scenes and rigging**. Generalize dependency traversal to effector and field lists, instance array resizing and color edits, joints, weights and constraints. Test invalid cycles, shared references and remapping.
 8. [ ] **Simulation**. Extend public cache and time evaluation contracts beyond the existing rigid-body path. Keep authored state separate from evaluated snapshots.
-9. [ ] **Rendering and delivery**. Extend multipass traversal to nested groups and output creation. Resolve asset references to scoped document resources and verify rendered output paths.
+9. [ ] **Rendering and delivery**. Add multipass output creation and removal. Resolve asset references to scoped document resources and verify rendered output paths.
 10. [ ] **Persistence**. Expand checkpoint and reopen observation for new nested values and resource links. Test staged recovery after partial writes and multi-document isolation.
 
 For each change, update the relevant row with its exact scope and test path. Split partially finished rows. Report missing public contracts separately. The SDK coverage summary measures evidence and outstanding work, never a percentage of creative parity.

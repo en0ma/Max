@@ -27,6 +27,25 @@ bool safe_reference(const Entries& entries,unsigned owner,unsigned target,Target
     return true;
 }
 template<class Array>
+bool color_page(const Array* array,int offset,int size,native_call::RealBuffer& out){
+    if(!array||offset<0||size<1||size>1365||offset>array->GetCount()||size>array->GetCount()-offset)return false;
+    out.values.clear();
+    for(int i=0;i<size;++i){
+        const auto& c=(*array)[offset+i];
+        for(double x:{c.r,c.g,c.b})out.values.push_back(x);
+    }
+    return native_call::valid_buffer(out);
+}
+inline bool patch_matrix(std::vector<double>& values,int index,const native_call::MatrixValue& prior,
+                         const native_call::MatrixValue& replacement){
+    if(values.size()%12||index<0||static_cast<std::size_t>(index)>=values.size()/12||prior==replacement)return false;
+    auto begin=values.begin()+12*index;
+    if(!std::equal(prior.begin(),prior.end(),begin))return false;
+    for(double v:replacement)if(!std::isfinite(v)||std::abs(v)>1e12)return false;
+    std::copy(replacement.begin(),replacement.end(),begin);
+    return true;
+}
+template<class Array>
 bool matrix_page(const Array* array,int offset,int size,native_call::RealBuffer& out){
     if(!array||offset<0||size<1||size>341||offset>array->GetCount()||size>array->GetCount()-offset)return false;
     out.values.clear();
@@ -52,7 +71,7 @@ bool observe_matrices(const Array* array,std::size_t count,std::size_t& budget,s
 }
 inline bool pla_page(const std::vector<double>& data,double n,double d,int start,int size,native_call::RealBuffer& out){
     if(data.size()<6||data[0]!=-9||!native_call::valid_time({n,d})||start<0||size<1||size>454||
-       !(data[1]>=1&&data[1]<=21844)||data[1]!=static_cast<int>(data[1])||(data[2]!=0&&data[2]!=data[1]))return false;
+       !(data[1]>=1&&data[1]<=87380)||data[1]!=static_cast<int>(data[1])||(data[2]!=0&&data[2]!=data[1]))return false;
     const int total=static_cast<int>(data[1]);
     const bool handles=data[2]!=0;
     if(start>total||data.size()!=3u+total*(handles?9u:3u))return false;
@@ -65,6 +84,22 @@ inline bool pla_page(const std::vector<double>& data,double n,double d,int start
         out.values.insert(out.values.end(),pairs+6*start,pairs+6*(start+count));
     }
     return native_call::valid_buffer(out);
+}
+template<class Mesh>
+bool cache_faces(const Mesh* mesh,int frame,int fps,int start,int size,native_call::IndexBuffer& out){
+    if(!mesh||frame<0||frame>240||fps<1||fps>240||start<0||size<1||size>454)return false;
+    const auto total=mesh->GetPolygonCount(),points=mesh->GetPointCount();
+    const auto* faces=mesh->GetPolygonR();
+    if(start>total||points<0||(total&&!faces))return false;
+    out.values={frame,fps,total,start,points};
+    for(int i=0;i<std::min(size,total-start);++i){
+        const auto& face=faces[start+i];
+        for(auto index:{face.a,face.b,face.c,face.d}){
+            if(index<0||index>=points)return false;
+            out.values.push_back(index);
+        }
+    }
+    return true;
 }
 template<class Points>
 bool cache_page(const Points* points,int frame,int fps,int start,int size,native_call::RealBuffer& out){

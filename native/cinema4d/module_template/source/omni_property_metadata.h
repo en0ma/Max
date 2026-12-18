@@ -12,9 +12,9 @@ static Status property_metadata(BaseList2D* node,const std::string& path,Result&
     if(!node->GetParameter(id,value,DESCFLAGS_GET::NONE))return Status::failed;
     native_call::RealBuffer buffer;
     auto& data=buffer.values;
-    data={1.,static_cast<double>(dtype),node->GetEnabling(id,value,DESCFLAGS_ENABLE::NONE,&info)?1.:0.};
+    data={2.,static_cast<double>(dtype),node->GetEnabling(id,value,DESCFLAGS_ENABLE::NONE,&info)?1.:0.};
     // Each optional value carries its width, including absent and vector data.
-    for(Int32 key:{DESC_UNIT,DESC_ANIMATE,DESC_EDITABLE,DESC_MINEX,DESC_MAXEX,DESC_MIN,DESC_MAX,DESC_STEP}){
+    for(Int32 key:{DESC_UNIT,DESC_ANIMATE,DESC_EDITABLE,DESC_MINEX,DESC_MAXEX,DESC_MIN,DESC_MAX,DESC_STEP,DESC_SLIDERMIN,DESC_SLIDERMAX,DESC_DEFAULT}){
         const auto* entry=info.GetDataPointer(key);
         if(!entry){data.push_back(0.);continue;}
         if(entry->GetType()==DA_LONG){
@@ -26,7 +26,8 @@ static Status property_metadata(BaseList2D* node,const std::string& path,Result&
         }else if(entry->GetType()==DA_VECTOR){
             const auto vector=entry->GetVector();
             data.insert(data.end(),{3.,vector.x,vector.y,vector.z});
-        }else return Status::failed;
+        }else if(key==DESC_DEFAULT)data.push_back(0.);
+        else return Status::failed;
     }
     const auto* choices=info.GetDataPointer(DESC_CYCLE);
     if(!choices)data.push_back(-1.);

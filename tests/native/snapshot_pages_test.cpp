@@ -38,8 +38,31 @@ int main(){
     assert(graph_scalar(Node{1},false,true,v)&&v==0);
     assert(!graph_scalar(Node{0},0,1,v));
     assert(!graph_scalar(Node{-1},false,true,v));
+    struct Colors {
+        struct Color {double r,g,b;};
+        Color operator[](int i)const{return {double(i),0,1};}
+        int GetCount()const{return 2;}
+    } colors;
+    omni::native_call::MatrixValue a{},b{};
+    b[0]=5.;
+    std::vector<double> matrices(24);
+    assert(patch_matrix(matrices,1,a,b)&&matrices[0]==0&&matrices[12]==5);
+    assert(!patch_matrix(matrices,1,a,b)&&!patch_matrix(matrices,2,a,b));
+    assert(!patch_matrix(matrices,1,b,b));
+    struct Mesh {
+        struct Face {int a,b,c,d;} face{0,1,2,2};
+        int GetPointCount()const{return 3;}
+        int GetPolygonCount()const{return 1;}
+        const Face* GetPolygonR()const{return &face;}
+    } mesh;
+    omni::native_call::IndexBuffer faces;
+    assert(cache_faces(&mesh,1,30,0,454,faces)&&faces.values.size()==9);
+    mesh.face.d=3;
+    assert(!cache_faces(&mesh,1,30,0,454,faces));
     Arrays arrays;
     omni::native_call::RealBuffer out;
+    assert(color_page(&colors,1,1,out)&&out.values==std::vector<double>({1.,0.,1.}));
+    assert(!color_page(&colors,1,2,out));
     assert(matrix_page(&arrays,1,1,out)&&out.values.size()==12);
     assert(!matrix_page(&arrays,1,2,out));
     assert(cache_page(&arrays,0,24,0,454,out)&&out.values.size()==8);
@@ -58,6 +81,9 @@ int main(){
     assert(pla_page(data,2,24,1999,454,out)&&out.values.size()==14&&out.values[5]==9&&out.values.back()==7);
     assert(pla_page(data,2,24,0,454,out)&&out.values.size()==4091);
     assert(!pla_page(data,2,24,0,455,out));
+    data={-9,87380,0};
+    data.resize(262143,1.);
+    assert(pla_page(data,2,24,87379,454,out)&&out.values.size()==8);
     data.pop_back();
     assert(!pla_page(data,2,24,0,1,out));
 }

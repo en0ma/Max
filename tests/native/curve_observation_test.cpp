@@ -181,5 +181,9 @@ int main(){
     assert(!patch.locate(a,original));
     a.keys[0].data[1]=1362;
     a.keys[0].data.resize(4089,0.25);
+    original.values.resize(4091,0.25);original.values[2]=1362;original.values[4087]=0.25;
+    assert(patch.locate(a,original));
+    original.values.back()=0.75;
+    assert(!patch.locate(a,original));
     assert(!page(a,0,1,values));
 }

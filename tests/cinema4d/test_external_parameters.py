@@ -114,6 +114,9 @@ class MetadataTests(unittest.TestCase):
             return decode_metadata("1:23:0",[RealBufferArgument(tuple(map(float,values)))])
         data=[1,23,0,0,0,0,0,0,3,1,2,3,0,0,-1]
         self.assertEqual(decode(data)["minimum"],[1,2,3])
+        extended=decode([2,*data[1:-1],1,-5,1,10,3,1,2,3,-1])
+        self.assertEqual(extended["default"],[1,2,3])
+        self.assertEqual((extended["slider_minimum"],extended["slider_maximum"]),(-5,10))
         self.assertIsNone(decode(data)["cycle_ids"])
         for bad in (data[:-1],data+[1],[2]+data[1:],[1,19]+data[2:],data[:-1]+[2,4,4],
                     data[:-1]+[1,1.5],data[:8]+[2]+data[9:],data[:9]+[float("nan")]+data[10:]):

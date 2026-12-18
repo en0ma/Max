@@ -31,8 +31,7 @@ PENDING_CONTRACTS={
         ("SPLINE_ADDPOINT","SPLINE_BREAKSEGMENT","SPLINE_CREATEOUTLINE","SPLINE_JOINSEGMENT",
          "SPLINE_REORDER"),
     "verify selected knot interpolation, tangent constraints and projection space":
-        ("SPLINE_EQUALDIRECTION","SPLINE_EQUALLENGTH",
-         "SPLINE_LINEUP","SPLINE_PROJECT","SPLINE_SOFTINTERPOLATION"),
+        ("SPLINE_LINEUP","SPLINE_PROJECT"),
 }
 COMMAND_GAPS={"MCOMMAND_"+suffix:reason for reason,names in PENDING_CONTRACTS.items() for suffix in names}
 

@@ -149,13 +149,21 @@ struct Replacement {
         Key original;
         if(prior.category==CTRACK_CATEGORY_DATA){
             const auto& v=expected.values;
-            if(v.size()<4||v.size()>(prior.plugin?native_call::bulk_limit-6:2048)||!native_call::valid_time({v[0],v[1]}))return false;
+            if(v.size()<4||v.size()>(prior.plugin?262146u:2048u)||!native_call::valid_time({v[0],v[1]}))return false;
             original.time=BaseTime(v[0],v[1]);
         }else if(!decode(expected,original))return false;
         index=prior.keys.size();
         for(std::size_t i=0;i<prior.keys.size();++i)if(prior.keys[i].time==original.time){
             if(index!=prior.keys.size())return false;
             index=i;
+        }
+        if(prior.plugin&&expected.values.size()>native_call::bulk_limit-6){
+            if(index>=prior.keys.size())return false;
+            const auto& key=prior.keys[index];
+            const auto& v=expected.values;
+            return key.data_key&&key.data.size()+2==v.size()&&v[3]==-9&&key.data[0]==-9&&key.data[1]==v[2]&&
+                   v[0]==key.time.GetNumerator()&&v[1]==key.time.GetDenominator()&&
+                   std::equal(key.data.begin()+2,key.data.end(),v.begin()+4);
         }
         native_call::RealBuffer current;
         return index<prior.keys.size()&&page(prior,static_cast<Int32>(index),1,current)&&

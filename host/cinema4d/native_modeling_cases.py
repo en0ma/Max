@@ -33,6 +33,9 @@ def cases():
         MDATA_EDGECUT_OFFSET=0.5,MDATA_EDGECUT_SCALE=1.,MDATA_EDGECUT_SUBDIV=2.)
     yield "select all","MCOMMAND_SELECTALL","polygon",[],{}
     yield "clear","MCOMMAND_DESELECTALL","polygon",[1,2],{}
+    yield "spline_equallength","MCOMMAND_SPLINE_EQUALLENGTH","all",[],{}
+    yield "spline_equaldirection","MCOMMAND_SPLINE_EQUALDIRECTION","all",[],{}
+    yield "spline_softinterpolation","MCOMMAND_SPLINE_SOFTINTERPOLATION","all",[],{}
     yield "spline_reverse","MCOMMAND_SPLINE_REVERSE","all",[],{}
     yield "spline_moveup","MCOMMAND_SPLINE_MOVEUP","all",[],{}
     yield "spline_movedown","MCOMMAND_SPLINE_MOVEDOWN","all",[],{}
@@ -130,6 +133,18 @@ def snapshot(call,item,label):
 def verify_case(label,before,after):
     p,f=before
     if label.startswith("spline_"):
+        if label in ("spline_equallength","spline_equaldirection","spline_softinterpolation"):
+            from math import hypot,isclose
+            if p!=after["points"] or f==after["handles"]:raise RuntimeError("spline tangent update "+label)
+            for i in (6,12):
+                left,right=after["handles"][i:i+3],after["handles"][i+3:i+6]
+                a,b=hypot(*left),hypot(*right)
+                if not a or not b:raise RuntimeError("missing tangent")
+                if label=="spline_equallength":
+                    if not isclose(a,b,rel_tol=1e-7):raise RuntimeError("tangent length")
+                elif not isclose(sum(x*y for x,y in zip(left,right)),-a*b,rel_tol=1e-7):
+                    raise RuntimeError("tangent direction")
+            return
         order={"spline_reverse":[3,2,1,0],"spline_moveup":[1,2,3,0],"spline_movedown":[3,0,1,2],
                "spline_hardinterpolation":[0,1,2,3]}[label]
         expected=[v for i in order for v in p[3*i:3*i+3]]
@@ -202,6 +217,9 @@ def run_cases(call,doc):
         if label.startswith("spline_"):
             xyz=[0.,0.,0.,80.,0.,0.,90.,80.,0.,0.,100.,0.]
             handles=[float(v) for i in range(1,5) for v in (-i,0,0,i,0,0)]
+            if label=="spline_equallength":handles[9]=5.
+            if label=="spline_equaldirection":handles[10]=3.
+            if label=="spline_softinterpolation":handles=[0.]*24
             profile=dict(points=xyz,handles=handles,segments=[dict(count=4,closed=False)])
             item=insert(value(call,"alloc_spline",doc,profile,"BEZIER"))
             if command(item,symbol) is not True:raise RuntimeError(label)

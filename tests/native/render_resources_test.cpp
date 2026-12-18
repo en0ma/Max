@@ -2,8 +2,11 @@
 #include <string>
 namespace maxon {using String=std::string;}
 struct BaseDocument;
+constexpr int Zmultipass=1;
 struct BaseList2D {
     BaseDocument* doc=nullptr;
+    BaseList2D* child=nullptr;
+    BaseList2D* GetDown(){return child;}
     int type=1;
     std::string name;
     int GetType(){return type;}
@@ -55,6 +58,17 @@ int main(){
     assert(!leases.issue(&original,first,next,true));
     assert(leases.issue(&original,pass,next,true)&&leases.resolve(&original,next)==&y);
     assert(leases.issue(&original,next,end,true)&&!end);
+    MultipassObject nested,peer,reopened;
+    nested.doc=peer.doc=&original;reopened.doc=&loaded;
+    x.child=&nested;nested.next=&peer;z.child=&reopened;
+    unsigned sub;
+    assert(leases.issue(&original,pass,sub,true,nullptr,-1,false,true));
+    assert(leases.resolve(&original,sub)==&nested&&leases.resolve(&loaded,sub,true)==&reopened);
+    assert(leases.issue(&original,sub,end,true)&&leases.resolve(&original,end)==&peer);
+    nested.child=&x;
+    assert(!leases.issue(&original,sub,end,true,nullptr,-1,false,true));
+    z.child=nullptr;
+    assert(!leases.resolve(&loaded,sub,true));
     z.name="changed";
     assert(!leases.resolve(&loaded,pass,true));
     y.next=&x;

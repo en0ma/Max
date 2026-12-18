@@ -445,6 +445,27 @@ public:
         if(lease.model||!lease.node.IsValid())return Status::invalid_receiver;
         auto node=current.GetNode(lease.node.GetPath(),false);
         if(!node.IsValid()||node!=lease.node)return Status::invalid_receiver;
+        if(method==Method::graph_parent){
+            if(r.count)return Status::invalid_arguments;
+            auto parent=node.GetParent();
+            if(parent==maxon::FAILED)return Status::failed;
+            return issue_node(lease,parent.GetValue(),out);
+        }
+        if(method==Method::graph_node_asset_at){
+            if(r.count!=1||!valid_arg<Int32>(r.arguments[0])||node.GetKind()!=maxon::NODE_KIND::NODE)return Status::invalid_arguments;
+            const auto index=std::get<Int32>(r.arguments[0]);
+            if(index<0||index>=65536)return Status::invalid_arguments;
+            maxon::IdAndVersion asset;
+            Int32 i=0;
+            bool selected=false;
+            auto result=current.GetAllAssetIds(node,[&](const maxon::IdAndVersion& value)->maxon::Result<maxon::Bool>{
+                if(i++!=index)return true;
+                asset=value;selected=true;return false;
+            });
+            if(result==maxon::FAILED)return Status::failed;
+            if(!selected){out=VoidValue{};return Status::ok;}
+            return text(asset.first.ToString(),out);
+        }
         if(method==Method::graph_remove){
             if(r.count||current.IsReadOnly()||!node.IsInner()||node.GetKind()!=maxon::NODE_KIND::NODE||
                removed_nodes.size()>=256)return Status::invalid_arguments;

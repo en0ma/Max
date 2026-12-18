@@ -142,6 +142,20 @@ class NativeJob:
         elif previous and (checkpoint["namespace"]!=previous["namespace"] or checkpoint["sequence"]<=previous["sequence"] or checkpoint["identity"]!=previous["identity"]):
             raise ValueError("native job identity continuity")
 
+    def pending_record(self,index,prior):
+        return encoded({"index":index,"prior":prior,"plan_sha256":self.manifest["plan_sha256"],
+                        "source_sha256":self.manifest.get("source_sha256")})
+
+    def uncertain(self,index,prior):
+        if index>=len(self.plan):return False
+        path=self.pending_path(index)
+        if path.is_symlink():raise ValueError("invalid pending stage")
+        if not path.exists():return False
+        expected=self.pending_record(index,prior)
+        if not path.is_file() or path.stat().st_size!=len(expected) or path.read_bytes()!=expected:
+            raise ValueError("pending stage scope changed")
+        return True
+
     def status(self):
         prior=None;results={};cursor=0;previous=None
         for i,stage in enumerate(self.plan):
@@ -163,7 +177,7 @@ class NativeJob:
             self.continuity(checkpoint,previous);previous=checkpoint
             prior=data["checkpoint"];results.update(data["results"]);cursor=i+1
         return {"cursor":cursor,"complete":cursor==len(self.plan),"checkpoint":prior,
-                "results":results,"uncertain":cursor<len(self.plan) and self.pending_path(cursor).exists()}
+                "results":results,"uncertain":self.uncertain(cursor,prior)}
 
     @contextmanager
     def exclusive(self):
@@ -196,7 +210,7 @@ class NativeJob:
         if type(expected_cursor) is not int or expected_cursor!=status["cursor"] or status["complete"] or status["uncertain"]:
             raise ValueError("native job cursor unavailable")
         index=expected_cursor;pending=self.pending_path(index)
-        publish(pending,encoded({"index":index,"prior":status["checkpoint"]}))
+        publish(pending,self.pending_record(index,status["checkpoint"]))
         prior=self.checkpoint_path(status["checkpoint"]) if status["checkpoint"] else None
         directory,identity,results=execute(self.plan[index],status["results"],prior)
         directory=Path(directory)
@@ -209,6 +223,11 @@ class NativeJob:
         data={"index":index,"prior":status["checkpoint"],"checkpoint":directory.name,
             "checkpoint_sha256":hashlib.sha256((directory/"checkpoint.json").read_bytes()).hexdigest(),
             "results":results,"identity":list(identity),"plan_sha256":self.manifest["plan_sha256"]}
+        # Revalidate the committed chain after the worker returns. A partial
+        # output or a replaced parent must never advance the job cursor.
+        latest=self.status()
+        if not latest["uncertain"] or latest["cursor"]!=index or latest["checkpoint"]!=status["checkpoint"]:
+            raise ValueError("stage changed during execution")
         publish(self.record_path(index),encoded(data))
         pending.unlink()
         return self.status()
@@ -221,7 +240,7 @@ class NativeJob:
         """
         with self.exclusive():
             status=self.status()
-            if expected_cursor!=status["cursor"] or not status["uncertain"]:raise ValueError("no uncertain native job stage")
+            if type(expected_cursor) is not int or expected_cursor!=status["cursor"] or not status["uncertain"]:raise ValueError("no uncertain native job stage")
             self.pending_path(expected_cursor).rename(self.root/("abandoned-"+str(expected_cursor)+"-"+secrets.token_hex(8)+".json"))
 
 class LocalTools:

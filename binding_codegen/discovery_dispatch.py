@@ -13,8 +13,8 @@ from capability_registry.registry import key_for,signature
 OWNER_RECEIVERS=("BaseObject","PointObject","PolygonObject")
 RECEIVER_KINDS={"BaseObject":"object","PointObject":"point","PolygonObject":"polygon",
                 "BaseMaterial":"material","Material":"standard_material","BaseList2D":"list_node","SplineObject":"spline","LineObject":"line","CameraObject":"camera",
-                "InstanceObject":"instance","GeListNode":"list_member"}
-MEMBERSHIP_RECEIVERS=tuple(RECEIVER_KINDS)
+                "InstanceObject":"instance","GeListNode":"list_member","C4DAtom":"atom"}
+MEMBERSHIP_RECEIVERS=tuple(k for k in RECEIVER_KINDS if k!="C4DAtom")
 ARG_TYPES={"Int32":"std::int32_t","Float":"double","Float64":"double",
            "Bool":"bool","bool":"bool","Int64":"omni::native_call::Int64Value"}
 # Compound wrappers use a separate adapter family to expand copied values.

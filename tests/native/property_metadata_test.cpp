@@ -6,7 +6,7 @@
 namespace native_call=omni::native_call;
 using namespace omni::native_call;
 using Int32=std::int32_t;
-enum {DESC_UNIT,DESC_ANIMATE,DESC_EDITABLE,DESC_MINEX,DESC_MAXEX,DESC_MIN,DESC_MAX,DESC_STEP,DESC_CYCLE};
+enum {DESC_UNIT,DESC_ANIMATE,DESC_EDITABLE,DESC_MINEX,DESC_MAXEX,DESC_MIN,DESC_MAX,DESC_STEP,DESC_SLIDERMIN,DESC_SLIDERMAX,DESC_DEFAULT,DESC_CYCLE};
 enum {DA_LONG,DA_REAL,DA_VECTOR,DA_CONTAINER};
 enum class DESCFLAGS_GET {NONE};
 enum class DESCFLAGS_ENABLE {NONE};
@@ -59,7 +59,7 @@ int main(){
     assert(read("hidden")==Status::ok&&std::holds_alternative<VoidValue>(result));
     assert(read("conflict")==Status::failed);
     assert(read("plugin")==Status::ok);
-    assert(std::get<RealBuffer>(result).values==std::vector<double>({1,23,1,0,0,0,0,0,0,0,0,-1}));
+    assert(std::get<RealBuffer>(result).values==std::vector<double>({2,23,1,0,0,0,0,0,0,0,0,0,0,0,-1}));
     node.enabled=false;
     BaseContainer cycle;
     cycle.ids={-3,7};
@@ -68,9 +68,10 @@ int main(){
     props[DESC_UNIT]={DA_LONG,5};
     props[DESC_MIN]={DA_VECTOR,-1};
     props[DESC_STEP]={DA_REAL,0.25};
+    props[DESC_SLIDERMIN]={DA_REAL,-2};props[DESC_DEFAULT]={DA_VECTOR,1};
     props[DESC_CYCLE]={DA_CONTAINER,0,&cycle};
     assert(read("plugin")==Status::ok);
-    assert(std::get<RealBuffer>(result).values==std::vector<double>({1,23,0,1,5,0,0,0,0,3,-1,2,3,0,1,0.25,2,-3,7}));
+    assert(std::get<RealBuffer>(result).values==std::vector<double>({2,23,0,1,5,0,0,0,0,3,-1,2,3,0,1,0.25,1,-2,0,3,1,2,3,2,-3,7}));
     props[DESC_STEP].value=std::numeric_limits<double>::infinity();
     assert(read("plugin")==Status::failed);
     props.erase(DESC_STEP);

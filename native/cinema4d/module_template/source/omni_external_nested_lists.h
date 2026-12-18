@@ -254,7 +254,7 @@ public:
     static bool timeline_snapshot(const Scope& scope,const CTrack* t,curve_observation::Track& snapshot){
         if(!t)return false;
         if(t->GetTrackCategory()==CTRACK_CATEGORY_PLUGIN){
-            std::size_t keys=512,remaining=65536;
+            std::size_t keys=512,remaining=1048576;
             return curve_observation::collect(t,snapshot,keys,[&](const CKey* key,std::vector<double>& payload){
                 if(!curve_observation::pla_payload(key,t->GetObject(),payload)||payload.size()>remaining)return false;
                 remaining-=payload.size();return true;
@@ -268,7 +268,7 @@ public:
                 [&](const BaseList2D* p){return scope.identity(p);},payload);
         });
     }
-    Status edit_key(const Scope& scope,const typed_wire::Request& r,Result& out,GraphOwner& graphs,Method method){
+    Status edit_key(const Scope& scope,const typed_wire::Request& r,Result& out,GraphOwner& graphs,Method method,const native_call::RealBuffer& assembled){
         if(pending())return Status::invalid_arguments;
         std::uint32_t owner=0;
         auto* target=tracks.resolve(scope,r.receiver,owner);
@@ -285,9 +285,10 @@ public:
         if(timeline){
             using native_call::RealBuffer;
             const bool moving=method==Method::track_move_key;
-            if(r.count!=(moving?2u:1u)||!valid_arg<RealBuffer>(r.arguments[0])||
+            const bool staged=!assembled.values.empty();
+            if((staged&&!prior.plugin)||r.count!=(moving?2u:1u)+(staged?2u:0u)||!valid_arg<RealBuffer>(r.arguments[0])||
                (moving&&!valid_arg<native_call::TimeValue>(r.arguments[1])))return Status::invalid_arguments;
-            const auto& input=std::get<RealBuffer>(r.arguments[0]);
+            const auto& input=staged?assembled:std::get<RealBuffer>(r.arguments[0]);
             const auto* destination=moving?std::get_if<native_call::TimeValue>(&r.arguments[1]):nullptr;
             curve_observation::Replacement patch;
             curve_observation::Track expected;
@@ -305,6 +306,11 @@ public:
                target->GetCurve(CCURVE::CURVE,false)!=curve||!timeline_snapshot(scope,target,live)||
                !expected.equal(live))return Status::failed;
             if(!moving){out=true;return Status::ok;}
+            if(staged){
+                const auto& time=live.keys[position].time;
+                out=RealBuffer{{input.values[0],input.values[1],double(time.GetNumerator()),double(time.GetDenominator()),double(input.values.size())}};
+                return Status::ok;
+            }
             RealBuffer moved,receipt=input;
             if(!curve_observation::page(live,position,1,moved)||moved.values.size()!=6+input.values.size()||
                !std::equal(input.values.begin()+2,input.values.end(),moved.values.begin()+8))return Status::failed;

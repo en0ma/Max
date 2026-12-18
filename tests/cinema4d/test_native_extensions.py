@@ -99,6 +99,30 @@ class NativeExtensions(unittest.TestCase):
         self.assertEqual(self.invoke("deform_cache_points","e1",0,10)["points"],[1,2,3])
         with self.assertRaises(RuntimeError):self.invoke("cache_points","e1",1,1)
 
+    def test_cache_faces(self):
+        self.session.evaluated=True
+        self.reply=[IndexBufferArgument((4,30,1,0,3,0,1,2,2))]
+        for name in ("cache_points","deform_cache_points"):
+            result=self.invoke(name,"e1",0,{"faces":10})
+            self.assertEqual(result["faces"],[0,1,2,2])
+            self.assertEqual(self.last,[0,10,True])
+        self.reply=[IndexBufferArgument((4,30,1,0,3,0,1,2,3))]
+        with self.assertRaises(RuntimeError):self.invoke("cache_points","e1",0,{"faces":10})
+
+    def test_camera_and_instance_values(self):
+        for method,reply in (("camera_projection",[1]),("camera_zoom",[1.]),("camera_offset",[1.,0.,0.]),("camera_aperture",[35.])):
+            self.reply=reply
+            self.assertEqual(self.invoke(method,"e1"),reply[0] if len(reply)==1 else reply)
+        self.reply=[RealBufferArgument((1.,0.,0.))]
+        self.assertEqual(self.invoke("instance_colors","e1",0,1),[1,0,0])
+        self.reply=[True]
+        before=[0.]*12
+        self.assertTrue(self.invoke("set_instance_matrix","e1",0,before,list(range(12))))
+        for bad in (-1,True,174762):
+            with self.assertRaises(ValueError):self.invoke("set_instance_matrix","e1",bad,before,before)
+        self.reply=[ResourceArgument(0x10000002)]
+        self.assertEqual(self.invoke("multipass_child","r268435457"),self.namespace+":r268435458")
+
     def test_instance_arrays(self):
         self.reply=[ResourceArgument(2)]
         self.assertEqual(self.invoke("instance_reference","e1"),self.namespace+":e2")
@@ -182,6 +206,24 @@ class NativeExtensions(unittest.TestCase):
         with self.assertRaises(ValueError):self.invoke("mesh_normal_write","e1",0,[0.]*12)
         with self.assertRaises(ValueError):self.invoke("mesh_point_slice","t536870913",0,1)
 
+    def test_staged_pla(self):
+        key=dict(kind="pla",time=dict(numerator=1,denominator=24),value=dict(points=[0.5]*9000,handles=[]))
+        destination=dict(numerator=2,denominator=24)
+        exchange=self.exchange_contextual
+        starts=[]
+        def staged(ident,receiver,args):
+            starts.append(args[-1])
+            self.reply=[self.sequence+1] if args[-1]<8192 else [RealBufferArgument((1.,24.,2.,24.,9005.))]
+            return exchange(ident,receiver,args)
+        self.exchange_contextual=staged
+        changed=self.invoke("track_move_key","a872415233",key,destination)
+        self.assertEqual(starts,[0,4096,8192])
+        self.assertEqual(changed["before"],key)
+        self.assertEqual(changed["after"]["time"],destination)
+        self.exchange_contextual=exchange
+        self.reply=[0]
+        with self.assertRaises(RuntimeError):self.invoke("track_delete_key","a872415233",key)
+
     def test_large_pla_move(self):
         for points,tangents in ((1361,0),(453,453)):
             raw=(1.,24.,float(points),-9.,float(tangents))+(0.25,)*(3*points+6*tangents)
@@ -195,8 +237,7 @@ class NativeExtensions(unittest.TestCase):
             for malformed in (raw+(3.,24.),raw[:-1]+(1.,2.,24.),raw):
                 self.reply=[RealBufferArgument(malformed)]
                 with self.assertRaises(RuntimeError):self.invoke("track_move_key","a872415233",key,target)
-            key["value"]["points"].extend([0.]*3)
-            if tangents:key["value"]["handles"].extend([0.]*6)
+            key["value"]["points"].extend([0.]*262146)
             with self.assertRaises(ValueError):self.invoke("track_delete_key","a872415233",key)
 
     def test_pla_and_link_keys(self):

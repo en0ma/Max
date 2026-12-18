@@ -581,7 +581,13 @@ public:
                          cmd.id==MCOMMAND_SPLINE_MOVEDOWN?KnotOrder::down:KnotOrder::hard;
         std::size_t budget=mesh_topology::observation_limit;
         std::vector<double> expected,actual;
-        if(!Observation::observe_mesh(spline,expected,budget)||!remap_knots(expected,order))return Status::invalid_arguments;
+        const auto rule=cmd.id==MCOMMAND_SPLINE_EQUALLENGTH?TangentRule::length:
+                        cmd.id==MCOMMAND_SPLINE_EQUALDIRECTION?TangentRule::direction:
+                        cmd.id==MCOMMAND_SPLINE_SOFTINTERPOLATION?TangentRule::soft:TangentRule::none;
+        if(!Observation::observe_mesh(spline,expected,budget))return Status::invalid_arguments;
+        if(rule==TangentRule::none){
+            if(!remap_knots(expected,order))return Status::invalid_arguments;
+        }else if(expected[0]<3||expected[0]!=expected[2]||expected[1]>1)return Status::invalid_arguments;
         BaseContainer options;
         ModelingCommandData data;
         data.doc=doc;data.op=spline;data.bc=&options;
@@ -592,7 +598,9 @@ public:
         budget=mesh_topology::observation_limit;
         if(!live.collect(doc,&scope)||!scope.same_members(live)||!eligible()||
            !Observation::observe_mesh(spline,actual,budget)||actual.size()!=expected.size())return Status::failed;
-        for(std::size_t i=0;i<actual.size();++i)if(!near(actual[i],expected[i]))return Status::failed;
+        if(rule!=TangentRule::none){
+            if(!check_handles(expected,actual,rule))return Status::failed;
+        }else for(std::size_t i=0;i<actual.size();++i)if(!near(actual[i],expected[i]))return Status::failed;
         poisoned=false;out=true;return Status::ok;
     }
     template<class Invalidate>

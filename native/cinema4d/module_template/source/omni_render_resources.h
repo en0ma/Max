@@ -16,6 +16,7 @@ private:
         Lookup lookup;
         int take,source;
         bool effective;
+        unsigned parent,depth;
         maxon::String root_name;
         maxon::String name;
     };
@@ -29,9 +30,17 @@ private:
         }
         return true;
     }
-    static bool locate(RenderData* root,int index,BaseList2D*& value){
+    bool locate(BaseDocument* doc,RenderData* root,int index,BaseList2D*& value,unsigned parent,bool reopen)const{
         value=nullptr;
         if(!root||index<-256||index>256)return false;
+        if(parent){
+            if(index>=0||parent<=base||parent-base>leases.size()||leases[parent-base-1].index>=0)return false;
+            auto* group=resolve(doc,parent,reopen);
+            if(!group)return false;
+            auto* child=group->GetDown();
+            if(child&&child->GetType()!=Zmultipass)return false;
+            return channel(static_cast<MultipassObject*>(child),-index,value);
+        }
         if(!index){value=root;return true;}
         return index<0?channel(root->GetFirstMultipass(),-index,value):channel(root->GetFirstVideoPost(),index,value);
     }
@@ -44,19 +53,23 @@ public:
         auto* root=lease.lookup?lease.lookup(doc,lease.take,lease.effective,source):doc->GetActiveRenderData();
         BaseList2D* value=nullptr;
         if(!root||root->GetDocument()!=doc||root->GetName()!=lease.root_name||source!=lease.source||
-           !locate(root,lease.index,value)||!value)return nullptr;
+           !locate(doc,root,lease.index,value,lease.parent,reopen)||!value)return nullptr;
         if(doc==lease.doc){
             if(root!=lease.root||value!=lease.node)return nullptr;
         }else if(!reopen)return nullptr;
         return value->GetDocument()==doc&&value->GetType()==lease.type&&value->GetName()==lease.name?value:nullptr;
     }
-    bool issue(BaseDocument* doc,unsigned previous,unsigned& id,bool multipass=false,Lookup lookup=nullptr,int take=-1,bool effective=false){
+    bool issue(BaseDocument* doc,unsigned previous,unsigned& id,bool multipass=false,Lookup lookup=nullptr,int take=-1,bool effective=false,bool child=false){
         id=0;
         if(!doc||(previous&&!resolve(doc,previous)))return false;
         const int prior=previous?leases[previous-base-1].index:0;
         if((prior!=0&&(prior<0)!=multipass)||(!previous&&multipass))return false;
-        if(prior==256||prior==-256)return true;
-        const int index=previous?prior+(multipass?-1:1):0;
+        if(child&&(!multipass||prior>=0))return false;
+        const unsigned parent_id=child?previous:previous?leases[previous-base-1].parent:0;
+        const unsigned depth=parent_id?leases[parent_id-base-1].depth+1:0;
+        if(depth>32)return false;
+        if(!child&&(prior==256||prior==-256))return true;
+        const int index=child?-1:previous?prior+(multipass?-1:1):0;
         if(previous){
             const auto& parent=leases[previous-base-1];
             lookup=parent.lookup;take=parent.take;effective=parent.effective;
@@ -66,14 +79,16 @@ public:
         if(!root)return lookup&&!effective&&source==-2&&!previous;
         if(root->GetDocument()!=doc)return false;
         BaseList2D* value=nullptr;
-        if(!locate(root,index,value))return false;
+        if(!locate(doc,root,index,value,parent_id,false))return false;
         if(!value)return true;
+        for(auto p=parent_id;p;p=leases[p-base-1].parent)
+            if(leases[p-base-1].node==value)return false;
         if(value->GetDocument()!=doc)return false;
         for(unsigned i=0;i<leases.size();++i){
-            if(leases[i].index==index&&leases[i].lookup==lookup&&leases[i].take==take&&leases[i].effective==effective&&resolve(doc,base+i+1)==value){id=base+i+1;return true;}
+            if(leases[i].parent==parent_id&&leases[i].index==index&&leases[i].lookup==lookup&&leases[i].take==take&&leases[i].effective==effective&&resolve(doc,base+i+1)==value){id=base+i+1;return true;}
         }
         if(leases.size()>=512)return false;
-        leases.push_back({doc,root,value,index,value->GetType(),lookup,take,source,effective,root->GetName(),value->GetName()});
+        leases.push_back({doc,root,value,index,value->GetType(),lookup,take,source,effective,parent_id,depth,root->GetName(),value->GetName()});
         id=base+static_cast<unsigned>(leases.size());
         return true;
     }

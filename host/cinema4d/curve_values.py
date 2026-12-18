@@ -31,8 +31,8 @@ def schemas(arguments,results,time):
         ("matrix",{"type":"array","items":{"type":"number"},"minItems":12,"maxItems":12}),
         ("container",record(id={"type":"integer"},entries={"type":"array","maxItems":256,
             "items":record(id={"type":"integer"},kind={"enum":["int32","int64","real","vector","matrix","text","time","link","container"]},value={})})),
-        ("pla",record(points={"type":"array","items":{"type":"number"},"minItems":3,"maxItems":4083},
-                      handles={"type":"array","items":{"type":"number"},"maxItems":2718})),
+        ("pla",record(points={"type":"array","items":{"type":"number"},"minItems":3,"maxItems":262140},
+                      handles={"type":"array","items":{"type":"number"},"maxItems":174762})),
         ("link",{"type":"string","pattern":"^[a-f0-9]{32}:e[1-9][0-9]{0,3}$"}),
         ("text",{"type":"string","maxLength":94}))]}
     arguments["timeline_key"]={"oneOf":[bounded,data]}
@@ -212,7 +212,7 @@ def timeline_edit(key,destination,namespace=None,depth=0):
         elif kind=="pla" and type(v) is dict and v.keys()=={"points","handles"}:
             xyz,handles=v["points"],v["handles"]
             if (type(xyz) is not list or type(handles) is not list or not xyz or len(xyz)%3
-                    or len(handles) not in (0,2*len(xyz)) or 5+len(xyz)+len(handles)>4090):raise ValueError("PLA shape")
+                    or len(handles) not in (0,2*len(xyz)) or 5+len(xyz)+len(handles)>262146):raise ValueError("PLA shape")
             payload=[len(xyz)//3,-9,len(handles)//6,*xyz,*handles]
         elif kind=="link" and namespace and type(v) is str and v.startswith(namespace+":e"):
             token=v[len(namespace)+2:]
@@ -244,6 +244,19 @@ def timeline_edit(key,destination,namespace=None,depth=0):
 
 def receipt(result,args,namespace=None):
     width=len(args[0].values)
+    if width>4090:
+        v=args[0].values
+        if (v[3]!=-9 or len(result)!=1 or type(result[0]) is not RealBufferArgument or len(result[0].values)!=5
+                or any(type(x) is not float or not math.isfinite(x) or not x.is_integer() for x in result[0].values)):
+            raise RuntimeError("staged key receipt")
+        n,d,nn,dd,size=map(int,result[0].values)
+        if ((n,d)!=v[:2] or size!=width or not valid_time(TimeArgument(nn,dd)) or
+                Fraction(nn,dd)!=Fraction(args[1].numerator,args[1].denominator)):
+            raise RuntimeError("staged key mismatch")
+        split=5+int(v[2])*3
+        def key(a,b):
+            return dict(time=dict(numerator=a,denominator=b),kind="pla",value=dict(points=list(v[5:split]),handles=list(v[split:])))
+        return dict(before=key(n,d),after=key(nn,dd))
     compact=width>2048 and type(args[1]) is TimeArgument and args[0].values[3]==-9
     if len(result)!=1 or type(result[0]) is not RealBufferArgument or len(result[0].values)!=(width+2 if compact else 2*width):
         raise RuntimeError("key replacement receipt")
@@ -283,3 +296,15 @@ def snapshot_page(result,offset,size,pla):
         if not n.is_integer() or not d.is_integer() or not 0<=n<=240 or not 1<=d<=240:raise RuntimeError("cache time")
         page.update(frame=int(n),fps=int(d))
     return page
+
+def face_page(result,offset,size):
+    from host.cinema4d.native_wire import IndexBufferArgument
+    if not result:return None
+    if len(result)!=1 or type(result[0]) is not IndexBufferArgument:raise RuntimeError("cache polygon receipt")
+    data=result[0].values
+    if len(data)<5 or any(type(x) is not int or not 0<=x<2**31 for x in data):raise RuntimeError("cache polygon values")
+    frame,fps,total,start,points=data[:5]
+    if (frame>240 or not 1<=fps<=240 or start!=offset or total<offset
+            or len(data)!=5+4*min(size,total-offset) or any(x>=points for x in data[5:])):
+        raise RuntimeError("cache polygon bounds")
+    return dict(frame=frame,fps=fps,count=total,offset=start,point_count=points,faces=list(data[5:]))

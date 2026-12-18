@@ -102,6 +102,7 @@ def output_schema(path):
                   animation=integer,editable=flag,minimum_exclusive=flag,maximum_exclusive=flag,
                   minimum=limit,maximum=limit,step=limit,
                   cycle_ids={"type":["array","null"],"items":{"type":"integer"},"uniqueItems":True,"maxItems":BULK_LIMIT})
+    detail["properties"].update(slider_minimum=limit,slider_maximum=limit,default=limit)
     entry=record(index=INDEX,path=path,identifier=label,label=label)
     choice=record(index=INDEX,id={"type":"integer"},kind={"enum":["unknown","option","separator","group"]},label=label)
     extended=record(index=INDEX,id={"type":"integer"},kind={"enum":["unknown","option","separator","group","integer"]},
