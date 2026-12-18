@@ -20,6 +20,7 @@
 #include "c4d_objects/description/olight.h"
 #endif
 #include "lib_ca.h"
+#include "lib_instanceobject.h"
 #include "omni_weight_snapshot.h"
 #include "omni_snapshot_pages.h"
 #include "omni_pla_upload.h"

@@ -14,7 +14,7 @@ static Status property_metadata(BaseList2D* node,const std::string& path,Result&
     auto& data=buffer.values;
     data={2.,static_cast<double>(dtype),node->GetEnabling(id,value,DESCFLAGS_ENABLE::NONE,&info)?1.:0.};
     // Each optional value carries its width, including absent and vector data.
-    for(Int32 key:{DESC_UNIT,DESC_ANIMATE,DESC_EDITABLE,DESC_MINEX,DESC_MAXEX,DESC_MIN,DESC_MAX,DESC_STEP,DESC_SLIDERMIN,DESC_SLIDERMAX,DESC_DEFAULT}){
+    for(Int32 key:{DESC_UNIT,DESC_ANIMATE,DESC_EDITABLE,DESC_MINEX,DESC_MAXEX,DESC_MIN,DESC_MAX,DESC_STEP,DESC_MINSLIDER,DESC_MAXSLIDER,DESC_DEFAULT}){
         const auto* entry=info.GetDataPointer(key);
         if(!entry){data.push_back(0.);continue;}
         if(entry->GetType()==DA_LONG){
