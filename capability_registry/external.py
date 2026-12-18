@@ -281,6 +281,7 @@ SPECS = [
 {"method":"instance_colors","signature":"InstanceObject::GetInstanceColors() const -> const BaseArray<Color64>*","receiver":"object","effect":"read","args":["mesh_offset","mesh_slice_count"],"result":"real_buffer"},
 {"method":"field_layers","signature":"FieldList::GetLayersRootConst() const -> const GeListHead*","receiver":"object","effect":"read","args":["desc_path","field_offset","field_count"],"result":"field_page"},
 {"method":"set_field_blend","signature":"FieldLayer::SetBlendingMode(Int32) -> void","receiver":"object","effect":"write","args":["desc_path","field_offset","field_prior","field_blend"],"result":"void"},
+{"method":"free_field_subtree","signature":"FieldLayer::Free(FieldLayer*&) static -> void","receiver":"object","effect":"write","args":["desc_path","field_offset","field_prior"],"result":"void"},
 {"method":"field_move_before","signature":"GeListNode::InsertBefore(GeListNode*) -> void","receiver":"object","effect":"write","args":["desc_path","field_offset","field_prior","field_offset"],"result":"void"},
 {"method":"field_move_after","signature":"GeListNode::InsertAfter(GeListNode*) -> void","receiver":"object","effect":"write","args":["desc_path","field_offset","field_prior","field_offset"],"result":"void"},
 {"method":"append_field_folder","signature":"FieldList::InsertLayer(FieldLayer*,FieldLayer*,FieldLayer*) -> Result<void>","receiver":"object","effect":"write","args":["desc_path","field_folder_request"],"result":"void"},

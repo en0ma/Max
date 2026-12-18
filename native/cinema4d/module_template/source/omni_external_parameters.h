@@ -471,8 +471,9 @@ public:
         const bool blend=method==Method::set_field_blend;
         const bool folder=method==Method::append_field_folder;
         const bool moving=method==Method::field_move_before||method==Method::field_move_after;
+        const bool removing=method==Method::free_field_subtree;
         const bool nested_folder=folder&&r.count==4;
-        if(e->object->GetFirstCTrack()||r.count!=(folder&&!nested_folder?3:strength||blend||folder||moving?4:5)||
+        if(e->object->GetFirstCTrack()||r.count!=((folder&&!nested_folder)||removing?3:strength||blend||folder||moving?4:5)||
            !valid_arg<TextValue>(r.arguments[0])||!valid_arg<Int32>(r.arguments[1])||
            !valid_arg<native_call::RealBuffer>(r.arguments[2]))return Status::invalid_arguments;
         const auto index=std::get<Int32>(r.arguments[1]);
@@ -521,6 +522,8 @@ public:
             if(!valid_arg<Int32>(r.arguments[3]))return Status::invalid_arguments;
             target=std::get<Int32>(r.arguments[3]);
             if(!field_move_projection(original,index,target,method==Method::field_move_after,expected))return Status::invalid_arguments;
+        }else if(removing){
+            if(!field_remove_projection(original,index,expected))return Status::invalid_arguments;
         }else if(!folder){
             if(!valid_arg<Int32>(r.arguments[3])||!valid_arg<Bool>(r.arguments[4]))return Status::invalid_arguments;
             const auto code=std::get<Int32>(r.arguments[3]);
@@ -563,6 +566,10 @@ public:
             if(method==Method::field_move_after)layer->InsertAfter(anchor);
             else layer->InsertBefore(anchor);
             if((method==Method::field_move_after?anchor->GetNext():anchor->GetPred())!=layer)return Status::failed;
+        }else if(removing){
+            layer->Remove();
+            FieldLayer::Free(layer);
+            if(layer)return Status::failed;
         }else if(blend)layer->SetBlendingMode(static_cast<Int32>(next));
         else if(strength)layer->SetStrength(next);
         else layer->SetChannelFlag(channel,state);

@@ -391,7 +391,7 @@ class NativeExtensions(unittest.TestCase):
         self.assertIsNone(self.invoke("append_field_folder","e1",path,{"parent":0,"prior":result}))
         self.assertEqual(self.last,[path,2,RealBufferArgument(tuple(map(float,[1]+root+mask))),0])
         with self.assertRaises(ValueError):self.invoke("append_field_folder","e1",path,{"parent":2,"prior":result})
-        with self.assertRaises(ValueError):self.invoke("field_move_before","e1",path,1,result,0)
+        with self.assertRaises(ValueError):self.invoke("field_move_before","e1",path,0,result,1)
         sibling={**result["layers"][0],"index":2,"sibling":1}
         peers={**result,"count":3,"layers":[*result["layers"],sibling]}
         for method,src,dst in (("field_move_before",2,0),("field_move_after",0,2)):
@@ -419,6 +419,32 @@ class NativeExtensions(unittest.TestCase):
         with self.assertRaises(ValueError):self.invoke("parameter_set",tag,"1000:133:0",edit,0)
         edit["value"]["after"]="a"*32+":e2"
         with self.assertRaises(ValueError):self.invoke("parameter_set",tag,"1000:133:0",edit,0)
+
+    def test_field_transfer_and_removal_wire(self):
+        path="1000:1350000:0"
+        root=[-1,0,0,123,1,2,3,1,0,2,0]
+        mask=[0,2,0,125,0,0,1,.5,0,0,0]
+        self.reply=[RealBufferArgument(tuple(map(float,[2,0,1]+root+mask)))]
+        prior=self.invoke("field_layers","e1",path,0,2)
+        raw=RealBufferArgument(tuple(map(float,[1]+root+mask)))
+        self.reply=[]
+        for method in ("field_move_before","field_move_after"):
+            self.assertIsNone(self.invoke(method,"e1",path,1,prior,0))
+            self.assertEqual(self.last,[path,1,raw,0])
+            for src,dst in ((0,1),(1,1),(2,0),(0,2)):
+                with self.assertRaises(ValueError):self.invoke(method,"e1",path,src,prior,dst)
+        for index in (0,1):
+            self.assertIsNone(self.invoke("free_field_subtree","e1",path,index,prior))
+            self.assertEqual(self.last,[path,index,raw])
+        for bad in ({**prior,"offset":1},{**prior,"count":1},
+                    {**prior,"layers":[prior["layers"][0],{**prior["layers"][1],"parent":1}]}):
+            with self.assertRaises(ValueError):self.invoke("free_field_subtree","e1",path,0,bad)
+        for index in (-1,2,True):
+            with self.assertRaises(ValueError):self.invoke("free_field_subtree","e1",path,index,prior)
+        empty=dict(count=0,offset=0,flags=1,layers=[])
+        with self.assertRaises(ValueError):self.invoke("free_field_subtree","e1",path,0,empty)
+        self.session.evaluated=True
+        with self.assertRaises(ValueError):self.invoke("free_field_subtree","e1",path,0,prior)
 
     def test_cache_tree_and_graph_resources(self):
         self.session.evaluated=True

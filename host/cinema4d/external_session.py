@@ -291,6 +291,10 @@ class ExternalSession:
             if row["method"]=="set_texture_material":row["execution_constraint"]="Supply current and replacement material leases, or null for an unassigned slot. Reacquire the texture tag after assignment."
             if row["method"]=="set_joint_weight":row["execution_constraint"]="Supply joint ordinal, point index, prior weight and new weight. Reacquire tag leases after changes."
             if row["method"]=="field_layers":row["result_projection"]="Depth-first field layer page by visible FieldList description path, with separate child and mask branches, native layer/channel flags, strength, blend mode and scoped links. No borrowed layer pointers."
+            if row["method"] in ("field_move_before","field_move_after"):
+                row["execution_constraint"]="Supply the visible FieldList path, source ordinal, complete prior page (up to 128 layers), and destination ordinal. Move the whole subtree before or after an existing layer, including across parents and root, child or mask branches. Descendant destinations and trees exceeding depth 32 are rejected. Re-read ordinals after writing."
+            if row["method"]=="free_field_subtree":
+                row["execution_constraint"]="Supply the visible FieldList path, layer ordinal and complete prior page (up to 128 layers). Removes the selected layer and all its children and masks from a copied list, then publishes and verifies the surviving tree. Linked scene objects retain their ownership. Re-read ordinals after writing."
             if row["method"]=="joint_rest_state":row["result_projection"]="49 scalars: bone global and inverse matrices, joint global and inverse matrices, bone length. Matrix order offset,v1,v2,v3."
             if row["method"]=="set_joint_rest_state":row["execution_constraint"]="Joint ordinal, exact joint object identity, observed 49 scalars and replacement. Both inverse pairs must compose to identity. Reacquire tag lease after writing."
             if row["method"]=="set_weight_geometry_matrix":row["execution_constraint"]="Pass the observed bind geometry matrix and an invertible replacement; all joint states and weights stay unchanged."
@@ -775,7 +779,7 @@ class ExternalSession:
             if values[0]==values[1] or values[1]<=0:raise ValueError("camera value")
         if row["method"] in ("set_texture_material","set_material_channel") and values[-2]==values[-1]:
             raise ValueError("no material change")
-        if row["method"] in ("set_field_strength","set_field_channel","set_field_blend","append_field_folder","field_move_before","field_move_after"):
+        if row["method"] in ("set_field_strength","set_field_channel","set_field_blend","append_field_folder","field_move_before","field_move_after","free_field_subtree"):
             folder=row["method"]=="append_field_folder"
             if folder:
                 path,prior=values
@@ -797,9 +801,12 @@ class ExternalSession:
             elif row["method"] in ("field_move_before","field_move_after"):
                 target=values[3]
                 if target>=prior["count"] or target==index:raise ValueError("field sibling index")
-                src,dst=prior["layers"][index],prior["layers"][target]
-                if (src["parent"],src["branch"])!=(dst["parent"],dst["branch"]):raise ValueError("field sibling branch")
+                ancestor=target
+                while ancestor is not None:
+                    if ancestor==index:raise ValueError("field move into own subtree")
+                    ancestor=prior["layers"][ancestor]["parent"]
                 tail=[target]
+            elif row["method"]=="free_field_subtree":tail=[]
             elif row["method"]=="set_field_blend":tail=[ARG["field_blend"]["enum"].index(values[3])]
             elif row["method"]=="set_field_strength":tail=[float(values[3])]
             else:tail=[("enable","value","color").index(values[3]),values[4]]

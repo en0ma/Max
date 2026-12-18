@@ -781,7 +781,7 @@ public:
         }
         if(method==Method::set_field_strength||method==Method::set_field_channel||
            method==Method::set_field_blend||method==Method::append_field_folder||
-           method==Method::field_move_before||method==Method::field_move_after){
+           method==Method::field_move_before||method==Method::field_move_after||method==Method::free_field_subtree){
             if(evaluated()||cache_changed||structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
             const auto status=parameters.edit_field(scope,r,method,out,[&]{ready=false;graphs.invalidate();tags.invalidate();nested.invalidate();});
             if(status==Status::ok)ready=true;
