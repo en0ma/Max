@@ -88,9 +88,29 @@ void nested_output_test(){
     assert(order.prepare(&doc.root,tail,true,15)&&tail==&top);
     top.next=&appended;assert(order.finish(&doc.root,&appended,15));
 }
+void created_folder_test(){
+    omni::external::PassOrder order;
+    BaseDocument doc;
+    MultipassObject folder,layer;
+    folder.doc=layer.doc=&doc;folder.kind=20;layer.kind=21;
+    MultipassObject* tail=nullptr;
+    assert(order.prepare(&doc.root,tail,true,20)&&!tail);
+    doc.root.pass=&folder;
+    assert(order.finish(&doc.root,&folder,20));
+    assert(order.prepare(&doc.root,tail,true,21,&folder)&&!tail);
+    folder.child=&layer;
+    assert(order.finish(&doc.root,&layer,21));
+    assert(order.prepare(&doc.root,tail,false,0)&&tail==&layer);
+    folder.child=nullptr;
+    assert(order.finish(&doc.root,nullptr,0));
+    assert(order.prepare(&doc.root,tail,false,0)&&tail==&folder);
+    doc.root.pass=nullptr;
+    assert(order.finish(&doc.root,nullptr,0));
+}
 int main(){
     output_test();
     nested_output_test();
+    created_folder_test();
     omni::external::RenderResources leases;
     BaseDocument original,loaded;
     BaseVideoPost a,b,c;

@@ -518,6 +518,8 @@ class NativeExtensions(unittest.TestCase):
     def test_output_edits(self):
         self.reply=[ResourceArgument(0x10000002)]
         self.assertEqual(self.invoke("insert_multipass","r268435457","VPBUFFER_DEPTH"),self.namespace+":r268435458")
+        self.reply=[ResourceArgument(0x10000003)]
+        self.assertEqual(self.invoke("insert_multipass","r268435457","VPBUFFER_REFLECTION_FOLDER"),self.namespace+":r268435459")
         with self.assertRaises(ValueError):self.invoke("insert_multipass","r268435457","unregistered")
         self.reply=[]
         self.invoke("free_multipass","r268435458")
