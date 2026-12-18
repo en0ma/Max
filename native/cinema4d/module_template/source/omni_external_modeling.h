@@ -573,10 +573,18 @@ public:
             return !spline->GetFirstCTrack()&&!spline->GetFirstTag()&&!spline->GetDown()&&
                 spline->GetPointS()&&!spline->GetPointS()->GetCount()&&spline->GetPointH()&&!spline->GetPointH()->GetCount();
         };
-        if(!eligible()||!valid_arg<Int32>(r.arguments[1])||std::get<Int32>(r.arguments[1])!=0||
-           !valid_arg<native_call::IndexBuffer>(r.arguments[2])||!std::get<native_call::IndexBuffer>(r.arguments[2]).values.empty()||
-           !valid_arg<native_call::RealBuffer>(r.arguments[3])||!std::get<native_call::RealBuffer>(r.arguments[3]).values.empty())
+        const bool join=cmd.id==MCOMMAND_SPLINE_JOINSEGMENT,split=cmd.id==MCOMMAND_SPLINE_BREAKSEGMENT;
+        const bool reorder=cmd.id==MCOMMAND_SPLINE_REORDER,add=cmd.id==MCOMMAND_SPLINE_ADDPOINT;
+        const bool selected=join||split||reorder;
+        BaseContainer options;
+        if(!eligible()||!valid_arg<Int32>(r.arguments[1])||std::get<Int32>(r.arguments[1])!=(selected?2:0)||
+           !valid_arg<native_call::IndexBuffer>(r.arguments[2])||!valid_arg<native_call::RealBuffer>(r.arguments[3])||
+           !settings(cmd,std::get<native_call::RealBuffer>(r.arguments[3]),options)||!resolved_settings(cmd))
             return Status::invalid_arguments;
+        const auto& indices=std::get<native_call::IndexBuffer>(r.arguments[2]).values;
+        if(indices.size()!=(join?2u:selected?1u:0u))return Status::invalid_arguments;
+        const int knot=selected?indices[0]:0;
+        if(selected&&(knot<=0||knot>=spline->GetPointCount()||(join&&indices[1]!=knot+1)))return Status::invalid_arguments;
         const auto order=cmd.id==MCOMMAND_SPLINE_REVERSE?KnotOrder::reverse:cmd.id==MCOMMAND_SPLINE_MOVEUP?KnotOrder::up:
                          cmd.id==MCOMMAND_SPLINE_MOVEDOWN?KnotOrder::down:KnotOrder::hard;
         std::size_t budget=mesh_topology::observation_limit;
@@ -585,19 +593,42 @@ public:
                         cmd.id==MCOMMAND_SPLINE_EQUALDIRECTION?TangentRule::direction:
                         cmd.id==MCOMMAND_SPLINE_SOFTINTERPOLATION?TangentRule::soft:TangentRule::none;
         if(!Observation::observe_mesh(spline,expected,budget))return Status::invalid_arguments;
-        if(rule==TangentRule::none){
+        if(reorder){
+            if(!spline->IsClosed()||!remap_knots(expected,KnotOrder::up,knot))return Status::invalid_arguments;
+        }else if(join||split||add){
+            if(spline->GetInterpolationType()!=SPLINETYPE::LINEAR||
+               !segment_edit(expected,join?knot+1:knot,join,options.GetFloat(MDATA_SPLINE_ADDPOINTPOSITION)))
+                return Status::invalid_arguments;
+            if(add){
+                options.SetInt32(MDATA_SPLINE_ADDPOINTSEGMENT,0);
+                options.SetBool(MDATA_SPLINE_ADDPOINTSELECT,false);
+            }
+        }else if(rule==TangentRule::none){
             if(!remap_knots(expected,order))return Status::invalid_arguments;
         }else if(expected[0]<3||expected[0]!=expected[2]||expected[1]>1)return Status::invalid_arguments;
-        BaseContainer options;
         ModelingCommandData data;
         data.doc=doc;data.op=spline;data.bc=&options;
-        data.mode=MODELINGCOMMANDMODE::ALL;data.flags=MODELINGCOMMANDFLAGS::NONE;
+        data.mode=selected?MODELINGCOMMANDMODE::POINTSELECTION:MODELINGCOMMANDMODE::ALL;
+        data.flags=MODELINGCOMMANDFLAGS::NONE;
         invalidate();poisoned=true;
+        for(auto index:indices){
+            auto* selection=spline->GetWritablePointS();
+            if(!selection||!selection->Select(index))return Status::failed;
+        }
         if(!SendModelingCommand(cmd.id,data)||(data.result&&data.result->GetCount()))return Status::failed;
         Scope live;
         budget=mesh_topology::observation_limit;
-        if(!live.collect(doc,&scope)||!scope.same_members(live)||!eligible()||
-           !Observation::observe_mesh(spline,actual,budget)||actual.size()!=expected.size())return Status::failed;
+        if(!live.collect(doc,&scope)||!scope.same_members(live))return Status::failed;
+        if(selected){
+            auto* selection=spline->GetWritablePointS();
+            if(!selection)return Status::failed;
+            selection->DeselectAll();
+        }
+        if(!eligible()||!Observation::observe_mesh(spline,actual,budget))return Status::failed;
+        if((join||add)&&actual[1]==1&&actual.size()==expected.size()+2&&actual.back()==0&&actual[actual.size()-2]==actual[0]){
+            actual[1]=0;actual.resize(expected.size());
+        }
+        if(actual.size()!=expected.size())return Status::failed;
         if(rule!=TangentRule::none){
             if(!check_handles(expected,actual,rule))return Status::failed;
         }else for(std::size_t i=0;i<actual.size();++i)if(!near(actual[i],expected[i]))return Status::failed;

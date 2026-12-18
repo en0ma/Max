@@ -28,8 +28,7 @@ PENDING_CONTRACTS={
     "verify transform order, generated topology and attribute remapping":("MATRIXEXTRUDE",),
     "verify world-space invariance and child transforms":("RESETSYSTEM",),
     "verify spline point remapping, segment boundaries and resulting handles":
-        ("SPLINE_ADDPOINT","SPLINE_BREAKSEGMENT","SPLINE_CREATEOUTLINE","SPLINE_JOINSEGMENT",
-         "SPLINE_REORDER"),
+        ("SPLINE_CREATEOUTLINE",),
     "verify selected knot interpolation, tangent constraints and projection space":
         ("SPLINE_LINEUP","SPLINE_PROJECT"),
 }

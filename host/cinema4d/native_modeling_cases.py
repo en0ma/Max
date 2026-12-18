@@ -36,6 +36,10 @@ def cases():
     yield "spline_equallength","MCOMMAND_SPLINE_EQUALLENGTH","all",[],{}
     yield "spline_equaldirection","MCOMMAND_SPLINE_EQUALDIRECTION","all",[],{}
     yield "spline_softinterpolation","MCOMMAND_SPLINE_SOFTINTERPOLATION","all",[],{}
+    yield "spline_reorder","MCOMMAND_SPLINE_REORDER","point",[2],{}
+    yield "spline_breaksegment","MCOMMAND_SPLINE_BREAKSEGMENT","point",[1],{}
+    yield "spline_joinsegment","MCOMMAND_SPLINE_JOINSEGMENT","point",[1, 2],{}
+    yield "spline_addpoint","MCOMMAND_SPLINE_ADDPOINT","all",[],{"MDATA_SPLINE_ADDPOINTPOSITION":0.5}
     yield "spline_reverse","MCOMMAND_SPLINE_REVERSE","all",[],{}
     yield "spline_moveup","MCOMMAND_SPLINE_MOVEUP","all",[],{}
     yield "spline_movedown","MCOMMAND_SPLINE_MOVEDOWN","all",[],{}
@@ -112,6 +116,9 @@ def operands(label):
 def snapshot(call,item,label):
     p=value(call,"mesh_point_count",item)
     if label.startswith("spline_"):
+        if label in ("spline_breaksegment","spline_addpoint","spline_joinsegment"):
+            if p!=(4 if label=="spline_joinsegment" else 5):raise RuntimeError("spline size")
+            return {"points":value(call,"mesh_point_slice",item,0,p)}
         if p!=4:raise RuntimeError("spline count changed")
         return {"points":value(call,"mesh_point_slice",item,0,p),"handles":value(call,"spline_tangent_slice",item,0,p)}
     f=value(call,"mesh_face_count",item)
@@ -134,6 +141,12 @@ def snapshot(call,item,label):
 def verify_case(label,before,after):
     p,f=before
     if label.startswith("spline_"):
+        if label in ("spline_breaksegment","spline_addpoint","spline_joinsegment"):
+            expected=p
+            if label=="spline_breaksegment":expected=p[:6]+p[3:]
+            if label=="spline_addpoint":expected=p[:6]+[85.,40.,0.]+p[6:]
+            if after!={"points":expected}:raise RuntimeError("spline coordinates "+label)
+            return
         if label in ("spline_equallength","spline_equaldirection","spline_softinterpolation"):
             from math import hypot,isclose
             if p!=after["points"] or f==after["handles"]:raise RuntimeError("spline tangent update "+label)
@@ -146,7 +159,7 @@ def verify_case(label,before,after):
                 elif not isclose(sum(x*y for x,y in zip(left,right)),-a*b,rel_tol=1e-7):
                     raise RuntimeError("tangent direction")
             return
-        order={"spline_reverse":[3,2,1,0],"spline_moveup":[1,2,3,0],"spline_movedown":[3,0,1,2],
+        order={"spline_reorder":[2,3,0,1],"spline_reverse":[3,2,1,0],"spline_moveup":[1,2,3,0],"spline_movedown":[3,0,1,2],
                "spline_hardinterpolation":[0,1,2,3]}[label]
         expected=[v for i in order for v in p[3*i:3*i+3]]
         handles=[]
@@ -222,9 +235,12 @@ def run_cases(call,doc):
             if label=="spline_equallength":handles[9]=5.
             if label=="spline_equaldirection":handles[10]=3.
             if label=="spline_softinterpolation":handles=[0.]*24
-            profile=dict(points=xyz,handles=handles,segments=[dict(count=4,closed=False)])
-            item=insert(value(call,"alloc_spline",doc,profile,"BEZIER"))
-            if command(item,symbol) is not True:raise RuntimeError(label)
+            linear=label in ("spline_breaksegment","spline_addpoint","spline_joinsegment")
+            profile=dict(points=xyz,segments=[dict(count=4,closed=label=="spline_reorder")])
+            if label=="spline_joinsegment":profile["segments"]=[dict(count=2,closed=False)]*2
+            if not linear:profile["handles"]=handles
+            item=insert(value(call,"alloc_spline",doc,profile,"LINEAR" if linear else "BEZIER"))
+            if command(item,symbol,mode,indices,**options) is not True:raise RuntimeError(label)
             record(label,item,(xyz,handles))
             continue
         p,f=operands(label)

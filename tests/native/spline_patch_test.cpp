@@ -16,6 +16,14 @@ int main(){
     assert(!check_handles(knots,changed,TangentRule::soft));
     changed=knots;changed[5]=7;
     assert(!check_handles(knots,changed,TangentRule::length));
+    auto rotated=knots;
+    assert(remap_knots(rotated,KnotOrder::up,2)&&rotated[5]==2&&rotated[16]==-3);
+    std::vector<double> line={4,0,0,0,0, 0,0,0, 2,0,0, 4,0,0, 6,0,0};
+    auto inserted=line;
+    assert(segment_edit(inserted,0,false,.5)&&inserted[0]==5&&inserted[11]==3);
+    assert(!segment_edit(line,3,false,0));
+    assert(segment_edit(line,1,false,0)&&line[0]==5&&line[1]==2&&line[11]==2);
+    assert(!segment_edit(line,3,true,0)&&segment_edit(line,2,true,0)&&line[1]==0);
     auto original=knots;
     assert(remap_knots(knots,KnotOrder::reverse)&&knots[5]==2&&knots[16]==3&&knots[19]==-3);
     assert(remap_knots(knots,KnotOrder::reverse)&&knots==original);

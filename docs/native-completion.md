@@ -11,3 +11,7 @@ Keep the four discovery and invocation tools. Use canonical SDK methods, scoped 
 7. **Cross-cutting checks**. Run Python host and C++ fixture suites, regenerate checked-in tables, and check checkpoint integrity. Track unsupported custom data and environments in [the native checklist](native-capability-todo.md).
 
 A command registration alone does not complete a feature. Do not report unverified application behavior as established. Each batch must keep public SDK types and owner checks intact.
+
+### Modeling
+
+- [x] Static spline reorder, break, join and insertion. Reorder a closed single segment with one nonzero selected knot. Break an open linear spline at one interior knot. Join exactly two open linear segments with the last and first endpoint indices in order. Insert at a normalized non-knot position on an open linear spline in all mode using `MDATA_SPLINE_ADDPOINTPOSITION`. Each edit requires a clean initial selection and no tags, children or animation. Unexpected native remapping blocks publication. See `tests/native/spline_patch_test.cpp` and `host/cinema4d/native_modeling_cases.py`. Native behavior still needs the comparison run.

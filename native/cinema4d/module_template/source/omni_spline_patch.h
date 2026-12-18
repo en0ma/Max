@@ -32,7 +32,7 @@ inline bool check_handles(const std::vector<double>& before,const std::vector<do
     return true;
 }
 enum class KnotOrder { reverse,up,down,hard };
-inline bool remap_knots(std::vector<double>& values,KnotOrder order){
+inline bool remap_knots(std::vector<double>& values,KnotOrder order,std::size_t shift=1){
     if(values.size()<5||!(values[0]>=2&&values[0]<=values.size()&&std::floor(values[0])==values[0])||
        (values[1]!=0&&values[1]!=1)||(values[2]!=0&&values[2]!=values[0]))return false;
     const auto count=static_cast<std::size_t>(values[0]);
@@ -45,12 +45,41 @@ inline bool remap_knots(std::vector<double>& values,KnotOrder order){
     }
     const auto before=values;
     for(std::size_t i=0;i<count;++i){
-        const auto src=order==KnotOrder::reverse?count-1-i:order==KnotOrder::up?(i+1)%count:(i+count-1)%count;
+        const auto src=order==KnotOrder::reverse?count-1-i:order==KnotOrder::up?(i+shift)%count:(i+count-1)%count;
         for(std::size_t j=0;j<3;++j)values[5+3*i+j]=before[5+3*src+j];
         if(bezier)for(std::size_t j=0;j<6;++j)
             values[handles+6*i+j]=before[handles+6*src+(order==KnotOrder::reverse?(j+3)%6:j)];
     }
     return true;
+}
+// Linear segments can be compared independently of whether the SDK
+// represents one open segment implicitly or with a segment record.
+inline bool segment_edit(std::vector<double>& v,int split,bool join,double position){
+    if(v.size()<11||v[2]!=0||v[4]!=0||v[0]<2||v[0]>1365||v[0]!=std::floor(v[0]))return false;
+    const int n=static_cast<int>(v[0]),tail=5+3*n;
+    if(join){
+        if(v[1]!=2||v.size()!=static_cast<std::size_t>(tail+4)||split<2||n-split<2||
+           v[tail]!=split||v[tail+1]||v[tail+2]!=n-split||v[tail+3])return false;
+        v.resize(tail);v[1]=0;return true;
+    }
+    if(v[1]!=0||v.size()!=static_cast<std::size_t>(tail))return false;
+    if(split){
+        if(split<1||split>=n-1)return false;
+        auto p=v.begin()+5+3*split;
+        const std::vector<double> knot(p,p+3);
+        v.insert(p,knot.begin(),knot.end());
+        v.insert(v.end(),{double(split+1),0.,double(n-split),0.});v[1]=2;
+    }else{
+        if(!(position>0&&position<1))return false;
+        const double t=position*(n-1);
+        const int i=static_cast<int>(t);
+        if(t==i)return false;
+        const auto p=v.begin()+5+3*i;
+        std::vector<double> knot;
+        for(int j=0;j<3;++j)knot.push_back(p[j]+(t-i)*(p[3+j]-p[j]));
+        v.insert(p+3,knot.begin(),knot.end());
+    }
+    ++v[0];return true;
 }
 struct SplinePatch {
     template<class T>

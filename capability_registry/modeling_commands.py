@@ -148,6 +148,10 @@ COMMANDS={
     "MCOMMAND_SPLINE_EQUALLENGTH":{"modes":("all",),"settings":(),"post":"spline_order"},
     "MCOMMAND_SPLINE_EQUALDIRECTION":{"modes":("all",),"settings":(),"post":"spline_order"},
     "MCOMMAND_SPLINE_SOFTINTERPOLATION":{"modes":("all",),"settings":(),"post":"spline_order"},
+    "MCOMMAND_SPLINE_REORDER":{"modes":("point",),"settings":(),"post":"spline_order"},
+    "MCOMMAND_SPLINE_BREAKSEGMENT":{"modes":("point",),"settings":(),"post":"spline_order"},
+    "MCOMMAND_SPLINE_JOINSEGMENT":{"modes":("point",),"settings":(),"post":"spline_order"},
+    "MCOMMAND_SPLINE_ADDPOINT":{"modes":("all",),"settings":(("MDATA_SPLINE_ADDPOINTPOSITION","real",0.000001,0.999999),),"post":"spline_order"},
     "MCOMMAND_SPLINE_REVERSE":{"modes":("all",),"settings":(),"post":"spline_order"},
     "MCOMMAND_SPLINE_MOVEUP":{"modes":("all",),"settings":(),"post":"spline_order"},
     "MCOMMAND_SPLINE_MOVEDOWN":{"modes":("all",),"settings":(),"post":"spline_order"},
@@ -244,6 +248,9 @@ def request(command,mode,selection,settings):
         raise ValueError("invalid modeling selection")
     if (mode=="all" and selection) or (mode!="all" and not selection and row["post"] not in ("selection_all","selection_none","selection_inverse")):
         raise ValueError("explicit component selection required")
+    if row["post"]=="spline_order" and mode=="point":
+        required=2 if command=="MCOMMAND_SPLINE_JOINSEGMENT" else 1
+        if current or len(selection)!=required or 0 in selection:raise ValueError("explicit spline knot indices required")
     if row["post"]=="weld" and not current and len(selection)<2:raise ValueError("weld needs at least two distinct points")
     if row["post"]=="selection_path" and len(selection)!=1:raise ValueError("loop/ring requires one seed edge")
     if row["post"]=="bridge" and len(selection)!=2:raise ValueError("bridge requires two ordered face indices or boundary edge seeds")
