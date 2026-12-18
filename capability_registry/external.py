@@ -285,6 +285,7 @@ SPECS = [
 {"method":"field_move_before","signature":"GeListNode::InsertBefore(GeListNode*) -> void","receiver":"object","effect":"write","args":["desc_path","field_offset","field_prior","field_offset"],"result":"void"},
 {"method":"field_move_after","signature":"GeListNode::InsertAfter(GeListNode*) -> void","receiver":"object","effect":"write","args":["desc_path","field_offset","field_prior","field_offset"],"result":"void"},
 {"method":"append_field_folder","signature":"FieldList::InsertLayer(FieldLayer*,FieldLayer*,FieldLayer*) -> Result<void>","receiver":"object","effect":"write","args":["desc_path","field_folder_request"],"result":"void"},
+{"method":"append_field_object_layer","signature":"FieldLayer::SetLinkedObject(const FieldLayerLink&) -> void","receiver":"object","effect":"write","args":["desc_path","field_object_layer_request"],"result":"void"},
 {"method":"set_field_strength","signature":"FieldLayer::SetStrength(Float) -> void","receiver":"object","effect":"write","args":["desc_path","field_offset","field_prior","weight"],"result":"void"},
 {"method":"set_field_channel","signature":"FieldLayer::SetChannelFlag(FIELDLAYER_CHANNELFLAG,Bool) -> void","receiver":"object","effect":"write","args":["desc_path","field_offset","field_prior","field_channel","bool"],"result":"void"},
 {"method":"joint_rest_state","signature":"CAWeightTag::GetJointRestState(Int32) const -> JointRestState","receiver":"tag","effect":"read","args":["joint_index"],"result":"joint_rest"},

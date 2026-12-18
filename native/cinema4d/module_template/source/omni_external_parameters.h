@@ -470,10 +470,13 @@ public:
         const bool strength=method==Method::set_field_strength;
         const bool blend=method==Method::set_field_blend;
         const bool folder=method==Method::append_field_folder;
+        const bool object_layer=method==Method::append_field_object_layer;
+        const bool appending=folder||object_layer;
         const bool moving=method==Method::field_move_before||method==Method::field_move_after;
         const bool removing=method==Method::free_field_subtree;
-        const bool nested_folder=folder&&r.count==4;
-        if(e->object->GetFirstCTrack()||r.count!=((folder&&!nested_folder)||removing?3:strength||blend||folder||moving?4:5)||
+        const bool nested_layer=appending&&r.count==(object_layer?5:4);
+        const auto expected_count=appending?(object_layer?(nested_layer?5:4):(nested_layer?4:3)):(removing?3:(strength||blend||moving?4:5));
+        if(e->object->GetFirstCTrack()||r.count!=expected_count||
            !valid_arg<TextValue>(r.arguments[0])||!valid_arg<Int32>(r.arguments[1])||
            !valid_arg<native_call::RealBuffer>(r.arguments[2]))return Status::invalid_arguments;
         const auto index=std::get<Int32>(r.arguments[1]);
@@ -491,7 +494,9 @@ public:
         const auto& prior_tree=std::get<native_call::RealBuffer>(r.arguments[2]).values;
         if(!snapshot(before,original))return Status::failed;
         int parent=-1,target=-1;
-        if(nested_folder){
+        unsigned field_object_id=0;
+        BaseObject* field_object=nullptr;
+        if(nested_layer){
             if(!valid_arg<Int32>(r.arguments[3]))return Status::invalid_arguments;
             parent=std::get<Int32>(r.arguments[3]);
             if(!field_edit_prior(original,prior_tree,parent)||original[1+11*parent+3]!=FLfolder)return Status::invalid_arguments;
@@ -499,7 +504,16 @@ public:
             for(int i=parent;i>=0;i=static_cast<int>(original[1+11*i]))++depth;
             if(depth>32)return Status::invalid_arguments;
         }
-        if(folder){
+        if(object_layer){
+            const auto argument=nested_layer?4:3;
+            if(!valid_arg<ResourceValue>(r.arguments[argument]))return Status::invalid_arguments;
+            field_object_id=std::get<ResourceValue>(r.arguments[argument]).id;
+            const auto* selected=scope.get(field_object_id);
+            if(!selected||!selected->object||selected->object->GetDocument()!=scope.document||
+               !selected->object->IsInstanceOf(Ofield)||!scope.permits_instance(r.receiver,field_object_id))return Status::invalid_arguments;
+            field_object=selected->object;
+        }
+        if(appending){
             if(index<0||index>=128||original.size()!=1+11*static_cast<size_t>(index)||original!=prior_tree)return Status::invalid_arguments;
         }else if(!field_edit_prior(original,prior_tree,index))return Status::invalid_arguments;
         auto expected=original;
@@ -524,7 +538,7 @@ public:
             if(!field_move_projection(original,index,target,method==Method::field_move_after,expected))return Status::invalid_arguments;
         }else if(removing){
             if(!field_remove_projection(original,index,expected))return Status::invalid_arguments;
-        }else if(!folder){
+        }else if(!appending){
             if(!valid_arg<Int32>(r.arguments[3])||!valid_arg<Bool>(r.arguments[4]))return Status::invalid_arguments;
             const auto code=std::get<Int32>(r.arguments[3]);
             if(code<0||code>2)return Status::invalid_arguments;
@@ -536,7 +550,7 @@ public:
         }
         GeData desired=before;
         auto* list=desired.GetCustomDataTypeWritable<FieldList>();
-        auto* root=list?list->GetLayersRootWritable(folder):nullptr;
+        auto* root=list?list->GetLayersRootWritable(appending):nullptr;
         if(!root)return Status::failed;
         auto first=[](GeListHead* h)->FieldLayer*{return h?static_cast<FieldLayer*>(h->GetFirst()):nullptr;};
         FieldLayer* layer=nullptr;
@@ -549,18 +563,23 @@ public:
                if(i==target)anchor=x;
                return true;
            }))return Status::failed;
-        if((!folder&&!layer)||(nested_folder&&!folder_parent)||(moving&&!anchor))return Status::failed;
+        if((!appending&&!layer)||(nested_layer&&!folder_parent)||(moving&&!anchor))return Status::failed;
         // From this point on a failed observation invalidates the owning session.
         invalidate();
-        if(folder){
+        if(appending){
             auto* previous=folder_parent?folder_parent->GetDownLast():static_cast<FieldLayer*>(root->GetLast());
-            auto* added=FieldLayer::Alloc(FLfolder);
+            auto* added=FieldLayer::Alloc(object_layer?FLfield:FLfolder);
             if(!added)return Status::failed;
             if(list->InsertLayer(added,folder_parent,previous)==maxon::FAILED){
                 FieldLayer::Free(added);return Status::failed;
             }
+            if(object_layer){
+                added->SetLinkedObject(FieldLayerLink(field_object));
+                const auto link=added->GetLinkedObject(scope.document);
+                if(link._object!=field_object||link._secondaryData.GetType()!=DA_NIL)return Status::failed;
+            }
             if((folder_parent?folder_parent->GetDownLast():root->GetLast())!=added||!snapshot(desired,expected)||
-               !appended_folder(original,expected,FLfolder,DA_NIL,parent))return Status::failed;
+               !appended_layer(original,expected,object_layer?FLfield:FLfolder,DA_NIL,parent,field_object_id,FLfolder))return Status::failed;
         }else if(moving){
             layer->Remove();
             if(method==Method::field_move_after)layer->InsertAfter(anchor);

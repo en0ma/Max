@@ -61,23 +61,26 @@ inline int field_subtree_end(const std::vector<double>& tree,int root){
     while(end<count&&tree[1+11*end]>=root)++end;
     return end;
 }
-inline bool appended_folder(const std::vector<double>& prior,const std::vector<double>& after,int folder_type,int nil_type,int parent=-1){
+inline bool appended_layer(const std::vector<double>& prior,const std::vector<double>& after,int layer_type,int nil_type,int parent=-1,unsigned target=0,int parent_type=0){
     if(prior.empty()||(prior.size()-1)%11||prior.size()>=1+128*11||after.size()!=prior.size()+11||prior[0]!=after[0])return false;
     const int count=static_cast<int>((prior.size()-1)/11);
-    if(parent < -1||parent>=count||(parent>=0&&prior[1+11*parent+3]!=folder_type))return false;
+    if(parent < -1||parent>=count||(parent>=0&&prior[1+11*parent+3]!=parent_type))return false;
     const int branch=parent<0?0:1;
     int position=parent+1,siblings=0;
     while(position<count&&prior[1+11*position]==parent&&prior[2+11*position]==branch){
         ++siblings;position=field_subtree_end(prior,position);
     }
     const auto row=after.begin()+1+11*position;
-    if(row[0]!=parent||row[1]!=branch||row[2]!=siblings||row[3]!=folder_type||row[9]!=0||row[10]!=nil_type)return false;
+    if(row[0]!=parent||row[1]!=branch||row[2]!=siblings||row[3]!=layer_type||row[9]!=target||row[10]!=nil_type)return false;
     for(int i=0;i<count;++i){
         const auto old=prior.begin()+1+11*i;
         const auto live=after.begin()+1+11*(i+(i>=position));
         if(live[0]!=old[0]+(old[0]>=position)||!std::equal(old+1,old+11,live+1))return false;
     }
     return true;
+}
+inline bool appended_folder(const std::vector<double>& prior,const std::vector<double>& after,int folder_type,int nil_type,int parent=-1){
+    return appended_layer(prior,after,folder_type,nil_type,parent,0,folder_type);
 }
 // Rebuild hierarchy ordinals from the retained row identities. All authored
 // columns are copied; only parent, branch and sibling indices may change.

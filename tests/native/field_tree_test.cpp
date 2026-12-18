@@ -6,12 +6,13 @@ using namespace omni::external;
 struct Layer {
     Layer *next=nullptr,*down=nullptr,*mask=nullptr;
     unsigned* target=nullptr;
+    int type=100;
     int secondary=0;
     double strength=1;
     Layer* GetNext()const{return next;}
     Layer* GetDown()const{return down;}
     Layer* GetMaskHead()const{return mask;}
-    int GetType()const{return 100;}
+    int GetType()const{return type;}
     int GetLayerFlags()const{return 1;}
     int GetChannelFlags()const{return 3;}
     double GetStrength()const{return strength;}
@@ -110,6 +111,10 @@ int main(){
     auto appended=tree;
     appended.insert(appended.end(),{-1,0,2,101,0,0,3,1,0,0,0});
     assert(appended_folder(tree,appended,101,0));
+    auto linked=tree;
+    linked.insert(linked.end(),{-1,0,2,101,0,0,3,1,0,4,0});
+    assert(appended_layer(tree,linked,101,0,-1,4));
+    linked[linked.size()-2]=0;assert(!appended_layer(tree,linked,101,0,-1,4));
     appended[31]=7;assert(!appended_folder(tree,appended,101,0));
     appended[31]=tree[31];appended[tree.size()+2]=1;assert(!appended_folder(tree,appended,101,0));
     assert(appended_folder({2},{2,-1,0,0,101,0,0,3,1,0,0,0},101,0));

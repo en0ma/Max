@@ -158,6 +158,7 @@ RESULT["field_page"]=curve_values.record(count=ARG["field_offset"],offset=ARG["f
     layers={"type":"array","maxItems":128,"items":field_row})
 ARG["field_prior"]=RESULT["field_page"]
 ARG["field_folder_request"]={"oneOf":[ARG["field_prior"],curve_values.record(parent=ARG["field_offset"],prior=ARG["field_prior"])]}
+ARG["field_object_layer_request"]=curve_values.record(target={"type":"string"},prior=ARG["field_folder_request"])
 ARG["field_blend"]={"enum":["normal","multiply","add","screen","overlay","min","max","subtract","clip"]}
 ARG["field_channel"]={"enum":["enable","value","color"]}
 ARG["joint_rest"]={"type":"array","minItems":49,"maxItems":49,"items":PARAMETER_TYPES["real"]|{"minimum":-1e12,"maximum":1e12},
@@ -508,8 +509,13 @@ class ExternalSession:
             elif k=="joint_ref":self.receiver({"receiver":"object"},v);valid=True
             elif k in ("joint_index","point_index"):valid=type(v) is int and 0<=v<=(1023 if k=="joint_index" else MAX_INDEX)
             elif k in ("field_offset","field_count"):valid=type(v) is int and ARG[k]["minimum"]<=v<=ARG[k]["maximum"]
-            elif k in ("field_prior","field_folder_request"):
-                if k=="field_folder_request" and type(v) is dict and "prior" in v:
+            elif k in ("field_prior","field_folder_request","field_object_layer_request"):
+                if k=="field_object_layer_request":
+                    if type(v) is not dict or v.keys()!={"target","prior"}:
+                        raise ValueError("field object layer request")
+                    self.receiver({"receiver":"object"},v["target"])
+                    v=v["prior"]
+                if k in ("field_folder_request","field_object_layer_request") and type(v) is dict and "prior" in v:
                     if v.keys()!={"prior","parent"} or type(v["parent"]) is not int or not 0<=v["parent"]<128:
                         raise ValueError("field folder parent")
                     v=v["prior"]
@@ -779,10 +785,15 @@ class ExternalSession:
             if values[0]==values[1] or values[1]<=0:raise ValueError("camera value")
         if row["method"] in ("set_texture_material","set_material_channel") and values[-2]==values[-1]:
             raise ValueError("no material change")
-        if row["method"] in ("set_field_strength","set_field_channel","set_field_blend","append_field_folder","field_move_before","field_move_after","free_field_subtree"):
-            folder=row["method"]=="append_field_folder"
-            if folder:
+        if row["method"] in ("set_field_strength","set_field_channel","set_field_blend","append_field_folder","append_field_object_layer","field_move_before","field_move_after","free_field_subtree"):
+            appending=row["method"] in ("append_field_folder","append_field_object_layer")
+            object_layer=row["method"]=="append_field_object_layer"
+            if appending:
                 path,prior=values
+                target=None
+                if object_layer:
+                    target=prior["target"]
+                    prior=prior["prior"]
                 parent=None
                 if "prior" in prior:
                     parent,prior=prior["parent"],prior["prior"]
@@ -797,7 +808,9 @@ class ExternalSession:
                 raw.extend((-1 if l["parent"] is None else l["parent"],("root","child","mask").index(l["branch"]),
                     l["sibling"],l["type"],int(l["has_mask"]),l["flags"],l["channels"],l["strength"],l["blending_mode"],
                     0 if l["linked"] is None else self.receiver({"receiver":"element"},l["linked"]),l["secondary_type"]))
-            if folder:tail=[] if parent is None else [parent]
+            if appending:
+                tail=[] if parent is None else [parent]
+                if object_layer:tail.append(ResourceArgument(self.receiver({"receiver":"object"},target)))
             elif row["method"] in ("field_move_before","field_move_after"):
                 target=values[3]
                 if target>=prior["count"] or target==index:raise ValueError("field sibling index")
