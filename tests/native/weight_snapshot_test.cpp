@@ -42,6 +42,13 @@ int main(){
     assert(collect(117));
     assert(!w.change_joint(1,true)&&!w.change_joint(1,false));
     assert(!w.patch(0,1,0,1)&&!w.patch(0,1,.5,2)&&!w.patch(0,2,0,1));
+    std::vector<double> page;
+    assert(WeightSnapshot::map_page(std::vector<float>{.5f,0.f,.75f},1,4096,page));
+    assert(page==std::vector<double>({3.,1.,0.,.75}));
+    assert(WeightSnapshot::map_page(std::vector<float>{.5f},1,1,page)&&page==std::vector<double>({1.,1.}));
+    assert(!WeightSnapshot::map_page(std::vector<float>{.5f},-1,1,page));
+    assert(!WeightSnapshot::map_page(std::vector<float>{.5f},0,0,page));
+    assert(!WeightSnapshot::map_page(std::vector<float>{std::nanf("")},0,1,page));
     assert(w.patch(0,1,.5,0)&&w.change_joint(1,false)&&w.change_joint(3,true));
     assert(w.weights==std::vector<float>(4)&&w.joints[0]==2&&w.joints[1]==3);
     auto added=w;

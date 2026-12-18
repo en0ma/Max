@@ -938,13 +938,19 @@ public:
                 out=values;return Status::ok;
             }
             if(read_map){
-                if(r.count!=2||!valid_arg<Int32>(r.arguments[1])||points<=0||points>4096||
-                   std::get<Int32>(r.arguments[1])!=points)return Status::invalid_arguments;
+                if(r.count!=3||!valid_arg<Int32>(r.arguments[1])||!valid_arg<Int32>(r.arguments[2])||
+                   points<=0||points>WeightSnapshot::map_page_limit)return Status::invalid_arguments;
+                const auto offset=std::get<Int32>(r.arguments[1]);
+                const auto count=std::get<Int32>(r.arguments[2]);
+                if(offset<0||count<1||count>4096||offset>points)return Status::invalid_arguments;
                 std::vector<Float32> values(points,-1.f);
                 weights->GetWeightMap(index,values.data(),points,false);
-                for(int i=0;i<points;++i)if(!std::isfinite(values[i])||values[i]<0||values[i]>1||
+                const auto end=std::min(points,offset+count);
+                for(int i=offset;i<end;++i)if(!std::isfinite(values[i])||values[i]<0||values[i]>1||
                     values[i]!=static_cast<Float32>(weights->GetWeight(index,i)))return Status::failed;
-                out=native_call::RealBuffer{std::vector<double>(values.begin(),values.end())};return Status::ok;
+                std::vector<double> page;
+                if(!WeightSnapshot::map_page(values,offset,count,page))return Status::failed;
+                out=native_call::RealBuffer{std::move(page)};return Status::ok;
             }
             if(evaluated()||cache_changed||tag->GetFirstCTrack())return Status::invalid_arguments;
             WeightSnapshot expected,actual;

@@ -359,11 +359,16 @@ class NativeExtensions(unittest.TestCase):
         self.reply=[]
         self.assertIsNone(self.invoke("set_weight_geometry_matrix",tag,matrix,target))
         self.assertEqual(self.last,[RealBufferArgument(tuple(matrix+target))])
-        self.reply=[RealBufferArgument((.5,0.))]
-        self.assertEqual(self.invoke("joint_weight_map",tag,0,2),[.5,0.])
-        with self.assertRaises(RuntimeError):self.invoke("joint_weight_map",tag,0,1)
-        self.reply=[RealBufferArgument((.5,1.1))]
-        with self.assertRaises(RuntimeError):self.invoke("joint_weight_map",tag,0,2)
+        self.reply=[RealBufferArgument((5.,2.,.5,0.))]
+        self.assertEqual(self.invoke("joint_weight_map",tag,0,2,2),{"count":5,"offset":2,"weights":[.5,0.]})
+        self.assertEqual(self.last,[0,2,2])
+        self.reply=[RealBufferArgument((5.,5.))]
+        self.assertEqual(self.invoke("joint_weight_map",tag,0,5,2),{"count":5,"offset":5,"weights":[]})
+        self.reply=[RealBufferArgument((5.,1.,.5,0.))]
+        with self.assertRaises(RuntimeError):self.invoke("joint_weight_map",tag,0,2,2)
+        self.reply=[RealBufferArgument((5.,2.,.5,1.1))]
+        with self.assertRaises(RuntimeError):self.invoke("joint_weight_map",tag,0,2,2)
+        with self.assertRaises(ValueError):self.invoke("joint_weight_map",tag,0,-1,2)
         self.reply=[True]
         maps=dict(joints=[joint,self.namespace+":e3"],before=[.5,0,.5,0],after=[.25,0,.75,0])
         self.assertTrue(self.invoke("set_joint_weight_maps",tag,maps))

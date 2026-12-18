@@ -164,8 +164,10 @@ ARG["field_channel"]={"enum":["enable","value","color"]}
 ARG["joint_rest"]={"type":"array","minItems":49,"maxItems":49,"items":PARAMETER_TYPES["real"]|{"minimum":-1e12,"maximum":1e12},
                    "description":"Bone global, bone inverse, joint global, joint inverse matrices, then bone length. Each matrix is offset, v1, v2, v3."}
 RESULT["joint_rest"]=ARG["joint_rest"]
+ARG["joint_map_offset"]=INDEX
 ARG["joint_map_count"]={"type":"integer","minimum":1,"maximum":4096}
-RESULT["joint_map"]={"type":"array","minItems":1,"maxItems":4096,"items":ARG["weight"]}
+RESULT["joint_map_page"]=curve_values.record(count=INDEX,offset=ARG["joint_map_offset"],
+    weights={"type":"array","maxItems":4096,"items":ARG["weight"]})
 map_array={"type":"array","minItems":1,"maxItems":2048,"items":ARG["weight"]}
 ARG["joint_maps"]=curve_values.record(joints={"type":"array","minItems":1,"maxItems":1024,"uniqueItems":True,"items":ARG["joint_ref"]},
                                      before=map_array,after=map_array)
@@ -302,7 +304,7 @@ class ExternalSession:
             if row["method"]=="joint_rest_state":row["result_projection"]="49 scalars: bone global and inverse matrices, joint global and inverse matrices, bone length. Matrix order offset,v1,v2,v3."
             if row["method"]=="set_joint_rest_state":row["execution_constraint"]="Joint ordinal, exact joint object identity, observed 49 scalars and replacement. Both inverse pairs must compose to identity. Reacquire tag lease after writing."
             if row["method"]=="set_weight_geometry_matrix":row["execution_constraint"]="Pass the observed bind geometry matrix and an invertible replacement; all joint states and weights stay unchanged."
-            if row["method"]=="joint_weight_map":row["execution_constraint"]="Joint ordinal and full live point count (1..4096). Excludes effectors and verifies against individual native weights."
+            if row["method"]=="joint_weight_map":row["execution_constraint"]="Joint ordinal, zero-based point offset and page size (1..4096). Pages maps through 524,288 points using the public native map reader, then verifies every returned value against the individual native weight."
             if row["method"]=="set_joint_weight_maps":row["execution_constraint"]="All joint identities in current order and complete before/after joint-major weight arrays (max 2048 values each). After sums per point must be 1 or 0 for intentionally unweighted points. Reacquire tag leases."
             if row["method"]=="remove_joint":row["execution_constraint"]="Only an attached joint with zero weights can be removed."
             if row["method"]=="set_instance_matrix":row["execution_constraint"]="Multi-instance index, exact prior global matrix from instance_matrix_slice and replacement. The whole array is checked after writing."
@@ -541,6 +543,7 @@ class ExternalSession:
                             valid=False;break
                         if l["linked"] is not None:self.receiver({"receiver":"element"},l["linked"])
             elif k in ("field_channel","field_blend"):valid=v in ARG[k]["enum"]
+            elif k=="joint_map_offset":valid=type(v) is int and 0<=v<=MAX_INDEX
             elif k=="joint_map_count":valid=type(v) is int and 1<=v<=4096
             elif k=="joint_rest":valid=type(v) is list and len(v)==49 and all(type(x) in (int,float) and -1e12<=x<=1e12 for x in v)
             elif k=="joint_maps":
@@ -945,12 +948,21 @@ class ExternalSession:
                     sibling=int(sibling),type=int(kind),has_mask=bool(mask),flags=int(flags1),channels=int(channels),strength=strength,
                     blending_mode=int(blend),linked=self.namespace+":e"+str(int(target)) if target else None,secondary_type=int(secondary)))
             value=dict(count=int(total),offset=int(offset),flags=int(flags),layers=layers)
-        elif codec in ("joint_rest","joint_map"):
-            length=49 if codec=="joint_rest" else values[1]
-            lo,hi=(-1e12,1e12) if codec=="joint_rest" else (0.,1.)
+        elif codec=="joint_rest":
+            length=49
+            lo,hi=(-1e12,1e12)
             if len(result)!=1 or type(result[0]) is not RealBufferArgument or len(result[0].values)!=length or any(type(v) is not float or not lo<=v<=hi for v in result[0].values):
                 raise RuntimeError("invalid native rig receipt")
             value=list(result[0].values)
+        elif codec=="joint_map_page":
+            if len(result)!=1 or type(result[0]) is not RealBufferArgument:raise RuntimeError("joint map page receipt")
+            raw=result[0].values
+            if len(raw)<2 or any(type(v) is not float or not math.isfinite(v) for v in raw):raise RuntimeError("joint map page values")
+            total,offset=raw[:2]
+            if (not total.is_integer() or not offset.is_integer() or not values[1]==offset<=total<=MAX_INDEX or
+                    len(raw)!=2+min(values[2],int(total-offset)) or any(not 0<=v<=1 for v in raw[2:])):
+                raise RuntimeError("joint map page header")
+            value=dict(count=int(total),offset=int(offset),weights=list(raw[2:]))
         elif codec in ("real_buffer","index_buffer"):
             motion=row["method"] in MOTION_WIDTH
             width=(MOTION_WIDTH if motion else SLICE_WIDTH)[row["method"]]

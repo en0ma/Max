@@ -104,6 +104,7 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 ### Rigging authoring and nested multipass pass
 
 - [x] **Rigging**. Read and edit the complete scoped joint rest state and bind geometry matrix with exact prior values, inverse-pair and nonsingularity checks. Read native full joint maps and replace bounded complete caller-authored maps with normalized per-point totals (or zero for unweighted points), preserving all joint identities, rest state and bind geometry. [Native fixture](../tests/native/weight_snapshot_test.cpp), [wire tests](../tests/cinema4d/test_native_extensions.py).
+- [x] **Rigging**. Page a single native joint-weight map at up to 4,096 points per response across meshes with up to 524,288 points. The public map reader supplies each page; every returned weight is independently checked against the individual native weight reader. Complete-map authoring remains separately bounded. [Native fixture](../tests/native/weight_snapshot_test.cpp), [wire tests](../tests/cinema4d/test_native_extensions.py).
 - [x] **Rendering**. Extend the active output journal to nested path/kind/name trees. Append a matching reflection/specular layer under its existing folder, preserve unrelated branches, and allow LIFO removal of unedited session-created leaf passes. [Render fixtures](../tests/native/render_resources_test.cpp), [wire tests](../tests/cinema4d/test_native_extensions.py).
 
 ### Field trees, constraint targets, graph IDs and cache discovery
@@ -127,7 +128,7 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 4. [ ] **Camera and lighting**. Extend renderer-specific custom codecs as public contracts become available.
 5. [ ] **Modeling**. Verify the [remaining command families](public-sdk-parity.md#modeling-command-review) and topology-changing attribute remaps. Spline patches preserve array sizes.
 6. [ ] **Materials and nodes**. Resolve additional graph resource values and asset repositories beyond typed identifier defaults. Verify rollback and persistence for additional graph families.
-7. [ ] **Procedural scenes and rigging**. Handle field-layer types beyond folders, `FLfield` and `FLsolid`, constraint target slot allocation and evaluated behavior, computed bind/rest authoring, large weight maps, automatic normalization if supported by a reviewed SDK contract, and joint remapping across topology changes.
+7. [ ] **Procedural scenes and rigging**. Handle field-layer types beyond folders, `FLfield` and `FLsolid`, constraint target slot allocation and evaluated behavior, computed bind/rest authoring, large weight-map writes, automatic normalization if supported by a reviewed SDK contract, and joint remapping across topology changes.
 8. [ ] **Simulation**. Extend public cache and time evaluation contracts beyond hierarchy/geometry inspection and the existing rigid-body path. Keep authored state separate from evaluated snapshots.
 9. [ ] **Rendering and delivery**. Extend output edits to additional nested group types, folder creation and existing passes with ownership and dependency checks. Resolve asset references to scoped document resources and verify rendered output paths.
 10. [ ] **Persistence**. Extend reopen checks to newly supported custom types and verify interrupted native saves across processes.

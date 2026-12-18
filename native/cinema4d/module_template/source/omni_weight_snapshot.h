@@ -8,6 +8,7 @@ namespace omni::external {
 struct WeightSnapshot {
     using MatrixValues=std::array<double,12>;
     using RestValues=std::array<double,49>;
+    static constexpr int map_page_limit=524288;
     MatrixValues geometry{};
     std::vector<RestValues> rest;
     template<class Matrix>
@@ -18,6 +19,19 @@ struct WeightSnapshot {
     template<class Values>
     static bool finite(const Values& v){
         return std::all_of(v.begin(),v.end(),[](double x){return std::isfinite(x);});
+    }
+    template<class Values>
+    static bool map_page(const Values& values,int offset,int count,std::vector<double>& result){
+        if(values.empty()||values.size()>map_page_limit||offset<0||count<1||count>4096||offset>static_cast<int>(values.size()))return false;
+        const int total=static_cast<int>(values.size());
+        const int end=std::min(total,offset+count);
+        result={double(total),double(offset)};
+        for(int i=offset;i<end;++i){
+            const auto value=static_cast<double>(values[i]);
+            if(!std::isfinite(value)||value<0||value>1)return false;
+            result.push_back(value);
+        }
+        return true;
     }
     template<class State>
     static bool rest_values(const State& s,RestValues& result){

@@ -293,7 +293,7 @@ SPECS = [
 {"method":"set_joint_rest_state","signature":"CAWeightTag::SetJointRestState(Int32,const JointRestState&) -> void","receiver":"tag","effect":"write","args":["joint_index","joint_ref","joint_rest","joint_rest"],"result":"void"},
 {"method":"weight_geometry_matrix","signature":"CAWeightTag::GetGeomMg() const -> Matrix","receiver":"tag","effect":"read","args":[],"result":"matrix"},
 {"method":"set_weight_geometry_matrix","signature":"CAWeightTag::SetGeomMg(const Matrix&) -> void","receiver":"tag","effect":"write","args":["matrix","matrix"],"result":"void"},
-{"method":"joint_weight_map","signature":"CAWeightTag::GetWeightMap(Int32,Float32*,Int32,Bool) const -> void","receiver":"tag","effect":"read","args":["joint_index","joint_map_count"],"result":"joint_map"},
+{"method":"joint_weight_map","signature":"CAWeightTag::GetWeightMap(Int32,Float32*,Int32,Bool) const -> void","receiver":"tag","effect":"read","args":["joint_index","joint_map_offset","joint_map_count"],"result":"joint_map_page"},
 {"method":"set_joint_weight_maps","signature":"CAWeightTag::SetWeightMap(Int32,Float32*,Int32) -> Bool","receiver":"tag","effect":"write","args":["joint_maps"],"result":"bool"},
 {"method":"joint_count","signature":"CAWeightTag::GetJointCount() const -> Int32","receiver":"tag","effect":"read","args":[],"result":"int32"},
 {"method":"weight_joint","signature":"CAWeightTag::GetJoint(Int32,BaseDocument*) -> BaseObject*","receiver":"tag","effect":"read","args":["joint_index"],"result":"resource"},
