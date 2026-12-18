@@ -292,6 +292,9 @@ class ExternalSession:
             if row["method"]=="set_texture_material":row["execution_constraint"]="Supply current and replacement material leases, or null for an unassigned slot. Reacquire the texture tag after assignment."
             if row["method"]=="set_joint_weight":row["execution_constraint"]="Supply joint ordinal, point index, prior weight and new weight. Reacquire tag leases after changes."
             if row["method"]=="field_layers":row["result_projection"]="Depth-first field layer page by visible FieldList description path, with separate child and mask branches, native layer/channel flags, strength, blend mode and scoped links. No borrowed layer pointers."
+            if row["method"]=="append_field_folder":row["execution_constraint"]="Supply the visible FieldList path and a complete prior page (up to 128 layers), optionally naming an existing folder parent. Appends after its existing children and before its mask branch. Re-read ordinals after writing."
+            if row["method"]=="append_field_object_layer":row["execution_constraint"]="Supply the visible FieldList path, a complete prior page, optional existing folder parent and a scoped FieldObject. Reject non-field targets and dependency cycles. Re-read ordinals after writing."
+            if row["method"]=="append_field_solid_layer":row["execution_constraint"]="Supply the visible FieldList path and a complete prior page (up to 128 layers), optionally naming an existing folder parent. Appends a public FLsolid layer with its native defaults. Re-read ordinals after writing."
             if row["method"] in ("field_move_before","field_move_after"):
                 row["execution_constraint"]="Supply the visible FieldList path, source ordinal, complete prior page (up to 128 layers), and destination ordinal. Move the whole subtree before or after an existing layer, including across parents and root, child or mask branches. Descendant destinations and trees exceeding depth 32 are rejected. Re-read ordinals after writing."
             if row["method"]=="free_field_subtree":
@@ -785,8 +788,8 @@ class ExternalSession:
             if values[0]==values[1] or values[1]<=0:raise ValueError("camera value")
         if row["method"] in ("set_texture_material","set_material_channel") and values[-2]==values[-1]:
             raise ValueError("no material change")
-        if row["method"] in ("set_field_strength","set_field_channel","set_field_blend","append_field_folder","append_field_object_layer","field_move_before","field_move_after","free_field_subtree"):
-            appending=row["method"] in ("append_field_folder","append_field_object_layer")
+        if row["method"] in ("set_field_strength","set_field_channel","set_field_blend","append_field_folder","append_field_object_layer","append_field_solid_layer","field_move_before","field_move_after","free_field_subtree"):
+            appending=row["method"] in ("append_field_folder","append_field_object_layer","append_field_solid_layer")
             object_layer=row["method"]=="append_field_object_layer"
             if appending:
                 path,prior=values

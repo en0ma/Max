@@ -399,6 +399,11 @@ class NativeExtensions(unittest.TestCase):
         self.assertEqual(self.last,[path,2,RealBufferArgument(tuple(map(float,[1]+root+mask))),0,ResourceArgument(2)])
         with self.assertRaises(ValueError):self.invoke("append_field_object_layer","e1",path,{"target":self.namespace+":t536870913","prior":result})
         with self.assertRaises(ValueError):self.invoke("append_field_object_layer","e1",path,{"target":self.namespace+":e2","prior":{"parent":2,"prior":result}})
+        self.assertIsNone(self.invoke("append_field_solid_layer","e1",path,result))
+        self.assertEqual(self.last,[path,2,RealBufferArgument(tuple(map(float,[1]+root+mask)))])
+        self.assertIsNone(self.invoke("append_field_solid_layer","e1",path,{"parent":0,"prior":result}))
+        self.assertEqual(self.last,[path,2,RealBufferArgument(tuple(map(float,[1]+root+mask))),0])
+        with self.assertRaises(ValueError):self.invoke("append_field_solid_layer","e1",path,{"parent":2,"prior":result})
         with self.assertRaises(ValueError):self.invoke("field_move_before","e1",path,0,result,1)
         sibling={**result["layers"][0],"index":2,"sibling":1}
         peers={**result,"count":3,"layers":[*result["layers"],sibling]}

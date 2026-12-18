@@ -471,7 +471,8 @@ public:
         const bool blend=method==Method::set_field_blend;
         const bool folder=method==Method::append_field_folder;
         const bool object_layer=method==Method::append_field_object_layer;
-        const bool appending=folder||object_layer;
+        const bool solid_layer=method==Method::append_field_solid_layer;
+        const bool appending=folder||object_layer||solid_layer;
         const bool moving=method==Method::field_move_before||method==Method::field_move_after;
         const bool removing=method==Method::free_field_subtree;
         const bool nested_layer=appending&&r.count==(object_layer?5:4);
@@ -568,7 +569,7 @@ public:
         invalidate();
         if(appending){
             auto* previous=folder_parent?folder_parent->GetDownLast():static_cast<FieldLayer*>(root->GetLast());
-            auto* added=FieldLayer::Alloc(object_layer?FLfield:FLfolder);
+            auto* added=FieldLayer::Alloc(object_layer?FLfield:(solid_layer?FLsolid:FLfolder));
             if(!added)return Status::failed;
             if(list->InsertLayer(added,folder_parent,previous)==maxon::FAILED){
                 FieldLayer::Free(added);return Status::failed;
@@ -579,7 +580,7 @@ public:
                 if(link._object!=field_object||link._secondaryData.GetType()!=DA_NIL)return Status::failed;
             }
             if((folder_parent?folder_parent->GetDownLast():root->GetLast())!=added||!snapshot(desired,expected)||
-               !appended_layer(original,expected,object_layer?FLfield:FLfolder,DA_NIL,parent,field_object_id,FLfolder))return Status::failed;
+               !appended_layer(original,expected,object_layer?FLfield:(solid_layer?FLsolid:FLfolder),DA_NIL,parent,field_object_id,FLfolder))return Status::failed;
         }else if(moving){
             layer->Remove();
             if(method==Method::field_move_after)layer->InsertAfter(anchor);
