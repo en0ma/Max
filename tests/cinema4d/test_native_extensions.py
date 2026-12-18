@@ -5,6 +5,7 @@ from host.cinema4d.native_wire import IndexBufferArgument,RealBufferArgument,Res
 
 
 class NativeExtensions(unittest.TestCase):
+    graph_available=True
     namespace="f"*32
     sequence=0
 
@@ -79,6 +80,7 @@ class NativeExtensions(unittest.TestCase):
     def test_conversion_pages(self):
         self.reply=[70001]
         for command,source,dest in (("MCOMMAND_SELECTPOINTTOPOLY","point","polygon"),
+                                    ("MCOMMAND_CONVERTSELECTION","point","polygon"),
                                     ("MCOMMAND_SELECTPOLYTOPOINT","polygon","point")):
             result=self.invoke("modeling_command","e1",command,source,[1,2,3],{})
             self.assertEqual(result,{"count":70001,"mode":dest})
@@ -237,7 +239,7 @@ class NativeExtensions(unittest.TestCase):
             for malformed in (raw+(3.,24.),raw[:-1]+(1.,2.,24.),raw):
                 self.reply=[RealBufferArgument(malformed)]
                 with self.assertRaises(RuntimeError):self.invoke("track_move_key","a872415233",key,target)
-            key["value"]["points"].extend([0.]*262146)
+            key["value"]["points"].extend([0.]*1048578)
             with self.assertRaises(ValueError):self.invoke("track_delete_key","a872415233",key)
 
     def test_pla_and_link_keys(self):
@@ -304,3 +306,84 @@ class NativeExtensions(unittest.TestCase):
         for indices in ([0],[2],[1,0],[-1],[],[True]):
             edit["value"]["indices"]=indices
             with self.assertRaises(ValueError):self.invoke("parameter_set","r268435457","10:19:0",edit,0)
+
+    def test_rig_and_arrays(self):
+        tag="t536870913"
+        joint=self.namespace+":e2"
+        self.reply=[1]
+        self.assertEqual(self.invoke("joint_count",tag),1)
+        self.assertEqual(self.invoke("add_joint",tag,joint),1)
+        self.assertEqual(self.last,[ResourceArgument(2)])
+        self.reply=[ResourceArgument(2)]
+        self.assertEqual(self.invoke("weight_joint",tag,0),joint)
+        self.reply=[.5]
+        self.assertEqual(self.invoke("joint_weight",tag,0,2),.5)
+        self.reply=[True]
+        self.assertTrue(self.invoke("set_joint_weight",tag,0,2,.5,0))
+        for invalid in (-1,True,1.1):
+            with self.assertRaises(ValueError):self.invoke("set_joint_weight",tag,0,2,.5,invalid)
+        with self.assertRaises(ValueError):self.invoke("add_joint",tag,"a"*32+":e2")
+        for method,width in (("set_instance_colors",3),("set_instance_matrices",12)):
+            self.assertTrue(self.invoke(method,"e1",[],[1]*width))
+            self.assertEqual(self.last,[0,RealBufferArgument((1.,)*width)])
+            with self.assertRaises(ValueError):self.invoke(method,"e1",[],[1])
+            with self.assertRaises(ValueError):self.invoke(method,"e1",[],[])
+        self.reply=[]
+        self.invoke("remove_joint",tag,joint)
+
+    def test_nested_cache_and_times(self):
+        self.reply=[1.]
+        for field in ("min","max","loop_min","loop_max"):
+            self.assertEqual(self.invoke("get_"+field+"_time","document"),1.)
+        self.session.evaluated=True
+        self.reply=[RealBufferArgument((0.,24.,1.,0.,0.,1.,2.,3.))]
+        self.assertEqual(self.invoke("cache_points","e1",0,{"points":1,"path":[1,0]})["points"],[1,2,3])
+        self.assertEqual(self.last,[0,1,False,IndexBufferArgument((1,0))])
+        self.reply=[IndexBufferArgument((4,30,1,0,3,0,1,2,2))]
+        self.assertEqual(self.invoke("deform_cache_points","e1",0,{"faces":1,"path":[1]})["faces"],[0,1,2,2])
+        for path in ([],[True],[256],[0]*33):
+            with self.assertRaises(ValueError):self.invoke("cache_points","e1",0,{"points":1,"path":path})
+
+    def test_read_only_filenames(self):
+        raw=tuple(map(float,"雲.exr".encode()))
+        item={"kind":"filename","value":"雲.exr"}
+        self.reply=[RealBufferArgument((-11.,float(len(raw)),*raw))]
+        self.assertEqual(self.invoke("parameter_get","e1","10:1:0",0),item)
+        with self.assertRaises(ValueError):self.invoke("parameter_set","e1","10:1:0",item,0)
+        self.reply=[RealBufferArgument((1.,0.,1.,0.,0.,0.,1.,24.,float(len(raw)),-11.,*raw))]
+        key=self.invoke("track_curve","a872415233",0,1)["keys"][0]
+        self.assertEqual(key["kind"],"filename")
+        self.assertEqual(key["value"],item["value"])
+
+    def test_output_edits(self):
+        self.reply=[ResourceArgument(0x10000002)]
+        self.assertEqual(self.invoke("insert_multipass","r268435457","VPBUFFER_DEPTH"),self.namespace+":r268435458")
+        with self.assertRaises(ValueError):self.invoke("insert_multipass","r268435457","unregistered")
+        self.reply=[]
+        self.invoke("free_multipass","r268435458")
+
+    def test_camera_edits_and_node_version(self):
+        self.reply=[35.]
+        self.assertEqual(self.invoke("camera_focus","e1"),35.)
+        self.reply=[True]
+        for name in ("focus","zoom","aperture"):
+            method="set_camera_"+name
+            self.assertTrue(self.invoke(method,"e1",35,42))
+            self.assertEqual(self.last,[35.,42.])
+            for bad in (35,-1,0,True):
+                with self.assertRaises(ValueError):self.invoke(method,"e1",35,bad)
+        self.reply=["1.0"]
+        self.assertEqual(self.invoke("graph_node_asset_at","g2147483651",{"version":0}),"1.0")
+        self.assertEqual(self.last,[0,True])
+        with self.assertRaises(ValueError):self.invoke("graph_node_asset_at","g2147483651",{"version":True})
+
+    def test_larger_animation_budget(self):
+        self.reply=[RealBufferArgument((4096.,4096.,1.,0.,0.,0.))]
+        self.assertEqual(self.invoke("track_curve","a872415233",4096,1)["keys"],[])
+        with self.assertRaises(ValueError):self.invoke("track_curve","a872415233",4097,1)
+
+    def test_graph_connection_pages(self):
+        self.reply=[ResourceArgument(0x80000002)]
+        self.assertEqual(self.invoke("graph_connection_at","g2147483649",1,0),self.namespace+":g2147483650")
+        for pair in ((2,1),(0,512),(True,0)):
+            with self.assertRaises(ValueError):self.invoke("graph_connection_at","g2147483649",*pair)

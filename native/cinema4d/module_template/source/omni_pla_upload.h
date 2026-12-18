@@ -23,10 +23,10 @@ struct PlaUpload {
         const auto target=move?std::get<TimeValue>(r.arguments[1]):TimeValue{};
         const auto size=std::get<std::int32_t>(r.arguments[base]);
         const auto start=std::get<std::int32_t>(r.arguments[base+1]);
-        if(size<=4090||size>262146||start<0||start>=size||static_cast<std::size_t>(start)!=staged.values.size()||
+        if(size<=4090||size>1048578||start<0||start>=size||static_cast<std::size_t>(start)!=staged.values.size()||
            page.size()!=std::min<std::size_t>(bulk_limit,size-start))return reject();
         if(!start){
-            if(page[3]!=-9||!valid_time({page[0],page[1]})||page[2]<1||page[2]>87380||
+            if(page[3]!=-9||!valid_time({page[0],page[1]})||page[2]<1||page[2]>349524||
                std::floor(page[2])!=page[2]||(page[4]!=0&&page[4]!=page[2])||5+3*page[2]+6*page[4]!=size)return reject();
             total=size;moving=move;receiver=r.receiver;destination=target;
         }else if(size!=total||r.sequence!=next||receiver!=r.receiver||moving!=move||

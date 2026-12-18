@@ -49,6 +49,7 @@ public:
     BaseList2D* resolve(BaseDocument* doc,unsigned id,bool reopen=false)const{
         if(!doc||id<=base||id-base>leases.size())return nullptr;
         const auto& lease=leases[id-base-1];
+        if(!lease.node)return nullptr;
         int source=-1;
         auto* root=lease.lookup?lease.lookup(doc,lease.take,lease.effective,source):doc->GetActiveRenderData();
         BaseList2D* value=nullptr;
@@ -91,6 +92,9 @@ public:
         leases.push_back({doc,root,value,index,value->GetType(),lookup,take,source,effective,parent_id,depth,root->GetName(),value->GetName()});
         id=base+static_cast<unsigned>(leases.size());
         return true;
+    }
+    void retire(BaseList2D* node){
+        for(auto& lease:leases)if(lease.node==node)lease.node=nullptr;
     }
     bool settings(unsigned id)const{return id>base&&id-base<=leases.size()&&!leases[id-base-1].index;}
 };

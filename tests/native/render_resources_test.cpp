@@ -18,6 +18,9 @@ struct BaseVideoPost:BaseList2D {
     BaseVideoPost* GetNext(){return next;}
 };
 struct MultipassObject:BaseList2D {
+    int kind=0;
+    MultipassObject& GetDataInstanceRef(){return *this;}
+    int GetInt32(int){return kind;}
     MultipassObject* next=nullptr;
     MultipassObject* GetNext(){return next;}
 };
@@ -33,7 +36,31 @@ struct BaseDocument {
     RenderData* GetActiveRenderData(){return &root;}
 };
 #include "omni_render_resources.h"
+constexpr int MULTIPASSOBJECT_TYPE=42;
+#include "omni_pass_order.h"
+void output_test(){
+    omni::external::PassOrder order;
+    BaseDocument doc,reopen;
+    MultipassObject first,second,copy,other;
+    first.doc=second.doc=&doc;copy.doc=other.doc=&reopen;
+    first.kind=copy.kind=1;second.kind=other.kind=2;
+    doc.root.pass=&first;reopen.root.pass=&copy;
+    MultipassObject* tail=nullptr;
+    assert(!order.prepare(&doc.root,tail,false,0));
+    assert(!order.prepare(&doc.root,tail,true,1));
+    assert(order.prepare(&doc.root,tail,true,2)&&tail==&first);
+    first.next=&second;
+    assert(order.finish(&doc.root,&second,2)&&!order.verify(&reopen.root));
+    copy.next=&other;
+    assert(order.verify(&reopen.root));
+    other.kind=3;assert(!order.verify(&reopen.root));
+    first.child=&second;assert(!order.verify(&doc.root));first.child=nullptr;
+    assert(order.prepare(&doc.root,tail,false,0)&&tail==&second);
+    first.next=nullptr;
+    assert(order.finish(&doc.root,nullptr,0)&&!order.prepare(&doc.root,tail,false,0));
+}
 int main(){
+    output_test();
     omni::external::RenderResources leases;
     BaseDocument original,loaded;
     BaseVideoPost a,b,c;

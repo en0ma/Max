@@ -5,7 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 from binding_codegen.native_batch import plan
-from binding_codegen.discovery_dispatch import describe,describe_mutation,describe_borrowed,describe_buffer,MEMBERSHIP_RECEIVERS
+from binding_codegen.discovery_dispatch import describe,describe_mutation,describe_borrowed,describe_buffer,RECEIVER_KINDS
 from capability_registry.binding_discovery import candidates,merge,merge_batch_evidence,merge_link_evidence
 from research_sdk.inventory import inventory,framework
 from research_sdk.command_inventory import scan as command_inventory
@@ -37,7 +37,7 @@ def report(archive,object_evidence=(),link_evidence=()):
         stage=("linked_export" if binaries[r["id"]] else "object_compiled" if "object_compiled" in statuses[r["id"]]
                else "compile_attempted" if statuses[r["id"]] else "candidate_uncompiled")
         next_gate=("extend_typed_dispatch" if desc is None else "extend_receiver_resolver"
-                   if desc["receiver"] not in MEMBERSHIP_RECEIVERS else "semantic_review_and_native_verification")
+                   if desc["receiver"] not in RECEIVER_KINDS else "semantic_review_and_native_verification")
         generated.append({"id":r["id"],"signature":r["signature"],"family":r["family"],
             "framework":framework(s["header"]),"source":s,"stage":stage,"next_gate":next_gate,
             "compile_statuses":sorted(statuses[r["id"]]),"linked_binaries":sorted(binaries[r["id"]]),
@@ -69,7 +69,9 @@ def report(archive,object_evidence=(),link_evidence=()):
             elif m["return_type"].endswith("*"):reason="resource_result_ownership"
             else:reason="signature_family_or_visibility"
             gaps.append({"framework":framework(header["header"]),"header":header["header"],"line":m["line"],
-                "scope":m["scope"],"name":m["name"],"reason":reason})
+                "scope":m["scope"],"name":m["name"],"reason":reason,
+                "return_type":m["return_type"],"parameters":params,"signature":m.get("canonical_hypothesis"),
+                "ambiguous_candidates":sorted(r["id"] for r in located)})
     command_summary,command_rows=command_inventory(archive)
     modeling_summary,modeling_rows=modeling_inventory(archive)
     property_summary,property_rows=property_inventory(archive)
@@ -90,7 +92,11 @@ def report(archive,object_evidence=(),link_evidence=()):
         "runtime_verified_signatures":0,"runtime_coverage_measured":False,
         "denominator":"Unpreprocessed syntax observations may include duplicates, nonpublic declarations and inactive branches; not all Cinema 4D features."}
     summary["missing_receiver_families"]=len(priorities)
-    return summary,{"receiver_priorities":priorities,"property_inventory":property_rows,"modeling_parity":policies,"candidates":generated,"unmatched_observations":gaps,"command_identifiers":command_rows,"modeling_descriptions":modeling_rows}
+    pending=[{k:row[k] for k in ("id","signature","family","framework","stage","next_gate")}
+             for row in generated if not row["runtime_verified"]]
+    pending.sort(key=lambda r:(r["next_gate"],r["family"],r["signature"]))
+    summary["unverified_method_count"]=len(pending)
+    return summary,{"unverified_methods":pending,"receiver_priorities":priorities,"property_inventory":property_rows,"modeling_parity":policies,"candidates":generated,"unmatched_observations":gaps,"command_identifiers":command_rows,"modeling_descriptions":modeling_rows}
 
 def main():
     p=argparse.ArgumentParser()

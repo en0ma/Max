@@ -71,7 +71,7 @@ inline bool collect(const CTrack* track,Track& out,std::size_t& budget,ObserveDa
     out.curve_present=curve!=nullptr;
     if(!curve)return true;
     const auto count=curve->GetKeyCount();
-    if(count<0||count>512||static_cast<std::size_t>(count)>budget)return false;
+    if(count<0||count>4096||static_cast<std::size_t>(count)>budget)return false;
     // Data/plugin key payloads need their own exact codec. Do not project
     // them as numeric values and pretend that state was independently seen.
     if(count&&out.category!=CTRACK_CATEGORY_VALUE&&out.category!=CTRACK_CATEGORY_DATA)return false;
@@ -84,7 +84,7 @@ inline bool collect(const CTrack* track,Track& out,std::size_t& budget,ObserveDa
         if(!std::isfinite(row.time.Get()))return false;
         if(out.category==CTRACK_CATEGORY_DATA){
             row.data_key=true;
-            if(!observe_data(key,row.data)||row.data.empty()||row.data.size()>(plugin_payload?262144u:4096u))return false;
+            if(!observe_data(key,row.data)||row.data.empty()||row.data.size()>(plugin_payload?1048576u:4096u))return false;
             out.keys.push_back(std::move(row));
             continue;
         }

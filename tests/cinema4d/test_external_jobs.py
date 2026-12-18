@@ -70,5 +70,37 @@ class ExternalJobTests(unittest.TestCase):
             with self.assertRaises(ValueError):job.status()
     def test_evaluation_not_a_resumable_authored_stage(self):
         from host.cinema4d.native_jobs import validate
-        ident=next(r["id"] for r in rows() if r["method"]=="evaluate")
-        with self.assertRaises(ValueError):validate([[{"key":"eval","capability_id":ident,"arguments":{}}]],external=True)
+        for method in ("evaluate","cache_points","deform_cache_points"):
+            ident=next(r["id"] for r in rows() if r["method"]==method)
+            with self.assertRaises(ValueError):validate([[{"key":"eval","capability_id":ident,"arguments":{}}]],external=True)
+
+    def test_same_bytes_cannot_reuse_a_prior_document(self):
+        ident=next(r["id"] for r in rows() if r["method"]=="first_object")
+        plan=[[{"key":k,"capability_id":ident,"arguments":{"receiver_id":{"$document":True},"arguments":[]}}]
+              for k in ("one","two","three")]
+        identity=("a"*64,"2027000","b"*64)
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            workspace=root/"work"
+            workspace.mkdir()
+            source=root/"source.c4d"
+            source.write_bytes(b"unchanged")
+            job=NativeJob.create(root/"job",workspace,plan,source=source)
+            def stage(calls,results,prior):
+                key=calls[0]["key"]
+                nonce=("2" if key=="two" else "1")*32
+                directory=workspace/("omni-"+nonce)
+                if not directory.exists():
+                    directory.mkdir()
+                    for suffix in ("input","result"):
+                        (directory/("external-"+suffix+".c4d")).write_bytes(source.read_bytes())
+                    publish(directory,identity,nonce,2)
+                return directory,identity,{key:{"value":nonce+":e1"}}
+            job.advance(0,stage)
+            job.advance(1,stage)
+            with self.assertRaisesRegex(ValueError,"reused"):job.advance(2,stage)
+            self.assertTrue(job.status()["uncertain"])
+            job.recover(2)
+            self.assertEqual(job.status()["cursor"],2)
+            (job.root/"source.c4d").write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError,"source changed"):job.status()

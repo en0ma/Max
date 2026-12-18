@@ -55,7 +55,7 @@ class ParameterOwner {
         return path;
     }
     static bool supported(Int32 dtype){
-        return dtype==DTYPE_SUBCONTAINER||dtype==DTYPE_BOOL||dtype==DTYPE_LONG||dtype==DTYPE_REAL||
+        return dtype==DTYPE_FILENAME||dtype==DTYPE_SUBCONTAINER||dtype==DTYPE_BOOL||dtype==DTYPE_LONG||dtype==DTYPE_REAL||
                dtype==DTYPE_VECTOR||dtype==DTYPE_COLOR||dtype==DTYPE_STRING||dtype==DTYPE_MATRIX||dtype==DTYPE_TIME||dtype==DTYPE_BASELISTLINK||dtype==CUSTOMDATATYPE_INEXCLUDE_LIST;
     }
     static native_call::MatrixValue matrix_value(const Matrix& m){
@@ -130,7 +130,7 @@ class ParameterOwner {
                (!empty_data||empty_link_data(desired));
     }
     static bool scalar_result(Int32 dtype,const GeData& value,Result& out,const Scope& scope,const BaseDocument* doc){
-        if(dtype==DTYPE_SUBCONTAINER&&value.GetType()==DA_CONTAINER){
+        if((dtype==DTYPE_SUBCONTAINER&&value.GetType()==DA_CONTAINER)||(dtype==DTYPE_FILENAME&&value.GetType()==DA_FILENAME)){
             native_call::RealBuffer buffer;
             if(!curve_observation::key_data(value,doc,[&](const BaseList2D* p){return scope.identity(p);},buffer.values))return false;
             out=std::move(buffer);return true;
@@ -352,7 +352,14 @@ class ParameterOwner {
             }
             page.text(symbol,!symbol.empty());
             page.buffer.values.push_back(entry->GetType());
-            description_selector::cycle_payload(*entry,page.buffer.values);
+            if(entry->GetType()==DA_FILENAME){
+                const auto text=omni::convert_text(entry->GetFilename().GetString());
+                const std::string path(text.text.data(),text.text_size);
+                if(text.kind==omni::ValueKind::text&&native_call::valid_utf8({path})){
+                    page.buffer.values.push_back(7);
+                    page.text(path);
+                }else page.buffer.values.push_back(0);
+            }else description_selector::cycle_payload(*entry,page.buffer.values);
             if(!native_call::valid_buffer(page.buffer))return Status::failed;
         }
         out=std::move(page.buffer);
@@ -439,6 +446,7 @@ class ParameterOwner {
         return &transient;
     }
 public:
+    PassOrder outputs;
     RenderResources render;
     static std::string description_path(const DescID& id){return path_for(id);}
     static bool track_description(BaseList2D* node,const std::string& path,DescID& id){
@@ -476,6 +484,10 @@ public:
         return component_track(node,path_for(parent),axis,live)&&live==id;
     }
     static Status describe_tag(BaseTag* tag,const typed_wire::Request& r,Result& out){return describe(tag,r,out,tag->GetType()==Trigidbody);}
+    bool uses_render_node(BaseList2D* node,BaseDocument* doc)const{
+        for(const auto& edit:edits)if(render.resolve(doc,edit.receiver)==node)return true;
+        return false;
+    }
     bool references(std::uint32_t id)const{
         for(const auto& e:edits){
             if(e.receiver==id||(id&&e.link_target==id))return true;
@@ -485,6 +497,7 @@ public:
         return false;
     }
     bool verify(const Scope& scope)const{
+        if(!outputs.verify(scope.document->GetActiveRenderData()))return false;
         for(const auto& edit:edits){
             Element transient;
             const auto* e=property_owner(scope,edit.receiver,transient,true);
@@ -569,6 +582,12 @@ public:
            !e->node->GetEnabling(id,before,DESCFLAGS_ENABLE::NONE,&metadata)||
            !(patch||shader|| (dtype==CUSTOMDATATYPE_INEXCLUDE_LIST?prepare_links(before,r.arguments[1],scope,document,desired,empty_data):to_data(dtype,r.arguments[1],desired,scope)))||
            desired.GetType()!=before.GetType()||edits.size()>=256)return Status::invalid_arguments;
+        if(e->object&&e->object->GetType()!=Olight&&dtype==CUSTOMDATATYPE_INEXCLUDE_LIST){
+            native_call::FlaggedLinks links;
+            if(!copy_links(desired,scope,document,links))return Status::invalid_arguments;
+            for(std::size_t i=0;i<links.count;++i)
+                if(!scope.permits_instance(r.receiver,links.ids[i]))return Status::invalid_arguments;
+        }
         if(e->object&&e->object->GetType()==Oinstance&&dtype==DTYPE_BASELISTLINK&&valid_arg<ResourceValue>(r.arguments[1])){
             const auto target=std::get<ResourceValue>(r.arguments[1]).id;
             if(!scope.permits_instance(r.receiver,target))return Status::invalid_arguments;

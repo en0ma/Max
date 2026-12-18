@@ -46,11 +46,13 @@ bool key_data(const GeData& value,const BaseDocument* doc,Resolve resolve,std::v
                 payload.insert(payload.end(),{v.x,v.y,v.z});
             break;
         }
+        case DA_FILENAME:
         case DA_STRING:{
-            const auto text=omni::convert_text(value.GetString());
+            const bool file=value.GetType()==DA_FILENAME;
+            const auto text=omni::convert_text(file?value.GetFilename().GetString():value.GetString());
             if(text.kind!=omni::ValueKind::text||
                !native_call::valid_utf8({std::string(text.text.data(),text.text_size)}))return false;
-            payload={-7.,double(text.text_size)};
+            payload={file?-11.:-7.,double(text.text_size)};
             for(std::size_t i=0;i<text.text_size;++i)payload.push_back(static_cast<unsigned char>(text.text[i]));
             break;
         }

@@ -7,7 +7,7 @@
 #include "omni_parameter_value.h"
 using Int32=std::int32_t;
 constexpr Int32 NOTOK=-1;
-enum Kind {DA_NIL,DA_LONG,DA_LLONG,DA_REAL,DA_VECTOR,DA_MATRIX,DA_TIME,DA_STRING,DA_CONTAINER,DA_ALIASLINK,CUSTOMDATATYPE_INEXCLUDE_LIST};
+enum Kind {DA_NIL,DA_LONG,DA_LLONG,DA_REAL,DA_VECTOR,DA_MATRIX,DA_TIME,DA_FILENAME,DA_STRING,DA_CONTAINER,DA_ALIASLINK,CUSTOMDATATYPE_INEXCLUDE_LIST};
 namespace maxon {using String=std::string;}
 struct Vector {double x=0,y=0,z=0;};
 struct Matrix {Vector off;struct {Vector v1,v2,v3;} sqmat;};
@@ -34,6 +34,7 @@ struct GeData {
     const Vector& GetVector()const{return vec;}
     const Matrix& GetMatrix()const{return matrix;}
     const BaseTime& GetTime()const{return time;}
+    const GeData& GetFilename()const{return *this;}
     const maxon::String& GetString()const{return text;}
     const BaseContainer* GetContainer()const{return bc;}
     const BaseList2D* GetLink(const BaseDocument*)const{return link;}
@@ -67,6 +68,12 @@ int main(){
     BaseDocument doc;
     BaseList2D node,other,foreign;
     auto resolve=[&](const BaseList2D* p)->std::uint32_t{return p==&node?4:p==&other?8:0;};
+    GeData file;file.type=DA_FILENAME;file.text="a";
+    std::vector<double> raw_file;
+    assert(omni::curve_observation::key_data(file,&doc,resolve,raw_file));
+    assert(raw_file==std::vector<double>({-11,1,97}));
+    Snapshot path;
+    assert(value(file,&doc,resolve,path,0));
     GeData number;number.type=DA_LLONG;number.integer=INT64_MAX;
     GeData text;text.type=DA_STRING;text.text="a";
     GeData link;link.type=DA_ALIASLINK;link.link=&other;

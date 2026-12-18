@@ -8,6 +8,19 @@
 #else
 #include "c4d_base/description/ckpla.h"
 #endif
+#if __has_include("description/zmultipass.h")
+#include "description/zmultipass.h"
+#else
+#include "c4d_base/description/zmultipass.h"
+#endif
+#include "omni_pass_order.h"
+#if __has_include("description/olight.h")
+#include "description/olight.h"
+#else
+#include "c4d_objects/description/olight.h"
+#endif
+#include "lib_ca.h"
+#include "omni_weight_snapshot.h"
 #include "omni_snapshot_pages.h"
 #include "omni_pla_upload.h"
 #include "omni_pla_keys.h"
@@ -87,11 +100,35 @@ struct Scope {
         return nullptr;
     }
     bool permits_instance(std::uint32_t owner,std::uint32_t target)const{
-        return safe_reference(entries,owner,target,[&](const Element& entry)->std::uint32_t{
-            if(!entry.object||entry.object->GetType()!=Oinstance)return 0;
-            const auto* link=static_cast<const InstanceObject*>(entry.object)->GetReferenceObject(document);
-            const auto id=identity(link);
-            return link&&!id?max_element_id+1:id;
+        return safe_dependencies(entries,owner,target,[&](const Element& entry,auto push){
+            if(!entry.object)return false;
+            if(entry.object->GetType()==Oinstance){
+                const auto* link=static_cast<const InstanceObject*>(entry.object)->GetReferenceObject(document);
+                if(link&&!push(identity(link)))return false;
+            }
+            int tags=0;
+            for(auto* tag=entry.object->GetFirstTag();tag;tag=tag->GetNext()){
+                if(++tags>1024)return false;
+                if(tag->GetType()!=Tweights)continue;
+                auto* rig=static_cast<CAWeightTag*>(tag);
+                const int count=rig->GetJointCount();
+                if(count<0||count>1024)return false;
+                for(int i=0;i<count;++i)if(!push(identity(rig->GetJoint(i,document))))return false;
+            }
+            // A light's inclusion mask filters illumination, not evaluation.
+            if(entry.object->GetType()==Olight)return true;
+            const auto& data=entry.object->GetDataInstanceRef();
+            for(Int32 i=0;i<=4096;++i){
+                if(data.GetIndexId(i)==NOTOK)return true;
+                const auto* value=data.GetIndexData(i);
+                if(!value)return false;
+                if(value->GetType()!=CUSTOMDATATYPE_INEXCLUDE_LIST)continue;
+                const auto* list=value->GetCustomDataType<InExcludeData>();
+                if(!list||list->GetObjectCount()<0||list->GetObjectCount()>4096)return false;
+                for(Int32 j=0;j<list->GetObjectCount();++j)
+                    if(!push(identity(list->ObjectFromIndex(document,j))))return false;
+            }
+            return false;
         });
     }
     bool same_members(const Scope& other)const {
@@ -148,6 +185,10 @@ struct Observation {
         maxon::String name;
         Int32 type=0;
         bool multi_instance=false;
+        std::vector<WeightSnapshot> rigs;
+        std::vector<double> optics;
+        std::vector<double> light;
+        std::vector<double> instance_colors;
         std::vector<double> instance_matrices;
         std::uint32_t instance_target=0;
         std::uint32_t parent=0;
@@ -304,8 +345,8 @@ struct Observation {
     }
     bool collect(BaseDocument* doc,const Scope& scope){
         rows.clear();std::size_t budget=mesh_topology::observation_limit;
-        std::size_t key_budget=8192;
-        std::size_t data_budget=1048576;
+        std::size_t key_budget=32768;
+        std::size_t data_budget=4194304;
         auto resolve=[&](const BaseList2D* p){return scope.identity(p);};
         auto observe_data=[&](const CKey* key,std::vector<double>& tokens){
             gedata_observation::Snapshot snapshot;
@@ -318,11 +359,30 @@ struct Observation {
             Row row;
             row.name=item.node->GetName();row.type=item.node->GetType();row.parent=item.parent;row.object=item.object!=nullptr;
             if(item.object){
+                if(item.object->GetType()==Ocamera){
+                    const auto* cam=static_cast<const CameraObject*>(item.object);
+                    const auto offset=cam->GetOffset();
+                    row.optics={double(cam->GetProjection()),cam->GetZoom(),cam->GetFocus(),cam->GetAperture(),
+                                offset.x,offset.y,offset.z};
+                    for(double v:row.optics)if(!std::isfinite(v))return false;
+                }
+                if(item.object->GetType()==Olight){
+                    const auto& bc=item.object->GetDataInstanceRef();
+                    gedata_observation::Snapshot state;
+                    for(Int32 key:{Int32(LIGHT_TYPE),Int32(LIGHT_COLOR),Int32(LIGHT_BRIGHTNESS),Int32(LIGHT_SHADOWTYPE),
+                                   Int32(LIGHT_TEMPERATURE),Int32(LIGHT_DETAILS_OUTERANGLE)}){
+                        const auto* value=bc.GetDataPointer(key);
+                        if(!state.add(value?1:0)||(value&&!gedata_observation::value(*value,doc,resolve,state)))return false;
+                    }
+                    row.light=std::move(state.tokens);
+                }
                 if(item.object->GetType()==Oinstance){
                     const auto* instance=static_cast<const InstanceObject*>(item.object);
                     row.multi_instance=instance->IsMultiInstance();
                     if(row.multi_instance&&!observe_matrices(instance->GetInstanceMatrices(),instance->GetInstanceCount(),
                                                             budget,row.instance_matrices))return false;
+                    if(row.multi_instance&&!observe_colors(instance->GetInstanceColors(),instance->GetInstanceCount(),
+                                                          budget,row.instance_colors))return false;
                     const auto* target=instance->GetReferenceObject(doc);
                     row.instance_target=scope.identity(target);
                     if(target&&(!row.instance_target||!scope.permits_instance(item.id,row.instance_target)||target->GetDocument()!=doc))return false;
@@ -333,6 +393,12 @@ struct Observation {
                 row.pos=copied(item.object->GetRelPos());row.rot=copied(item.object->GetRelRot());row.scale=copied(item.object->GetRelScale());
                 for(auto* tag=item.object->GetFirstTag();tag;tag=tag->GetNext()){
                     if(row.tag_types.size()>=1024)return false;
+                    if(tag->GetType()==Tweights){
+                        if(!item.object->IsInstanceOf(Opoint))return false;
+                        row.rigs.emplace_back();
+                        if(!row.rigs.back().collect(static_cast<CAWeightTag*>(tag),doc,
+                            static_cast<PointObject*>(item.object)->GetPointCount(),budget,resolve))return false;
+                    }
                     row.tag_types.push_back(tag->GetType());row.tag_names.push_back(tag->GetName());
                 }
                 if(!equal_vector(row.pos,row.pos)||!equal_vector(row.rot,row.rot)||!equal_vector(row.scale,row.scale))return false;
@@ -374,6 +440,10 @@ struct Observation {
         if(fps!=other.fps||!near(seconds,other.seconds)||rows.size()!=other.rows.size())return false;
         for(std::size_t i=0;i<rows.size();++i){
             const auto& a=rows[i];const auto& b=other.rows[i];
+            if(a.light!=b.light||a.optics.size()!=b.optics.size())return false;
+            for(std::size_t j=0;j<a.optics.size();++j)if(!near(a.optics[j],b.optics[j]))return false;
+            if(a.rigs!=b.rigs||a.instance_colors.size()!=b.instance_colors.size())return false;
+            for(std::size_t j=0;j<a.instance_colors.size();++j)if(!near(a.instance_colors[j],b.instance_colors[j]))return false;
             if(a.multi_instance!=b.multi_instance||a.instance_matrices.size()!=b.instance_matrices.size())return false;
             for(std::size_t j=0;j<a.instance_matrices.size();++j)
                 if(!near(a.instance_matrices[j],b.instance_matrices[j]))return false;
@@ -683,6 +753,67 @@ public:
             nested.invalidate();
             return tags.message(doc,scope,r,out,graphs,cache_changed);
         }
+        if(method==Method::joint_count||method==Method::weight_joint||method==Method::joint_weight||
+           method==Method::set_joint_weight||method==Method::add_joint||method==Method::remove_joint){
+            if(structure.pending()||tags.pending())return Status::invalid_arguments;
+            auto* tag=tags.attached(scope,r.receiver);
+            if(!tag||tag->GetType()!=Tweights||!tag->GetObject()||!tag->GetObject()->IsInstanceOf(Opoint))return Status::invalid_receiver;
+            auto* weights=static_cast<CAWeightTag*>(tag);
+            auto* mesh=static_cast<PointObject*>(tag->GetObject());
+            const int points=mesh->GetPointCount(),joints=weights->GetJointCount();
+            if(points<0||joints<0||joints>1024)return Status::failed;
+            if(method==Method::joint_count){
+                if(r.count)return Status::invalid_arguments;
+                out=std::array<Int32,1>{joints};return Status::ok;
+            }
+            const bool link=method==Method::add_joint||method==Method::remove_joint;
+            if(!r.count||(!link&&!valid_arg<Int32>(r.arguments[0])))return Status::invalid_arguments;
+            const auto index=link?0:std::get<Int32>(r.arguments[0]);
+            if(!link&&(index<0||index>=joints))return Status::invalid_arguments;
+            if(method==Method::weight_joint)return r.count==1?resource(scope,weights->GetJoint(index,doc),out):Status::invalid_arguments;
+            if(!link&&(r.count<2||!valid_arg<Int32>(r.arguments[1])))return Status::invalid_arguments;
+            const auto point=link?0:std::get<Int32>(r.arguments[1]);
+            if(!link&&(point<0||point>=points))return Status::invalid_arguments;
+            if(method==Method::joint_weight){
+                if(r.count!=2)return Status::invalid_arguments;
+                double w=weights->GetWeight(index,point);
+                if(!std::isfinite(w))return Status::failed;
+                out=std::array<double,1>{w};return Status::ok;
+            }
+            if(evaluated()||cache_changed||tag->GetFirstCTrack())return Status::invalid_arguments;
+            WeightSnapshot expected,actual;
+            auto snapshot=[&](WeightSnapshot& state){
+                std::size_t budget=mesh_topology::observation_limit;
+                return state.collect(weights,doc,points,budget,[&](const BaseObject* joint){return scope.identity(joint);});
+            };
+            if(!snapshot(expected))return Status::invalid_arguments;
+            BaseObject* joint=nullptr;
+            if(link){
+                if(r.count!=1||!valid_arg<ResourceValue>(r.arguments[0]))return Status::invalid_arguments;
+                const auto id=std::get<ResourceValue>(r.arguments[0]).id;
+                const auto* entry=scope.get(id);
+                if(!entry||!entry->object||entry->object->GetType()!=Ojoint||
+                   (method==Method::add_joint&&!scope.permits_instance(scope.identity(mesh),id))||
+                   !expected.change_joint(id,method==Method::add_joint))return Status::invalid_arguments;
+                joint=entry->object;
+            }else if(r.count!=4||!valid_arg<double>(r.arguments[2])||!valid_arg<double>(r.arguments[3])||
+                     !expected.patch(index,point,std::get<double>(r.arguments[2]),std::get<double>(r.arguments[3])))return Status::invalid_arguments;
+            ready=false;graphs.invalidate();nested.invalidate();
+            if(method==Method::add_joint){
+                if(weights->AddJoint(joint)!=joints)return Status::failed;
+                out=std::array<Int32,1>{joints};
+            }else if(method==Method::remove_joint){
+                weights->RemoveJoint(joint);out=VoidValue{};
+            }else{
+                if(!weights->SetWeight(index,point,std::get<double>(r.arguments[3])))return Status::failed;
+                out=true;
+            }
+            weights->WeightDirty();
+            Scope live;
+            if(!live.collect(doc,&scope)||!scope.same_members(live)||tags.attached(live,r.receiver)!=tag||
+               mesh->GetPointCount()!=points||!snapshot(actual)||expected!=actual)return Status::failed;
+            tags.invalidate();ready=true;return Status::ok;
+        }
         if(method==Method::first_tag||method==Method::next_tag||TagOwner::is_tag(r.receiver)){
             if(structure.pending())return Status::invalid_arguments;
             return tags.read(scope,method,r,out,parameters,graphs);
@@ -729,11 +860,57 @@ public:
            method==Method::graph_kind||method==Method::graph_find||method==Method::graph_ports||
            method==Method::graph_get_bool||method==Method::graph_get_int32||method==Method::graph_get_string||
            method==Method::graph_get_vector||method==Method::graph_get_color||method==Method::graph_get_matrix||
-           method==Method::graph_get_real||method==Method::graph_child_at||method==Method::graph_connectable||
+           method==Method::graph_get_real||method==Method::graph_connection_at||method==Method::graph_child_at||method==Method::graph_connectable||
            method==Method::graph_node_asset_at||method==Method::graph_parent||method==Method::graph_wires||method==Method::graph_asset_at){
             const auto status=graphs.invoke(scope,method,r,out);
             if(graph_write&&status==Status::failed)ready=false;
             return status;
+        }
+        if(method==Method::insert_multipass||method==Method::free_multipass){
+            const bool add=method==Method::insert_multipass;
+            auto* root=doc->GetActiveRenderData();
+            auto* node=parameters.render.resolve(doc,r.receiver);
+            if(!root||!node||evaluated()||cache_changed||tags.pending()||nested.pending()||
+               (add?(node!=root||r.count!=1||!valid_arg<TextValue>(r.arguments[0])):r.count!=0))return Status::invalid_arguments;
+            int kind=0;
+            if(add){
+                const auto& name=std::get<TextValue>(r.arguments[0]).value;
+                if(name=="VPBUFFER_RGBA")kind=VPBUFFER_RGBA;
+                else if(name=="VPBUFFER_ALPHA")kind=VPBUFFER_ALPHA;
+                else if(name=="VPBUFFER_DEPTH")kind=VPBUFFER_DEPTH;
+                else if(name=="VPBUFFER_DIFFUSE")kind=VPBUFFER_DIFFUSE;
+                else if(name=="VPBUFFER_SPECULAR")kind=VPBUFFER_SPECULAR;
+                else if(name=="VPBUFFER_SHADOW")kind=VPBUFFER_SHADOW;
+                else return Status::invalid_arguments;
+            }
+            MultipassObject* tail=nullptr;
+            auto& order=parameters.outputs;
+            if(!order.prepare(root,tail,add,kind))return Status::invalid_arguments;
+            if(!add&&(node!=tail||parameters.uses_render_node(node,doc)||node->GetFirstCTrack()))return Status::invalid_arguments;
+            ready=false;tags.invalidate();nested.invalidate();graphs.invalidate();
+            if(add){
+                auto* pass=static_cast<MultipassObject*>(BaseList2D::Alloc(Zmultipass));
+                if(!pass)return Status::failed;
+                pass->GetDataInstanceRef().SetInt32(MULTIPASSOBJECT_TYPE,kind);
+                root->InsertMultipass(pass,tail);
+                if(!pass->GetDocument()){
+                    BaseList2D* orphan=pass;BaseList2D::Free(orphan);return Status::failed;
+                }
+                if(!order.finish(root,pass,kind))return Status::failed;
+                unsigned id=r.receiver;
+                for(std::size_t i=0;i<order.saved.size();++i)
+                    if(!parameters.render.issue(doc,id,id,true)||!id)return Status::failed;
+                if(parameters.render.resolve(doc,id)!=pass)return Status::failed;
+                out=ResourceValue{id};
+            }else{
+                node->Remove();
+                if(node->GetDocument())return Status::failed;
+                parameters.render.retire(node);
+                BaseList2D::Free(node);
+                if(!order.finish(root,nullptr,0))return Status::failed;
+                out=VoidValue{};
+            }
+            ready=true;return Status::ok;
         }
         if(method==Method::multipass_child||method==Method::first_multipass||method==Method::next_multipass||method==Method::active_render_data||method==Method::first_video_post||method==Method::next_video_post){
             const bool active=method==Method::active_render_data;
@@ -837,7 +1014,7 @@ public:
             return status;
         }
         const bool document=method==Method::first_object||method==Method::first_material||
-            method==Method::save_copy||method==Method::get_time||method==Method::set_time||method==Method::get_fps||
+            method==Method::save_copy||method==Method::get_min_time||method==Method::get_max_time||method==Method::get_loop_min_time||method==Method::get_loop_max_time||method==Method::get_time||method==Method::set_time||method==Method::get_fps||
             method==Method::evaluate||method==Method::polygonize;
         if(document){
             if(r.receiver!=document_receiver)return Status::invalid_receiver;
@@ -879,6 +1056,10 @@ public:
             if(method==Method::first_object)return resource(scope,doc->GetFirstObject(),out);
             if(method==Method::first_material)return resource(scope,doc->GetFirstMaterial(),out);
             if(method==Method::get_fps){out=std::array<std::int32_t,1>{doc->GetFps()};return Status::ok;}
+            if(method==Method::get_min_time){out=std::array<double,1>{doc->GetMinTime().Get()};return Status::ok;}
+            if(method==Method::get_max_time){out=std::array<double,1>{doc->GetMaxTime().Get()};return Status::ok;}
+            if(method==Method::get_loop_min_time){out=std::array<double,1>{doc->GetLoopMinTime().Get()};return Status::ok;}
+            if(method==Method::get_loop_max_time){out=std::array<double,1>{doc->GetLoopMaxTime().Get()};return Status::ok;}
             if(method==Method::get_time){out=std::array<double,1>{doc->GetTime().Get()};return Status::ok;}
             if(evaluated()||(cache_changed&&!tags.baked()))return Status::invalid_arguments;
             if(!(cache_changed?save_cached(scope):save(scope)))return Status::failed;
@@ -916,7 +1097,24 @@ public:
         }
         auto* object=e->object;
         if(!object)return Status::invalid_receiver;
-        if(method==Method::camera_projection||method==Method::camera_zoom||
+        if(method==Method::set_camera_focus||method==Method::set_camera_zoom||method==Method::set_camera_aperture){
+            if(object->GetType()!=Ocamera)return Status::invalid_receiver;
+            if(evaluated()||cache_changed||object->GetFirstCTrack()||r.count!=2||
+               !valid_arg<double>(r.arguments[0])||!valid_arg<double>(r.arguments[1]))return Status::invalid_arguments;
+            auto* cam=static_cast<CameraObject*>(object);
+            const double before=std::get<double>(r.arguments[0]),desired=std::get<double>(r.arguments[1]);
+            auto read=[&](){return method==Method::set_camera_focus?cam->GetFocus():
+                method==Method::set_camera_zoom?cam->GetZoom():cam->GetAperture();};
+            if(before!=read()||desired<=0||desired>1e9||near(before,desired))return Status::invalid_arguments;
+            ready=false;tags.invalidate();nested.invalidate();graphs.invalidate();
+            const bool changed=method==Method::set_camera_focus?cam->SetFocus(desired):
+                method==Method::set_camera_zoom?cam->SetZoom(desired):cam->SetAperture(desired);
+            Scope live;
+            if(!changed||!cam->Message(MSG_UPDATE)||!live.collect(doc,&scope)||!scope.same_members(live)||
+               !near(read(),desired))return Status::failed;
+            out=true;ready=true;return Status::ok;
+        }
+        if(method==Method::camera_focus||method==Method::camera_projection||method==Method::camera_zoom||
            method==Method::camera_offset||method==Method::camera_aperture){
             if(object->GetType()!=Ocamera)return Status::invalid_receiver;
             if(r.count)return Status::invalid_arguments;
@@ -927,11 +1125,44 @@ public:
                 for(auto x:v)if(!std::isfinite(x))return Status::failed;
                 out=v;
             }else{
-                const double x=method==Method::camera_zoom?cam->GetZoom():cam->GetAperture();
+                const double x=method==Method::camera_focus?cam->GetFocus():method==Method::camera_zoom?cam->GetZoom():cam->GetAperture();
                 if(!std::isfinite(x))return Status::failed;
                 out=std::array<double,1>{x};
             }
             return Status::ok;
+        }
+        if(method==Method::set_instance_matrices||method==Method::set_instance_colors){
+            if(object->GetType()!=Oinstance)return Status::invalid_receiver;
+            auto* inst=static_cast<InstanceObject*>(object);
+            if(evaluated()||cache_changed||object->GetFirstCTrack()||!inst->IsMultiInstance()||r.count!=2||
+               !valid_arg<Int32>(r.arguments[0])||!valid_arg<native_call::RealBuffer>(r.arguments[1]))return Status::invalid_arguments;
+            auto snapshot=[&](std::vector<double>& matrices,std::vector<double>& rgb){
+                std::size_t budget=mesh_topology::observation_limit;
+                return observe_matrices(inst->GetInstanceMatrices(),inst->GetInstanceCount(),budget,matrices)&&
+                       observe_colors(inst->GetInstanceColors(),inst->GetInstanceCount(),budget,rgb);
+            };
+            std::vector<double> matrices,rgb,seen_matrices,seen_rgb;
+            const bool colors=method==Method::set_instance_colors;
+            if(!snapshot(matrices,rgb)||!replace_instances(colors,std::get<Int32>(r.arguments[0]),
+               std::get<native_call::RealBuffer>(r.arguments[1]).values,matrices,rgb))return Status::invalid_arguments;
+            maxon::BaseArray<Matrix> transforms;
+            maxon::BaseArray<maxon::Color64> palette;
+            if(colors){
+                for(std::size_t i=0;i<rgb.size();i+=3)
+                    if(palette.Append(maxon::Color64(rgb[i],rgb[i+1],rgb[i+2]))==maxon::FAILED)return Status::failed;
+            }else{
+                for(std::size_t i=0;i<matrices.size();i+=12){
+                    auto vec=[&](int j){return Vector(matrices[i+j],matrices[i+j+1],matrices[i+j+2]);};
+                    Matrix m;m.off=vec(0);m.sqmat.v1=vec(3);m.sqmat.v2=vec(6);m.sqmat.v3=vec(9);
+                    if(transforms.Append(m)==maxon::FAILED)return Status::failed;
+                }
+            }
+            graphs.invalidate();tags.invalidate();nested.invalidate();ready=false;
+            Scope live;
+            if((colors?inst->SetInstanceColors(palette):inst->SetInstanceMatrices(transforms))==maxon::FAILED||
+               !inst->Message(MSG_UPDATE)||!live.collect(doc,&scope)||!scope.same_members(live)||!inst->IsMultiInstance()||
+               !snapshot(seen_matrices,seen_rgb)||seen_matrices!=matrices||seen_rgb!=rgb)return Status::failed;
+            ready=true;out=true;return Status::ok;
         }
         if(method==Method::set_instance_matrix){
             if(object->GetType()!=Oinstance)return Status::invalid_receiver;
@@ -990,14 +1221,19 @@ public:
         }
         if(method==Method::cache_points||method==Method::deform_cache_points){
             if(!evaluated()||evaluation_fps!=doc->GetFps()||!near(doc->GetTime().Get(),BaseTime(evaluated_frame,evaluation_fps).Get())||
-               (r.count!=2&&(r.count!=3||!valid_arg<bool>(r.arguments[2])||!std::get<bool>(r.arguments[2])))||
+               (r.count!=2&&((r.count!=3&&r.count!=4)||!valid_arg<bool>(r.arguments[2])||
+                 (r.count==3?!std::get<bool>(r.arguments[2]):!valid_arg<native_call::IndexBuffer>(r.arguments[3]))))||
                !valid_arg<Int32>(r.arguments[0])||!valid_arg<Int32>(r.arguments[1]))return Status::invalid_arguments;
             const auto start=std::get<Int32>(r.arguments[0]),size=std::get<Int32>(r.arguments[1]);
             if(start<0||size<1||size>454)return Status::invalid_arguments;
             const auto* cache=method==Method::cache_points?object->GetCache():object->GetDeformCache();
             if(!cache){out=VoidValue{};return Status::ok;}
+            if(r.count==4){
+                cache=cache_descendant<BaseObject>(cache,object,std::get<native_call::IndexBuffer>(r.arguments[3]));
+                if(!cache)return Status::invalid_arguments;
+            }
             if(!cache->IsInstanceOf(Opoint)||cache==object)return Status::invalid_receiver;
-            if(r.count==3){
+            if(r.count>=3&&std::get<bool>(r.arguments[2])){
                 native_call::IndexBuffer faces;
                 if(!cache->IsInstanceOf(Opolygon)||!cache_faces(static_cast<const PolygonObject*>(cache),evaluated_frame,
                      evaluation_fps,start,size,faces))return Status::invalid_arguments;

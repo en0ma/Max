@@ -79,17 +79,32 @@ These checks use offline fixtures. Native SDK linkage and installed runtime beha
 
 The [projection limits](public-sdk-parity.md#additional-native-projections) supersede earlier batch limits. The checks above are offline. The native SDK build and licensed runtime results remain separate evidence.
 
+### Native edits and document isolation
+
+The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, argument encoding and simulated responses. Native fixtures use local stand-ins. These checks do not establish SDK linkage or live application behavior.
+
+1. [x] **Property metadata**. Preserve typed filename cycles, parameters and nested values. [Cycle tests](../tests/cinema4d/test_description_pages.py) and [value observations](../tests/native/gedata_observation_test.cpp).
+2. [x] **Shared bindings**. Sort unverified methods by next gate and expose source types and ambiguous matches privately. [Inventory tests](../tests/binding_codegen/test_coverage.py).
+3. [x] **Animation**. Extend staged PLA size and per-track and document budgets. Preserve filename keys for inspection, retiming and deletion. [Large uploads](../tests/native/pla_upload_test.cpp).
+4. [x] **Cameras and lighting**. Read focus, edit static focus, zoom and aperture with prior values and observe native light settings on reopen. [Host tests](../tests/cinema4d/test_native_extensions.py).
+5. [x] **Modeling**. Add strict point-to-polygon Convert Selection policy and pinned comparison case. [Conversion tests](../tests/native/selection_conversion_test.cpp).
+6. [x] **Materials and nodes**. Enumerate connected ports, project asset versions and disconnect when either endpoint is exclusive. Preserve other peers. [Wire plans](../tests/native/wire_removal_test.cpp).
+7. [x] **Procedural scenes and rigging**. Resize uncolored arrays, edit colors, traverse direct inclusion lists and joints, and edit individual weights and joint membership. [Rig tests](../tests/native/weight_snapshot_test.cpp) and [dependency tests](../tests/native/snapshot_pages_test.cpp).
+8. [x] **Simulation**. Inspect time ranges and nested evaluated point and polygon caches. [Path tests](../tests/native/weight_snapshot_test.cpp).
+9. [x] **Rendering**. Append and undo session-created flat multipass outputs with ordered reopen checks. [Output tests](../tests/native/render_resources_test.cpp).
+10. [x] **Persistence**. Reject reused checkpoints and source drift during active jobs. Test recovery across multiple identical documents. [Job tests](../tests/cinema4d/test_external_jobs.py).
+
 ## Open work in priority order
 
 1. [ ] **Property metadata**. Additional plugin cycle payloads need evidence for their meaning. Unknown payloads remain opaque.
 2. [ ] **Shared bindings**. Run the ranked report against the private SDK archive and corresponding object and link receipts. Review remaining receiver, argument, compound result and array families individually. Synthetic fixture coverage cannot establish installed SDK linkage.
-3. [ ] **Animation**. Extend observation to other custom data keys, PLA beyond the staged key size and tracks exceeding the aggregate observation budget. Current typed edits reject unsupported curves as a whole.
+3. [ ] **Animation**. Add codecs for further custom data keys and stream tracks exceeding the new aggregate observation budget. Current typed edits reject unsupported curves as a whole.
 4. [ ] **Camera and lighting**. Extend renderer-specific custom codecs as public contracts become available.
 5. [ ] **Modeling**. Verify the [remaining command families](public-sdk-parity.md#modeling-command-review) and topology-changing attribute remaps. Spline patches preserve array sizes.
-6. [ ] **Materials and nodes**. Extend graph asset and resource value codecs, asset discovery and multi-wire editing. Verify rollback and persistence for additional graph families.
-7. [ ] **Procedural scenes and rigging**. Generalize dependency traversal to effector and field lists, instance array resizing and color edits, joints, weights and constraints. Test invalid cycles, shared references and remapping.
+6. [ ] **Materials and nodes**. Resolve additional graph resource values and asset repositories. Support selective removal when both endpoints have multiple peers. Verify rollback and persistence for additional graph families.
+7. [ ] **Procedural scenes and rigging**. Handle nested field layers, constraint targets, rest states, weight normalization and joint remapping across topology changes.
 8. [ ] **Simulation**. Extend public cache and time evaluation contracts beyond the existing rigid-body path. Keep authored state separate from evaluated snapshots.
-9. [ ] **Rendering and delivery**. Add multipass output creation and removal. Resolve asset references to scoped document resources and verify rendered output paths.
-10. [ ] **Persistence**. Expand checkpoint and reopen observation for new nested values and resource links. Test staged recovery after partial writes and multi-document isolation.
+9. [ ] **Rendering and delivery**. Extend output edits to nested groups and existing passes with ownership and dependency checks. Resolve asset references to scoped document resources and verify rendered output paths.
+10. [ ] **Persistence**. Extend reopen checks to newly supported custom types and verify interrupted native saves across processes.
 
 For each change, update the relevant row with its exact scope and test path. Split partially finished rows. Report missing public contracts separately. The SDK coverage summary measures evidence and outstanding work, never a percentage of creative parity.

@@ -103,8 +103,14 @@ public:
     Status factory(const Scope& scope,Method m,const typed_wire::Request& r,Result& out,GraphOwner& graphs){
         if(m!=Method::insert_tag&&r.receiver!=document_receiver)return Status::invalid_receiver;
         if(m==Method::alloc_tag){
-            if(detached||r.count!=1||!valid_arg<std::int32_t>(r.arguments[0])||next_owned>=0x5ffffffeu)return Status::invalid_arguments;
-            const auto type=std::get<std::int32_t>(r.arguments[0]);
+            if(detached||r.count!=1||next_owned>=0x5ffffffeu)return Status::invalid_arguments;
+            Int32 type=0;
+            if(valid_arg<Int32>(r.arguments[0]))type=std::get<Int32>(r.arguments[0]);
+            else if(valid_arg<native_call::TextValue>(r.arguments[0])){
+                const auto& name=std::get<native_call::TextValue>(r.arguments[0]).value;
+                if(name=="Tweights")type=Tweights;
+                else if(name=="Trigidbody")type=Trigidbody;
+            }
             if(type<=0||!FindPlugin(type,PLUGINTYPE::TAG))return Status::invalid_arguments;
             graphs.invalidate();invalidate();
             detached=OwnedResource<BaseTag,release_tag>(BaseTag::Alloc(type));
@@ -119,6 +125,7 @@ public:
         }
         const auto* owner=scope.get(r.receiver);
         if(!owner||!owner->object)return Status::invalid_receiver;
+        if(detached.get()->GetType()==Tweights&&!owner->object->IsInstanceOf(Opoint))return Status::invalid_receiver;
         if(r.count!=2)return Status::invalid_arguments;
         BaseTag* pred=nullptr;
         const auto resolved=native_call::borrowed_argument(r.arguments[1],

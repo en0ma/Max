@@ -16,9 +16,9 @@ inline bool pla_payload(const CKey* key,const BaseList2D* owner,std::vector<doub
     pla->GetVariableTags(positions,handles);
     const auto* points=static_cast<const PointObject*>(owner);
     const auto count=points->GetPointCount();
-    if(!positions||count<1||count>87380||positions->GetDataCount()!=count)return false;
+    if(!positions||count<1||count>349524||positions->GetDataCount()!=count)return false;
     const auto tangents=handles?handles->GetDataCount():0;
-    if(tangents<0||(tangents&&tangents!=count)||3+3*count+6*tangents>262144)return false;
+    if(tangents<0||(tangents&&tangents!=count)||3+3*count+6*tangents>1048576)return false;
     const auto* xyz=positions->GetDataAddressR();
     const auto* pairs=tangents?handles->GetDataAddressR():nullptr;
     if(!xyz||(tangents&&!pairs))return false;

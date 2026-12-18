@@ -1,5 +1,6 @@
 #pragma once
 #if OMNI_GRAPH_AVAILABLE
+#include "omni_wire_removal.h"
 #include "omni_graph_scalar.h"
 // Included inside the external owner implementation, after Scope/near.
 // Maxon graph references are owner-local and never serialized as addresses.
@@ -452,7 +453,8 @@ public:
             return issue_node(lease,parent.GetValue(),out);
         }
         if(method==Method::graph_node_asset_at){
-            if(r.count!=1||!valid_arg<Int32>(r.arguments[0])||node.GetKind()!=maxon::NODE_KIND::NODE)return Status::invalid_arguments;
+            if((r.count!=1&&(r.count!=2||!valid_arg<bool>(r.arguments[1])||!std::get<bool>(r.arguments[1])))||
+               !valid_arg<Int32>(r.arguments[0])||node.GetKind()!=maxon::NODE_KIND::NODE)return Status::invalid_arguments;
             const auto index=std::get<Int32>(r.arguments[0]);
             if(index<0||index>=65536)return Status::invalid_arguments;
             maxon::IdAndVersion asset;
@@ -464,7 +466,7 @@ public:
             });
             if(result==maxon::FAILED)return Status::failed;
             if(!selected){out=VoidValue{};return Status::ok;}
-            return text(asset.first.ToString(),out);
+            return r.count==2?text(asset.second.ToString(),out):text(asset.first.ToString(),out);
         }
         if(method==Method::graph_remove){
             if(r.count||current.IsReadOnly()||!node.IsInner()||node.GetKind()!=maxon::NODE_KIND::NODE||
@@ -499,6 +501,20 @@ public:
             if(ports==maxon::FAILED)return Status::invalid_arguments;
             return issue_node(lease,ports.GetValue(),out);
         }
+        if(method==Method::graph_connection_at){
+            if(r.count!=2||!valid_arg<Int32>(r.arguments[0])||!valid_arg<Int32>(r.arguments[1]))return Status::invalid_arguments;
+            const auto dir=std::get<Int32>(r.arguments[0]),index=std::get<Int32>(r.arguments[1]);
+            if(index<0||index>=512||(dir!=0&&dir!=1)||
+               node.GetKind()!=(dir?maxon::NODE_KIND::OUTPORT:maxon::NODE_KIND::INPORT))return Status::invalid_arguments;
+            maxon::GraphNode selected;int i=0;
+            auto result=node.GetConnections(dir?maxon::PORT_DIR::OUTPUT:maxon::PORT_DIR::INPUT,
+                [&](const maxon::GraphConnection& edge)->maxon::Result<maxon::Bool>{
+                    if(i++!=index)return true;
+                    selected=edge.first;return false;
+                },maxon::Wires::All(maxon::WIRE_MODE::FULL_MASK));
+            if(result==maxon::FAILED)return Status::failed;
+            return issue_node(lease,selected,out);
+        }
         if(method==Method::graph_child_at){
             if(r.count!=1||!valid_arg<std::int32_t>(r.arguments[0]))return Status::invalid_arguments;
             const auto index=std::get<std::int32_t>(r.arguments[0]);
@@ -531,26 +547,41 @@ public:
             if(method==Method::graph_disconnect){
                 if(current.IsReadOnly()||connections.size()>=256)return Status::invalid_arguments;
                 const auto src_path=node.GetPath(),dst_path=target.GetPath();
-                auto count_inputs=[](const maxon::GraphNode& port){
-                    int count=0;
-                    auto result=port.GetConnections(maxon::PORT_DIR::INPUT,[&](const maxon::GraphConnection&)->maxon::Result<maxon::Bool>{
-                        return ++count<2;
+                using Plan=WireRemoval<maxon::NodePath,maxon::Wires>;
+                auto scan=[](const maxon::GraphNode& port,maxon::PORT_DIR dir,Plan::List& peers){
+                    bool ok=true;
+                    auto result=port.GetConnections(dir,[&](const maxon::GraphConnection& edge)->maxon::Result<maxon::Bool>{
+                        if(peers.size()>=256||!edge.first.IsValid()){ok=false;return false;}
+                        peers.push_back({edge.first.GetPath(),edge.second});return true;
                     },maxon::Wires::All(maxon::WIRE_MODE::FULL_MASK));
-                    return result==maxon::FAILED?-1:count;
+                    return result!=maxon::FAILED&&ok;
+                };
+                auto collect=[&](const maxon::GraphNode& src,const maxon::GraphNode& dst,Plan& plan){
+                    return scan(dst,maxon::PORT_DIR::INPUT,plan.incoming)&&scan(src,maxon::PORT_DIR::OUTPUT,plan.outgoing);
                 };
                 auto tx=current.BeginTransaction();
                 if(tx==maxon::FAILED)return Status::failed;
+                Plan expected;
                 auto prior=node.GetWires(target);
-                if(prior==maxon::FAILED||!explicit_value_wire(prior.GetValue())||count_inputs(target)!=1)
-                    return Status::invalid_arguments;
-                if(target.RemoveConnections(maxon::PORT_DIR::INPUT)==maxon::FAILED||count_inputs(target)!=0)return Status::failed;
+                if(prior==maxon::FAILED||!explicit_value_wire(prior.GetValue())||!collect(node,target,expected)||
+                   !expected.prepare(src_path,dst_path,prior.GetValue())||
+                   connections.size()+expected.incoming.size()+expected.outgoing.size()+1>256)return Status::invalid_arguments;
+                auto matches=[&](const maxon::GraphNode& src,const maxon::GraphNode& dst){
+                    Plan seen;
+                    return collect(src,dst,seen)&&expected.incoming==seen.incoming&&expected.outgoing==seen.outgoing;
+                };
+                auto result=expected.from_output?node.RemoveConnections(maxon::PORT_DIR::OUTPUT):
+                                                 target.RemoveConnections(maxon::PORT_DIR::INPUT);
+                if(result==maxon::FAILED||!matches(node,target))return Status::failed;
                 auto removed=node.GetWires(target);
                 if(removed==maxon::FAILED||static_cast<bool>(removed.GetValue()))return Status::failed;
                 if(tx.GetValue().Commit()==maxon::FAILED)return Status::failed;
                 const auto source=current.GetNode(src_path,false),input=current.GetNode(dst_path,false);
-                if(!source.IsValid()||!input.IsValid()||count_inputs(input)!=0)return Status::failed;
+                if(!source.IsValid()||!input.IsValid()||!matches(source,input))return Status::failed;
                 auto verified=source.GetWires(input);
                 if(verified==maxon::FAILED||static_cast<bool>(verified.GetValue()))return Status::failed;
+                for(const auto& peer:expected.incoming)remember_connection(lease,peer.path,dst_path,peer.wires);
+                for(const auto& peer:expected.outgoing)remember_connection(lease,src_path,peer.path,peer.wires);
                 remember_connection(lease,src_path,dst_path,verified.GetValue());
                 invalidate();out=VoidValue{};return Status::ok;
             }

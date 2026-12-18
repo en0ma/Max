@@ -66,6 +66,7 @@ bool value(const GeData& data,const BaseDocument* doc,Resolve resolve,Snapshot& 
             const auto& t=data.GetTime();
             return native_call::valid_time({t.GetNumerator(),t.GetDenominator()})&&out.real(t.GetNumerator())&&out.real(t.GetDenominator());
         }
+        case DA_FILENAME:return out.text(data.GetFilename().GetString());
         case DA_STRING:return out.text(data.GetString());
         case DA_CONTAINER:return container(data.GetContainer(),doc,resolve,out,depth+1);
         case DA_ALIASLINK:{

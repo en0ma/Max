@@ -142,6 +142,7 @@ COMMANDS={
     "MCOMMAND_SELECTINVERSE":{"modes":COMPONENT_MODES,"settings":(),"post":"selection_inverse"},
     "MCOMMAND_SELECTGROW":{"modes":("polygon","point","edge"),"settings":(),"post":"selection_grow"},
     "MCOMMAND_SELECTSHRINK":{"modes":("polygon","point","edge"),"settings":(),"post":"selection_shrink"},
+    "MCOMMAND_CONVERTSELECTION":{"modes":("point",),"settings":(),"post":"selection_convert"},
     "MCOMMAND_SELECTPOINTTOPOLY":{"modes":("point",),"settings":(),"post":"selection_convert"},
     "MCOMMAND_SELECTPOLYTOPOINT":{"modes":("polygon",),"settings":(),"post":"selection_convert"},
     "MCOMMAND_SPLINE_EQUALLENGTH":{"modes":("all",),"settings":(),"post":"spline_order"},

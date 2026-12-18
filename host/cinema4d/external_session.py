@@ -127,8 +127,18 @@ RESULT={"plugin_type":{"type":["integer","null"]},"description":description_page
         "seconds":{"type":"number"},"real":{"type":"number"},"bool":{"type":"boolean"},
         "real_buffer":{"type":"array","items":{"type":"number"},"maxItems":4096},
         "index_buffer":{"type":"array","items":INDEX,"maxItems":BULK_LIMIT}}
+ARG["tag_type"]={"oneOf":[ARG["positive_int32"],{"enum":["Tweights","Trigidbody"]}]}
+ARG["node_asset_index"]={"oneOf":[ARG["asset_index"],curve_values.record(version=ARG["asset_index"])]}
+ARG["pass_type"]={"type":"string","enum":["VPBUFFER_RGBA","VPBUFFER_ALPHA","VPBUFFER_DEPTH","VPBUFFER_DIFFUSE","VPBUFFER_SPECULAR","VPBUFFER_SHADOW"]}
+ARG.update(joint_index={"type":"integer","minimum":0,"maximum":1023},point_index=INDEX,
+           joint_ref={"type":"string"},weight={"type":"number","minimum":0,"maximum":1})
+for name,width,limit in (("instance_colors",3,2046),("instance_matrices",12,2040)):
+    ARG[name]={"type":"array","items":{"type":"number","minimum":0 if width==3 else -1e12,
+                                     "maximum":1 if width==3 else 1e12},"maxItems":limit}
 ARG["snapshot_count"]={"type":"integer","minimum":1,"maximum":454}
-ARG["cache_request"]={"oneOf":[ARG["snapshot_count"],curve_values.record(faces=ARG["snapshot_count"])]}
+cache_path={"type":"array","minItems":1,"maxItems":32,"items":{"type":"integer","minimum":0,"maximum":255}}
+ARG["cache_request"]={"oneOf":[ARG["snapshot_count"],curve_values.record(faces=ARG["snapshot_count"]),
+    curve_values.record(path=cache_path,faces=ARG["snapshot_count"]),curve_values.record(path=cache_path,points=ARG["snapshot_count"])]}
 snapshot_xyz={"type":"array","items":{"type":"number"},"maxItems":1362}
 RESULT["cache_page"]={"oneOf":[{"type":"null"},curve_values.record(frame=INDEX,fps=INDEX,count=INDEX,offset=INDEX,points=snapshot_xyz),
     curve_values.record(frame=INDEX,fps=INDEX,count=INDEX,offset=INDEX,point_count=INDEX,
@@ -144,7 +154,7 @@ RESULT["modeling_description"]={"type":"object","properties":{"registered_descri
 curve_values.schemas(ARG,RESULT,PARAMETER_TYPES["time"])
 CONTAINER=curve_values.record(id={"type":"integer"},entries={"type":"array","maxItems":256,
     "items":curve_values.record(id={"type":"integer"},kind={"type":"string"},value={})})
-RESULT["parameter_value"]={"oneOf":[PARAMETER_VALUE,curve_values.record(kind={"const":"container"},value=CONTAINER)]}
+RESULT["parameter_value"]={"oneOf":[PARAMETER_VALUE,curve_values.record(kind={"const":"filename"},value={"type":"string","maxLength":94}),curve_values.record(kind={"const":"container"},value=CONTAINER)]}
 PATCH_TYPES=("int32","int64","real","time","vector","matrix","text")
 ARG["parameter_value"]={"oneOf":[PARAMETER_VALUE,curve_values.record(kind={"const":"container_edit"},value=curve_values.record(
     before=CONTAINER,indices={"type":"array","minItems":1,"maxItems":3,"items":{"type":"integer","minimum":0,"maximum":255}},
@@ -215,28 +225,37 @@ class ExternalSession:
                 row["execution_constraint"]="Pass a complete key from track_curve and its edited copy at the same time. Reacquire the track after each edit."
                 row["result_projection"]="Verified before and after keys. Reverse their order to undo on a fresh track lease."
             if row["method"] in ("cache_points","deform_cache_points"):
-                row["result_projection"]="Point cache root at the last evaluated frame, in local coordinates. Null if absent. Supply offset and maximum count, or {faces: count} for polygon indices."
+                row["result_projection"]="Evaluated local geometry. Supply offset and point count, or {faces: count}. For descendants use {path: [child indices], points: count} or replace points with faces. Null if the root is absent."
             if row["method"]=="pla_slice":
                 row["result_projection"]="Key index, point offset and maximum count. Returns exact time, total points, XYZ triples and optional left/right handle pairs."
             if row["method"].startswith("instance_") and row["method"].endswith("_slice"):
                 row["result_projection"]="Twelve scalars per instance in offset, v1, v2, v3 order. Read instance_count first."
             if row["method"]=="track_curve":
-                row["result_projection"]="Read-only numeric or typed int32, int64, real, vector, matrix, text, element link, PLA and time data key CCURVE::CURVE snapshot by key offset and count. Times and tangent time offsets are rational seconds."
+                row["result_projection"]="Read-only numeric or typed int32, int64, real, vector, matrix, text, filename, container, element link, PLA and time data key CCURVE::CURVE snapshot by key offset and count. Times and tangent time offsets are rational seconds."
             if row["method"]=="track_add_key":
                 row["execution_constraint"]="Insert at an integer frame or rational seconds on a real object, material, tag or shader track or verified component. Optional tangent offsets are relative to the key. Existing keys are protected. Reacquire the track after each write."
                 row["result_projection"]="Native key value read back at the exact document frame"
-            if row["method"]=="description_at":row["result_projection"]="Visible supported path and label by index or ident:RESOURCE_NAME. Use {identifier_at: index} for the SDK identifier instead of the label. Use {metadata: path} for live dtype, unit and animation IDs, enabled/editable flags, exclusive bounds, slider limits, numeric defaults, step and cycle IDs. Use {offset,count} for visible rows or add choices: path and optional group indices for cycle labels, SDK help symbols, native type IDs and typed integer, real, vector, matrix or time payloads. Follow next_offset until null before editing. Null for absent properties."
+            if row["method"]=="description_at":row["result_projection"]="Visible supported path and label by index or ident:RESOURCE_NAME. Use {identifier_at: index} for the SDK identifier instead of the label. Use {metadata: path} for live dtype, unit and animation IDs, enabled/editable flags, exclusive bounds, slider limits, numeric defaults, step and cycle IDs. Use {offset,count} for visible rows or add choices: path and optional group indices for cycle labels, SDK help symbols, native type IDs and typed integer, real, vector, matrix, filename or time payloads. Follow next_offset until null before editing. Null for absent properties."
             if row["method"]=="parameter_get":row["result_projection"]="copied typed GeData value from the visible path, including ordered container entries with duplicate IDs"
             if row["method"]=="parameter_set":row["verification_scope"]="native enabling check, exact declared/runtime type, post-write readback and reopened value. For container_edit supply before (the complete container value), indices (zero-based entry path) and after (same-type scalar)"
-            if row["method"]=="graph_node_asset_at":row["result_projection"]="Asset ID from the selected node by callback ordinal. Null at end."
+            if row["method"]=="graph_node_asset_at":row["result_projection"]="Pass an ordinal for the asset ID or {version: ordinal} for its version. Null at end."
+            if row["method"] in ("set_instance_matrices","set_instance_colors"):
+                row["execution_constraint"]="Pass the complete current and replacement flat arrays. Resize only uncolored instances. RGB in [0,1]. Max 170 matrices or 682 colors."
+            if row["method"]=="insert_multipass":row["execution_constraint"]="Append a unique pass to the active flat settings. Returns its render lease."
+            if row["method"]=="free_multipass":row["execution_constraint"]="Only the most recently appended unedited pass can be removed. Use its render lease."
+            if row["method"] in ("set_camera_focus","set_camera_zoom","set_camera_aperture"):
+                row["execution_constraint"]="Supply the current reading and a new positive value for a static camera."
+            if row["method"]=="set_joint_weight":row["execution_constraint"]="Supply joint ordinal, point index, prior weight and new weight. Reacquire tag leases after changes."
+            if row["method"]=="remove_joint":row["execution_constraint"]="Only an attached joint with zero weights can be removed."
             if row["method"]=="set_instance_matrix":row["execution_constraint"]="Multi-instance index, exact prior global matrix from instance_matrix_slice and replacement. The whole array is checked after writing."
             if row["method"]=="graph_asset_at":row["result_projection"]="asset ID at zero-based native callback index; null at end"
             if row["method"]=="graph_add_child":row["execution_constraint"]="supported asset ID, explicit child ID, null for empty native DataDictionary; all prior graph leases expire"
+            if row["method"]=="graph_connection_at":row["result_projection"]="Connected port by direction and zero-based native callback index, including implicit connections. Null at end."
             if row["method"]=="graph_child_at":row["result_projection"]="zero-based child selected by native callback; null at end"
             if row["method"] in ("graph_set_bool","graph_set_int32","graph_set_string","graph_set_vector","graph_set_color","graph_set_matrix","graph_set_real","graph_disconnect","graph_connect","graph_add_child","graph_remove","graph_group"):row["transaction"]="native begin/commit; readback; leases expire"
             if row["method"]=="graph_group":row["execution_constraint"]="selected live sibling nodes at any editable depth; journaled crossing wires require separate route verification"
             if row["method"]=="graph_remove":row["execution_constraint"]="editable nested node; subtree and affected journal entries removed; root is protected"
-            if row["method"]=="graph_disconnect":row["execution_constraint"]="Supply the sole connected input port on this graph. The receiver must be the exact output port."
+            if row["method"]=="graph_disconnect":row["execution_constraint"]="Supply the input port on this graph. Either the source output or the destination input must have only this connection."
             if row["method"]=="graph_wires":row["result_projection"]="SDK value wire mode, not the full Wires struct"
             if row["method"]=="mesh_selection_slice":
                 row["result_projection"]="Live selection count and up to 4095 selected indices from a zero-based selection offset. Read consecutive pages before any mutation."
@@ -381,9 +400,15 @@ class ExternalSession:
             return ident,args
         if row["result_type"] in ("cache_page","pla_page"):
             if row["result_type"]=="cache_page" and not self.evaluated:raise ValueError("evaluate before reading a cache")
-            if len(values)==3 and (type(values[0]) is not int or not 0<=values[0]<512):raise ValueError("key index")
+            if len(values)==3 and (type(values[0]) is not int or not 0<=values[0]<curve_values.MAX_KEYS):raise ValueError("key index")
             offset,count=values[-2:]
-            if row["result_type"]=="cache_page" and type(count) is dict and count.keys()=={"faces"}:count=count["faces"]
+            if row["result_type"]=="cache_page" and type(count) is dict:
+                if count.keys() not in ({"faces"},{"path","faces"},{"path","points"}):raise ValueError("cache request")
+                if "path" in count:
+                    path=count["path"]
+                    if type(path) is not list or not 1<=len(path)<=32 or any(type(i) is not int or not 0<=i<=255 for i in path):
+                        raise ValueError("cache child indices")
+                count=count.get("faces",count.get("points"))
             if type(offset) is not int or not 0<=offset<=MAX_INDEX or type(count) is not int or not 1<=count<=454:
                 raise ValueError("snapshot bounds")
             return ident,args
@@ -397,6 +422,9 @@ class ExternalSession:
             if k=="description_message":valid=type(v) is str and v=="MSG_DESCRIPTION_COMMAND"
             elif k=="text":text_bytes(v);valid=True
             elif k=="sdk_id":valid=type(v) is str and len(v)<=94 and re.fullmatch(r"[A-Za-z0-9._@-]+",v) is not None
+            elif k=="node_asset_index":
+                index=v["version"] if type(v) is dict and v.keys()=={"version"} else v
+                valid=type(index) is int and 0<=index<65536
             elif k in ("asset_index","plugin_index"):valid=type(v) is int and 0<=v<65536
             elif k=="plugin_family":valid=type(v) is int and v in (0,1,2,3)
             elif k=="shader_ref":self.receiver({"receiver":"shader"},v);valid=True
@@ -410,7 +438,17 @@ class ExternalSession:
             elif k=="projection_scale":valid=type(v) is list and len(v)==3 and all(type(x) in (int,float) and 1e-6<=x<=1e7 for x in v)
             elif k=="object_type":valid=(type(v) is str and v in OBJECT_TYPES) or (type(v) is int and 1<=v<2**31)
             elif k in ("bool","int32","matrix"):valid=self.valid_parameter({"kind":k,"value":v})
+            elif k=="pass_type":valid=type(v) is str and v in ARG[k]["enum"]
+            elif k=="joint_ref":self.receiver({"receiver":"object"},v);valid=True
+            elif k in ("joint_index","point_index"):valid=type(v) is int and 0<=v<=(1023 if k=="joint_index" else MAX_INDEX)
+            elif k=="weight":valid=type(v) in (float,int) and 0<=v<=1
+            elif k in ("instance_colors","instance_matrices"):
+                width=3 if k=="instance_colors" else 12
+                limits=ARG[k]["items"]
+                valid=(type(v) is list and len(v)<=ARG[k]["maxItems"] and len(v)%width==0 and
+                       all(type(x) in (float,int) and limits["minimum"]<=x<=limits["maximum"] for x in v))
             elif k=="instance_index":valid=type(v) is int and 0<=v<174762
+            elif k=="tag_type":valid=(type(v) is int and 1<=v<2**31) or v in ("Tweights","Trigidbody")
             elif k=="positive_int32":valid=type(v) is int and 1<=v<2**31
             elif k=="detached_ref":self.detached(v);valid=True
             elif k=="take_target":
@@ -610,8 +648,20 @@ class ExternalSession:
     def invoke(self,ident,args):
         ident,args=self.prepare(ident,args);row=self.rows[ident]
         values=[self.encode_scoped_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"tag"},v)) if k=="tag_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"shader"},v)) if k in ("shader_or_null","shader_ref") and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
+        if row["method"]=="graph_node_asset_at" and type(values[0]) is dict:
+            values=[values[0]["version"],True]
         if row["result_type"]=="cache_page" and type(values[1]) is dict:
-            values=[values[0],values[1]["faces"],True]
+            page=values[1]
+            values=[values[0],page.get("faces",page.get("points")),"faces" in page]
+            if "path" in page:values.append(IndexBufferArgument(tuple(page["path"])))
+        if row["method"] in ("add_joint","remove_joint"):
+            values=[ResourceArgument(self.receiver({"receiver":"object"},values[0]))]
+        if row["method"] in ("set_camera_focus","set_camera_zoom","set_camera_aperture"):
+            if values[0]==values[1] or values[1]<=0:raise ValueError("camera value")
+        if row["method"]=="set_joint_weight":values=[*values[:2],float(values[2]),float(values[3])]
+        if row["method"] in ("set_instance_colors","set_instance_matrices"):
+            if values[0]==values[1]:raise ValueError("unchanged instance array")
+            values=[len(values[0]),RealBufferArgument(tuple(map(float,values[0]+values[1])))]
         if row["method"]=="set_instance_matrix":
             values=[values[0],RealBufferArgument(tuple(map(float,values[1]+values[2])))]
         if row["method"]=="parameter_set" and args["arguments"][1]["kind"]=="container_edit":
@@ -683,8 +733,9 @@ class ExternalSession:
                 value={"registered_description_loaded":True,"description_source":"tool_plugin" if data[0]==2 else "registered_resource","settings":observed}
             else:raise RuntimeError("native modeling description shape")
         elif codec in ("cache_page","pla_page"):
-            if codec=="cache_page" and len(values)==3:value=curve_values.face_page(result,*values[:2])
-            else:value=curve_values.snapshot_page(result,*values[-2:],codec=="pla_page")
+            if codec=="pla_page":value=curve_values.snapshot_page(result,*values[-2:],True)
+            elif len(values)>2 and values[2]:value=curve_values.face_page(result,*values[:2])
+            else:value=curve_values.snapshot_page(result,*values[:2],False)
         elif codec in ("real_buffer","index_buffer"):
             width=SLICE_WIDTH[row["method"]]
             kind=RealBufferArgument if codec=="real_buffer" else IndexBufferArgument
@@ -693,10 +744,10 @@ class ExternalSession:
             value=list(result[0].values)
             if codec=="index_buffer" and any(type(i) is not int or not 0<=i<=MAX_INDEX for i in value):raise RuntimeError("native mesh index bounds")
             if codec=="real_buffer" and any(type(x) is not float or not math.isfinite(x) for x in value):raise RuntimeError("native mesh coordinate bounds")
-        elif row["method"] in ("take_render_data","effective_take_render_data","active_render_data","first_multipass","multipass_child","next_multipass","first_video_post","next_video_post"):
+        elif row["method"] in ("insert_multipass","take_render_data","effective_take_render_data","active_render_data","first_multipass","multipass_child","next_multipass","first_video_post","next_video_post"):
             if len(result)!=1 or type(result[0]) is not ResourceArgument:raise RuntimeError("render resource receipt")
             n=result[0].id
-            if not 0x10000000<n<=0x10000200 and (n or row["method"] in ("active_render_data","effective_take_render_data")):raise RuntimeError("render identity")
+            if not 0x10000000<n<=0x10000200 and (n or row["method"] in ("insert_multipass","active_render_data","effective_take_render_data")):raise RuntimeError("render identity")
             value=self.namespace+":r"+str(n) if n else None
         elif codec=="take_info":
             value=None
@@ -720,7 +771,7 @@ class ExternalSession:
             value={"camera":self.namespace+(":editor" if n==EDITOR_CAMERA else ":e"+str(n)),"source_take":source}
         elif row["method"]=="take_camera" and len(result)==1 and result[0]==ResourceArgument(EDITOR_CAMERA):
             value=self.namespace+":editor"
-        elif row["method"] in ("scene_camera","take_camera","instance_reference"):
+        elif row["method"] in ("scene_camera","take_camera","instance_reference","weight_joint"):
             if len(result)!=1 or type(result[0]) is not ResourceArgument or not 0<=result[0].id<=9999:
                 raise RuntimeError("invalid document object receipt")
             value=self.namespace+":e"+str(result[0].id) if result[0].id else None
@@ -742,10 +793,10 @@ class ExternalSession:
         elif codec=="parameter_value":
             if len(result)==1 and type(result[0]) is RealBufferArgument:
                 raw=result[0].values
-                if len(raw)<3 or raw[0]!=-10:raise RuntimeError("invalid container receipt")
+                if len(raw)<2 or raw[0] not in (-11,-10):raise RuntimeError("invalid parameter receipt")
                 data=RealBufferArgument((1.,0.,1.,0.,0.,0.,0.,1.,raw[1],raw[0],*raw[2:]))
                 container=curve_values.decode([data],0,1,self.namespace)["keys"][0]
-                value=dict(kind="container",value=container["value"])
+                value=dict(kind=container["kind"],value=container["value"])
             elif len(result) in (3,12) and all(type(v) is float for v in result):value={"kind":"vector" if len(result)==3 else "matrix","value":result}
             elif len(result)==1 and type(result[0]) is ResourceArgument:
                 n=result[0].id

@@ -16,7 +16,7 @@ from capability_registry.scene_catalog import contracts
 from capability_registry.composition import composition_catalog
 from capability_registry.scene_evidence import contract_digest
 from host.cinema4d.native_mcp import launch,Session,publish
-from host.cinema4d.native_checkpoints import load as load_checkpoint,ID
+from host.cinema4d.native_checkpoints import load as load_checkpoint,ID,digest,LIMIT
 
 KEY=re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
 MAX_JSON=2*1024*1024
@@ -63,7 +63,7 @@ def resolve(value,results,document=None):
 def validate(plan,*,external=False):
     if external:
         from capability_registry.external import rows as external_rows
-        by_id={r['id']:r for r in external_rows() if r['method'] not in ('save_copy','polygonize','evaluate','cache_message')}
+        by_id={r['id']:r for r in external_rows() if r['method'] not in ('save_copy','polygonize','evaluate','cache_message','cache_points','deform_cache_points')}
     else:
         rows=contracts();by_id={r['id']:r for r in rows+composition_catalog(rows)}
     if type(plan) is not list or not 1<=len(plan)<=32:raise ValueError("native job stage budget")
@@ -91,7 +91,6 @@ class NativeJob:
         if set(self.manifest)!=expected or self.manifest["schema"] not in (1,2) or self.manifest["contract"]!=self.contract(self.external):
             raise ValueError("native job contract mismatch")
         if self.external:
-            from host.cinema4d.native_checkpoints import digest,LIMIT
             if digest(self.root/"source.c4d",LIMIT)!=self.manifest["source_sha256"]:raise ValueError("external job source changed")
         self.plan=validate(self.manifest["plan"],external=self.external)
         if self.manifest["plan_sha256"]!=hashlib.sha256(encoded(self.plan)).hexdigest():raise ValueError("native job plan changed")
@@ -108,7 +107,6 @@ class NativeJob:
         root=Path(root);root.mkdir(mode=0o700)
         data={"schema":2 if source is not None else 1,"contract":cls.contract(source is not None),"plan":plan,"plan_sha256":hashlib.sha256(encoded(plan)).hexdigest()}
         if source is not None:
-            from host.cinema4d.native_checkpoints import digest,LIMIT
             import shutil
             source=Path(source)
             if source.suffix.lower()!=".c4d":raise ValueError("C4D source required")
@@ -158,6 +156,9 @@ class NativeJob:
 
     def status(self):
         prior=None;results={};cursor=0;previous=None
+        visited=set()
+        if self.external and digest(self.root/"source.c4d",LIMIT)!=self.manifest["source_sha256"]:
+            raise ValueError("external job source changed")
         for i,stage in enumerate(self.plan):
             path=self.record_path(i)
             if not path.exists():
@@ -168,6 +169,10 @@ class NativeJob:
                 data["index"]!=i or data["prior"]!=prior or data["plan_sha256"]!=self.manifest["plan_sha256"] or
                 type(data["results"]) is not dict or set(data["results"])!={c["key"] for c in stage}):
                 raise ValueError("native job record mismatch")
+            if self.external:
+                if type(data["checkpoint"]) is not str or data["checkpoint"] in visited:
+                    raise ValueError("external checkpoint reused")
+                visited.add(data["checkpoint"])
             cp=self.checkpoint_path(data["checkpoint"])
             if hashlib.sha256((cp/"checkpoint.json").read_bytes()).hexdigest()!=data["checkpoint_sha256"]:
                 raise ValueError("native job checkpoint record changed")
@@ -215,6 +220,8 @@ class NativeJob:
         directory,identity,results=execute(self.plan[index],status["results"],prior)
         directory=Path(directory)
         if directory.resolve()!=self.checkpoint_path(directory.name).resolve():raise ValueError("native job output scope")
+        if self.external and any(read(self.record_path(i))["checkpoint"]==directory.name for i in range(index)):
+            raise ValueError("external checkpoint reused")
         checkpoint=self.load_checkpoint(directory,identity)
         if checkpoint["identity"]!=list(identity):raise ValueError("native job output identity")
         if set(results)!={c["key"] for c in self.plan[index]}:raise ValueError("native job output keys")

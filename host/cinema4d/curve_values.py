@@ -4,7 +4,7 @@ import math
 from host.cinema4d.native_wire import TimeArgument,RealBufferArgument,valid_time,utf8_bytes
 
 MODES=("SPLINE","LINEAR","STEP")
-MAX_KEYS=512
+MAX_KEYS=4096
 PAGE=256
 
 def record(**fields):
@@ -30,11 +30,11 @@ def schemas(arguments,results,time):
         ("time",time),("int64",{"type":"string","pattern":"^-?(0|[1-9][0-9]{0,18})$"}),
         ("matrix",{"type":"array","items":{"type":"number"},"minItems":12,"maxItems":12}),
         ("container",record(id={"type":"integer"},entries={"type":"array","maxItems":256,
-            "items":record(id={"type":"integer"},kind={"enum":["int32","int64","real","vector","matrix","text","time","link","container"]},value={})})),
-        ("pla",record(points={"type":"array","items":{"type":"number"},"minItems":3,"maxItems":262140},
-                      handles={"type":"array","items":{"type":"number"},"maxItems":174762})),
+            "items":record(id={"type":"integer"},kind={"enum":["int32","int64","real","vector","matrix","filename","text","time","link","container"]},value={})})),
+        ("pla",record(points={"type":"array","items":{"type":"number"},"minItems":3,"maxItems":1048572},
+                      handles={"type":"array","items":{"type":"number"},"maxItems":699048})),
         ("link",{"type":"string","pattern":"^[a-f0-9]{32}:e[1-9][0-9]{0,3}$"}),
-        ("text",{"type":"string","maxLength":94}))]}
+        ("filename",{"type":"string","maxLength":94}),("text",{"type":"string","maxLength":94}))]}
     arguments["timeline_key"]={"oneOf":[bounded,data]}
     key={"oneOf":[key,data]}
     results["key_change"]=record(before=key,after=key)
@@ -92,7 +92,7 @@ def decode(result,offset,size,namespace=None,depth=0):
     for _ in range(min(size,count-start)):
         if i+4>len(data):raise RuntimeError("short key record")
         n,d,v,mode=data[i:i+4]
-        width=15 if mode==-6 else 4+integer(v) if mode in (-7,-10) else 10
+        width=15 if mode==-6 else 4+integer(v) if mode in (-11,-7,-10) else 10
         if mode==-9:
             if i+5>len(data):raise RuntimeError("short PLA key")
             points,tangents=integer(v),integer(data[i+4])
@@ -119,9 +119,9 @@ def decode(result,offset,size,namespace=None,depth=0):
                 cursor+=2
                 if ident==-1 or length<2 or cursor+length>len(fields):raise RuntimeError("container entry length")
                 code,first=fields[cursor:cursor+2]
-                if code not in (-10,-8,-7,-6,-5,-4,-3,-2,-1):raise RuntimeError("container entry kind")
-                if code not in (-10,-7,-6) and length!=4:raise RuntimeError("container scalar width")
-                padding=() if code in (-10,-7,-6) else (0.,)*4
+                if code not in (-11,-10,-8,-7,-6,-5,-4,-3,-2,-1):raise RuntimeError("container entry kind")
+                if code not in (-11,-10,-7,-6) and length!=4:raise RuntimeError("container scalar width")
+                padding=() if code in (-11,-10,-7,-6) else (0.,)*4
                 item=RealBufferArgument((1.,0.,1.,0.,0.,0.,0.,1.,first,code,*fields[cursor+2:cursor+length],*padding))
                 child=decode([item],0,1,namespace,depth+1)["keys"][0]
                 entries.append(dict(id=ident,kind=child["kind"],value=child["value"]))
@@ -135,13 +135,13 @@ def decode(result,offset,size,namespace=None,depth=0):
             if not namespace or not 1<=integer(v)<=9999 or any(fields):raise RuntimeError("invalid link key")
             keys.append(dict(time=at,kind="link",value=namespace+":e"+str(int(v))))
             continue
-        if mode==-7:
+        if mode in (-11,-7):
             try:
                 if any(not 0<=x<=255 for x in fields):raise ValueError("byte")
                 text=bytes(integer(x) for x in fields).decode("utf-8")
                 utf8_bytes(text)
             except ValueError as exc:raise RuntimeError("invalid text key") from exc
-            keys.append(dict(time=at,kind="text",value=text))
+            keys.append(dict(time=at,kind="filename" if mode==-11 else "text",value=text))
             continue
         if mode==-6:
             keys.append(dict(time=at,kind="matrix",value=[v,*fields]))
@@ -205,14 +205,14 @@ def timeline_edit(key,destination,namespace=None,depth=0):
                         or entry["id"]==-1 or entry["kind"]=="pla"):raise ValueError("container entry")
                 child=dict(time=key["time"],kind=entry["kind"],value=entry["value"])
                 values=timeline_edit(child,[],namespace,depth+1)[0].values[2:]
-                if values[1] not in (-10,-7,-6):values=values[:4]
+                if values[1] not in (-11,-10,-7,-6):values=values[:4]
                 payload.extend([entry["id"],len(values),values[1],values[0],*values[2:]])
                 if len(payload)>2046:raise ValueError("container too large")
             payload[0]=len(payload)-2
         elif kind=="pla" and type(v) is dict and v.keys()=={"points","handles"}:
             xyz,handles=v["points"],v["handles"]
             if (type(xyz) is not list or type(handles) is not list or not xyz or len(xyz)%3
-                    or len(handles) not in (0,2*len(xyz)) or 5+len(xyz)+len(handles)>262146):raise ValueError("PLA shape")
+                    or len(handles) not in (0,2*len(xyz)) or 5+len(xyz)+len(handles)>1048578):raise ValueError("PLA shape")
             payload=[len(xyz)//3,-9,len(handles)//6,*xyz,*handles]
         elif kind=="link" and namespace and type(v) is str and v.startswith(namespace+":e"):
             token=v[len(namespace)+2:]
@@ -222,9 +222,9 @@ def timeline_edit(key,destination,namespace=None,depth=0):
         elif kind=="real":payload=[v,-2]
         elif kind=="vector" and type(v) is list and len(v)==3:payload=[v[0],-3,*v[1:]]
         elif kind=="matrix" and type(v) is list and len(v)==12:payload=[v[0],-6,*v[1:]]
-        elif kind=="text":
+        elif kind in ("text","filename"):
             raw=utf8_bytes(v)
-            payload=[len(raw),-7,*raw]
+            payload=[len(raw),-11 if kind=="filename" else -7,*raw]
         elif kind=="int64" and type(v) is str and len(v)<=20 and str(int(v))==v and -2**63<=int(v)<2**63:
             n=int(v)%2**64
             payload=[n>>32,-5,n&0xffffffff]
@@ -234,7 +234,7 @@ def timeline_edit(key,destination,namespace=None,depth=0):
         else:raise ValueError("unsupported data key")
         if any(type(x) not in (float,int) or not -1.7976931348623157e308<=x<=1.7976931348623157e308 for x in payload):
             raise ValueError("invalid data key")
-        before=RealBufferArgument(tuple(map(float,[at.numerator,at.denominator,*payload]+[0]*(0 if kind in ("text","pla","container") else 8-len(payload)))))
+        before=RealBufferArgument(tuple(map(float,[at.numerator,at.denominator,*payload]+[0]*(0 if kind in ("filename","text","pla","container") else 8-len(payload)))))
     else:before=key_buffer(key)
     if not destination:return [before]
     t=rational(destination[0])

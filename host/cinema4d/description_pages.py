@@ -69,11 +69,14 @@ def decode(selector,result,path_pattern):
             row={"index":index,"id":ident,"kind":("unknown","option","separator","group")[tag],"label":label}
             if version>=2:
                 symbol,dtype,flag=text(),take(),take()
-                if flag not in range(7 if version==3 else 2) or flag and tag!=0:raise RuntimeError("invalid cycle payload")
+                if flag not in range(8 if version==3 else 2) or flag and tag!=0:raise RuntimeError("invalid cycle payload")
                 row.update(symbol=symbol,data_type=dtype,integer=take() if flag==1 else None)
-                if flag:row["kind"]=("unknown","integer","int64","real","vector","time","matrix")[flag]
+                if flag:row["kind"]=("unknown","integer","int64","real","vector","time","matrix","filename")[flag]
                 if flag==2:row["value"]=str((take()<<32)+(take()&0xffffffff))
-                if flag>=3:
+                if flag==7:
+                    row["value"]=text()
+                    if row["value"] is None:raise RuntimeError("invalid cycle filename")
+                elif flag>=3:
                     count={3:1,4:3,5:2,6:12}[flag]
                     numbers=[struct.unpack(">d",struct.pack(">ii",take(),take()))[0] for _ in range(count)]
                     if not all(map(math.isfinite,numbers)):raise RuntimeError("nonfinite cycle payload")
@@ -109,7 +112,7 @@ def output_schema(path):
                     label=label,symbol=label,data_type={"type":"integer"},integer={"type":["integer","null"]})
     payloads=[record(index=INDEX,id={"type":"integer"},kind={"const":kind},label={"type":"null"},
                      symbol=label,data_type={"type":"integer"},integer={"type":"null"},value=schema)
-              for kind,schema in (("int64",{"type":"string"}),("real",{"type":"number"}),
+              for kind,schema in (("filename",{"type":"string","maxLength":94}),("int64",{"type":"string"}),("real",{"type":"number"}),
                   ("vector",{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3}),
                   ("matrix",{"type":"array","items":{"type":"number"},"minItems":12,"maxItems":12}),
                   ("time",record(numerator={"type":"integer"},denominator={"type":"integer","minimum":1})))]

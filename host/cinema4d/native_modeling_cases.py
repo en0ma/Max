@@ -48,6 +48,7 @@ def cases():
     yield "invert_hidden","MCOMMAND_HIDEINVERT","polygon",[],{}
     yield "reveal","MCOMMAND_UNHIDE","polygon",[],{}
     yield "to_points","MCOMMAND_SELECTPOLYTOPOINT","polygon",[4],{}
+    yield "convert_faces","MCOMMAND_CONVERTSELECTION","point",[5,6,9,10],{}
     yield "to_faces","MCOMMAND_SELECTPOINTTOPOLY","point",[5,6,9,10],{}
     yield "loop","ID_MODELING_LOOP_TOOL","edge",[16],{}
     yield "ring","ID_MODELING_RING_TOOL","edge",[16],{}
@@ -122,7 +123,7 @@ def snapshot(call,item,label):
     if label in ("select all","clear"):result["selected"]=value(call,"mesh_selection_slice",item,"polygon",0,128)
     if label in ("hide","isolate","invert_hidden","reveal"):
         result["hidden"]=value(call,"mesh_selection_slice",item,"hidden_polygon",0,128)
-    if label in ("to_points","to_faces"):
+    if label in ("to_points","to_faces","convert_faces"):
         result["selected"]=value(call,"mesh_selection_slice",item,"point" if label=="to_points" else "polygon",0,128)
     if label.endswith("_phong"):
         result["breaks"]=value(call,"mesh_selection_slice",item,"phong_break",0,128)
@@ -158,6 +159,7 @@ def verify_case(label,before,after):
     pts,faces=after["points"],after["faces"]
     checks={
         "to_points":after.get("selected",{}).get("indices")==[5,6,9,10] and pts==p and faces==f,
+        "convert_faces":after.get("selected",{}).get("indices")==[4] and pts==p and faces==f,
         "to_faces":after.get("selected",{}).get("indices")==[4] and pts==p and faces==f,
         "select all":after.get("selected",{}).get("indices")==list(range(9)) and pts==p and faces==f,
         "clear":after.get("selected",{}).get("indices")==[] and pts==p and faces==f,
@@ -243,7 +245,7 @@ def run_cases(call,doc):
         if label in ("split","join"):mesh=insert(result)
         elif label=="select_phong":
             if result!=[6]:raise RuntimeError("wrong Phong edge")
-        elif label in ("to_points","to_faces"):
+        elif label in ("to_points","to_faces","convert_faces"):
             if result!=([5,6,9,10] if label=="to_points" else [4]):raise RuntimeError("selection conversion differs")
         elif label in ("select all","clear"):
             if result!=(list(range(9)) if label=="select all" else []):raise RuntimeError("selection membership differs")

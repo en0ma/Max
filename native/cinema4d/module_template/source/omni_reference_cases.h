@@ -111,6 +111,14 @@ inline bool configure(const std::string& label,Int32& id,ModelingCommandData& da
         data.mode=MODELINGCOMMANDMODE::POLYGONSELECTION;
         return seed(data,{4});
     }
+    if(label=="convert_faces"){
+        id=MCOMMAND_CONVERTSELECTION;
+        data.mode=MODELINGCOMMANDMODE::POINTSELECTION;
+        bc.SetInt32(MDATA_CONVERTSELECTION_LEFT,0);
+        bc.SetInt32(MDATA_CONVERTSELECTION_RIGHT,2);
+        bc.SetBool(MDATA_CONVERTSELECTION_TOLERANT,false);
+        return seed(data,{5,6,9,10});
+    }
     if(label=="to_faces"){
         id=MCOMMAND_SELECTPOINTTOPOLY;
         data.mode=MODELINGCOMMANDMODE::POINTSELECTION;

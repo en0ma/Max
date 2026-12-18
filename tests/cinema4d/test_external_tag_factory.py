@@ -17,6 +17,11 @@ class TagFactoryTests(unittest.TestCase):
         def call(method,receiver,args):
             ident=next(r["id"] for r in s.rows.values() if r["method"]==method)
             return s.invoke(ident,{"receiver_id":receiver,"arguments":args})["result"]["value"]
+        for symbol in ("Tweights","Trigidbody"):
+            owned=call("alloc_tag",doc,[symbol])
+            self.assertEqual(w.last[1],[symbol])
+            call("free_tag",doc,[owned])
+        with self.assertRaises(ValueError):call("alloc_tag",doc,["unknown"])
         detached=call("alloc_tag",doc,[123])
         self.assertEqual(detached,w.namespace+":d1342177281")
         self.assertEqual(call("insert_tag",obj,[detached,None]),w.namespace+":t536870913")

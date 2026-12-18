@@ -34,6 +34,14 @@ int main(){
     assert(!safe_reference(nodes,2,5,ref));
     assert(!safe_reference(nodes,2,99,ref));
     assert(safe_reference(nodes,2,0,ref));
+    auto links=[](const Entry& e,auto push){
+        if(e.id==5)return push(4)&&push(3);
+        return !e.target||push(e.target);
+    };
+    assert(!safe_dependencies(nodes,4,5,links));
+    assert(!safe_dependencies(nodes,2,5,links));
+    assert(safe_dependencies(nodes,1,5,links));
+    assert(!safe_dependencies(nodes,1,5,[](const Entry&,auto push){return push(0);}));
     double v=1;
     assert(graph_scalar(Node{1},false,true,v)&&v==0);
     assert(!graph_scalar(Node{0},0,1,v));

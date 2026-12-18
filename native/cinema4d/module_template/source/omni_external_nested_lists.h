@@ -254,14 +254,14 @@ public:
     static bool timeline_snapshot(const Scope& scope,const CTrack* t,curve_observation::Track& snapshot){
         if(!t)return false;
         if(t->GetTrackCategory()==CTRACK_CATEGORY_PLUGIN){
-            std::size_t keys=512,remaining=1048576;
+            std::size_t keys=4096,remaining=4194304;
             return curve_observation::collect(t,snapshot,keys,[&](const CKey* key,std::vector<double>& payload){
                 if(!curve_observation::pla_payload(key,t->GetObject(),payload)||payload.size()>remaining)return false;
                 remaining-=payload.size();return true;
             },true);
         }
         if(t->GetTrackCategory()!=CTRACK_CATEGORY_DATA)return curve_observation::numeric_snapshot(t,snapshot);
-        std::size_t budget=512;
+        std::size_t budget=4096;
         return curve_observation::collect(t,snapshot,budget,[&scope](const CKey* key,std::vector<double>& payload){
             const auto& value=key->GetGeData();
             return curve_observation::key_data(value,scope.document,
@@ -350,7 +350,7 @@ public:
         if(!edit.parse(r,document->GetFps()))return Status::invalid_arguments;
         const auto& time=edit.time;
         auto* curve=target->GetCurve();
-        if(!curve||curve->GetKeyCount()>=512||curve->FindKey(time,nullptr,FINDANIM::EXACT))return Status::invalid_arguments;
+        if(!curve||curve->GetKeyCount()>=4096||curve->FindKey(time,nullptr,FINDANIM::EXACT))return Status::invalid_arguments;
         const auto count=curve->GetKeyCount();
         graphs.invalidate();
         invalidate(owner);

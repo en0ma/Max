@@ -81,7 +81,7 @@ class Pages(unittest.TestCase):
         def payload(flag,*values):
             return [3,1,0,-1,1,7,0,-1,-1,99,flag,*values]
         selector={"offset":0,"count":1,"choices":self.path}
-        for flag,raw,expected in ((2,[-1,1],"-4294967295"),(3,pairs(1.5),1.5),
+        for flag,raw,expected in ((7,[3,97,46,98],"a.b"),(2,[-1,1],"-4294967295"),(3,pairs(1.5),1.5),
                 (4,pairs(1,-2,3),[1,-2,3]),(5,pairs(3,4),{"numerator":3,"denominator":4})):
             self.assertEqual(self.read(selector,payload(flag,*raw))["rows"][0]["value"],expected)
         self.assertEqual(self.read(selector,payload(6,*pairs(*range(12))))["rows"][0]["value"],list(range(12)))

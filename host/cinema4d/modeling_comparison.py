@@ -15,6 +15,7 @@ EXTRA={
     "reveal":"MCOMMAND_UNHIDE",
 
     "to_points":"MCOMMAND_SELECTPOLYTOPOINT",
+    "convert_faces":"MCOMMAND_CONVERTSELECTION",
     "to_faces":"MCOMMAND_SELECTPOINTTOPOLY",
     "inner":"ID_MODELING_EXTRUDE_INNER_TOOL",
     "bevel":"ID_XBEVELTOOL",

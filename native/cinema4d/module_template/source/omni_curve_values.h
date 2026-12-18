@@ -3,13 +3,13 @@
 #include "omni_typed_wire.h"
 namespace omni::curve_observation {
 inline bool numeric_snapshot(const CTrack* track,Track& snapshot){
-    std::size_t budget=512;
+    std::size_t budget=4096;
     return track&&track->GetTrackCategory()==CTRACK_CATEGORY_VALUE&&collect(track,snapshot,budget);
 }
 
 inline bool page(const Track& track,Int32 offset,Int32 count,native_call::RealBuffer& out){
     if((track.category!=CTRACK_CATEGORY_VALUE&&track.category!=CTRACK_CATEGORY_DATA)||offset<0||static_cast<std::size_t>(offset)>track.keys.size()||
-       count<1||count>256||track.keys.size()>512)return false;
+       count<1||count>256||track.keys.size()>4096)return false;
     auto& data=out.values;
     data={static_cast<double>(track.keys.size()),static_cast<double>(offset),track.curve_present?1.:0.,
           static_cast<double>(track.before),static_cast<double>(track.after),static_cast<double>(track.evaluation)};
@@ -32,7 +32,7 @@ inline bool page(const Track& track,Int32 offset,Int32 count,native_call::RealBu
                 if(!track.plugin||key.data.size()<6||key.data.size()>native_call::bulk_limit-8||
                    key.data[1]<1||(key.data[2]!=0&&key.data[2]!=key.data[1])||
                    3+3*key.data[1]+6*key.data[2]!=key.data.size())return false;
-            }else if(kind==-7){
+            }else if(kind==-7||kind==-11){
                 if(key.data.size()>96||key.data[1]!=static_cast<double>(key.data.size()-2))return false;
             }else if(kind==-6){
                 if(key.data.size()!=13)return false;
@@ -149,7 +149,7 @@ struct Replacement {
         Key original;
         if(prior.category==CTRACK_CATEGORY_DATA){
             const auto& v=expected.values;
-            if(v.size()<4||v.size()>(prior.plugin?262146u:2048u)||!native_call::valid_time({v[0],v[1]}))return false;
+            if(v.size()<4||v.size()>(prior.plugin?1048578u:2048u)||!native_call::valid_time({v[0],v[1]}))return false;
             original.time=BaseTime(v[0],v[1]);
         }else if(!decode(expected,original))return false;
         index=prior.keys.size();

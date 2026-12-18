@@ -29,6 +29,9 @@ class CoverageTests(unittest.TestCase):
             self.assertEqual(summary["candidate_stages"],{"object_compiled":1})
             self.assertEqual(summary["runtime_verified_signatures"],0)
             self.assertFalse(summary["runtime_coverage_measured"])
+            self.assertEqual(details["unverified_methods"][0]["id"],row["id"])
+            self.assertEqual(summary["unverified_method_count"],1)
+            self.assertTrue(all("parameters" in item for item in details["unmatched_observations"]))
             self.assertEqual(summary["unmatched_syntax_observations"],2)
             self.assertEqual(len(details["unmatched_observations"]),2)
             receipt["report"]["archive_sha256"]="b"*64

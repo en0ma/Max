@@ -22,7 +22,7 @@ EPSILON=1e-7
 # needs a specific observable postcondition before registration.
 PENDING_CONTRACTS={
     "define source and destination modes, adjacency and mixed selection semantics":
-        ("CONVERTSELECTION","GENERATESELECTION","MIRRORSELECTION","SELECTADJACENT"),
+        ("GENERATESELECTION","MIRRORSELECTION","SELECTADJACENT"),
     "verify result ownership, hierarchy and source retention":
         ("EDGE_TO_SPLINE","EXPLODESEGMENTS"),
     "verify transform order, generated topology and attribute remapping":("MATRIXEXTRUDE",),

@@ -40,4 +40,13 @@ int main(){
     }
     assert(upload.accept(first,false,out)==State::pending);
     assert(upload.accept(last,false,out)==State::complete);
+    first.arguments[1]=300005;
+    std::get<RealBuffer>(first.arguments[0]).values[2]=100000;
+    assert(upload.accept(first,false,out)==State::pending);
+    for(int i=4096;i<300005;i+=4096){
+        first.arguments[0]=RealBuffer{std::vector<double>(std::min(4096,300005-i),1.)};
+        first.arguments[2]=i;++first.sequence;
+        assert(upload.accept(first,false,out)==(i+4096>=300005?State::complete:State::pending));
+    }
+    assert(out.values.size()==300005);
 }

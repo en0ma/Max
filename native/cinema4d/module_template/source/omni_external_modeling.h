@@ -715,6 +715,12 @@ public:
         BaseContainer options;
         if(!target&&!project&&!create&&(!settings(*command,std::get<native_call::RealBuffer>(r.arguments[3]),options)||
            !resolved_settings(*command)))return Status::invalid_arguments;
+        if(command->id==MCOMMAND_CONVERTSELECTION){
+            // Point to polygon, with complete face membership required.
+            options.SetInt32(MDATA_CONVERTSELECTION_LEFT,0);
+            options.SetInt32(MDATA_CONVERTSELECTION_RIGHT,2);
+            options.SetBool(MDATA_CONVERTSELECTION_TOLERANT,false);
+        }
         BridgePolicy bridge;
         const bool boundary=command->post==Post::bridge&&mode==3;
         if(command->post==Post::bridge){
