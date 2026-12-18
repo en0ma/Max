@@ -370,12 +370,15 @@ class NativeExtensions(unittest.TestCase):
         with self.assertRaises(RuntimeError):self.invoke("joint_weight_map",tag,0,2,2)
         with self.assertRaises(ValueError):self.invoke("joint_weight_map",tag,0,-1,2)
         self.reply=[True]
-        maps=dict(joints=[joint,self.namespace+":e3"],before=[.5,0,.5,0],after=[.25,0,.75,0])
+        maps=dict(joints=[joint,self.namespace+":e3"],total_points=2,joint_index=0,offset=0,before=[.5,0],after=[.25,0])
         self.assertTrue(self.invoke("set_joint_weight_maps",tag,maps))
-        self.assertEqual(self.last,[IndexBufferArgument((2,3)),RealBufferArgument((.5,0.,.5,0.,.25,0.,.75,0.))])
-        for invalid in ({**maps,"after":[.25,0,.5,0]},{**maps,"after":[.25,0,.75]},
+        self.assertEqual(self.last,[IndexBufferArgument((2,3,2,0,0)),RealBufferArgument((.5,0.,.25,0.))])
+        page=dict(joints=[joint,self.namespace+":e3"],total_points=4096,joint_index=1,offset=2048,before=[0.]*2048,after=[0.]*2048)
+        self.assertTrue(self.invoke("set_joint_weight_maps",tag,page))
+        self.assertEqual(self.last,[IndexBufferArgument((2,3,4096,1,2048)),RealBufferArgument((0.,)*4096)])
+        for invalid in ({**maps,"after":[.25,0,.5]},{**maps,"after":[.25]},
                         {**maps,"joints":[joint,joint]},{**maps,"joints":[joint,"a"*32+":e3"]},
-                        {**maps,"after":[True,0,0,0]}):
+                        {**maps,"after":[True,0]},{**maps,"offset":2},{**maps,"joint_index":2}):
             with self.assertRaises(ValueError):self.invoke("set_joint_weight_maps",tag,invalid)
 
     def test_field_layers_and_constraint_targets(self):

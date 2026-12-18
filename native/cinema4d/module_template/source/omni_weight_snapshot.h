@@ -4,6 +4,7 @@
 #include <vector>
 #include <cmath>
 #include <utility>
+#include <cstdint>
 namespace omni::external {
 struct WeightSnapshot {
     using MatrixValues=std::array<double,12>;
@@ -157,6 +158,77 @@ struct WeightSnapshot {
         auto& w=weights[joint*points+point];
         if(w!=prior||w==static_cast<float>(value))return false;
         w=static_cast<float>(value);return true;
+    }
+};
+
+// A full weight map snapshot is intentionally larger than one OB03 bulk
+// buffer. Keep all map pages inert until every page of every joint has been
+// supplied and its observed prior value has been checked. This is a staging
+// codec, not a partial authoring API: an incomplete upload cannot alter a tag.
+struct WeightMapUpload {
+    enum class State { rejected, pending, complete };
+    static constexpr std::size_t page_limit=2048;
+    static constexpr std::size_t snapshot_limit=2097152;
+private:
+    std::uint32_t tag_id=0;
+    int point_count=0;
+    std::vector<unsigned> joint_ids;
+    std::vector<float> before_values;
+    std::vector<float> after_values;
+    std::vector<unsigned char> received;
+    std::size_t received_count=0;
+    static bool finite_weight(double value){return std::isfinite(value)&&value>=0&&value<=1;}
+    bool complete()const{return !received.empty()&&received_count==received.size();}
+public:
+    bool pending()const{return tag_id!=0;}
+    void reset(){tag_id=0;point_count=0;joint_ids.clear();before_values.clear();after_values.clear();received.clear();received_count=0;}
+    State accept(std::uint32_t receiver,const std::vector<std::int32_t>& header,const std::vector<double>& values){
+        if(!receiver||header.size()<4||values.empty()||values.size()%2){reset();return State::rejected;}
+        const auto rows=header.size()-3;
+        const auto total=header[rows],joint=header[rows+1],offset=header[rows+2];
+        const auto page=values.size()/2;
+        if(rows==0||rows>1024||total<1||total>WeightSnapshot::map_page_limit||joint<0||joint>=static_cast<int>(rows)||
+           offset<0||page>page_limit||offset>total||page>static_cast<std::size_t>(total-offset)||
+           13ull+rows*(50ull+static_cast<std::size_t>(total))>snapshot_limit){reset();return State::rejected;}
+        std::vector<unsigned> ids;ids.reserve(rows);
+        for(std::size_t i=0;i<rows;++i){
+            if(header[i]<=0||header[i]>9999||std::find(ids.begin(),ids.end(),static_cast<unsigned>(header[i]))!=ids.end()){
+                reset();return State::rejected;
+            }
+            ids.push_back(static_cast<unsigned>(header[i]));
+        }
+        if(!pending()){
+            tag_id=receiver;point_count=total;joint_ids=std::move(ids);
+            const auto size=joint_ids.size()*static_cast<std::size_t>(point_count);
+            before_values.assign(size,0.f);after_values.assign(size,0.f);received.assign(size,0);
+        }else if(tag_id!=receiver||point_count!=total||joint_ids!=ids){reset();return State::rejected;}
+        std::vector<float> before(page),after(page);
+        for(std::size_t i=0;i<page;++i){
+            if(!finite_weight(values[i])||!finite_weight(values[page+i])){reset();return State::rejected;}
+            before[i]=static_cast<float>(values[i]);after[i]=static_cast<float>(values[page+i]);
+        }
+        const auto begin=static_cast<std::size_t>(joint)*point_count+offset;
+        for(std::size_t i=0;i<page;++i)if(received[begin+i]){reset();return State::rejected;}
+        for(std::size_t i=0;i<page;++i){
+            before_values[begin+i]=before[i];after_values[begin+i]=after[i];received[begin+i]=1;
+        }
+        received_count+=page;
+        return complete()?State::complete:State::pending;
+    }
+    bool apply(WeightSnapshot& snapshot)const{
+        if(!complete()||snapshot.points!=point_count||snapshot.joints!=joint_ids||snapshot.weights.size()!=before_values.size())return false;
+        bool changed=false;
+        for(std::size_t i=0;i<snapshot.weights.size();++i){
+            if(snapshot.weights[i]!=before_values[i])return false;
+            changed=changed||snapshot.weights[i]!=after_values[i];
+        }
+        if(!changed)return false;
+        for(int point=0;point<point_count;++point){
+            double total=0;
+            for(std::size_t joint=0;joint<joint_ids.size();++joint)total+=after_values[joint*point_count+point];
+            if(total!=0&&std::abs(total-1.)>1e-6)return false;
+        }
+        snapshot.weights=after_values;return true;
     }
 };
 }

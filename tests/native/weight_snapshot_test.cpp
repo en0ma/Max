@@ -87,6 +87,25 @@ int main(){
     maps[6]=.75;assert(bind.patch_maps(std::vector<int>{1,2},maps));
     assert(bind.weights==std::vector<float>({.25f,0.f,.75f,0.f})&&bind.rest==prior.rest&&bind.geometry==prior.geometry);
     assert(!bind.patch_maps(std::vector<int>{1,2},maps));
+    // Large complete maps are staged in wire-sized pages. Reject overlap,
+    // stale priors and non-normalized replacements before publication.
+    WeightSnapshot staged;
+    staged.points=3;staged.joints={1,2};staged.weights={.5f,0.f,.5f,.5f,1.f,.5f};
+    WeightMapUpload upload;
+    const std::vector<std::int32_t> first={1,2,3,0,0};
+    const std::vector<std::int32_t> second={1,2,3,1,0};
+    assert(upload.accept(7,first,{.5,0,.5,.25,0,.5})==WeightMapUpload::State::pending);
+    assert(!upload.apply(staged));
+    assert(upload.accept(7,first,{.5,0,.5,.25,0,.5})==WeightMapUpload::State::rejected);
+    assert(!upload.pending());
+    assert(upload.accept(7,first,{.5,0,.5,.25,0,.5})==WeightMapUpload::State::pending);
+    assert(upload.accept(7,second,{.5,1,.5,.75,1,.5})==WeightMapUpload::State::complete);
+    assert(upload.apply(staged));
+    assert(staged.weights==std::vector<float>({.25f,0.f,.5f,.75f,1.f,.5f}));
+    upload.reset();
+    assert(upload.accept(7,first,{.5,0,.25,.5,0,.25})==WeightMapUpload::State::pending);
+    assert(upload.accept(7,second,{.5,1,.5,.5,1,.5})==WeightMapUpload::State::complete);
+    assert(!upload.apply(staged));
     Colors colors;
     std::vector<double> matrices(12),rgb;
     std::size_t budget=3;
