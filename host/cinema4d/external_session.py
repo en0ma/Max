@@ -157,6 +157,7 @@ field_row=curve_values.record(index=ARG["field_offset"],parent={"type":["integer
 RESULT["field_page"]=curve_values.record(count=ARG["field_offset"],offset=ARG["field_offset"],flags=ARG["int32"],
     layers={"type":"array","maxItems":128,"items":field_row})
 ARG["field_prior"]=RESULT["field_page"]
+ARG["field_folder_request"]={"oneOf":[ARG["field_prior"],curve_values.record(parent=ARG["field_offset"],prior=ARG["field_prior"])]}
 ARG["field_blend"]={"enum":["normal","multiply","add","screen","overlay","min","max","subtract","clip"]}
 ARG["field_channel"]={"enum":["enable","value","color"]}
 ARG["joint_rest"]={"type":"array","minItems":49,"maxItems":49,"items":PARAMETER_TYPES["real"]|{"minimum":-1e12,"maximum":1e12},
@@ -503,7 +504,11 @@ class ExternalSession:
             elif k=="joint_ref":self.receiver({"receiver":"object"},v);valid=True
             elif k in ("joint_index","point_index"):valid=type(v) is int and 0<=v<=(1023 if k=="joint_index" else MAX_INDEX)
             elif k in ("field_offset","field_count"):valid=type(v) is int and ARG[k]["minimum"]<=v<=ARG[k]["maximum"]
-            elif k=="field_prior":
+            elif k in ("field_prior","field_folder_request"):
+                if k=="field_folder_request" and type(v) is dict and "prior" in v:
+                    if v.keys()!={"prior","parent"} or type(v["parent"]) is not int or not 0<=v["parent"]<128:
+                        raise ValueError("field folder parent")
+                    v=v["prior"]
                 valid=(type(v) is dict and v.keys()=={"count","offset","flags","layers"} and
                        type(v["count"]) is int and 0<=v["count"]<=128 and type(v["offset"]) is int and v["offset"]==0 and
                        type(v["flags"]) is int and -2**31<=v["flags"]<2**31 and
@@ -770,10 +775,14 @@ class ExternalSession:
             if values[0]==values[1] or values[1]<=0:raise ValueError("camera value")
         if row["method"] in ("set_texture_material","set_material_channel") and values[-2]==values[-1]:
             raise ValueError("no material change")
-        if row["method"] in ("set_field_strength","set_field_channel","set_field_blend","append_field_folder"):
+        if row["method"] in ("set_field_strength","set_field_channel","set_field_blend","append_field_folder","field_move_before","field_move_after"):
             folder=row["method"]=="append_field_folder"
             if folder:
                 path,prior=values
+                parent=None
+                if "prior" in prior:
+                    parent,prior=prior["parent"],prior["prior"]
+                    if parent>=prior["count"]:raise ValueError("field folder parent")
                 index=prior["count"]
                 if index>=128:raise ValueError("field folder capacity")
             else:
@@ -784,7 +793,13 @@ class ExternalSession:
                 raw.extend((-1 if l["parent"] is None else l["parent"],("root","child","mask").index(l["branch"]),
                     l["sibling"],l["type"],int(l["has_mask"]),l["flags"],l["channels"],l["strength"],l["blending_mode"],
                     0 if l["linked"] is None else self.receiver({"receiver":"element"},l["linked"]),l["secondary_type"]))
-            if folder:tail=[]
+            if folder:tail=[] if parent is None else [parent]
+            elif row["method"] in ("field_move_before","field_move_after"):
+                target=values[3]
+                if target>=prior["count"] or target==index:raise ValueError("field sibling index")
+                src,dst=prior["layers"][index],prior["layers"][target]
+                if (src["parent"],src["branch"])!=(dst["parent"],dst["branch"]):raise ValueError("field sibling branch")
+                tail=[target]
             elif row["method"]=="set_field_blend":tail=[ARG["field_blend"]["enum"].index(values[3])]
             elif row["method"]=="set_field_strength":tail=[float(values[3])]
             else:tail=[("enable","value","color").index(values[3]),values[4]]

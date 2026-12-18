@@ -470,7 +470,9 @@ public:
         const bool strength=method==Method::set_field_strength;
         const bool blend=method==Method::set_field_blend;
         const bool folder=method==Method::append_field_folder;
-        if(e->object->GetFirstCTrack()||r.count!=(folder?3:strength||blend?4:5)||
+        const bool moving=method==Method::field_move_before||method==Method::field_move_after;
+        const bool nested_folder=folder&&r.count==4;
+        if(e->object->GetFirstCTrack()||r.count!=(folder&&!nested_folder?3:strength||blend||folder||moving?4:5)||
            !valid_arg<TextValue>(r.arguments[0])||!valid_arg<Int32>(r.arguments[1])||
            !valid_arg<native_call::RealBuffer>(r.arguments[2]))return Status::invalid_arguments;
         const auto index=std::get<Int32>(r.arguments[1]);
@@ -487,6 +489,15 @@ public:
         std::vector<double> original,actual;
         const auto& prior_tree=std::get<native_call::RealBuffer>(r.arguments[2]).values;
         if(!snapshot(before,original))return Status::failed;
+        int parent=-1,target=-1;
+        if(nested_folder){
+            if(!valid_arg<Int32>(r.arguments[3]))return Status::invalid_arguments;
+            parent=std::get<Int32>(r.arguments[3]);
+            if(!field_edit_prior(original,prior_tree,parent)||original[1+11*parent+3]!=FLfolder)return Status::invalid_arguments;
+            int depth=0;
+            for(int i=parent;i>=0;i=static_cast<int>(original[1+11*i]))++depth;
+            if(depth>32)return Status::invalid_arguments;
+        }
         if(folder){
             if(index<0||index>=128||original.size()!=1+11*static_cast<size_t>(index)||original!=prior_tree)return Status::invalid_arguments;
         }else if(!field_edit_prior(original,prior_tree,index))return Status::invalid_arguments;
@@ -506,6 +517,10 @@ public:
                 ID_FIELDLAYER_BLENDINGMODE_LIGHTEN,ID_FIELDLAYER_BLENDINGMODE_TRUESUBTRACT,ID_FIELDLAYER_BLENDINGMODE_LAYERMASK};
             if(code<0||code>=9||!field_patch(expected,index,8,modes[code]))return Status::invalid_arguments;
             next=modes[code];
+        }else if(moving){
+            if(!valid_arg<Int32>(r.arguments[3]))return Status::invalid_arguments;
+            target=std::get<Int32>(r.arguments[3]);
+            if(!field_move_projection(original,index,target,method==Method::field_move_after,expected))return Status::invalid_arguments;
         }else if(!folder){
             if(!valid_arg<Int32>(r.arguments[3])||!valid_arg<Bool>(r.arguments[4]))return Status::invalid_arguments;
             const auto code=std::get<Int32>(r.arguments[3]);
@@ -522,18 +537,32 @@ public:
         if(!root)return Status::failed;
         auto first=[](GeListHead* h)->FieldLayer*{return h?static_cast<FieldLayer*>(h->GetFirst()):nullptr;};
         FieldLayer* layer=nullptr;
-        if(!folder&&(!walk_field_tree<FieldLayer>(first(root),[&](FieldLayer* x){return first(x->GetMaskHead());},
-           [&](FieldLayer* x,int i,int,int,int){if(i==index)layer=x;return true;})||!layer))return Status::failed;
+        FieldLayer* folder_parent=nullptr;
+        FieldLayer* anchor=nullptr;
+        if(!walk_field_tree<FieldLayer>(first(root),[&](FieldLayer* x){return first(x->GetMaskHead());},
+           [&](FieldLayer* x,int i,int,int,int){
+               if(i==index)layer=x;
+               if(i==parent)folder_parent=x;
+               if(i==target)anchor=x;
+               return true;
+           }))return Status::failed;
+        if((!folder&&!layer)||(nested_folder&&!folder_parent)||(moving&&!anchor))return Status::failed;
         // From this point on a failed observation invalidates the owning session.
         invalidate();
         if(folder){
-            auto* previous=static_cast<FieldLayer*>(root->GetLast());
+            auto* previous=folder_parent?folder_parent->GetDownLast():static_cast<FieldLayer*>(root->GetLast());
             auto* added=FieldLayer::Alloc(FLfolder);
             if(!added)return Status::failed;
-            if(list->InsertLayer(added,nullptr,previous)==maxon::FAILED){
+            if(list->InsertLayer(added,folder_parent,previous)==maxon::FAILED){
                 FieldLayer::Free(added);return Status::failed;
             }
-            if(root->GetLast()!=added||!snapshot(desired,expected)||!appended_folder(original,expected,FLfolder,DA_NIL))return Status::failed;
+            if((folder_parent?folder_parent->GetDownLast():root->GetLast())!=added||!snapshot(desired,expected)||
+               !appended_folder(original,expected,FLfolder,DA_NIL,parent))return Status::failed;
+        }else if(moving){
+            layer->Remove();
+            if(method==Method::field_move_after)layer->InsertAfter(anchor);
+            else layer->InsertBefore(anchor);
+            if((method==Method::field_move_after?anchor->GetNext():anchor->GetPred())!=layer)return Status::failed;
         }else if(blend)layer->SetBlendingMode(static_cast<Int32>(next));
         else if(strength)layer->SetStrength(next);
         else layer->SetChannelFlag(channel,state);

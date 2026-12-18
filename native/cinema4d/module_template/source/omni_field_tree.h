@@ -53,13 +53,58 @@ inline bool field_patch(std::vector<double>& tree,int index,int column,double va
     if(old==value)return false;
     old=value;return true;
 }
-inline bool appended_folder(const std::vector<double>& prior,const std::vector<double>& after,int folder_type,int nil_type){
-    if(prior.empty()||(prior.size()-1)%11||prior.size()>=1+128*11||after.size()!=prior.size()+11||
-       !std::equal(prior.begin(),prior.end(),after.begin()))return false;
-    int roots=0;
-    for(size_t row=1;row<prior.size();row+=11)if(prior[row]==-1)++roots;
-    const auto row=after.begin()+prior.size();
-    return row[0]==-1&&row[1]==0&&row[2]==roots&&row[3]==folder_type&&row[9]==0&&row[10]==nil_type;
+// Rows are in depth-first order. A subtree ends at the next row whose
+// parent precedes the subtree root (including a sibling of that root).
+inline int field_subtree_end(const std::vector<double>& tree,int root){
+    int end=root+1;
+    const int count=static_cast<int>((tree.size()-1)/11);
+    while(end<count&&tree[1+11*end]>=root)++end;
+    return end;
+}
+inline bool appended_folder(const std::vector<double>& prior,const std::vector<double>& after,int folder_type,int nil_type,int parent=-1){
+    if(prior.empty()||(prior.size()-1)%11||prior.size()>=1+128*11||after.size()!=prior.size()+11||prior[0]!=after[0])return false;
+    const int count=static_cast<int>((prior.size()-1)/11);
+    if(parent < -1||parent>=count||(parent>=0&&prior[1+11*parent+3]!=folder_type))return false;
+    const int branch=parent<0?0:1;
+    int position=parent+1,siblings=0;
+    while(position<count&&prior[1+11*position]==parent&&prior[2+11*position]==branch){
+        ++siblings;position=field_subtree_end(prior,position);
+    }
+    const auto row=after.begin()+1+11*position;
+    if(row[0]!=parent||row[1]!=branch||row[2]!=siblings||row[3]!=folder_type||row[9]!=0||row[10]!=nil_type)return false;
+    for(int i=0;i<count;++i){
+        const auto old=prior.begin()+1+11*i;
+        const auto live=after.begin()+1+11*(i+(i>=position));
+        if(live[0]!=old[0]+(old[0]>=position)||!std::equal(old+1,old+11,live+1))return false;
+    }
+    return true;
+}
+inline bool field_move_projection(const std::vector<double>& prior,int src,int dst,bool after,std::vector<double>& expected){
+    if(prior.empty()||(prior.size()-1)%11||prior.size()>1+128*11)return false;
+    const int count=static_cast<int>((prior.size()-1)/11);
+    if(src<0||dst<0||src>=count||dst>=count||src==dst)return false;
+    const double parent=prior[1+11*src],branch=prior[2+11*src];
+    if(prior[1+11*dst]!=parent||prior[2+11*dst]!=branch)return false;
+    const int end=field_subtree_end(prior,src);
+    const int insert=after?field_subtree_end(prior,dst):dst;
+    if(insert==src||insert==end)return false;
+    std::vector<int> order;
+    for(int i=0;i<=count;++i){
+        if(i==insert)for(int j=src;j<end;++j)order.push_back(j);
+        if(i<count&&(i<src||i>=end))order.push_back(i);
+    }
+    std::vector<int> new_index(count);
+    for(int i=0;i<count;++i)new_index[order[i]]=i;
+    expected={prior[0]};
+    int sibling=0;
+    for(int old:order){
+        auto row=prior.begin()+1+11*old;
+        const auto offset=expected.size();
+        expected.insert(expected.end(),row,row+11);
+        if(row[0]>=0)expected[offset]=new_index[static_cast<int>(row[0])];
+        if(row[0]==parent&&row[1]==branch)expected[offset+2]=sibling++;
+    }
+    return expected!=prior;
 }
 inline bool field_page(const std::vector<double>& tree,int offset,int count,std::vector<double>& result){
     if(tree.empty()||(tree.size()-1)%11||offset<0||count<1||count>128)return false;

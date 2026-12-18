@@ -388,6 +388,16 @@ class NativeExtensions(unittest.TestCase):
         self.assertEqual(self.last,[path,1,RealBufferArgument(tuple(map(float,[1]+root+mask))),1])
         self.assertIsNone(self.invoke("append_field_folder","e1",path,result))
         self.assertEqual(self.last[:2],[path,2])
+        self.assertIsNone(self.invoke("append_field_folder","e1",path,{"parent":0,"prior":result}))
+        self.assertEqual(self.last,[path,2,RealBufferArgument(tuple(map(float,[1]+root+mask))),0])
+        with self.assertRaises(ValueError):self.invoke("append_field_folder","e1",path,{"parent":2,"prior":result})
+        with self.assertRaises(ValueError):self.invoke("field_move_before","e1",path,1,result,0)
+        sibling={**result["layers"][0],"index":2,"sibling":1}
+        peers={**result,"count":3,"layers":[*result["layers"],sibling]}
+        for method,src,dst in (("field_move_before",2,0),("field_move_after",0,2)):
+            self.assertIsNone(self.invoke(method,"e1",path,src,peers,dst))
+            self.assertEqual(self.last[:2],[path,src])
+            self.assertEqual(self.last[-1],dst)
         empty=dict(count=0,offset=0,flags=1,layers=[])
         self.assertIsNone(self.invoke("append_field_folder","e1",path,empty))
         self.assertEqual(self.last,[path,0,RealBufferArgument((1.,))])
