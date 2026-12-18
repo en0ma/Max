@@ -33,6 +33,7 @@ def cases():
         MDATA_EDGECUT_OFFSET=0.5,MDATA_EDGECUT_SCALE=1.,MDATA_EDGECUT_SUBDIV=2.)
     yield "select all","MCOMMAND_SELECTALL","polygon",[],{}
     yield "clear","MCOMMAND_DESELECTALL","polygon",[1,2],{}
+    yield "spline_lineup","MCOMMAND_SPLINE_LINEUP","all",[],{}
     yield "spline_equallength","MCOMMAND_SPLINE_EQUALLENGTH","all",[],{}
     yield "spline_equaldirection","MCOMMAND_SPLINE_EQUALDIRECTION","all",[],{}
     yield "spline_softinterpolation","MCOMMAND_SPLINE_SOFTINTERPOLATION","all",[],{}
@@ -119,6 +120,9 @@ def operands(label):
 def snapshot(call,item,label):
     p=value(call,"mesh_point_count",item)
     if label.startswith("spline_"):
+        if label=="spline_lineup":
+            if p!=4:raise RuntimeError("spline size")
+            return {"points":value(call,"mesh_point_slice",item,0,p)}
         if label in ("spline_breaksegment","spline_addpoint","spline_joinsegment"):
             if p!=(4 if label=="spline_joinsegment" else 5):raise RuntimeError("spline size")
             return {"points":value(call,"mesh_point_slice",item,0,p)}
@@ -144,6 +148,14 @@ def snapshot(call,item,label):
 
 def verify_case(label,before,after):
     p,f=before
+    if label=="spline_lineup":
+        from math import isfinite
+        xyz=after["points"]
+        if (len(xyz)!=12 or not all(isfinite(x) for x in xyz) or
+            xyz[:3]!=p[:3] or xyz[-3:]!=p[-3:] or xyz==p or
+            any(abs(xyz[i])>1e-5 for i in (3,5,6,8)) or not 0<xyz[4]<xyz[7]<100):
+            raise RuntimeError("spline lineup geometry")
+        return
     if label.startswith("spline_"):
         if label in ("spline_breaksegment","spline_addpoint","spline_joinsegment"):
             expected=p
@@ -241,7 +253,8 @@ def run_cases(call,doc):
             if label=="spline_equallength":handles[9]=5.
             if label=="spline_equaldirection":handles[10]=3.
             if label=="spline_softinterpolation":handles=[0.]*24
-            linear=label in ("spline_breaksegment","spline_addpoint","spline_joinsegment")
+            if label=="spline_lineup":xyz[4]=20.
+            linear=label in ("spline_breaksegment","spline_addpoint","spline_joinsegment","spline_lineup")
             profile=dict(points=xyz,segments=[dict(count=4,closed=label=="spline_reorder")])
             if label=="spline_joinsegment":profile["segments"]=[dict(count=2,closed=False)]*2
             if not linear:profile["handles"]=handles

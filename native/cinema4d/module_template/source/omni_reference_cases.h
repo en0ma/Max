@@ -26,6 +26,7 @@ inline bool seed(ModelingCommandData& data,std::initializer_list<Int32> indices)
 
 // Pinned native inputs. Never derive these settings from the wire request.
 inline bool configure(const std::string& label,Int32& id,ModelingCommandData& data,BaseContainer& bc){
+    if(label=="spline_lineup"){id=MCOMMAND_SPLINE_LINEUP;return data.op->GetType()==Ospline;}
     if(label=="spline_equallength"){id=MCOMMAND_SPLINE_EQUALLENGTH;return data.op->GetType()==Ospline;}
     if(label=="spline_equaldirection"){id=MCOMMAND_SPLINE_EQUALDIRECTION;return data.op->GetType()==Ospline;}
     if(label=="spline_softinterpolation"){id=MCOMMAND_SPLINE_SOFTINTERPOLATION;return data.op->GetType()==Ospline;}

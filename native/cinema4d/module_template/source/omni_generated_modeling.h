@@ -31,6 +31,7 @@ inline constexpr Command commands[]={
     {"MCOMMAND_CONVERTSELECTION", MCOMMAND_CONVERTSELECTION, false, false, true, false, false, Post::selection_convert, 0, {{}}},
     {"MCOMMAND_SELECTPOINTTOPOLY", MCOMMAND_SELECTPOINTTOPOLY, false, false, true, false, false, Post::selection_convert, 0, {{}}},
     {"MCOMMAND_SELECTPOLYTOPOINT", MCOMMAND_SELECTPOLYTOPOINT, false, true, false, false, false, Post::selection_convert, 0, {{}}},
+    {"MCOMMAND_SPLINE_LINEUP", MCOMMAND_SPLINE_LINEUP, true, false, false, false, false, Post::spline_order, 0, {{}}},
     {"MCOMMAND_SPLINE_EQUALLENGTH", MCOMMAND_SPLINE_EQUALLENGTH, true, false, false, false, false, Post::spline_order, 0, {{}}},
     {"MCOMMAND_SPLINE_EQUALDIRECTION", MCOMMAND_SPLINE_EQUALDIRECTION, true, false, false, false, false, Post::spline_order, 0, {{}}},
     {"MCOMMAND_SPLINE_SOFTINTERPOLATION", MCOMMAND_SPLINE_SOFTINTERPOLATION, true, false, false, false, false, Post::spline_order, 0, {{}}},

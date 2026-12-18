@@ -145,6 +145,7 @@ COMMANDS={
     "MCOMMAND_CONVERTSELECTION":{"modes":("point",),"settings":(),"post":"selection_convert"},
     "MCOMMAND_SELECTPOINTTOPOLY":{"modes":("point",),"settings":(),"post":"selection_convert"},
     "MCOMMAND_SELECTPOLYTOPOINT":{"modes":("polygon",),"settings":(),"post":"selection_convert"},
+    "MCOMMAND_SPLINE_LINEUP":{"modes":("all",),"settings":(),"post":"spline_order"},
     "MCOMMAND_SPLINE_EQUALLENGTH":{"modes":("all",),"settings":(),"post":"spline_order"},
     "MCOMMAND_SPLINE_EQUALDIRECTION":{"modes":("all",),"settings":(),"post":"spline_order"},
     "MCOMMAND_SPLINE_SOFTINTERPOLATION":{"modes":("all",),"settings":(),"post":"spline_order"},

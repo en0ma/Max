@@ -31,6 +31,39 @@ inline bool check_handles(const std::vector<double>& before,const std::vector<do
     }
     return true;
 }
+// Validate a single open linear segment before and after the public Line Up command.
+inline bool lineup_shape(const std::vector<double>& v){
+    if(v.size()<14||!std::isfinite(v[0])||v[0]<3||v[0]>v.size()||
+       v[0]!=std::floor(v[0])||(v[1]!=0&&v[1]!=1)||v[2]!=0||v[4]!=0)return false;
+    const auto n=static_cast<std::size_t>(v[0]),tail=5+3*n;
+    if(v.size()!=tail+2*static_cast<std::size_t>(v[1])||
+       (v[1]&&(v[tail]!=v[0]||v[tail+1]!=0)))return false;
+    for(auto x:v)if(!std::isfinite(x)||std::abs(x)>1e12)return false;
+    const auto p=v.data()+5,q=p+3*(n-1);
+    return std::hypot(q[0]-p[0],q[1]-p[1],q[2]-p[2])>1e-7;
+}
+inline bool check_lineup(const std::vector<double>& before,const std::vector<double>& after){
+    if(!lineup_shape(before)||!lineup_shape(after)||before.size()!=after.size()||
+       !std::equal(before.begin(),before.begin()+5,after.begin()))return false;
+    const auto n=static_cast<std::size_t>(before[0]),tail=5+3*n;
+    if(!std::equal(before.begin()+tail,before.end(),after.begin()+tail)||
+       !std::equal(before.begin()+5,before.begin()+8,after.begin()+5)||
+       !std::equal(before.begin()+tail-3,before.begin()+tail,after.begin()+tail-3))return false;
+    const auto p=before.data()+5,q=before.data()+tail-3;
+    const double length=std::hypot(q[0]-p[0],q[1]-p[1],q[2]-p[2]);
+    const double u[]={ (q[0]-p[0])/length,(q[1]-p[1])/length,(q[2]-p[2])/length };
+    const double tolerance=1e-7*std::max(1.,length);
+    double previous=0;
+    for(std::size_t i=1;i+1<n;++i){
+        const auto r=after.data()+5+3*i;
+        const double d[]={r[0]-p[0],r[1]-p[1],r[2]-p[2]};
+        const double t=d[0]*u[0]+d[1]*u[1]+d[2]*u[2];
+        if(!(t>previous&&t<length)||
+           std::hypot(d[0]-t*u[0],d[1]-t*u[1],d[2]-t*u[2])>tolerance)return false;
+        previous=t;
+    }
+    return true;
+}
 enum class KnotOrder { reverse,up,down,hard };
 inline bool remap_knots(std::vector<double>& values,KnotOrder order,std::size_t shift=1){
     if(values.size()<5||!(values[0]>=2&&values[0]<=values.size()&&std::floor(values[0])==values[0])||

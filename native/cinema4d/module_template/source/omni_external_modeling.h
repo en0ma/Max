@@ -575,6 +575,7 @@ public:
         };
         const bool join=cmd.id==MCOMMAND_SPLINE_JOINSEGMENT,split=cmd.id==MCOMMAND_SPLINE_BREAKSEGMENT;
         const bool reorder=cmd.id==MCOMMAND_SPLINE_REORDER,add=cmd.id==MCOMMAND_SPLINE_ADDPOINT;
+        const bool lineup=cmd.id==MCOMMAND_SPLINE_LINEUP;
         const bool selected=join||split||reorder;
         BaseContainer options;
         if(!eligible()||!valid_arg<Int32>(r.arguments[1])||std::get<Int32>(r.arguments[1])!=(selected?2:0)||
@@ -593,7 +594,15 @@ public:
                         cmd.id==MCOMMAND_SPLINE_EQUALDIRECTION?TangentRule::direction:
                         cmd.id==MCOMMAND_SPLINE_SOFTINTERPOLATION?TangentRule::soft:TangentRule::none;
         if(!Observation::observe_mesh(spline,expected,budget))return Status::invalid_arguments;
-        if(reorder){
+        const auto transforms=[&]{
+            return std::array{copied(spline->GetRelPos()),copied(spline->GetRelRot()),copied(spline->GetRelScale()),
+                copied(spline->GetFrozenPos()),copied(spline->GetFrozenRot()),copied(spline->GetFrozenScale())};
+        };
+        const auto prior_transform=transforms();
+        if(lineup){
+            if(spline->GetInterpolationType()!=SPLINETYPE::LINEAR||!lineup_shape(expected)||
+               check_lineup(expected,expected))return Status::invalid_arguments;
+        }else if(reorder){
             if(!spline->IsClosed()||!remap_knots(expected,KnotOrder::up,knot))return Status::invalid_arguments;
         }else if(join||split||add){
             if(spline->GetInterpolationType()!=SPLINETYPE::LINEAR||
@@ -629,7 +638,9 @@ public:
             actual[1]=0;actual.resize(expected.size());
         }
         if(actual.size()!=expected.size())return Status::failed;
-        if(rule!=TangentRule::none){
+        if(lineup){
+            if(prior_transform!=transforms()||!check_lineup(expected,actual))return Status::failed;
+        }else if(rule!=TangentRule::none){
             if(!check_handles(expected,actual,rule))return Status::failed;
         }else for(std::size_t i=0;i<actual.size();++i)if(!near(actual[i],expected[i]))return Status::failed;
         poisoned=false;out=true;return Status::ok;

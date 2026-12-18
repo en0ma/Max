@@ -30,7 +30,7 @@ PENDING_CONTRACTS={
     "verify spline point remapping, segment boundaries and resulting handles":
         ("SPLINE_CREATEOUTLINE",),
     "verify selected knot interpolation, tangent constraints and projection space":
-        ("SPLINE_LINEUP","SPLINE_PROJECT"),
+        ("SPLINE_PROJECT",),
 }
 COMMAND_GAPS={"MCOMMAND_"+suffix:reason for reason,names in PENDING_CONTRACTS.items() for suffix in names}
 

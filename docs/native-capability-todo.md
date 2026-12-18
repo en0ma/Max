@@ -94,6 +94,8 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 9. [x] **Rendering**. Append and undo session-created flat multipass outputs with ordered reopen checks. [Output tests](../tests/native/render_resources_test.cpp).
 10. [x] **Persistence**. Reject reused checkpoints and source drift during active jobs. Test recovery across multiple identical documents. [Job tests](../tests/cinema4d/test_external_jobs.py).
 
+- [x] **Modeling — Line Up.** Invoke `MCOMMAND_SPLINE_LINEUP` through the existing modeling command policy for an open static single-segment linear spline in all mode. Compare point order, collinearity, endpoints, segment metadata and local/frozen transforms. See [native tests](../tests/native/spline_patch_test.cpp) and [host cases](../tests/cinema4d/test_advanced_modeling.py). Licensed comparison remains pending.
+
 ## Open work in priority order
 
 1. [ ] **Property metadata**. Additional plugin cycle payloads need evidence for their meaning. Unknown payloads remain opaque.

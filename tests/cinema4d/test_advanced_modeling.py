@@ -53,6 +53,18 @@ class AdvancedModelingTests(unittest.TestCase):
                     self.assertLessEqual(hi,3)
         self.assertNotIn("ID_MODELING_KNIFE_LINE",COMMANDS)
 
+    def test_lineup_contract_and_expected_geometry(self):
+        symbol="MCOMMAND_SPLINE_LINEUP"
+        self.assertEqual(request(symbol,"all",[],{}),[])
+        for mode,selection in (("point",[1]),("all",[1]),("all","current")):
+            with self.assertRaises(ValueError):request(symbol,mode,selection,{})
+        before=[0.,0.,0.,80.,20.,0.,90.,80.,0.,0.,100.,0.]
+        aligned=[0.,0.,0.,0.,20.,0.,0.,80.,0.,0.,100.,0.]
+        verify_case("spline_lineup",(before,[]),{"points":aligned})
+        for wrong in (before,aligned[:4]+[90.]+aligned[5:],aligned[:-2]+[101.,0.]):
+            with self.assertRaises(RuntimeError):
+                verify_case("spline_lineup",(before,[]),{"points":wrong})
+
     def test_custom_profile_requires_an_ordered_normalized_curve(self):
         symbol="ID_XBEVELTOOL"
         params=settings(symbol,MDATA_BEVEL_SHAPING_MODE="MDATA_BEVEL_SHAPING_MODE_USER")
