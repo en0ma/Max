@@ -127,6 +127,16 @@ RESULT={"plugin_type":{"type":["integer","null"]},"description":description_page
         "seconds":{"type":"number"},"real":{"type":"number"},"bool":{"type":"boolean"},
         "real_buffer":{"type":"array","items":{"type":"number"},"maxItems":4096},
         "index_buffer":{"type":"array","items":INDEX,"maxItems":BULK_LIMIT}}
+ARG["mo_index"]={"type":"integer","minimum":0,"maximum":255}
+MOTION_WIDTH={}
+ARG["mo_matrix"]={"type":"string","enum":["MODATA_MATRIX", "MODATA_LASTMAT", "MODATA_STARTMAT"]}
+MOTION_WIDTH["mo_matrix"]=12
+ARG["mo_vector"]={"type":"string","enum":["MODATA_COLOR", "MODATA_SIZE", "MODATA_UVW"]}
+MOTION_WIDTH["mo_vector"]=3
+ARG["mo_real"]={"type":"string","enum":["MODATA_WEIGHT", "MODATA_CLONE", "MODATA_TIME", "MODATA_FALLOFF_WGT", "MODATA_GROWTH"]}
+MOTION_WIDTH["mo_real"]=1
+ARG["mo_long"]={"type":"string","enum":["MODATA_FLAGS", "MODATA_ALT_INDEX"]}
+MOTION_WIDTH["mo_long"]=1
 ARG["tag_type"]={"oneOf":[ARG["positive_int32"],{"enum":["Tweights","Trigidbody"]}]}
 ARG["node_asset_index"]={"oneOf":[ARG["asset_index"],curve_values.record(version=ARG["asset_index"])]}
 ARG["pass_type"]={"type":"string","enum":["VPBUFFER_RGBA","VPBUFFER_ALPHA","VPBUFFER_DEPTH","VPBUFFER_DIFFUSE","VPBUFFER_SPECULAR","VPBUFFER_SHADOW"]}
@@ -206,6 +216,7 @@ class ExternalSession:
                 row["result_projection"]="artifact receipt for a native-owned polygonized document, not a pointer"
             if row["method"]=="cache_message":row["verification_scope"]="rigid-body internal cache object bake/clear; native cache-mode readback only; no persisted solver-state claim"
             if row["method"]=="evaluate":row["execution_constraint"]="start at frame 0, advance sequentially; at most frame 240; authored save disabled after evaluation"
+            if row["method"]=="plugin_name":row["result_projection"]="Installed name by positive plugin ID and family (0 objects, 1 materials, 2 tags, 3 shaders). Use the numeric ID for allocation."
             if row["method"]=="plugin_at":row["result_projection"]="native registered plugin ID by index; 0=objects, 1=materials, 2=tags, 3=shaders; null at end"
             if row["method"] in ("alloc_spline","alloc_polygon","alloc_object","alloc_material","alloc_tag","alloc_shader","alloc_track","remove_element"):row["ownership"]="detached resource; transfer or free before further edits"
             if row["method"] in ("insert_object","insert_material","insert_tag","insert_shader","insert_track","insert_under"):row["ownership_transfer_receipt"]=True
@@ -282,6 +293,9 @@ class ExternalSession:
                 row["result_projection"]="Write a bounded XYZ slice through native writable points; offset/count inferred from typed buffer"
                 row["execution_constraint"]="Static polygon leaf; only UVW/Phong/normal/vertex map tags, no unobserved custom tag data; preserves topology and component state"
                 row["verification_scope"]="Complete mesh readback against expected coordinates; exact observed topology, selection and supported tag data preservation"
+            if row["method"] in MOTION_WIDTH or row["method"]=="mo_count":
+                row["execution_constraint"]="Evaluate first. Use motion data index 0 for the main set or another available set. Read count before paging."
+                if row["method"] in MOTION_WIDTH:row["result_projection"]="Flat evaluated channel, "+str(MOTION_WIDTH[row["method"]])+" values per clone. Matrix order is offset, v1, v2, v3."
             if row["method"] in SLICE_WIDTH:
                 row["result_projection"]="Counted slice of current native data; point=3 components, face=4 indices (triangle repeats c), group=canonical N-gon group per face, UV and normal=12 components in a/b/c/d order, weight=1. Select a matching tag lease or an object with one matching tag"
                 row["execution_constraint"]="Use current point/face count before slicing; component indices expire when topology changes; no native pointers returned"
@@ -411,6 +425,14 @@ class ExternalSession:
                 count=count.get("faces",count.get("points"))
             if type(offset) is not int or not 0<=offset<=MAX_INDEX or type(count) is not int or not 1<=count<=454:
                 raise ValueError("snapshot bounds")
+            return ident,args
+        if row["method"]=="mo_count" or row["method"] in MOTION_WIDTH:
+            if not self.evaluated or type(values[0]) is not int or not 0<=values[0]<=255:raise ValueError("MoData evaluation or set index")
+            if row["method"] in MOTION_WIDTH:
+                _,channel,offset,count=values
+                if (channel not in ARG[row["method"]]["enum"] or type(offset) is not int or type(count) is not int or
+                        not 1<=count<=4096//MOTION_WIDTH[row["method"]] or not 0<=offset<=MAX_INDEX-count):
+                    raise ValueError("MoData channel or bounds")
             return ident,args
         if row["method"] in SLICE_WIDTH:
             offset,count=values
@@ -737,13 +759,16 @@ class ExternalSession:
             elif len(values)>2 and values[2]:value=curve_values.face_page(result,*values[:2])
             else:value=curve_values.snapshot_page(result,*values[:2],False)
         elif codec in ("real_buffer","index_buffer"):
-            width=SLICE_WIDTH[row["method"]]
+            motion=row["method"] in MOTION_WIDTH
+            width=(MOTION_WIDTH if motion else SLICE_WIDTH)[row["method"]]
             kind=RealBufferArgument if codec=="real_buffer" else IndexBufferArgument
-            if len(result)!=1 or type(result[0]) is not kind or len(result[0].values)!=args["arguments"][1]*width:
+            if len(result)!=1 or type(result[0]) is not kind or len(result[0].values)!=args["arguments"][-1]*width:
                 raise RuntimeError("native mesh slice receipt")
             value=list(result[0].values)
             if codec=="index_buffer" and any(type(i) is not int or not 0<=i<=MAX_INDEX for i in value):raise RuntimeError("native mesh index bounds")
             if codec=="real_buffer" and any(type(x) is not float or not math.isfinite(x) for x in value):raise RuntimeError("native mesh coordinate bounds")
+            if row["method"]=="mo_long" and any(not x.is_integer() or not -2**31<=x<2**31 for x in value):
+                raise RuntimeError("invalid MoData integer")
         elif row["method"] in ("insert_multipass","take_render_data","effective_take_render_data","active_render_data","first_multipass","multipass_child","next_multipass","first_video_post","next_video_post"):
             if len(result)!=1 or type(result[0]) is not ResourceArgument:raise RuntimeError("render resource receipt")
             n=result[0].id

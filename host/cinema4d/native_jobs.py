@@ -63,7 +63,7 @@ def resolve(value,results,document=None):
 def validate(plan,*,external=False):
     if external:
         from capability_registry.external import rows as external_rows
-        by_id={r['id']:r for r in external_rows() if r['method'] not in ('save_copy','polygonize','evaluate','cache_message','cache_points','deform_cache_points')}
+        by_id={r['id']:r for r in external_rows() if not r["method"].startswith("mo_") and r['method'] not in ('save_copy','polygonize','evaluate','cache_message','cache_points','deform_cache_points')}
     else:
         rows=contracts();by_id={r['id']:r for r in rows+composition_catalog(rows)}
     if type(plan) is not list or not 1<=len(plan)<=32:raise ValueError("native job stage budget")

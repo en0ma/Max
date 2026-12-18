@@ -387,3 +387,23 @@ class NativeExtensions(unittest.TestCase):
         self.assertEqual(self.invoke("graph_connection_at","g2147483649",1,0),self.namespace+":g2147483650")
         for pair in ((2,1),(0,512),(True,0)):
             with self.assertRaises(ValueError):self.invoke("graph_connection_at","g2147483649",*pair)
+
+    def test_motion_channels(self):
+        with self.assertRaises(ValueError):self.invoke("mo_count","e1",0)
+        self.session.evaluated=True
+        self.reply=[12]
+        self.assertEqual(self.invoke("mo_count","e1",0),12)
+        for key,symbol,width in (("matrix","MATRIX",12),("vector","COLOR",3),("real","WEIGHT",1),("long","FLAGS",1)):
+            self.reply=[RealBufferArgument((1.,)*width)]
+            self.assertEqual(self.invoke("mo_"+key,"e1",0,"MODATA_"+symbol,2,1),[1.]*width)
+            with self.assertRaises(ValueError):self.invoke("mo_"+key,"e1",0,"MODATA_"+symbol,0,4096//width+1)
+        with self.assertRaises(ValueError):self.invoke("mo_matrix","e1",0,"MODATA_COLOR",0,1)
+        self.reply=[RealBufferArgument((1.5,))]
+        with self.assertRaises(RuntimeError):self.invoke("mo_long","e1",0,"MODATA_FLAGS",0,1)
+
+    def test_plugin_name_lookup(self):
+        self.reply=["Cloner"]
+        self.assertEqual(self.invoke("plugin_name","document",100,0),"Cloner")
+        self.reply=[]
+        self.assertIsNone(self.invoke("plugin_name","document",100,1))
+        with self.assertRaises(ValueError):self.invoke("plugin_name","document",0,1)

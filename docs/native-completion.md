@@ -16,3 +16,9 @@ A command registration alone does not complete a feature. Do not report unverifi
 
 - [x] Static spline reorder, break, join and insertion. Reorder a closed single segment with one nonzero selected knot. Break an open linear spline at one interior knot. Join exactly two open linear segments with the last and first endpoint indices in order. Insert at a normalized non-knot position on an open linear spline in all mode using `MDATA_SPLINE_ADDPOINTPOSITION`. Each edit requires a clean initial selection and no tags, children or animation. Unexpected native remapping blocks publication. See `tests/native/spline_patch_test.cpp` and `host/cinema4d/native_modeling_cases.py`. Native behavior still needs the comparison run.
 - [x] Point adjacency and mirror selection policies with membership checks. Adjacency expects the union of seeds and one edge ring. Mirror requires unique partners within tolerance, using plane indices 0/1/2 for the reflected X/Y/Z coordinate. No N-gons. The offline checks cover triangles, quads, missing and ambiguous partners. Live SDK selection conventions are pending comparison.
+
+### MoGraph
+
+- [x] Pair `plugin_at` with `plugin_name` to identify installed cloners, matrix objects and effectors before allocating by ID. Names are descriptive and can be localized. Use object descriptions for supported parameters and inclusion lists.
+- [x] After evaluation, use `mo_count` with set 0 or another motion data index. Page `mo_matrix`, `mo_vector`, `mo_long` and `mo_real` with set, SDK channel, offset and count. The host schema enumerates 13 channels including current, previous and initial matrices, colors, UVW, size, flags, weight and time. Missing arrays fail. Motion data remains local to the message lifetime. See `tests/native/motion_page_test.cpp`.
+- [ ] Nested field stacks and authored effector falloff data require dedicated field layer adapters.

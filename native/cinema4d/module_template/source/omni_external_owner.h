@@ -20,6 +20,8 @@
 #include "c4d_objects/description/olight.h"
 #endif
 #include "lib_ca.h"
+#include "c4d_baseeffectordata.h"
+#include "omni_motion_page.h"
 #include "lib_instanceobject.h"
 #include "omni_weight_snapshot.h"
 #include "omni_snapshot_pages.h"
@@ -996,6 +998,20 @@ public:
             if(status==Status::ok)out=VoidValue{};
             return status;
         }
+        if(method==Method::plugin_name){
+            if(r.receiver!=document_receiver||r.count!=2||!valid_arg<Int32>(r.arguments[0])||
+               !valid_arg<Int32>(r.arguments[1]))return Status::invalid_arguments;
+            const auto id=std::get<Int32>(r.arguments[0]),family=std::get<Int32>(r.arguments[1]);
+            if(id<=0||family<0||family>3)return Status::invalid_arguments;
+            const auto type=family==0?PLUGINTYPE::OBJECT:family==1?PLUGINTYPE::MATERIAL:family==2?PLUGINTYPE::TAG:PLUGINTYPE::SHADER;
+            const auto* plugin=FindPlugin(id,type);
+            if(!plugin){out=VoidValue{};return Status::ok;}
+            const auto text=omni::convert_text(plugin->GetName());
+            if(text.kind!=omni::ValueKind::text)return Status::failed;
+            native_call::Utf8Value name{std::string(text.text.data(),text.text_size)};
+            if(!native_call::valid_utf8(name))return Status::failed;
+            out=std::move(name);return Status::ok;
+        }
         if(method==Method::scene_camera||method==Method::set_scene_camera){
             if(r.receiver!=document_receiver)return Status::invalid_receiver;
             std::uint32_t id=0;
@@ -1219,6 +1235,76 @@ public:
             native_call::RealBuffer buffer;
             if(!matrix_page(array,std::get<Int32>(r.arguments[0]),std::get<Int32>(r.arguments[1]),buffer))return Status::invalid_arguments;
             out=std::move(buffer);return Status::ok;
+        }
+        if(method==Method::mo_count||method==Method::mo_matrix||method==Method::mo_vector||
+           method==Method::mo_real||method==Method::mo_long){
+            if(!evaluated()||evaluation_fps!=doc->GetFps()||!near(doc->GetTime().Get(),BaseTime(evaluated_frame,evaluation_fps).Get())||
+               r.count!=(method==Method::mo_count?1u:4u)||!valid_arg<Int32>(r.arguments[0]))return Status::invalid_arguments;
+            const auto index=std::get<Int32>(r.arguments[0]);
+            if(index<0||index>255)return Status::invalid_arguments;
+            auto* tag=object->GetTag(ID_MOTAGDATA);
+            if(!tag||tag->GetObject()!=object)return Status::invalid_receiver;
+            GetMoDataMessage message;
+            message.index=index;
+            if(!tag->Message(MSG_GET_MODATA,&message)||!message.modata)return Status::invalid_receiver;
+            const auto* motion=message.modata;
+            const auto count=motion->GetCount();
+            if(count<0||count>2147483647)return Status::failed;
+            const auto total=static_cast<Int32>(count);
+            if(method==Method::mo_count){out=std::array<Int32,1>{total};return Status::ok;}
+            if(!valid_arg<TextValue>(r.arguments[1])||!valid_arg<Int32>(r.arguments[2])||
+               !valid_arg<Int32>(r.arguments[3]))return Status::invalid_arguments;
+            const auto& channel=std::get<TextValue>(r.arguments[1]).value;
+            const auto start=std::get<Int32>(r.arguments[2]),size=std::get<Int32>(r.arguments[3]);
+            native_call::RealBuffer page;
+            bool ok=false;
+            if(method==Method::mo_matrix){
+                Int32 id=0;
+                if(channel=="MODATA_MATRIX")id=MODATA_MATRIX;
+                if(channel=="MODATA_LASTMAT")id=MODATA_LASTMAT;
+                if(channel=="MODATA_STARTMAT")id=MODATA_STARTMAT;
+                if(!id)return Status::invalid_arguments;
+                const auto array=motion->GetMatrixArray(id);
+                ok=motion_page(array,total,start,size,12,page,[](const auto& v,auto& values){
+                    for(const auto& p:{v.off,v.sqmat.v1,v.sqmat.v2,v.sqmat.v3})values.insert(values.end(),{p.x,p.y,p.z});
+                });
+            }
+            if(method==Method::mo_vector){
+                Int32 id=0;
+                if(channel=="MODATA_COLOR")id=MODATA_COLOR;
+                if(channel=="MODATA_SIZE")id=MODATA_SIZE;
+                if(channel=="MODATA_UVW")id=MODATA_UVW;
+                if(!id)return Status::invalid_arguments;
+                const auto array=motion->GetVectorArray(id);
+                ok=motion_page(array,total,start,size,3,page,[](const auto& v,auto& values){
+                    values.insert(values.end(),{v.x,v.y,v.z});
+                });
+            }
+            if(method==Method::mo_real){
+                Int32 id=0;
+                if(channel=="MODATA_WEIGHT")id=MODATA_WEIGHT;
+                if(channel=="MODATA_CLONE")id=MODATA_CLONE;
+                if(channel=="MODATA_TIME")id=MODATA_TIME;
+                if(channel=="MODATA_FALLOFF_WGT")id=MODATA_FALLOFF_WGT;
+                if(channel=="MODATA_GROWTH")id=MODATA_GROWTH;
+                if(!id)return Status::invalid_arguments;
+                const auto array=motion->GetRealArray(id);
+                ok=motion_page(array,total,start,size,1,page,[](const auto& v,auto& values){
+                    values.push_back(static_cast<double>(v));
+                });
+            }
+            if(method==Method::mo_long){
+                Int32 id=0;
+                if(channel=="MODATA_FLAGS")id=MODATA_FLAGS;
+                if(channel=="MODATA_ALT_INDEX")id=MODATA_ALT_INDEX;
+                if(!id)return Status::invalid_arguments;
+                const auto array=motion->GetLongArray(id);
+                ok=motion_page(array,total,start,size,1,page,[](const auto& v,auto& values){
+                    values.push_back(static_cast<double>(v));
+                });
+            }
+            if(!ok)return Status::invalid_arguments;
+            out=std::move(page);return Status::ok;
         }
         if(method==Method::cache_points||method==Method::deform_cache_points){
             if(!evaluated()||evaluation_fps!=doc->GetFps()||!near(doc->GetTime().Get(),BaseTime(evaluated_frame,evaluation_fps).Get())||
