@@ -59,8 +59,38 @@ void output_test(){
     first.next=nullptr;
     assert(order.finish(&doc.root,nullptr,0)&&!order.prepare(&doc.root,tail,false,0));
 }
+void nested_output_test(){
+    omni::external::PassOrder order;
+    BaseDocument doc,reopened;
+    MultipassObject folder,existing,newLayer,top,copyFolder,copyExisting,copyLayer,copyTop;
+    for(auto* p:{&folder,&existing,&newLayer,&top})p->doc=&doc;
+    for(auto* p:{&copyFolder,&copyExisting,&copyLayer,&copyTop})p->doc=&reopened;
+    folder.kind=copyFolder.kind=10;existing.kind=copyExisting.kind=11;
+    newLayer.kind=copyLayer.kind=12;top.kind=copyTop.kind=13;
+    doc.root.pass=&folder;folder.child=&existing;folder.next=&top;
+    reopened.root.pass=&copyFolder;copyFolder.child=&copyExisting;copyFolder.next=&copyTop;
+    MultipassObject* tail=nullptr;
+    assert(!order.prepare(&doc.root,tail,true,11,&folder));
+    assert(!order.prepare(&doc.root,tail,true,12,&copyFolder));
+    assert(order.prepare(&doc.root,tail,true,12,&folder)&&tail==&existing);
+    existing.next=&newLayer;
+    assert(order.finish(&doc.root,&newLayer,12)&&!order.verify(&reopened.root));
+    copyExisting.next=&copyLayer;
+    assert(order.verify(&reopened.root));
+    // Altering a distant sibling or moving a child is detected.
+    top.kind=14;assert(!order.verify(&doc.root));top.kind=13;
+    copyFolder.child=&copyLayer;assert(!order.verify(&reopened.root));copyFolder.child=&copyExisting;
+    newLayer.child=&top;assert(!order.prepare(&doc.root,tail,false,0));newLayer.child=nullptr;
+    assert(order.prepare(&doc.root,tail,false,0)&&tail==&newLayer);
+    existing.next=nullptr;
+    assert(order.finish(&doc.root,nullptr,0)&&!order.prepare(&doc.root,tail,false,0));
+    MultipassObject appended;appended.doc=&doc;appended.kind=15;
+    assert(order.prepare(&doc.root,tail,true,15)&&tail==&top);
+    top.next=&appended;assert(order.finish(&doc.root,&appended,15));
+}
 int main(){
     output_test();
+    nested_output_test();
     omni::external::RenderResources leases;
     BaseDocument original,loaded;
     BaseVideoPost a,b,c;

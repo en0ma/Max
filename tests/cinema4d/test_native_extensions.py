@@ -331,6 +331,48 @@ class NativeExtensions(unittest.TestCase):
         self.reply=[]
         self.invoke("remove_joint",tag,joint)
 
+    def test_nested_output_layer(self):
+        self.reply=[ResourceArgument(0x10000002)]
+        self.assertEqual(self.invoke("insert_multipass_child","r268435457","VPBUFFER_REFLECTION_LAYER"),self.namespace+":r268435458")
+        self.assertEqual(self.last,["VPBUFFER_REFLECTION_LAYER"])
+        with self.assertRaises(ValueError):self.invoke("insert_multipass_child","r268435457","VPBUFFER_DIFFUSE")
+        self.reply=[ResourceArgument(0)]
+        with self.assertRaises(RuntimeError):self.invoke("insert_multipass_child","r268435457","VPBUFFER_SPECULAR_LAYER")
+
+    def test_rig_rest_matrix_and_normalized_maps(self):
+        tag="t536870913"
+        joint=self.namespace+":e2"
+        matrix=[0.,0.,0.,1.,0.,0.,0.,1.,0.,0.,0.,1.]
+        rest=matrix*4+[1.]
+        self.reply=[RealBufferArgument(tuple(rest))]
+        self.assertEqual(self.invoke("joint_rest_state",tag,0),rest)
+        after=rest.copy();after[48]=2.
+        self.reply=[]
+        self.assertIsNone(self.invoke("set_joint_rest_state",tag,0,joint,rest,after))
+        self.assertEqual(self.last,[0,ResourceArgument(2),RealBufferArgument(tuple(rest+after))])
+        with self.assertRaises(ValueError):self.invoke("set_joint_rest_state",tag,0,"a"*32+":e2",rest,after)
+        with self.assertRaises(ValueError):self.invoke("set_joint_rest_state",tag,0,joint,rest,rest)
+        with self.assertRaises(ValueError):self.invoke("set_joint_rest_state",tag,0,joint,rest,after[:-1])
+        self.reply=matrix
+        self.assertEqual(self.invoke("weight_geometry_matrix",tag),matrix)
+        target=matrix.copy();target[0]=3.
+        self.reply=[]
+        self.assertIsNone(self.invoke("set_weight_geometry_matrix",tag,matrix,target))
+        self.assertEqual(self.last,[RealBufferArgument(tuple(matrix+target))])
+        self.reply=[RealBufferArgument((.5,0.))]
+        self.assertEqual(self.invoke("joint_weight_map",tag,0,2),[.5,0.])
+        with self.assertRaises(RuntimeError):self.invoke("joint_weight_map",tag,0,1)
+        self.reply=[RealBufferArgument((.5,1.1))]
+        with self.assertRaises(RuntimeError):self.invoke("joint_weight_map",tag,0,2)
+        self.reply=[True]
+        maps=dict(joints=[joint,self.namespace+":e3"],before=[.5,0,.5,0],after=[.25,0,.75,0])
+        self.assertTrue(self.invoke("set_joint_weight_maps",tag,maps))
+        self.assertEqual(self.last,[IndexBufferArgument((2,3)),RealBufferArgument((.5,0.,.5,0.,.25,0.,.75,0.))])
+        for invalid in ({**maps,"after":[.25,0,.5,0]},{**maps,"after":[.25,0,.75]},
+                        {**maps,"joints":[joint,joint]},{**maps,"joints":[joint,"a"*32+":e3"]},
+                        {**maps,"after":[True,0,0,0]}):
+            with self.assertRaises(ValueError):self.invoke("set_joint_weight_maps",tag,invalid)
+
     def test_nested_cache_and_times(self):
         self.reply=[1.]
         for field in ("min","max","loop_min","loop_max"):

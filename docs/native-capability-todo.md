@@ -101,6 +101,11 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 - [x] **Modeling**. Add explicit contiguous Line Up ranges and single-knot Equal Length, Equal Direction and Hard Interpolation modes. Verify unchanged unselected geometry and handles, and compare independent native fixtures. [Native tests](../tests/native/spline_patch_test.cpp), [wire and input tests](../tests/cinema4d/test_advanced_modeling.py).
 - [x] **Rigging and persistence**. Capture finite bind geometry and per-joint rest matrices and length alongside weights. Preserve existing rest data on weight and membership edits, compare on reopen, and enforce the cumulative snapshot budget. [Rig tests](../tests/native/weight_snapshot_test.cpp). Rest state authoring, normalization and topology remapping are still open.
 
+### Rigging authoring and nested multipass pass
+
+- [x] **Rigging**. Read and edit the complete scoped joint rest state and bind geometry matrix with exact prior values, inverse-pair and nonsingularity checks. Read native full joint maps and replace bounded complete caller-authored maps with normalized per-point totals (or zero for unweighted points), preserving all joint identities, rest state and bind geometry. [Native fixture](../tests/native/weight_snapshot_test.cpp), [wire tests](../tests/cinema4d/test_native_extensions.py).
+- [x] **Rendering**. Extend the active output journal to nested path/kind/name trees. Append a matching reflection/specular layer under its existing folder, preserve unrelated branches, and allow LIFO removal of unedited session-created leaf passes. [Render fixtures](../tests/native/render_resources_test.cpp), [wire tests](../tests/cinema4d/test_native_extensions.py).
+
 ## Open work in priority order
 
 1. [ ] **Property metadata**. Additional plugin cycle payloads need evidence for their meaning. Unknown payloads remain opaque.
@@ -109,9 +114,9 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 4. [ ] **Camera and lighting**. Extend renderer-specific custom codecs as public contracts become available.
 5. [ ] **Modeling**. Verify the [remaining command families](public-sdk-parity.md#modeling-command-review) and topology-changing attribute remaps. Spline patches preserve array sizes.
 6. [ ] **Materials and nodes**. Resolve additional graph resource values and asset repositories. Verify rollback and persistence for additional graph families.
-7. [ ] **Procedural scenes and rigging**. Handle nested field layers, constraint targets, rest state authoring and inspection, weight normalization and joint remapping across topology changes.
+7. [ ] **Procedural scenes and rigging**. Handle nested field layers, constraint targets, computed bind/rest authoring, large weight maps, automatic normalization if supported by a reviewed SDK contract, and joint remapping across topology changes.
 8. [ ] **Simulation**. Extend public cache and time evaluation contracts beyond the existing rigid-body path. Keep authored state separate from evaluated snapshots.
-9. [ ] **Rendering and delivery**. Extend output edits to nested groups and existing passes with ownership and dependency checks. Resolve asset references to scoped document resources and verify rendered output paths.
+9. [ ] **Rendering and delivery**. Extend output edits to additional nested group types, folder creation and existing passes with ownership and dependency checks. Resolve asset references to scoped document resources and verify rendered output paths.
 10. [ ] **Persistence**. Extend reopen checks to newly supported custom types and verify interrupted native saves across processes.
 
 For each change, update the relevant row with its exact scope and test path. Split partially finished rows. Report missing public contracts separately. The SDK coverage summary measures evidence and outstanding work, never a percentage of creative parity.

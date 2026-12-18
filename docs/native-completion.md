@@ -38,3 +38,12 @@ A command registration alone does not complete a feature. Do not report unverifi
 - [x] Rigging: extend weight snapshots with the bind geometry matrix and four rest matrices plus bone length for each scoped joint. Weight edits and membership changes preserve all pre-existing rest state; native initialization of a newly appended joint is observed rather than fabricated. The same snapshot participates in rollback and reopen comparison. Reject nonfinite data and charge the additional components against the existing observation budget. See `tests/native/weight_snapshot_test.cpp`. Rest state authoring, normalization and topology remapping remain open.
 
 These are offline implementation checks, not licensed SDK execution or production admission.
+
+### Rigging authoring and nested render outputs
+
+- [x] Native joint rest-state inspection and guarded authoring: read the four matrices and bone length; edit only with the current scoped joint identity and exact prior state. Verify both inverse pairs, nonnegative length, all other joints, geometry and weights. No automatic bind computation.
+- [x] Native bind geometry matrix inspection and editing with exact prior value, nonsingular bounded replacement, and complete weight/rest preservation.
+- [x] Native full joint weight map readback (1–4096 points, authored weights without effectors) and caller-authored normalized replacement of all current joint maps (at most 2048 total weights). Preserve the exact joint order, rest state and geometry. Enforce per-point totals of one or zero for intentionally unweighted points. This can redistribute influence among existing joints, not remap weights across changed topology. No automatic normalization algorithm or staged large-map upload.
+- [x] Append a matching layer under an existing active-render reflection/specular folder; append top-level passes without flattening existing groups. A bounded path/kind/name tree and live member identities protect unrelated passes. Remove only the most recently created leaf if unedited, unreferenced and last in its sibling list. Compare hierarchy on reopen. Folder creation, arbitrary pass removal and renderer-specific layer naming remain outside scope.
+
+Native fixture checks: `tests/native/weight_snapshot_test.cpp`, `tests/native/render_resources_test.cpp`. Host schema/wire checks: `tests/cinema4d/test_native_extensions.py`. The SDK and licensed comparison are separate pending evidence.

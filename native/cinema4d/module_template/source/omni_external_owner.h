@@ -796,6 +796,87 @@ public:
                texture->GetMaterial()!=links[1])return Status::failed;
             tags.invalidate();ready=true;out=VoidValue{};return Status::ok;
         }
+        if(method==Method::joint_rest_state||method==Method::set_joint_rest_state||
+           method==Method::weight_geometry_matrix||method==Method::set_weight_geometry_matrix||
+           method==Method::joint_weight_map||method==Method::set_joint_weight_maps){
+            if(structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
+            auto* tag=tags.attached(scope,r.receiver);
+            if(!tag||tag->GetType()!=Tweights||!tag->GetObject()||!tag->GetObject()->IsInstanceOf(Opoint))return Status::invalid_receiver;
+            auto* weights=static_cast<CAWeightTag*>(tag);
+            auto* mesh=static_cast<PointObject*>(tag->GetObject());
+            const int points=mesh->GetPointCount(),joints=weights->GetJointCount();
+            if(points<0||joints<0||joints>1024)return Status::failed;
+            const bool rest=method==Method::joint_rest_state||method==Method::set_joint_rest_state;
+            const bool read_map=method==Method::joint_weight_map;
+            int index=0;
+            if(rest||read_map){
+                if(!r.count||!valid_arg<Int32>(r.arguments[0]))return Status::invalid_arguments;
+                index=std::get<Int32>(r.arguments[0]);
+                if(index<0||index>=joints||!scope.identity(weights->GetJoint(index,doc)))return Status::invalid_arguments;
+            }
+            if(method==Method::joint_rest_state){
+                if(r.count!=1)return Status::invalid_arguments;
+                WeightSnapshot::RestValues values;
+                if(!WeightSnapshot::rest_values(weights->GetJointRestState(index),values))return Status::failed;
+                out=native_call::RealBuffer{std::vector<double>(values.begin(),values.end())};return Status::ok;
+            }
+            if(method==Method::weight_geometry_matrix){
+                if(r.count)return Status::invalid_arguments;
+                auto values=WeightSnapshot::matrix(weights->GetGeomMg());
+                if(!WeightSnapshot::finite(values))return Status::failed;
+                out=values;return Status::ok;
+            }
+            if(read_map){
+                if(r.count!=2||!valid_arg<Int32>(r.arguments[1])||points<=0||points>4096||
+                   std::get<Int32>(r.arguments[1])!=points)return Status::invalid_arguments;
+                std::vector<Float32> values(points,-1.f);
+                weights->GetWeightMap(index,values.data(),points,false);
+                for(int i=0;i<points;++i)if(!std::isfinite(values[i])||values[i]<0||values[i]>1||
+                    values[i]!=static_cast<Float32>(weights->GetWeight(index,i)))return Status::failed;
+                out=native_call::RealBuffer{std::vector<double>(values.begin(),values.end())};return Status::ok;
+            }
+            if(evaluated()||cache_changed||tag->GetFirstCTrack())return Status::invalid_arguments;
+            WeightSnapshot expected,actual;
+            auto snapshot=[&](WeightSnapshot& state){
+                std::size_t budget=mesh_topology::observation_limit;
+                return state.collect(weights,doc,points,budget,[&](const BaseObject* joint){return scope.identity(joint);});
+            };
+            if(!snapshot(expected))return Status::invalid_arguments;
+            if(method==Method::set_joint_rest_state){
+                if(r.count!=3||!valid_arg<ResourceValue>(r.arguments[1])||!valid_arg<native_call::RealBuffer>(r.arguments[2])||
+                   !expected.patch_rest(index,std::get<ResourceValue>(r.arguments[1]).id,std::get<native_call::RealBuffer>(r.arguments[2]).values))
+                    return Status::invalid_arguments;
+            }else if(method==Method::set_weight_geometry_matrix){
+                if(r.count!=1||!valid_arg<native_call::RealBuffer>(r.arguments[0])||
+                   !expected.patch_geometry(std::get<native_call::RealBuffer>(r.arguments[0]).values))return Status::invalid_arguments;
+            }else{
+                if(r.count!=2||!valid_arg<native_call::IndexBuffer>(r.arguments[0])||!valid_arg<native_call::RealBuffer>(r.arguments[1])||
+                   !expected.patch_maps(std::get<native_call::IndexBuffer>(r.arguments[0]).values,
+                                        std::get<native_call::RealBuffer>(r.arguments[1]).values))return Status::invalid_arguments;
+            }
+            ready=false;graphs.invalidate();nested.invalidate();
+            if(method==Method::set_joint_rest_state){
+                auto state=weights->GetJointRestState(index);
+                WeightSnapshot::assign_rest(state,expected.rest[index]);
+                weights->SetJointRestState(index,state);out=VoidValue{};
+            }else if(method==Method::set_weight_geometry_matrix){
+                auto matrix=weights->GetGeomMg();
+                WeightSnapshot::assign_matrix(matrix,expected.geometry.data());
+                weights->SetGeomMg(matrix);out=VoidValue{};
+            }else{
+                for(int j=0;j<joints;++j){
+                    auto begin=expected.weights.begin()+j*points;
+                    std::vector<Float32> map(begin,begin+points);
+                    if(!weights->SetWeightMap(j,map.data(),points))return Status::failed;
+                }
+                out=true;
+            }
+            weights->WeightDirty();
+            Scope live;
+            if(!live.collect(doc,&scope)||!scope.same_members(live)||tags.attached(live,r.receiver)!=tag||
+               mesh->GetPointCount()!=points||!snapshot(actual)||expected!=actual)return Status::failed;
+            tags.invalidate();ready=true;return Status::ok;
+        }
         if(method==Method::joint_count||method==Method::weight_joint||method==Method::joint_weight||
            method==Method::set_joint_weight||method==Method::add_joint||method==Method::remove_joint){
             if(structure.pending()||tags.pending())return Status::invalid_arguments;
@@ -911,16 +992,23 @@ public:
             if(graph_write&&status==Status::failed)ready=false;
             return status;
         }
-        if(method==Method::insert_multipass||method==Method::free_multipass){
-            const bool add=method==Method::insert_multipass;
+        if(method==Method::insert_multipass||method==Method::insert_multipass_child||method==Method::free_multipass){
+            const bool child=method==Method::insert_multipass_child;
+            const bool add=method!=Method::free_multipass;
             auto* root=doc->GetActiveRenderData();
             auto* node=parameters.render.resolve(doc,r.receiver);
             if(!root||!node||evaluated()||cache_changed||tags.pending()||nested.pending()||
-               (add?(node!=root||r.count!=1||!valid_arg<TextValue>(r.arguments[0])):r.count!=0))return Status::invalid_arguments;
+               (add?((child?node->GetType()!=Zmultipass:node!=root)||r.count!=1||!valid_arg<TextValue>(r.arguments[0])):r.count!=0))return Status::invalid_arguments;
             int kind=0;
             if(add){
                 const auto& name=std::get<TextValue>(r.arguments[0]).value;
-                if(name=="VPBUFFER_RGBA")kind=VPBUFFER_RGBA;
+                if(child){
+                    if(node->GetFirstCTrack())return Status::invalid_arguments;
+                    const auto folder=node->GetDataInstanceRef().GetInt32(MULTIPASSOBJECT_TYPE);
+                    if(name=="VPBUFFER_REFLECTION_LAYER"&&folder==VPBUFFER_REFLECTION_FOLDER)kind=VPBUFFER_REFLECTION_LAYER;
+                    else if(name=="VPBUFFER_SPECULAR_LAYER"&&folder==VPBUFFER_SPECULAR_FOLDER)kind=VPBUFFER_SPECULAR_LAYER;
+                    else return Status::invalid_arguments;
+                }else if(name=="VPBUFFER_RGBA")kind=VPBUFFER_RGBA;
                 else if(name=="VPBUFFER_ALPHA")kind=VPBUFFER_ALPHA;
                 else if(name=="VPBUFFER_DEPTH")kind=VPBUFFER_DEPTH;
                 else if(name=="VPBUFFER_DIFFUSE")kind=VPBUFFER_DIFFUSE;
@@ -930,22 +1018,27 @@ public:
             }
             MultipassObject* tail=nullptr;
             auto& order=parameters.outputs;
-            if(!order.prepare(root,tail,add,kind))return Status::invalid_arguments;
+            if(!order.prepare(root,tail,add,kind,child?static_cast<MultipassObject*>(node):nullptr))return Status::invalid_arguments;
             if(!add&&(node!=tail||parameters.uses_render_node(node,doc)||node->GetFirstCTrack()))return Status::invalid_arguments;
             ready=false;tags.invalidate();nested.invalidate();graphs.invalidate();
             if(add){
                 auto* pass=static_cast<MultipassObject*>(BaseList2D::Alloc(Zmultipass));
                 if(!pass)return Status::failed;
                 pass->GetDataInstanceRef().SetInt32(MULTIPASSOBJECT_TYPE,kind);
-                root->InsertMultipass(pass,tail);
+                if(child)pass->InsertUnderLast(node);
+                else root->InsertMultipass(pass,tail);
                 if(!pass->GetDocument()){
                     BaseList2D* orphan=pass;BaseList2D::Free(orphan);return Status::failed;
                 }
                 if(!order.finish(root,pass,kind))return Status::failed;
                 unsigned id=r.receiver;
-                for(std::size_t i=0;i<order.saved.size();++i)
-                    if(!parameters.render.issue(doc,id,id,true)||!id)return Status::failed;
-                if(parameters.render.resolve(doc,id)!=pass)return Status::failed;
+                // The new pass must be the final sibling under the selected parent.
+                bool found=false;
+                for(unsigned i=0;i<256;++i){
+                    if(!parameters.render.issue(doc,id,id,true,nullptr,-1,false,child&&i==0)||!id)return Status::failed;
+                    if(parameters.render.resolve(doc,id)==pass){found=true;break;}
+                }
+                if(!found)return Status::failed;
                 out=ResourceValue{id};
             }else{
                 node->Remove();

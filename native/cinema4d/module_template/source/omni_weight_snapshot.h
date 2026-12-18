@@ -3,6 +3,7 @@
 #include <array>
 #include <vector>
 #include <cmath>
+#include <utility>
 namespace omni::external {
 struct WeightSnapshot {
     using MatrixValues=std::array<double,12>;
@@ -25,6 +26,71 @@ struct WeightSnapshot {
             std::copy(matrices[i].begin(),matrices[i].end(),result.begin()+12*i);
         result.back()=s.m_Len;
         return finite(result);
+    }
+    template<class Matrix>
+    static void assign_matrix(Matrix& m,const double* p){
+        auto assign=[](auto& v,const double* a){v.x=a[0];v.y=a[1];v.z=a[2];};
+        assign(m.off,p);assign(m.sqmat.v1,p+3);assign(m.sqmat.v2,p+6);assign(m.sqmat.v3,p+9);
+    }
+    static bool matrix_valid(const double* p){
+        for(int i=0;i<12;++i)if(!std::isfinite(p[i])||std::abs(p[i])>1e12)return false;
+        const auto* a=p+3;const auto* b=p+6;const auto* c=p+9;
+        const double denom=std::hypot(a[0],a[1],a[2])*std::hypot(b[0],b[1],b[2])*std::hypot(c[0],c[1],c[2]);
+        const double det=a[0]*(b[1]*c[2]-b[2]*c[1])-a[1]*(b[0]*c[2]-b[2]*c[0])+a[2]*(b[0]*c[1]-b[1]*c[0]);
+        return denom>0&&std::abs(det/denom)>1e-10;
+    }
+    static bool inverse_pair(const double* p,const double* q){
+        if(!matrix_valid(p)||!matrix_valid(q))return false;
+        for(int col=0;col<4;++col)for(int r=0;r<3;++r){
+            double x=(col==0?p[r]:0);
+            for(int k=0;k<3;++k)x+=p[3+3*k+r]*q[3*col+k];
+            if(std::abs(x-(col==r+1?1.:0.))>1e-6)return false;
+        }
+        return true;
+    }
+    static bool rest_valid(const RestValues& r){
+        return std::isfinite(r.back())&&r.back()>=0&&r.back()<=1e12&&
+            inverse_pair(r.data(),r.data()+12)&&inverse_pair(r.data()+12,r.data())&&
+            inverse_pair(r.data()+24,r.data()+36)&&inverse_pair(r.data()+36,r.data()+24);
+    }
+    template<class State>
+    static void assign_rest(State& s,const RestValues& r){
+        assign_matrix(s.m_bMg,r.data());assign_matrix(s.m_bMi,r.data()+12);
+        assign_matrix(s.m_oMg,r.data()+24);assign_matrix(s.m_oMi,r.data()+36);s.m_Len=r.back();
+    }
+    bool patch_rest(int index,unsigned id,const std::vector<double>& data){
+        if(index<0||static_cast<std::size_t>(index)>=joints.size()||joints[index]!=id||data.size()!=98||
+           !std::equal(rest[index].begin(),rest[index].end(),data.begin()))return false;
+        RestValues next;
+        std::copy_n(data.begin()+49,49,next.begin());
+        if(!rest_valid(next)||next==rest[index])return false;
+        rest[index]=next;return true;
+    }
+    bool patch_geometry(const std::vector<double>& data){
+        if(data.size()!=24||!std::equal(geometry.begin(),geometry.end(),data.begin())||
+           !matrix_valid(data.data()+12)||std::equal(geometry.begin(),geometry.end(),data.begin()+12))return false;
+        std::copy_n(data.begin()+12,12,geometry.begin());return true;
+    }
+    // All current scoped joint rows, in native joint order; weights are joint-major.
+    // The caller authors the new maps; we only enforce the normalized invariant.
+    template<class IDs>
+    bool patch_maps(const IDs& ids,const std::vector<double>& data){
+        if(points<=0||joints.empty()||ids.size()!=joints.size()||weights.empty()||
+           weights.size()>2048||data.size()!=2*weights.size()||
+           !std::equal(joints.begin(),joints.end(),ids.begin(),[](unsigned a,auto b){return a==static_cast<unsigned>(b);})||
+           !std::equal(weights.begin(),weights.end(),data.begin()))return false;
+        std::vector<float> next;next.reserve(weights.size());
+        for(auto i=data.begin()+weights.size();i!=data.end();++i){
+            if(!std::isfinite(*i)||*i<0||*i>1)return false;
+            next.push_back(static_cast<float>(*i));
+        }
+        if(next==weights)return false;
+        for(int p=0;p<points;++p){
+            double total=0;
+            for(std::size_t j=0;j<joints.size();++j)total+=next[j*points+p];
+            if(total!=0&&std::abs(total-1.)>1e-6)return false;
+        }
+        weights=std::move(next);return true;
     }
     int points=0;
     std::vector<unsigned> joints;

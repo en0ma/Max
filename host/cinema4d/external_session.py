@@ -141,9 +141,18 @@ MOTION_WIDTH["mo_long"]=1
 ARG["material_type"]={"oneOf":[ARG["positive_int32"],{"const":"Mmaterial"}]}
 ARG["tag_type"]={"oneOf":[ARG["positive_int32"],{"enum":["Tweights","Trigidbody","Ttexture"]}]}
 ARG["node_asset_index"]={"oneOf":[ARG["asset_index"],curve_values.record(version=ARG["asset_index"])]}
+ARG["pass_layer_type"]={"type":"string","enum":["VPBUFFER_REFLECTION_LAYER","VPBUFFER_SPECULAR_LAYER"]}
 ARG["pass_type"]={"type":"string","enum":["VPBUFFER_RGBA","VPBUFFER_ALPHA","VPBUFFER_DEPTH","VPBUFFER_DIFFUSE","VPBUFFER_SPECULAR","VPBUFFER_SHADOW"]}
 ARG.update(joint_index={"type":"integer","minimum":0,"maximum":1023},point_index=INDEX,
            joint_ref={"type":"string"},weight={"type":"number","minimum":0,"maximum":1})
+ARG["joint_rest"]={"type":"array","minItems":49,"maxItems":49,"items":PARAMETER_TYPES["real"]|{"minimum":-1e12,"maximum":1e12},
+                   "description":"Bone global, bone inverse, joint global, joint inverse matrices, then bone length. Each matrix is offset, v1, v2, v3."}
+RESULT["joint_rest"]=ARG["joint_rest"]
+ARG["joint_map_count"]={"type":"integer","minimum":1,"maximum":4096}
+RESULT["joint_map"]={"type":"array","minItems":1,"maxItems":4096,"items":ARG["weight"]}
+map_array={"type":"array","minItems":1,"maxItems":2048,"items":ARG["weight"]}
+ARG["joint_maps"]=curve_values.record(joints={"type":"array","minItems":1,"maxItems":1024,"uniqueItems":True,"items":ARG["joint_ref"]},
+                                     before=map_array,after=map_array)
 for name,width,limit in (("instance_colors",3,2046),("instance_matrices",12,2040)):
     ARG[name]={"type":"array","items":{"type":"number","minimum":0 if width==3 else -1e12,
                                      "maximum":1 if width==3 else 1e12},"maxItems":limit}
@@ -254,13 +263,19 @@ class ExternalSession:
             if row["method"]=="graph_node_asset_at":row["result_projection"]="Pass an ordinal for the asset ID or {version: ordinal} for its version. Null at end."
             if row["method"] in ("set_instance_matrices","set_instance_colors"):
                 row["execution_constraint"]="Pass the complete current and replacement flat arrays. Resize only uncolored instances. RGB in [0,1]. Max 170 matrices or 682 colors."
-            if row["method"]=="insert_multipass":row["execution_constraint"]="Append a unique pass to the active flat settings. Returns its render lease."
+            if row["method"]=="insert_multipass":row["execution_constraint"]="Append a unique top-level pass to the active settings; preserve nested groups. Returns its render lease."
+            if row["method"]=="insert_multipass_child":row["execution_constraint"]="Append one matching reflection or specular layer to an existing active-settings folder. Returns child lease. No duplicate layer kind."
             if row["method"]=="free_multipass":row["execution_constraint"]="Only the most recently appended unedited pass can be removed. Use its render lease."
             if row["method"] in ("set_camera_focus","set_camera_zoom","set_camera_aperture"):
                 row["execution_constraint"]="Supply the current reading and a new positive value for a static camera."
             if row["method"]=="set_material_channel":row["execution_constraint"]="Supply a standard material channel, current enabled state and new state."
             if row["method"]=="set_texture_material":row["execution_constraint"]="Supply current and replacement material leases, or null for an unassigned slot. Reacquire the texture tag after assignment."
             if row["method"]=="set_joint_weight":row["execution_constraint"]="Supply joint ordinal, point index, prior weight and new weight. Reacquire tag leases after changes."
+            if row["method"]=="joint_rest_state":row["result_projection"]="49 scalars: bone global and inverse matrices, joint global and inverse matrices, bone length. Matrix order offset,v1,v2,v3."
+            if row["method"]=="set_joint_rest_state":row["execution_constraint"]="Joint ordinal, exact joint object identity, observed 49 scalars and replacement. Both inverse pairs must compose to identity. Reacquire tag lease after writing."
+            if row["method"]=="set_weight_geometry_matrix":row["execution_constraint"]="Pass the observed bind geometry matrix and an invertible replacement; all joint states and weights stay unchanged."
+            if row["method"]=="joint_weight_map":row["execution_constraint"]="Joint ordinal and full live point count (1..4096). Excludes effectors and verifies against individual native weights."
+            if row["method"]=="set_joint_weight_maps":row["execution_constraint"]="All joint identities in current order and complete before/after joint-major weight arrays (max 2048 values each). After sums per point must be 1 or 0 for intentionally unweighted points. Reacquire tag leases."
             if row["method"]=="remove_joint":row["execution_constraint"]="Only an attached joint with zero weights can be removed."
             if row["method"]=="set_instance_matrix":row["execution_constraint"]="Multi-instance index, exact prior global matrix from instance_matrix_slice and replacement. The whole array is checked after writing."
             if row["method"]=="graph_asset_at":row["result_projection"]="asset ID at zero-based native callback index; null at end"
@@ -464,9 +479,21 @@ class ExternalSession:
             elif k=="projection_scale":valid=type(v) is list and len(v)==3 and all(type(x) in (int,float) and 1e-6<=x<=1e7 for x in v)
             elif k=="object_type":valid=(type(v) is str and v in OBJECT_TYPES) or (type(v) is int and 1<=v<2**31)
             elif k in ("bool","int32","matrix"):valid=self.valid_parameter({"kind":k,"value":v})
-            elif k=="pass_type":valid=type(v) is str and v in ARG[k]["enum"]
+            elif k in ("pass_type","pass_layer_type"):valid=type(v) is str and v in ARG[k]["enum"]
             elif k=="joint_ref":self.receiver({"receiver":"object"},v);valid=True
             elif k in ("joint_index","point_index"):valid=type(v) is int and 0<=v<=(1023 if k=="joint_index" else MAX_INDEX)
+            elif k=="joint_map_count":valid=type(v) is int and 1<=v<=4096
+            elif k=="joint_rest":valid=type(v) is list and len(v)==49 and all(type(x) in (int,float) and -1e12<=x<=1e12 for x in v)
+            elif k=="joint_maps":
+                valid=(type(v) is dict and v.keys()=={"joints","before","after"} and
+                       type(v["joints"]) is list and 1<=len(v["joints"])<=1024 and
+                       all(type(x) is str for x in v["joints"]) and len(set(v["joints"]))==len(v["joints"]) and
+                       all(type(v[k]) is list and 1<=len(v[k])<=2048 and all(type(x) in (int,float) and 0<=x<=1 for x in v[k]) for k in ("before","after")) and
+                       len(v["before"])==len(v["after"]) and len(v["after"])%len(v["joints"])==0 and v["before"]!=v["after"])
+                if valid:
+                    for joint in v["joints"]:self.receiver({"receiver":"object"},joint)
+                    points=len(v["after"])//len(v["joints"])
+                    valid=all(total==0 or abs(total-1)<=1e-6 for total in (sum(v["after"][p::points]) for p in range(points)))
             elif k=="weight":valid=type(v) in (float,int) and 0<=v<=1
             elif k in ("instance_colors","instance_matrices"):
                 width=3 if k=="instance_colors" else 12
@@ -688,6 +715,16 @@ class ExternalSession:
             if values[0]==values[1] or values[1]<=0:raise ValueError("camera value")
         if row["method"] in ("set_texture_material","set_material_channel") and values[-2]==values[-1]:
             raise ValueError("no material change")
+        if row["method"]=="set_joint_rest_state":
+            if values[2]==values[3]:raise ValueError("unchanged rest state")
+            values=[values[0],ResourceArgument(self.receiver({"receiver":"object"},values[1])),RealBufferArgument(tuple(map(float,values[2]+values[3])))]
+        if row["method"]=="set_weight_geometry_matrix":
+            if values[0]==values[1]:raise ValueError("unchanged bind geometry matrix")
+            values=[RealBufferArgument(tuple(map(float,values[0]+values[1])))]
+        if row["method"]=="set_joint_weight_maps":
+            item=values[0]
+            values=[IndexBufferArgument(tuple(self.receiver({"receiver":"object"},j) for j in item["joints"])),
+                    RealBufferArgument(tuple(map(float,item["before"]+item["after"])))]
         if row["method"]=="set_joint_weight":values=[*values[:2],float(values[2]),float(values[3])]
         if row["method"] in ("set_instance_colors","set_instance_matrices"):
             if values[0]==values[1]:raise ValueError("unchanged instance array")
@@ -766,6 +803,12 @@ class ExternalSession:
             if codec=="pla_page":value=curve_values.snapshot_page(result,*values[-2:],True)
             elif len(values)>2 and values[2]:value=curve_values.face_page(result,*values[:2])
             else:value=curve_values.snapshot_page(result,*values[:2],False)
+        elif codec in ("joint_rest","joint_map"):
+            length=49 if codec=="joint_rest" else values[1]
+            lo,hi=(-1e12,1e12) if codec=="joint_rest" else (0.,1.)
+            if len(result)!=1 or type(result[0]) is not RealBufferArgument or len(result[0].values)!=length or any(type(v) is not float or not lo<=v<=hi for v in result[0].values):
+                raise RuntimeError("invalid native rig receipt")
+            value=list(result[0].values)
         elif codec in ("real_buffer","index_buffer"):
             motion=row["method"] in MOTION_WIDTH
             width=(MOTION_WIDTH if motion else SLICE_WIDTH)[row["method"]]
@@ -777,10 +820,10 @@ class ExternalSession:
             if codec=="real_buffer" and any(type(x) is not float or not math.isfinite(x) for x in value):raise RuntimeError("native mesh coordinate bounds")
             if row["method"]=="mo_long" and any(not x.is_integer() or not -2**31<=x<2**31 for x in value):
                 raise RuntimeError("invalid MoData integer")
-        elif row["method"] in ("insert_multipass","take_render_data","effective_take_render_data","active_render_data","first_multipass","multipass_child","next_multipass","first_video_post","next_video_post"):
+        elif row["method"] in ("insert_multipass","insert_multipass_child","take_render_data","effective_take_render_data","active_render_data","first_multipass","multipass_child","next_multipass","first_video_post","next_video_post"):
             if len(result)!=1 or type(result[0]) is not ResourceArgument:raise RuntimeError("render resource receipt")
             n=result[0].id
-            if not 0x10000000<n<=0x10000200 and (n or row["method"] in ("insert_multipass","active_render_data","effective_take_render_data")):raise RuntimeError("render identity")
+            if not 0x10000000<n<=0x10000200 and (n or row["method"] in ("insert_multipass","insert_multipass_child","active_render_data","effective_take_render_data")):raise RuntimeError("render identity")
             value=self.namespace+":r"+str(n) if n else None
         elif codec=="take_info":
             value=None
