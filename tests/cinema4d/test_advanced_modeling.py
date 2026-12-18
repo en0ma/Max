@@ -56,7 +56,7 @@ class AdvancedModelingTests(unittest.TestCase):
     def test_lineup_contract_and_expected_geometry(self):
         symbol="MCOMMAND_SPLINE_LINEUP"
         self.assertEqual(request(symbol,"all",[],{}),[])
-        for mode,selection in (("point",[1]),("all",[1]),("all","current")):
+        for mode,selection in (("point",[1]),("point",[1,3,4]),("point","current"),("all",[1]),("all","current")):
             with self.assertRaises(ValueError):request(symbol,mode,selection,{})
         before=[0.,0.,0.,80.,20.,0.,90.,80.,0.,0.,100.,0.]
         aligned=[0.,0.,0.,0.,20.,0.,0.,80.,0.,0.,100.,0.]
@@ -64,6 +64,22 @@ class AdvancedModelingTests(unittest.TestCase):
         for wrong in (before,aligned[:4]+[90.]+aligned[5:],aligned[:-2]+[101.,0.]):
             with self.assertRaises(RuntimeError):
                 verify_case("spline_lineup",(before,[]),{"points":wrong})
+
+    def test_selected_spline_cases(self):
+        self.assertEqual(request("MCOMMAND_SPLINE_LINEUP","point",[0,1,2],{}),[])
+        p=[-20.,-20.,0.,0.,0.,0.,80.,40.,0.,0.,100.,0.,20.,120.,0.]
+        aligned=p.copy();aligned[6]=0.
+        verify_case("spline_lineup_selected",(p,[]),{"points":aligned})
+        wrong=aligned.copy();wrong[0]+=1
+        with self.assertRaises(RuntimeError):verify_case("spline_lineup_selected",(p,[]),{"points":wrong})
+        h=[-1.,0.,0.,1.,0.,0.]*4
+        for symbol in ("EQUALLENGTH","EQUALDIRECTION","HARDINTERPOLATION"):
+            self.assertEqual(request("MCOMMAND_SPLINE_"+symbol,"point",[1],{}),[])
+            with self.assertRaises(ValueError):request("MCOMMAND_SPLINE_"+symbol,"point",[1,2],{})
+        after=h.copy();after[6:12]=[0.]*6
+        verify_case("spline_hardinterpolation_selected",(p,h),{"points":p,"handles":after})
+        after[0]=2
+        with self.assertRaises(RuntimeError):verify_case("spline_hardinterpolation_selected",(p,h),{"points":p,"handles":after})
 
     def test_custom_profile_requires_an_ordered_normalized_curve(self):
         symbol="ID_XBEVELTOOL"

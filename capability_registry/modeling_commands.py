@@ -145,9 +145,9 @@ COMMANDS={
     "MCOMMAND_CONVERTSELECTION":{"modes":("point",),"settings":(),"post":"selection_convert"},
     "MCOMMAND_SELECTPOINTTOPOLY":{"modes":("point",),"settings":(),"post":"selection_convert"},
     "MCOMMAND_SELECTPOLYTOPOINT":{"modes":("polygon",),"settings":(),"post":"selection_convert"},
-    "MCOMMAND_SPLINE_LINEUP":{"modes":("all",),"settings":(),"post":"spline_order"},
-    "MCOMMAND_SPLINE_EQUALLENGTH":{"modes":("all",),"settings":(),"post":"spline_order"},
-    "MCOMMAND_SPLINE_EQUALDIRECTION":{"modes":("all",),"settings":(),"post":"spline_order"},
+    "MCOMMAND_SPLINE_LINEUP":{"modes":("all","point"),"settings":(),"post":"spline_order"},
+    "MCOMMAND_SPLINE_EQUALLENGTH":{"modes":("all","point"),"settings":(),"post":"spline_order"},
+    "MCOMMAND_SPLINE_EQUALDIRECTION":{"modes":("all","point"),"settings":(),"post":"spline_order"},
     "MCOMMAND_SPLINE_SOFTINTERPOLATION":{"modes":("all",),"settings":(),"post":"spline_order"},
     "MCOMMAND_SPLINE_REORDER":{"modes":("point",),"settings":(),"post":"spline_order"},
     "MCOMMAND_SPLINE_BREAKSEGMENT":{"modes":("point",),"settings":(),"post":"spline_order"},
@@ -156,7 +156,7 @@ COMMANDS={
     "MCOMMAND_SPLINE_REVERSE":{"modes":("all",),"settings":(),"post":"spline_order"},
     "MCOMMAND_SPLINE_MOVEUP":{"modes":("all",),"settings":(),"post":"spline_order"},
     "MCOMMAND_SPLINE_MOVEDOWN":{"modes":("all",),"settings":(),"post":"spline_order"},
-    "MCOMMAND_SPLINE_HARDINTERPOLATION":{"modes":("all",),"settings":(),"post":"spline_order"},
+    "MCOMMAND_SPLINE_HARDINTERPOLATION":{"modes":("all","point"),"settings":(),"post":"spline_order"},
     "MCOMMAND_BREAKPHONG":{"modes":("edge",),"settings":(),"post":"phong"},
     "MCOMMAND_UNBREAKPHONG":{"modes":("edge",),"settings":(),"post":"phong"},
     "MCOMMAND_PHONGTOSELECTION":{"modes":("edge",),"settings":(),"post":"selection_phong"},
@@ -255,8 +255,14 @@ def request(command,mode,selection,settings):
     if (mode=="all" and selection) or (mode!="all" and not selection and row["post"] not in ("selection_all","selection_none","selection_inverse")):
         raise ValueError("explicit component selection required")
     if row["post"]=="spline_order" and mode=="point":
-        required=2 if command=="MCOMMAND_SPLINE_JOINSEGMENT" else 1
-        if current or len(selection)!=required or 0 in selection:raise ValueError("explicit spline knot indices required")
+        if command=="MCOMMAND_SPLINE_LINEUP":
+            if current or len(selection)<3 or any(b!=a+1 for a,b in zip(selection,selection[1:])):
+                raise ValueError("Line Up requires contiguous ordered knots")
+        elif command in ("MCOMMAND_SPLINE_EQUALLENGTH","MCOMMAND_SPLINE_EQUALDIRECTION","MCOMMAND_SPLINE_HARDINTERPOLATION"):
+            if current or len(selection)!=1:raise ValueError("explicit single knot required")
+        else:
+            required=2 if command=="MCOMMAND_SPLINE_JOINSEGMENT" else 1
+            if current or len(selection)!=required or 0 in selection:raise ValueError("explicit spline knot indices required")
     if row["post"]=="weld" and not current and len(selection)<2:raise ValueError("weld needs at least two distinct points")
     if row["post"]=="selection_path" and len(selection)!=1:raise ValueError("loop/ring requires one seed edge")
     if row["post"]=="bridge" and len(selection)!=2:raise ValueError("bridge requires two ordered face indices or boundary edge seeds")

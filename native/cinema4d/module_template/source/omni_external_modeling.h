@@ -576,16 +576,27 @@ public:
         const bool join=cmd.id==MCOMMAND_SPLINE_JOINSEGMENT,split=cmd.id==MCOMMAND_SPLINE_BREAKSEGMENT;
         const bool reorder=cmd.id==MCOMMAND_SPLINE_REORDER,add=cmd.id==MCOMMAND_SPLINE_ADDPOINT;
         const bool lineup=cmd.id==MCOMMAND_SPLINE_LINEUP;
-        const bool selected=join||split||reorder;
+        const bool local_handles=cmd.id==MCOMMAND_SPLINE_EQUALLENGTH||cmd.id==MCOMMAND_SPLINE_EQUALDIRECTION||
+                                 cmd.id==MCOMMAND_SPLINE_HARDINTERPOLATION;
+        if(!valid_arg<Int32>(r.arguments[1]))return Status::invalid_arguments;
+        const auto mode=std::get<Int32>(r.arguments[1]);
+        const bool selected=join||split||reorder||((lineup||local_handles)&&mode==2);
         BaseContainer options;
-        if(!eligible()||!valid_arg<Int32>(r.arguments[1])||std::get<Int32>(r.arguments[1])!=(selected?2:0)||
+        if(!eligible()||mode!=(selected?2:0)||
            !valid_arg<native_call::IndexBuffer>(r.arguments[2])||!valid_arg<native_call::RealBuffer>(r.arguments[3])||
            !settings(cmd,std::get<native_call::RealBuffer>(r.arguments[3]),options)||!resolved_settings(cmd))
             return Status::invalid_arguments;
         const auto& indices=std::get<native_call::IndexBuffer>(r.arguments[2]).values;
-        if(indices.size()!=(join?2u:selected?1u:0u))return Status::invalid_arguments;
+        if(lineup&&selected){
+            if(indices.size()<3||indices.size()>static_cast<std::size_t>(spline->GetPointCount()))return Status::invalid_arguments;
+            for(std::size_t i=0;i<indices.size();++i)
+                if(indices[i]<0||indices[i]>=spline->GetPointCount()||(i&&indices[i]!=indices[i-1]+1))return Status::invalid_arguments;
+        }else if(indices.size()!=(join?2u:selected?1u:0u))return Status::invalid_arguments;
         const int knot=selected?indices[0]:0;
-        if(selected&&(knot<=0||knot>=spline->GetPointCount()||(join&&indices[1]!=knot+1)))return Status::invalid_arguments;
+        if(selected&&(knot<0||knot>=spline->GetPointCount()||
+            ((join||split||reorder)&&knot==0)||(join&&indices[1]!=knot+1)))return Status::invalid_arguments;
+        const int last=lineup&&selected?indices.back():spline->GetPointCount()-1;
+        const int handle_knot=local_handles&&selected?knot:-1;
         const auto order=cmd.id==MCOMMAND_SPLINE_REVERSE?KnotOrder::reverse:cmd.id==MCOMMAND_SPLINE_MOVEUP?KnotOrder::up:
                          cmd.id==MCOMMAND_SPLINE_MOVEDOWN?KnotOrder::down:KnotOrder::hard;
         std::size_t budget=mesh_topology::observation_limit;
@@ -594,14 +605,11 @@ public:
                         cmd.id==MCOMMAND_SPLINE_EQUALDIRECTION?TangentRule::direction:
                         cmd.id==MCOMMAND_SPLINE_SOFTINTERPOLATION?TangentRule::soft:TangentRule::none;
         if(!Observation::observe_mesh(spline,expected,budget))return Status::invalid_arguments;
-        const auto transforms=[&]{
-            return std::array{copied(spline->GetRelPos()),copied(spline->GetRelRot()),copied(spline->GetRelScale()),
-                copied(spline->GetFrozenPos()),copied(spline->GetFrozenRot()),copied(spline->GetFrozenScale())};
-        };
-        const auto prior_transform=transforms();
         if(lineup){
             if(spline->GetInterpolationType()!=SPLINETYPE::LINEAR||!lineup_shape(expected)||
-               check_lineup(expected,expected))return Status::invalid_arguments;
+               last-knot<2||check_lineup(expected,expected,knot,last))return Status::invalid_arguments;
+            const auto a=expected.data()+5+3*knot,b=expected.data()+5+3*last;
+            if(std::hypot(b[0]-a[0],b[1]-a[1],b[2]-a[2])<=1e-7)return Status::invalid_arguments;
         }else if(reorder){
             if(!spline->IsClosed()||!remap_knots(expected,KnotOrder::up,knot))return Status::invalid_arguments;
         }else if(join||split||add){
@@ -613,7 +621,7 @@ public:
                 options.SetBool(MDATA_SPLINE_ADDPOINTSELECT,false);
             }
         }else if(rule==TangentRule::none){
-            if(!remap_knots(expected,order))return Status::invalid_arguments;
+            if(!remap_knots(expected,order,1,handle_knot))return Status::invalid_arguments;
         }else if(expected[0]<3||expected[0]!=expected[2]||expected[1]>1)return Status::invalid_arguments;
         ModelingCommandData data;
         data.doc=doc;data.op=spline;data.bc=&options;
@@ -639,9 +647,9 @@ public:
         }
         if(actual.size()!=expected.size())return Status::failed;
         if(lineup){
-            if(prior_transform!=transforms()||!check_lineup(expected,actual))return Status::failed;
+            if(!check_lineup(expected,actual,knot,last))return Status::failed;
         }else if(rule!=TangentRule::none){
-            if(!check_handles(expected,actual,rule))return Status::failed;
+            if(!check_handles(expected,actual,rule,handle_knot))return Status::failed;
         }else for(std::size_t i=0;i<actual.size();++i)if(!near(actual[i],expected[i]))return Status::failed;
         poisoned=false;out=true;return Status::ok;
     }

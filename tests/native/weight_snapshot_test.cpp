@@ -3,6 +3,13 @@
 #include <cassert>
 using namespace omni::external;
 struct Rig {
+    struct V{double x=0,y=0,z=0;};
+    struct M{V off;struct {V v1,v2,v3;} sqmat;};
+    struct Rest{M m_bMg,m_bMi,m_oMg,m_oMi;double m_Len=1;};
+    M geometry;
+    Rest states[2];
+    M GetGeomMg(){return geometry;}
+    Rest GetJointRestState(int i){return states[i];}
     unsigned ids[2]={1,2};
     int GetJointCount(){return 2;}
     unsigned* GetJoint(int i,int*){return ids+i;}
@@ -23,13 +30,27 @@ int main(){
     Rig rig;
     int doc=0;
     auto collect=[&](std::size_t n){return w.collect(&rig,&doc,2,n,[](auto* p){return *p;});};
-    assert(!collect(6)&&collect(7));
+    assert(!collect(116)&&collect(117));
+    auto original=w;
+    rig.states[1].m_Len=2;
+    assert(collect(117)&&w!=original);
+    rig.states[1].m_Len=1;rig.geometry.off.x=1;
+    assert(collect(117)&&w!=original);
+    rig.geometry.off.x=0;assert(collect(117)&&w==original);
+    rig.states[0].m_bMi.sqmat.v1.x=std::nan("");
+    assert(!collect(117));rig.states[0].m_bMi.sqmat.v1.x=0;
+    assert(collect(117));
     assert(!w.change_joint(1,true)&&!w.change_joint(1,false));
     assert(!w.patch(0,1,0,1)&&!w.patch(0,1,.5,2)&&!w.patch(0,2,0,1));
     assert(w.patch(0,1,.5,0)&&w.change_joint(1,false)&&w.change_joint(3,true));
     assert(w.weights==std::vector<float>(4)&&w.joints[0]==2&&w.joints[1]==3);
-    rig.ids[1]=0;assert(!collect(7));
-    rig.ids[1]=1;assert(!collect(7));
+    auto added=w;
+    added.rest.back()[48]=12;
+    assert(w.accept_added_rest(added,3)&&w==added);
+    added.rest.front()[48]=8;
+    assert(w.accept_added_rest(added,3)&&w!=added);
+    rig.ids[1]=0;assert(!collect(117));
+    rig.ids[1]=1;assert(!collect(117));
     Colors colors;
     std::vector<double> matrices(12),rgb;
     std::size_t budget=3;

@@ -1,7 +1,10 @@
 EXTRA={
     "spline_lineup":"MCOMMAND_SPLINE_LINEUP",
+    "spline_lineup_selected":"MCOMMAND_SPLINE_LINEUP",
     "spline_equallength":"MCOMMAND_SPLINE_EQUALLENGTH",
+    "spline_equallength_selected":"MCOMMAND_SPLINE_EQUALLENGTH",
     "spline_equaldirection":"MCOMMAND_SPLINE_EQUALDIRECTION",
+    "spline_equaldirection_selected":"MCOMMAND_SPLINE_EQUALDIRECTION",
     "spline_softinterpolation":"MCOMMAND_SPLINE_SOFTINTERPOLATION",
     "spline_reorder":"MCOMMAND_SPLINE_REORDER",
     "spline_breaksegment":"MCOMMAND_SPLINE_BREAKSEGMENT",
@@ -11,6 +14,7 @@ EXTRA={
     "spline_moveup":"MCOMMAND_SPLINE_MOVEUP",
     "spline_movedown":"MCOMMAND_SPLINE_MOVEDOWN",
     "spline_hardinterpolation":"MCOMMAND_SPLINE_HARDINTERPOLATION",
+    "spline_hardinterpolation_selected":"MCOMMAND_SPLINE_HARDINTERPOLATION",
     "break_phong":"MCOMMAND_BREAKPHONG",
     "clear_phong":"MCOMMAND_UNBREAKPHONG",
     "select_phong":"MCOMMAND_PHONGTOSELECTION",

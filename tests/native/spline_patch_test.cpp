@@ -33,6 +33,16 @@ int main(){
     assert(!check_lineup(bent,wrong));
     wrong=straight;wrong[14]=0;
     assert(!lineup_shape(wrong));
+    std::vector<double> range={5,0,0,0,0,-20,-20,0,0,0,0,80,40,0,0,100,0,20,120,0};
+    auto aligned=range;aligned[11]=0;
+    assert(check_lineup(range,aligned,1,3)&&!check_lineup(range,aligned,0,2));
+    aligned[5]+=1;assert(!check_lineup(range,aligned,1,3));
+    assert(!check_lineup(range,range,2,3)&&!check_lineup(range,range,-1,3));
+    auto single=knots;single[25]=5;
+    assert(check_handles(single,knots,TangentRule::length,1));
+    single[19]=2;assert(!check_handles(single,knots,TangentRule::length,1));
+    single=knots;assert(remap_knots(single,KnotOrder::hard,1,1));
+    assert(single[19]==knots[19]&&single[22]==0&&single[28]==knots[28]);
     auto inserted=line;
     assert(segment_edit(inserted,0,false,.5)&&inserted[0]==5&&inserted[11]==3);
     assert(!segment_edit(line,3,false,0));

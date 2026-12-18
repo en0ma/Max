@@ -854,7 +854,9 @@ public:
             weights->WeightDirty();
             Scope live;
             if(!live.collect(doc,&scope)||!scope.same_members(live)||tags.attached(live,r.receiver)!=tag||
-               mesh->GetPointCount()!=points||!snapshot(actual)||expected!=actual)return Status::failed;
+               mesh->GetPointCount()!=points||!snapshot(actual))return Status::failed;
+            if(method==Method::add_joint&&!expected.accept_added_rest(actual,scope.identity(joint)))return Status::failed;
+            if(expected!=actual)return Status::failed;
             tags.invalidate();ready=true;return Status::ok;
         }
         if(method==Method::first_tag||method==Method::next_tag||TagOwner::is_tag(r.receiver)){

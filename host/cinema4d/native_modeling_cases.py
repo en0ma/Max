@@ -34,8 +34,11 @@ def cases():
     yield "select all","MCOMMAND_SELECTALL","polygon",[],{}
     yield "clear","MCOMMAND_DESELECTALL","polygon",[1,2],{}
     yield "spline_lineup","MCOMMAND_SPLINE_LINEUP","all",[],{}
+    yield "spline_lineup_selected","MCOMMAND_SPLINE_LINEUP","point",[1,2,3],{}
     yield "spline_equallength","MCOMMAND_SPLINE_EQUALLENGTH","all",[],{}
+    yield "spline_equallength_selected","MCOMMAND_SPLINE_EQUALLENGTH","point",[1],{}
     yield "spline_equaldirection","MCOMMAND_SPLINE_EQUALDIRECTION","all",[],{}
+    yield "spline_equaldirection_selected","MCOMMAND_SPLINE_EQUALDIRECTION","point",[1],{}
     yield "spline_softinterpolation","MCOMMAND_SPLINE_SOFTINTERPOLATION","all",[],{}
     yield "spline_reorder","MCOMMAND_SPLINE_REORDER","point",[2],{}
     yield "spline_breaksegment","MCOMMAND_SPLINE_BREAKSEGMENT","point",[1],{}
@@ -45,6 +48,7 @@ def cases():
     yield "spline_moveup","MCOMMAND_SPLINE_MOVEUP","all",[],{}
     yield "spline_movedown","MCOMMAND_SPLINE_MOVEDOWN","all",[],{}
     yield "spline_hardinterpolation","MCOMMAND_SPLINE_HARDINTERPOLATION","all",[],{}
+    yield "spline_hardinterpolation_selected","MCOMMAND_SPLINE_HARDINTERPOLATION","point",[1],{}
     yield "break_phong","MCOMMAND_BREAKPHONG","edge",[16],{}
     yield "clear_phong","MCOMMAND_UNBREAKPHONG","edge",[16],{}
     yield "select_phong","MCOMMAND_PHONGTOSELECTION","edge",[],{}
@@ -120,8 +124,8 @@ def operands(label):
 def snapshot(call,item,label):
     p=value(call,"mesh_point_count",item)
     if label.startswith("spline_"):
-        if label=="spline_lineup":
-            if p!=4:raise RuntimeError("spline size")
+        if label in ("spline_lineup","spline_lineup_selected"):
+            if p!=(5 if label.endswith("_selected") else 4):raise RuntimeError("spline size")
             return {"points":value(call,"mesh_point_slice",item,0,p)}
         if label in ("spline_breaksegment","spline_addpoint","spline_joinsegment"):
             if p!=(4 if label=="spline_joinsegment" else 5):raise RuntimeError("spline size")
@@ -148,6 +152,28 @@ def snapshot(call,item,label):
 
 def verify_case(label,before,after):
     p,f=before
+    if label=="spline_lineup_selected":
+        from math import isfinite
+        xyz=after["points"]
+        if (len(xyz)!=15 or not all(isfinite(x) for x in xyz) or xyz[:6]!=p[:6] or xyz[9:]!=p[9:] or
+            abs(xyz[6])>1e-5 or abs(xyz[8])>1e-5 or not 0<xyz[7]<100 or xyz==p):
+            raise RuntimeError("selected lineup geometry")
+        return
+    if label in ("spline_equallength_selected","spline_equaldirection_selected","spline_hardinterpolation_selected"):
+        from math import hypot,isclose,isfinite
+        h=after["handles"]
+        if after["points"]!=p or len(h)!=len(f) or h[:6]!=f[:6] or h[12:]!=f[12:] or h==f or not all(isfinite(v) for v in h):
+            raise RuntimeError("selected tangent scope")
+        if label=="spline_hardinterpolation_selected":
+            if h[6:12]!=[0.]*6:raise RuntimeError("selected hard interpolation")
+        else:
+            a,b=hypot(*h[6:9]),hypot(*h[9:12])
+            if not a or not b:raise RuntimeError("missing selected tangent")
+            if label=="spline_equallength_selected":
+                if not isclose(a,b,rel_tol=1e-7):raise RuntimeError("selected tangent length")
+            elif not isclose(sum(x*y for x,y in zip(h[6:9],h[9:12])),-a*b,rel_tol=1e-7):
+                raise RuntimeError("selected tangent direction")
+        return
     if label=="spline_lineup":
         from math import isfinite
         xyz=after["points"]
@@ -250,12 +276,13 @@ def run_cases(call,doc):
         if label.startswith("spline_"):
             xyz=[0.,0.,0.,80.,0.,0.,90.,80.,0.,0.,100.,0.]
             handles=[float(v) for i in range(1,5) for v in (-i,0,0,i,0,0)]
-            if label=="spline_equallength":handles[9]=5.
-            if label=="spline_equaldirection":handles[10]=3.
+            if label.startswith("spline_equallength"):handles[9]=5.
+            if label.startswith("spline_equaldirection"):handles[10]=3.
             if label=="spline_softinterpolation":handles=[0.]*24
             if label=="spline_lineup":xyz[4]=20.
-            linear=label in ("spline_breaksegment","spline_addpoint","spline_joinsegment","spline_lineup")
-            profile=dict(points=xyz,segments=[dict(count=4,closed=label=="spline_reorder")])
+            if label=="spline_lineup_selected":xyz=[-20.,-20.,0.,0.,0.,0.,80.,40.,0.,0.,100.,0.,20.,120.,0.]
+            linear=label in ("spline_breaksegment","spline_addpoint","spline_joinsegment","spline_lineup","spline_lineup_selected")
+            profile=dict(points=xyz,segments=[dict(count=len(xyz)//3,closed=label=="spline_reorder")])
             if label=="spline_joinsegment":profile["segments"]=[dict(count=2,closed=False)]*2
             if not linear:profile["handles"]=handles
             item=insert(value(call,"alloc_spline",doc,profile,"LINEAR" if linear else "BEZIER"))

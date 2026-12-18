@@ -26,8 +26,29 @@ inline bool seed(ModelingCommandData& data,std::initializer_list<Int32> indices)
 
 // Pinned native inputs. Never derive these settings from the wire request.
 inline bool configure(const std::string& label,Int32& id,ModelingCommandData& data,BaseContainer& bc){
+    if(label=="spline_lineup_selected"){
+        if(data.op->GetType()!=Ospline)return false;
+        id=MCOMMAND_SPLINE_LINEUP;
+        data.mode=MODELINGCOMMANDMODE::POINTSELECTION;
+        auto* selection=static_cast<SplineObject*>(data.op)->GetWritablePointS();
+        return selection&&selection->Select(1)&&selection->Select(2)&&selection->Select(3);
+    }
     if(label=="spline_lineup"){id=MCOMMAND_SPLINE_LINEUP;return data.op->GetType()==Ospline;}
+    if(label=="spline_equallength_selected"){
+        if(data.op->GetType()!=Ospline)return false;
+        id=MCOMMAND_SPLINE_EQUALLENGTH;
+        data.mode=MODELINGCOMMANDMODE::POINTSELECTION;
+        auto* selection=static_cast<SplineObject*>(data.op)->GetWritablePointS();
+        return selection&&selection->Select(1);
+    }
     if(label=="spline_equallength"){id=MCOMMAND_SPLINE_EQUALLENGTH;return data.op->GetType()==Ospline;}
+    if(label=="spline_equaldirection_selected"){
+        if(data.op->GetType()!=Ospline)return false;
+        id=MCOMMAND_SPLINE_EQUALDIRECTION;
+        data.mode=MODELINGCOMMANDMODE::POINTSELECTION;
+        auto* selection=static_cast<SplineObject*>(data.op)->GetWritablePointS();
+        return selection&&selection->Select(1);
+    }
     if(label=="spline_equaldirection"){id=MCOMMAND_SPLINE_EQUALDIRECTION;return data.op->GetType()==Ospline;}
     if(label=="spline_softinterpolation"){id=MCOMMAND_SPLINE_SOFTINTERPOLATION;return data.op->GetType()==Ospline;}
     if(label=="spline_reorder"){
@@ -62,6 +83,13 @@ inline bool configure(const std::string& label,Int32& id,ModelingCommandData& da
     if(label=="spline_reverse"){id=MCOMMAND_SPLINE_REVERSE;return data.op->GetType()==Ospline;}
     if(label=="spline_moveup"){id=MCOMMAND_SPLINE_MOVEUP;return data.op->GetType()==Ospline;}
     if(label=="spline_movedown"){id=MCOMMAND_SPLINE_MOVEDOWN;return data.op->GetType()==Ospline;}
+    if(label=="spline_hardinterpolation_selected"){
+        if(data.op->GetType()!=Ospline)return false;
+        id=MCOMMAND_SPLINE_HARDINTERPOLATION;
+        data.mode=MODELINGCOMMANDMODE::POINTSELECTION;
+        auto* selection=static_cast<SplineObject*>(data.op)->GetWritablePointS();
+        return selection&&selection->Select(1);
+    }
     if(label=="spline_hardinterpolation"){id=MCOMMAND_SPLINE_HARDINTERPOLATION;return data.op->GetType()==Ospline;}
     if(label=="inner"){
         id=ID_MODELING_EXTRUDE_INNER_TOOL;
