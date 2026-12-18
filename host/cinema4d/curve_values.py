@@ -308,3 +308,23 @@ def face_page(result,offset,size):
             or len(data)!=5+4*min(size,total-offset) or any(x>=points for x in data[5:])):
         raise RuntimeError("cache polygon bounds")
     return dict(frame=frame,fps=fps,count=total,offset=start,point_count=points,faces=list(data[5:]))
+
+def cache_tree_page(result,offset,size):
+    from host.cinema4d.native_wire import IndexBufferArgument
+    if not result:return None
+    if len(result)!=1 or type(result[0]) is not IndexBufferArgument:raise RuntimeError("cache tree receipt")
+    data=result[0].values
+    if len(data)<4 or any(type(x) is not int for x in data):raise RuntimeError("cache tree values")
+    frame,fps,total,start=data[:4]
+    if not 0<=frame<=240 or not 1<=fps<=240 or not offset==start<=total<=1024 or len(data)!=4+5*min(size,total-offset):
+        raise RuntimeError("cache tree header")
+    nodes=[]
+    for i in range((len(data)-4)//5):
+        parent,sibling,kind,points,faces=data[4+5*i:9+5*i]
+        index=offset+i
+        if (not -1<=parent<index or (parent==-1)!=(index==0) or not 0<=sibling<=255 or (index==0 and sibling) or
+            not 1<=kind<2**31 or not -1<=points<2**31 or not -1<=faces<2**31 or (faces>=0 and points<0)):
+            raise RuntimeError("cache node identity")
+        nodes.append(dict(index=index,parent=None if parent==-1 else parent,sibling=sibling,type=kind,
+                          point_count=None if points==-1 else points,face_count=None if faces==-1 else faces))
+    return dict(frame=frame,fps=fps,count=total,offset=offset,nodes=nodes)

@@ -20,6 +20,10 @@
 #include "c4d_objects/description/olight.h"
 #endif
 #include "lib_ca.h"
+#include "customgui_field.h"
+#include "c4d_fielddata.h"
+#include "omni_field_tree.h"
+#include "omni_constraint_targets.h"
 #include "c4d_baseeffectordata.h"
 #include "omni_motion_page.h"
 #include "lib_instanceobject.h"
@@ -68,6 +72,34 @@ struct Element {
     std::uint32_t parent=0;
     std::uint32_t id=0;
 };
+// Use the public head/child/mask accessors; never issue a layer pointer lease.
+inline bool field_values(const GeData& data,const BaseDocument* doc,auto resolve,std::vector<double>& out,bool strict=false){
+    if(data.GetType()!=CUSTOMDATATYPE_FIELDLIST||!doc)return false;
+    const auto* fields=data.GetCustomDataType<FieldList>();
+    if(!fields)return false;
+    auto first=[](GeListHead* h)->FieldLayer*{
+        return h?static_cast<FieldLayer*>(h->GetFirst()):nullptr;
+    };
+    return field_tree<FieldList,FieldLayer>(*fields,first,doc,resolve,out,strict,DA_NIL);
+}
+template<class Resolve>
+bool constraint_links(const BaseTag* tag,const BaseDocument* doc,Resolve resolve,std::vector<std::pair<Int32,unsigned>>& out){
+    out.clear();
+    if(!tag||tag->GetType()!=Tcaconstraint||!doc)return false;
+    const auto& data=tag->GetDataInstanceRef();
+    for(Int32 i=0;i<=4096;++i){
+        const auto key=data.GetIndexId(i);
+        if(key==NOTOK)return true;
+        const auto* value=data.GetIndexData(i);
+        if(!value)return false;
+        if(value->GetType()!=DA_ALIASLINK)continue;
+        const auto* target=value->GetLink(doc);
+        const auto id=resolve(target);
+        if((target&&!id)||std::any_of(out.begin(),out.end(),[&](auto row){return row.first==key;}))return false;
+        out.emplace_back(key,id);
+    }
+    return false;
+}
 struct Scope {
     BaseDocument* document=nullptr;
     std::vector<Element> entries;
@@ -112,6 +144,12 @@ struct Scope {
             int tags=0;
             for(auto* tag=entry.object->GetFirstTag();tag;tag=tag->GetNext()){
                 if(++tags>1024)return false;
+                if(tag->GetType()==Tcaconstraint){
+                    std::vector<std::pair<Int32,unsigned>> links;
+                    if(!constraint_links(tag,document,[&](const BaseList2D* p){return identity(p);},links))return false;
+                    for(const auto& link:links)if(link.second&&!push(link.second))return false;
+                    continue;
+                }
                 if(tag->GetType()!=Tweights)continue;
                 auto* rig=static_cast<CAWeightTag*>(tag);
                 const int count=rig->GetJointCount();
@@ -125,6 +163,12 @@ struct Scope {
                 if(data.GetIndexId(i)==NOTOK)return true;
                 const auto* value=data.GetIndexData(i);
                 if(!value)return false;
+                if(value->GetType()==CUSTOMDATATYPE_FIELDLIST){
+                    std::vector<double> field;
+                    if(!field_values(*value,document,[&](const BaseList2D* target){return identity(target);},field,true))return false;
+                    for(std::size_t i=10;i<field.size();i+=11)if(field[i]&&!push(static_cast<unsigned>(field[i])))return false;
+                    continue;
+                }
                 if(value->GetType()!=CUSTOMDATATYPE_INEXCLUDE_LIST)continue;
                 const auto* list=value->GetCustomDataType<InExcludeData>();
                 if(!list||list->GetObjectCount()<0||list->GetObjectCount()>4096)return false;
@@ -133,6 +177,32 @@ struct Scope {
             }
             return false;
         });
+    }
+    bool preserves_procedural_links(const std::vector<std::uint32_t>& removed)const{
+        auto gone=[&](unsigned id){return std::find(removed.begin(),removed.end(),id)!=removed.end();};
+        for(const auto& entry:entries){
+            if(!entry.object||gone(entry.id))continue;
+            int n=0;
+            for(auto* tag=entry.object->GetFirstTag();tag;tag=tag->GetNext()){
+                if(++n>1024)return false;
+                if(tag->GetType()!=Tcaconstraint)continue;
+                std::vector<std::pair<Int32,unsigned>> links;
+                if(!constraint_links(tag,document,[&](const BaseList2D* p){return identity(p);},links))return false;
+                for(const auto& link:links)if(gone(link.second))return false;
+            }
+            const auto& data=entry.object->GetDataInstanceRef();
+            for(Int32 i=0;i<=4096;++i){
+                if(data.GetIndexId(i)==NOTOK)break;
+                if(i==4096)return false;
+                const auto* value=data.GetIndexData(i);
+                if(!value)return false;
+                if(value->GetType()!=CUSTOMDATATYPE_FIELDLIST)continue;
+                std::vector<double> fields;
+                if(!field_values(*value,document,[&](const BaseList2D* p){return identity(p);},fields,true))return false;
+                for(std::size_t j=10;j<fields.size();j+=11)if(gone(static_cast<unsigned>(fields[j])))return false;
+            }
+        }
+        return true;
     }
     bool same_members(const Scope& other)const {
         if(entries.size()!=other.entries.size())return false;
@@ -199,6 +269,8 @@ struct Observation {
         std::vector<WeightSnapshot> rigs;
         std::vector<double> optics;
         std::vector<double> light;
+        std::vector<double> fields;
+        std::vector<double> constraints;
         std::vector<double> instance_colors;
         std::vector<double> instance_matrices;
         std::uint32_t instance_target=0;
@@ -372,6 +444,20 @@ struct Observation {
                 row.channels=channel_mask(static_cast<Material*>(item.material));
             row.name=item.node->GetName();row.type=item.node->GetType();row.parent=item.parent;row.object=item.object!=nullptr;
             if(item.object){
+                const auto& data=item.object->GetDataInstanceRef();
+                for(Int32 i=0;i<=4096;++i){
+                    const auto key=data.GetIndexId(i);
+                    if(key==NOTOK)break;
+                    if(i==4096)return false;
+                    const auto* value=data.GetIndexData(i);
+                    if(!value)return false;
+                    if(value->GetType()!=CUSTOMDATATYPE_FIELDLIST)continue;
+                    std::vector<double> field;
+                    if(!field_values(*value,doc,resolve,field)||field.size()+2>budget)return false;
+                    budget-=field.size()+2;
+                    row.fields.push_back(key);row.fields.push_back(field.size());
+                    row.fields.insert(row.fields.end(),field.begin(),field.end());
+                }
                 if(item.object->GetType()==Ocamera){
                     const auto* cam=static_cast<const CameraObject*>(item.object);
                     const auto offset=cam->GetOffset();
@@ -411,6 +497,13 @@ struct Observation {
                         const auto id=scope.identity(material);
                         if(material&&!id)return false;
                         row.assignments.push_back(id);
+                    }
+                    if(tag->GetType()==Tcaconstraint){
+                        std::vector<std::pair<Int32,unsigned>> links;
+                        if(!constraint_links(tag,doc,resolve,links)||2+2*links.size()>budget)return false;
+                        budget-=2+2*links.size();
+                        row.constraints.push_back(row.tag_types.size());row.constraints.push_back(links.size());
+                        for(auto [key,id]:links){row.constraints.push_back(key);row.constraints.push_back(id);}
                     }
                     if(tag->GetType()==Tweights){
                         if(!item.object->IsInstanceOf(Opoint))return false;
@@ -459,7 +552,7 @@ struct Observation {
         if(fps!=other.fps||!near(seconds,other.seconds)||rows.size()!=other.rows.size())return false;
         for(std::size_t i=0;i<rows.size();++i){
             const auto& a=rows[i];const auto& b=other.rows[i];
-            if(a.light!=b.light||a.optics.size()!=b.optics.size())return false;
+            if(a.light!=b.light||a.fields!=b.fields||a.constraints!=b.constraints||a.optics.size()!=b.optics.size())return false;
             for(std::size_t j=0;j<a.optics.size();++j)if(!near(a.optics[j],b.optics[j]))return false;
             if(a.channels!=b.channels||a.assignments!=b.assignments)return false;
             if(a.rigs!=b.rigs||a.instance_colors.size()!=b.instance_colors.size())return false;
@@ -677,6 +770,10 @@ public:
 #endif
         }
         const auto method=policy->method;
+        if(method==Method::field_layers){
+            if(structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
+            return parameters.read_fields(scope,r,out);
+        }
         if(method==Method::modeling_description){
             if(structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
             return modeling::describe(r,out);
@@ -940,6 +1037,14 @@ public:
             if(expected!=actual)return Status::failed;
             tags.invalidate();ready=true;return Status::ok;
         }
+        if(method==Method::parameter_set&&TagOwner::is_tag(r.receiver)){
+            if(evaluated()||cache_changed||structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
+            auto* tag=tags.attached(scope,r.receiver);
+            if(!tag||tag->GetType()!=Tcaconstraint)return Status::invalid_receiver;
+            const auto status=parameters.set_constraint_target(scope,tag,r,out,[&]{ready=false;graphs.invalidate();nested.invalidate();});
+            if(status==Status::ok){tags.invalidate();ready=true;}
+            return status;
+        }
         if(method==Method::first_tag||method==Method::next_tag||TagOwner::is_tag(r.receiver)){
             if(structure.pending())return Status::invalid_arguments;
             return tags.read(scope,method,r,out,parameters,graphs);
@@ -952,7 +1057,7 @@ public:
                 if(!shader_argument)return Status::invalid_arguments;
             }
         }
-        const bool graph_write=method==Method::graph_set_bool||
+        const bool graph_write=method==Method::graph_set_id||method==Method::graph_set_int64||method==Method::graph_set_bool||
             method==Method::graph_set_int32||
             method==Method::graph_set_string||
             method==Method::graph_set_vector||
@@ -984,7 +1089,7 @@ public:
         }
         if(graph_write||method==Method::get_graph||method==Method::graph_root||method==Method::graph_id||
            method==Method::graph_kind||method==Method::graph_find||method==Method::graph_ports||
-           method==Method::graph_get_bool||method==Method::graph_get_int32||method==Method::graph_get_string||
+           method==Method::graph_get_id||method==Method::graph_get_int64||method==Method::graph_get_bool||method==Method::graph_get_int32||method==Method::graph_get_string||
            method==Method::graph_get_vector||method==Method::graph_get_color||method==Method::graph_get_matrix||
            method==Method::graph_get_real||method==Method::graph_connection_at||method==Method::graph_child_at||method==Method::graph_connectable||
            method==Method::graph_node_asset_at||method==Method::graph_parent||method==Method::graph_wires||method==Method::graph_asset_at){
@@ -1482,14 +1587,26 @@ public:
             out=std::move(page);return Status::ok;
         }
         if(method==Method::cache_points||method==Method::deform_cache_points){
+            const bool tree=r.count==3&&valid_arg<Int32>(r.arguments[2])&&std::get<Int32>(r.arguments[2])==2;
             if(!evaluated()||evaluation_fps!=doc->GetFps()||!near(doc->GetTime().Get(),BaseTime(evaluated_frame,evaluation_fps).Get())||
-               (r.count!=2&&((r.count!=3&&r.count!=4)||!valid_arg<bool>(r.arguments[2])||
+               (!tree&&r.count!=2&&((r.count!=3&&r.count!=4)||!valid_arg<bool>(r.arguments[2])||
                  (r.count==3?!std::get<bool>(r.arguments[2]):!valid_arg<native_call::IndexBuffer>(r.arguments[3]))))||
                !valid_arg<Int32>(r.arguments[0])||!valid_arg<Int32>(r.arguments[1]))return Status::invalid_arguments;
             const auto start=std::get<Int32>(r.arguments[0]),size=std::get<Int32>(r.arguments[1]);
             if(start<0||size<1||size>454)return Status::invalid_arguments;
             const auto* cache=method==Method::cache_points?object->GetCache():object->GetDeformCache();
             if(!cache){out=VoidValue{};return Status::ok;}
+            if(tree){
+                native_call::IndexBuffer page;
+                const auto observe=[](const BaseObject* p,int& type,int& points,int& faces){
+                    type=p->GetType();
+                    if(p->IsInstanceOf(Opoint))points=static_cast<const PointObject*>(p)->GetPointCount();
+                    if(p->IsInstanceOf(Opolygon))faces=static_cast<const PolygonObject*>(p)->GetPolygonCount();
+                    return true;
+                };
+                if(!cache_tree<BaseObject>(cache,object,evaluated_frame,evaluation_fps,start,size,observe,page))return Status::invalid_arguments;
+                out=std::move(page);return Status::ok;
+            }
             if(r.count==4){
                 cache=cache_descendant<BaseObject>(cache,object,std::get<native_call::IndexBuffer>(r.arguments[3]));
                 if(!cache)return Status::invalid_arguments;

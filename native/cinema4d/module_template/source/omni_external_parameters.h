@@ -279,7 +279,7 @@ class ParameterOwner {
         return container->SetIndexData(index,replacement);
     }
     enum class Lookup { found, absent, failed };
-    static Lookup resolve(BaseList2D* node,const std::string& path,DescID& resolved,BaseContainer& metadata,Int32& dtype){
+    static Lookup resolve(BaseList2D* node,const std::string& path,DescID& resolved,BaseContainer& metadata,Int32& dtype,bool fields=false){
         if(!node||path.empty())return Lookup::absent;
         omni::DescriptionGuard guard;
         if(!guard.desc||!node->GetDescription(guard.desc,DESCFLAGS_DESC::NONE))return Lookup::failed;
@@ -297,7 +297,7 @@ class ParameterOwner {
             matched=true;
             if(info->GetBool(DESC_HIDE))return Lookup::absent;
             dtype=id[id.GetDepth()-1].dtype;
-            if(!supported(dtype))return Lookup::absent;
+            if(!(fields?dtype==CUSTOMDATATYPE_FIELDLIST:supported(dtype)))return Lookup::absent;
             resolved=id;
             metadata=*info;
         }
@@ -448,6 +448,62 @@ class ParameterOwner {
 public:
     PassOrder outputs;
     RenderResources render;
+    static Status read_fields(const Scope& scope,const typed_wire::Request& r,Result& out){
+        const auto* e=scope.get(r.receiver);
+        if(!e||!e->object)return Status::invalid_receiver;
+        if(r.count!=3||!valid_arg<TextValue>(r.arguments[0])||!valid_arg<Int32>(r.arguments[1])||
+           !valid_arg<Int32>(r.arguments[2]))return Status::invalid_arguments;
+        DescID id;BaseContainer metadata;Int32 dtype=0;
+        const auto lookup=resolve(e->node,std::get<TextValue>(r.arguments[0]).value,id,metadata,dtype,true);
+        if(lookup!=Lookup::found)return lookup==Lookup::failed?Status::failed:Status::invalid_arguments;
+        GeData value;
+        if(!e->node->GetParameter(id,value,DESCFLAGS_GET::NONE))return Status::failed;
+        std::vector<double> field;native_call::RealBuffer page;
+        if(!field_values(value,scope.document,[&](const BaseList2D* target){return scope.identity(target);},field)||
+           !field_page(field,std::get<Int32>(r.arguments[1]),std::get<Int32>(r.arguments[2]),page.values))return Status::invalid_arguments;
+        out=std::move(page);return Status::ok;
+    }
+    template<class Invalidate>
+    static Status set_constraint_target(const Scope& scope,BaseTag* tag,const typed_wire::Request& r,Result& out,Invalidate invalidate){
+        if(!tag||tag->GetType()!=Tcaconstraint||!tag->GetObject()||tag->GetFirstCTrack()||r.count!=4||
+           !valid_arg<TextValue>(r.arguments[0])||!valid_arg<Int32>(r.arguments[2])||std::get<Int32>(r.arguments[2])!=0)return Status::invalid_arguments;
+        const auto owner=scope.identity(tag->GetObject());
+        if(!owner||tag->GetDocument()!=scope.document)return Status::invalid_receiver;
+        auto target=[&](const auto& value,unsigned& id)->bool{
+            if(valid_arg<native_call::NullValue>(value)){id=0;return true;}
+            if(!valid_arg<ResourceValue>(value))return false;
+            id=std::get<ResourceValue>(value).id;
+            const auto* e=scope.get(id);
+            return e&&e->object&&e->object->GetDocument()==scope.document;
+        };
+        unsigned prior=0,next=0;
+        if(!target(r.arguments[1],prior)||!target(r.arguments[3],next)||prior==next||
+           !scope.permits_instance(owner,next))return Status::invalid_arguments;
+        DescID id;BaseContainer metadata;Int32 dtype=0;
+        if(resolve(tag,std::get<TextValue>(r.arguments[0]).value,id,metadata,dtype)!=Lookup::found||
+           dtype!=DTYPE_BASELISTLINK||id.GetDepth()!=1)return Status::invalid_arguments;
+        GeData before;
+        const auto* editable=metadata.GetDataPointer(DESC_EDITABLE);
+        if(!tag->GetParameter(id,before,DESCFLAGS_GET::NONE)||before.GetType()!=DA_ALIASLINK||
+           (editable&&(editable->GetType()!=DA_LONG||!editable->GetInt32()))||
+           !tag->GetEnabling(id,before,DESCFLAGS_ENABLE::NONE,&metadata))return Status::invalid_arguments;
+        const auto* old=before.GetLink(scope.document);
+        if((old&&!scope.identity(old))||scope.identity(old)!=prior)return Status::invalid_arguments;
+        std::vector<std::pair<Int32,unsigned>> expected,actual;
+        auto snapshot=[&](auto& rows){return constraint_links(tag,scope.document,[&](const BaseList2D* p){return scope.identity(p);},rows);};
+        if(!snapshot(expected))return Status::invalid_arguments;
+        if(!patch_constraint_target(expected,id[0].id,prior,next))return Status::invalid_arguments;
+        GeData desired;desired.SetBaseList2D(next?scope.get(next)->object:nullptr);
+        invalidate();
+        if(!tag->SetParameter(id,desired,DESCFLAGS_SET::NONE))return Status::failed;
+        GeData readback;
+        if(!tag->GetParameter(id,readback,DESCFLAGS_GET::NONE)||readback.GetType()!=DA_ALIASLINK||
+           readback.GetLink(scope.document)!=(next?scope.get(next)->object:nullptr)||!snapshot(actual)||actual!=expected)return Status::failed;
+        Scope live;
+        if(!live.collect(scope.document,&scope)||!scope.same_members(live)||tag->GetObject()!=scope.get(owner)->object||
+           tag->GetDocument()!=scope.document)return Status::failed;
+        out=true;return Status::ok;
+    }
     static std::string description_path(const DescID& id){return path_for(id);}
     static bool track_description(BaseList2D* node,const std::string& path,DescID& id){
         BaseContainer metadata;Int32 dtype=0;

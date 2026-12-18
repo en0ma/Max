@@ -170,6 +170,7 @@ public:
                     break;
                 }
             }
+            if(!before.preserves_procedural_links(removed))return Status::invalid_arguments;
             for(auto id:removed)if(id==active_camera||graphs.references(id)||parameters.references(id))return Status::invalid_arguments;
             graphs.invalidate();
             e->node->Remove();

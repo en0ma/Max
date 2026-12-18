@@ -17,6 +17,32 @@ const Node* cache_descendant(const Node* node,const Node* source,const native_ca
     }
     return node;
 }
+// Cache hierarchy discovery mirrors cache_descendant's child ordinals.
+// Only the returned root and its descendants, not unrelated root siblings.
+template<class Node,class Observe>
+bool cache_tree(const Node* root,const Node* source,int frame,int fps,int offset,int count,Observe observe,native_call::IndexBuffer& out){
+    if(!root||root==source||frame<0||frame>240||fps<1||fps>240||offset<0||count<1||count>454)return false;
+    std::vector<const Node*> seen{source};
+    std::vector<std::int32_t> rows;
+    auto walk=[&](auto&& self,const Node* node,int parent,int sibling,unsigned depth)->bool{
+        if(!node||depth>32||sibling>255||seen.size()>1024||
+           std::find(seen.begin(),seen.end(),node)!=seen.end())return false;
+        const int index=static_cast<int>(seen.size())-1;
+        seen.push_back(node);
+        int type=0,points=-1,faces=-1;
+        if(!observe(node,type,points,faces)||type<=0||points< -1||faces< -1||(faces>=0&&points<0))return false;
+        rows.insert(rows.end(),{parent,sibling,type,points,faces});
+        int child=0;
+        for(auto* p=node->GetDown();p;p=p->GetNext(),++child)if(!self(self,p,index,child,depth+1))return false;
+        return true;
+    };
+    if(!walk(walk,root,-1,0,0))return false;
+    const int total=static_cast<int>(seen.size())-1;
+    if(offset>total)return false;
+    out.values={frame,fps,total,offset};
+    out.values.insert(out.values.end(),rows.begin()+5*offset,rows.begin()+5*(offset+std::min(count,total-offset)));
+    return true;
+}
 // A parent depends on its children. An instance also depends on its source.
 // Shared targets are legal. A dependency back to the instance is not.
 template<class Entries,class Target>

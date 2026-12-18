@@ -1,7 +1,7 @@
 import unittest
 
 from host.cinema4d.external_session import ExternalSession
-from host.cinema4d.native_wire import IndexBufferArgument,RealBufferArgument,ResourceArgument,encode_request
+from host.cinema4d.native_wire import IndexBufferArgument,RealBufferArgument,ResourceArgument,Int64Argument,encode_request
 
 
 class NativeExtensions(unittest.TestCase):
@@ -372,6 +372,56 @@ class NativeExtensions(unittest.TestCase):
                         {**maps,"joints":[joint,joint]},{**maps,"joints":[joint,"a"*32+":e3"]},
                         {**maps,"after":[True,0,0,0]}):
             with self.assertRaises(ValueError):self.invoke("set_joint_weight_maps",tag,invalid)
+
+    def test_field_layers_and_constraint_targets(self):
+        path="1000:1350000:0"
+        root=[-1,0,0,123,1,2,3,1,0,2,0]
+        mask=[0,2,0,125,0,0,1,.5,0,0,0]
+        self.reply=[RealBufferArgument(tuple(map(float,[2,0,1]+root+mask)))]
+        result=self.invoke("field_layers","e1",path,0,2)
+        self.assertEqual(result["layers"][0]["linked"],self.namespace+":e2")
+        self.assertEqual(result["layers"][1]["branch"],"mask")
+        self.assertEqual(result["layers"][1]["parent"],0)
+        self.assertEqual(self.last,[path,0,2])
+        broken=mask.copy();broken[0]=1
+        self.reply=[RealBufferArgument(tuple(map(float,[2,0,1]+root+broken)))]
+        with self.assertRaises(RuntimeError):self.invoke("field_layers","e1",path,0,2)
+        with self.assertRaises(ValueError):self.invoke("field_layers","e1",path,0,129)
+        tag="t536870913";target=self.namespace+":e2"
+        self.reply=[True]
+        edit={"kind":"constraint_link_edit","value":{"before":None,"after":target}}
+        self.assertTrue(self.invoke("parameter_set",tag,"1000:133:0",edit,0))
+        self.assertEqual(self.last,["1000:133:0",None,0,ResourceArgument(2)])
+        with self.assertRaises(ValueError):self.invoke("parameter_set","e1","1000:133:0",edit,0)
+        with self.assertRaises(ValueError):self.invoke("parameter_set",tag,"1000:133:0",{"kind":"link","value":target},0)
+        edit["value"]["before"]=target
+        with self.assertRaises(ValueError):self.invoke("parameter_set",tag,"1000:133:0",edit,0)
+        edit["value"]["after"]="a"*32+":e2"
+        with self.assertRaises(ValueError):self.invoke("parameter_set",tag,"1000:133:0",edit,0)
+
+    def test_cache_tree_and_graph_resources(self):
+        self.session.evaluated=True
+        page=(4,30,2,0,-1,0,100,-1,-1,0,0,101,3,1)
+        self.reply=[IndexBufferArgument(page)]
+        result=self.invoke("cache_points","e1",0,{"tree":2})
+        self.assertIsNone(result["nodes"][0]["point_count"])
+        self.assertEqual(result["nodes"][1]["face_count"],1)
+        self.assertEqual(self.last,[0,2,2])
+        bad=list(page);bad[9]=1
+        self.reply=[IndexBufferArgument(tuple(bad))]
+        with self.assertRaises(RuntimeError):self.invoke("deform_cache_points","e1",0,{"tree":2})
+        self.session.evaluated=False
+        graph="g2147483651"
+        self.reply=["net.maxon.asset"]
+        self.assertEqual(self.invoke("graph_get_id",graph),"net.maxon.asset")
+        self.reply=[Int64Argument(2**63-1)]
+        self.assertEqual(self.invoke("graph_get_int64",graph),str(2**63-1))
+        self.reply=[True]
+        self.assertTrue(self.invoke("graph_set_id",graph,"net.maxon.asset"))
+        self.assertTrue(self.invoke("graph_set_int64",graph,str(-2**63)))
+        self.assertEqual(self.last,[Int64Argument(-2**63)])
+        with self.assertRaises(ValueError):self.invoke("graph_set_int64",graph,str(2**63))
+        with self.assertRaises(ValueError):self.invoke("graph_set_id",graph,"invalid id")
 
     def test_nested_cache_and_times(self):
         self.reply=[1.]

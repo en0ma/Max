@@ -164,6 +164,17 @@ class GraphOwner {
     }
     static bool compound_default(const maxon::GraphNode& node,Method kind,Result& out){
         if(!node.IsValid()||node.GetKind()!=maxon::NODE_KIND::INPORT)return false;
+        if(kind==Method::graph_get_id||kind==Method::graph_set_id){
+            maxon::Id value;
+            if(!graph_pair(node,maxon::Id("omni.sentinel.a"),maxon::Id("omni.sentinel.b"),value)||
+               text(value.ToString(),out)!=Status::ok)return false;
+            return valid_id(std::get<TextValue>(out).value);
+        }
+        if(kind==Method::graph_get_int64||kind==Method::graph_set_int64){
+            maxon::Int64 value=0;
+            if(!graph_pair(node,maxon::Int64(0),maxon::Int64(1),value))return false;
+            out=native_call::Int64Value{static_cast<std::int64_t>(value)};return true;
+        }
         if(kind==Method::graph_get_string||kind==Method::graph_set_string){
             maxon::String value;
             return graph_pair(node,maxon::String("a"),maxon::String("b"),value)&&text(value,out)==Status::ok;
@@ -197,6 +208,7 @@ class GraphOwner {
         Result actual;
         if(!compound_default(node,kind,actual)||actual.index()!=expected.index())return false;
         if(const auto* s=std::get_if<TextValue>(&expected))return s->value==std::get<TextValue>(actual).value;
+        if(const auto* n=std::get_if<native_call::Int64Value>(&expected))return n->value==std::get<native_call::Int64Value>(actual).value;
         if(const auto* m=std::get_if<native_call::MatrixValue>(&expected))return *m==std::get<native_call::MatrixValue>(actual);
         return std::get<VectorValue>(expected)==std::get<VectorValue>(actual);
     }
@@ -614,9 +626,9 @@ public:
             remember_connection(lease,src_path,dst_path,verified.GetValue());
             invalidate();out=VoidValue{};return Status::ok;
         }
-        if(method==Method::graph_get_vector||method==Method::graph_get_color||method==Method::graph_get_string||method==Method::graph_get_matrix)
+        if(method==Method::graph_get_id||method==Method::graph_get_int64||method==Method::graph_get_vector||method==Method::graph_get_color||method==Method::graph_get_string||method==Method::graph_get_matrix)
             return !r.count&&compound_default(node,method,out)?Status::ok:Status::invalid_arguments;
-        if(method==Method::graph_set_vector||method==Method::graph_set_color||method==Method::graph_set_string||method==Method::graph_set_matrix){
+        if(method==Method::graph_set_id||method==Method::graph_set_int64||method==Method::graph_set_vector||method==Method::graph_set_color||method==Method::graph_set_string||method==Method::graph_set_matrix){
             Result prior;
             if(r.count!=1||current.IsReadOnly()||edits.size()>=256||!compound_default(node,method,prior))return Status::invalid_arguments;
             const auto path=node.GetPath();
@@ -632,6 +644,17 @@ public:
                 invalidate();out=static_cast<bool>(changed.GetValue());return Status::ok;
             };
             const auto& arg=r.arguments[0];
+            if(method==Method::graph_set_id){
+                if(!valid_arg<TextValue>(arg))return Status::invalid_arguments;
+                const auto& id=std::get<TextValue>(arg);
+                if(!valid_id(id.value))return Status::invalid_arguments;
+                return write(maxon::Id(id.value.c_str()),id);
+            }
+            if(method==Method::graph_set_int64){
+                if(!valid_arg<native_call::Int64Value>(arg))return Status::invalid_arguments;
+                const auto v=std::get<native_call::Int64Value>(arg);
+                return write(static_cast<maxon::Int64>(v.value),v);
+            }
             if(method==Method::graph_set_string){
                 if(!valid_arg<TextValue>(arg))return Status::invalid_arguments;
                 const auto& s=std::get<TextValue>(arg);

@@ -47,3 +47,12 @@ These are offline implementation checks, not licensed SDK execution or productio
 - [x] Append a matching layer under an existing active-render reflection/specular folder; append top-level passes without flattening existing groups. A bounded path/kind/name tree and live member identities protect unrelated passes. Remove only the most recently created leaf if unedited, unreferenced and last in its sibling list. Compare hierarchy on reopen. Folder creation, arbitrary pass removal and renderer-specific layer naming remain outside scope.
 
 Native fixture checks: `tests/native/weight_snapshot_test.cpp`, `tests/native/render_resources_test.cpp`. Host schema/wire checks: `tests/cinema4d/test_native_extensions.py`. The SDK and licensed comparison are separate pending evidence.
+
+### Procedural trees and typed resources
+
+- [x] Object FieldList tree inspection: page up to 128 layers per request, up to 1024 total with depth and cycle guards; record child/mask topology, native layer/channel/list flags, strength, blending mode, mask presence, scoped object link and secondary data type. Direct stored field lists participate in projected reopen checks and dependency protection. Secondary payloads and arbitrary custom layer authoring are not supported.
+- [x] Constraint tag target edit via the existing parameter binding's `constraint_link_edit` payload. A visible single-level stored link must match the scoped prior target. Reject cyclic/foreign links, track-bearing constraint tags and stale slots. Preserve other stored link rows and independently observe the projected link set on reopen. No dynamic target row creation or solver evaluation claim.
+- [x] Graph Id and exact signed Int64 input defaults, typed read/write transactions and graph-journal reopen checks. A typed identifier is not an asset repository lookup.
+- [x] Cache hierarchy pages for evaluated generator and deformation roots, including valid paths to non-point groups and point/polygon counts. Reject aliases back to the source, repeated nodes, excessive depth and stale evaluated time.
+
+Offline fixture paths: `tests/native/snapshot_pages_test.cpp` and `tests/cinema4d/test_native_extensions.py`. SDK compilation and licensed comparisons remain pending.

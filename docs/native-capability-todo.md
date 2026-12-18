@@ -106,6 +106,15 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 - [x] **Rigging**. Read and edit the complete scoped joint rest state and bind geometry matrix with exact prior values, inverse-pair and nonsingularity checks. Read native full joint maps and replace bounded complete caller-authored maps with normalized per-point totals (or zero for unweighted points), preserving all joint identities, rest state and bind geometry. [Native fixture](../tests/native/weight_snapshot_test.cpp), [wire tests](../tests/cinema4d/test_native_extensions.py).
 - [x] **Rendering**. Extend the active output journal to nested path/kind/name trees. Append a matching reflection/specular layer under its existing folder, preserve unrelated branches, and allow LIFO removal of unedited session-created leaf passes. [Render fixtures](../tests/native/render_resources_test.cpp), [wire tests](../tests/cinema4d/test_native_extensions.py).
 
+### Field trees, constraint targets, graph IDs and cache discovery
+
+- [x] **Procedural scenes**. Inspect the visible object FieldList by depth-first pages, including child and mask branches, flags, strength, blend mode and scoped linked objects. Compare the projected authored field trees on reopen; include direct object field links in dependency and deletion checks. Unreviewed secondary data blocks dependency-sensitive edits; only its type is exposed during inspection.
+- [x] **Rigging**. Recognize the public Constraint tag and extend the existing parameter binding with a prior-value guarded edit of a visible, existing single-level object link slot. Check owner scope and dependency cycles, preserve the stored alias-link membership, and compare constraint links on reopen. Dynamic target slot creation, grouping and constraint-specific evaluation remain open.
+- [x] **Materials and nodes**. Read and transact typed graph input Id and Int64 defaults with exact readback and persistence journal; Int64 uses decimal text at the host boundary, preserving all 64 bits. Identifier values do not prove asset-repository existence or file resolution.
+- [x] **Simulation**. Page the evaluated cache and deformation-cache root hierarchy with parent ordinal, child index, type and live point/face counts. Discover paths before reading geometry. No solver or cache pointer is exported.
+
+[Native fixtures](../tests/native/snapshot_pages_test.cpp) and [host schema/wire fixtures](../tests/cinema4d/test_native_extensions.py) cover malformed pages, cycles, stale link slots and the typed graph codecs. Actual SDK and licensed application behavior remain separate pending evidence.
+
 ## Open work in priority order
 
 1. [ ] **Property metadata**. Additional plugin cycle payloads need evidence for their meaning. Unknown payloads remain opaque.
@@ -113,9 +122,9 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 3. [ ] **Animation**. Add codecs for further custom data keys and stream tracks exceeding the new aggregate observation budget. Current typed edits reject unsupported curves as a whole.
 4. [ ] **Camera and lighting**. Extend renderer-specific custom codecs as public contracts become available.
 5. [ ] **Modeling**. Verify the [remaining command families](public-sdk-parity.md#modeling-command-review) and topology-changing attribute remaps. Spline patches preserve array sizes.
-6. [ ] **Materials and nodes**. Resolve additional graph resource values and asset repositories. Verify rollback and persistence for additional graph families.
-7. [ ] **Procedural scenes and rigging**. Handle nested field layers, constraint targets, computed bind/rest authoring, large weight maps, automatic normalization if supported by a reviewed SDK contract, and joint remapping across topology changes.
-8. [ ] **Simulation**. Extend public cache and time evaluation contracts beyond the existing rigid-body path. Keep authored state separate from evaluated snapshots.
+6. [ ] **Materials and nodes**. Resolve additional graph resource values and asset repositories beyond typed identifier defaults. Verify rollback and persistence for additional graph families.
+7. [ ] **Procedural scenes and rigging**. Handle field-layer creation and editing, constraint target slot allocation and evaluated behavior, computed bind/rest authoring, large weight maps, automatic normalization if supported by a reviewed SDK contract, and joint remapping across topology changes.
+8. [ ] **Simulation**. Extend public cache and time evaluation contracts beyond hierarchy/geometry inspection and the existing rigid-body path. Keep authored state separate from evaluated snapshots.
 9. [ ] **Rendering and delivery**. Extend output edits to additional nested group types, folder creation and existing passes with ownership and dependency checks. Resolve asset references to scoped document resources and verify rendered output paths.
 10. [ ] **Persistence**. Extend reopen checks to newly supported custom types and verify interrupted native saves across processes.
 

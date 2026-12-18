@@ -139,12 +139,23 @@ MOTION_WIDTH["mo_real"]=1
 ARG["mo_long"]={"type":"string","enum":["MODATA_FLAGS", "MODATA_ALT_INDEX"]}
 MOTION_WIDTH["mo_long"]=1
 ARG["material_type"]={"oneOf":[ARG["positive_int32"],{"const":"Mmaterial"}]}
-ARG["tag_type"]={"oneOf":[ARG["positive_int32"],{"enum":["Tweights","Trigidbody","Ttexture"]}]}
+ARG["tag_type"]={"oneOf":[ARG["positive_int32"],{"enum":["Tweights","Trigidbody","Ttexture","Tcaconstraint"]}]}
 ARG["node_asset_index"]={"oneOf":[ARG["asset_index"],curve_values.record(version=ARG["asset_index"])]}
 ARG["pass_layer_type"]={"type":"string","enum":["VPBUFFER_REFLECTION_LAYER","VPBUFFER_SPECULAR_LAYER"]}
 ARG["pass_type"]={"type":"string","enum":["VPBUFFER_RGBA","VPBUFFER_ALPHA","VPBUFFER_DEPTH","VPBUFFER_DIFFUSE","VPBUFFER_SPECULAR","VPBUFFER_SHADOW"]}
 ARG.update(joint_index={"type":"integer","minimum":0,"maximum":1023},point_index=INDEX,
            joint_ref={"type":"string"},weight={"type":"number","minimum":0,"maximum":1})
+ARG["graph_int64"]=PARAMETER_TYPES["int64"]
+RESULT["int64"]=PARAMETER_TYPES["int64"]
+RESULT["sdk_id"]=ARG["sdk_id"]
+ARG["field_offset"]={"type":"integer","minimum":0,"maximum":1024}
+ARG["field_count"]={"type":"integer","minimum":1,"maximum":128}
+field_row=curve_values.record(index=ARG["field_offset"],parent={"type":["integer","null"]},
+    branch={"enum":["root","child","mask"]},sibling=ARG["field_offset"],type=ARG["positive_int32"],
+    has_mask={"type":"boolean"},flags=ARG["int32"],channels=ARG["int32"],strength={"type":"number"},blending_mode=ARG["int32"],
+    linked={"type":["string","null"]},secondary_type=ARG["int32"])
+RESULT["field_page"]=curve_values.record(count=ARG["field_offset"],offset=ARG["field_offset"],flags=ARG["int32"],
+    layers={"type":"array","maxItems":128,"items":field_row})
 ARG["joint_rest"]={"type":"array","minItems":49,"maxItems":49,"items":PARAMETER_TYPES["real"]|{"minimum":-1e12,"maximum":1e12},
                    "description":"Bone global, bone inverse, joint global, joint inverse matrices, then bone length. Each matrix is offset, v1, v2, v3."}
 RESULT["joint_rest"]=ARG["joint_rest"]
@@ -159,11 +170,12 @@ for name,width,limit in (("instance_colors",3,2046),("instance_matrices",12,2040
 ARG["snapshot_count"]={"type":"integer","minimum":1,"maximum":454}
 cache_path={"type":"array","minItems":1,"maxItems":32,"items":{"type":"integer","minimum":0,"maximum":255}}
 ARG["cache_request"]={"oneOf":[ARG["snapshot_count"],curve_values.record(faces=ARG["snapshot_count"]),
-    curve_values.record(path=cache_path,faces=ARG["snapshot_count"]),curve_values.record(path=cache_path,points=ARG["snapshot_count"])]}
+    curve_values.record(path=cache_path,faces=ARG["snapshot_count"]),curve_values.record(path=cache_path,points=ARG["snapshot_count"]),curve_values.record(tree=ARG["snapshot_count"])]}
 snapshot_xyz={"type":"array","items":{"type":"number"},"maxItems":1362}
 RESULT["cache_page"]={"oneOf":[{"type":"null"},curve_values.record(frame=INDEX,fps=INDEX,count=INDEX,offset=INDEX,points=snapshot_xyz),
     curve_values.record(frame=INDEX,fps=INDEX,count=INDEX,offset=INDEX,point_count=INDEX,
-                        faces={"type":"array","items":INDEX,"maxItems":1816})]}
+                        faces={"type":"array","items":INDEX,"maxItems":1816}),
+    curve_values.record(frame=INDEX,fps=INDEX,count=INDEX,offset=INDEX,nodes={"type":"array","maxItems":454,"items":curve_values.record(index=INDEX,parent={"type":["integer","null"]},sibling=INDEX,type=ARG["positive_int32"],point_count={"type":["integer","null"]},face_count={"type":["integer","null"]})})]}
 RESULT["pla_page"]=curve_values.record(time=PARAMETER_TYPES["time"],count=INDEX,offset=INDEX,points=snapshot_xyz,
     handles={"type":"array","items":{"type":"number"},"maxItems":2724})
 RESULT["matrix"]=PARAMETER_TYPES["matrix"]
@@ -180,6 +192,8 @@ PATCH_TYPES=("int32","int64","real","time","vector","matrix","text")
 ARG["parameter_value"]={"oneOf":[PARAMETER_VALUE,curve_values.record(kind={"const":"container_edit"},value=curve_values.record(
     before=CONTAINER,indices={"type":"array","minItems":1,"maxItems":3,"items":{"type":"integer","minimum":0,"maximum":255}},
     after={"oneOf":[curve_values.record(kind={"const":k},value=PARAMETER_TYPES[k]) for k in PATCH_TYPES]}))]}
+ARG["parameter_value"]["oneOf"].append(curve_values.record(kind={"const":"constraint_link_edit"},
+    value=curve_values.record(before=ARG["element_or_null"],after=ARG["element_or_null"])))
 EDITOR_CAMERA=0x1fffffff
 ARG["take_target"]=ARG["element_or_null"]
 RESULT["take_info"]={"oneOf":[{"type":"null"},curve_values.record(index=ARG["take_index"],
@@ -202,6 +216,7 @@ class ExternalSession:
             if row["receiver"]=="tag":receiver={"type":"string","pattern":"^"+self.namespace+r":t[0-9]{9}$"}
             if row["receiver"] in ("shader","track"):receiver={"type":"string","pattern":"^"+self.namespace+(":s" if row["receiver"]=="shader" else ":a")+r"[0-9]{9}$"}
             if row["method"] in ("get_type","description_at","parameter_get"):receiver={"type":"string","pattern":"^"+self.namespace+r":(e[1-9][0-9]{0,3}|[tsa][0-9]{9})$"}
+            if row["method"]=="parameter_set":receiver={"type":"string","pattern":"^"+self.namespace+r":(e[1-9][0-9]{0,3}|t[0-9]{9})$"}
             if row["receiver"]=="render":receiver={"type":"string","pattern":"^"+self.namespace+r":r[0-9]{9}$"}
             if row["method"] in ("description_at","parameter_get","parameter_set"):
                 receiver={"oneOf":[receiver,{"type":"string","pattern":"^"+self.namespace+r":r[0-9]{9}$"}]}
@@ -247,7 +262,7 @@ class ExternalSession:
                 row["execution_constraint"]="Pass a complete key from track_curve and its edited copy at the same time. Reacquire the track after each edit."
                 row["result_projection"]="Verified before and after keys. Reverse their order to undo on a fresh track lease."
             if row["method"] in ("cache_points","deform_cache_points"):
-                row["result_projection"]="Evaluated local geometry. Supply offset and point count, or {faces: count}. For descendants use {path: [child indices], points: count} or replace points with faces. Null if the root is absent."
+                row["result_projection"]="Evaluated local geometry. Supply offset and point count, or {faces: count}. For descendants use {path: [child indices], points: count} or replace points with faces. Use {tree: count} to discover root and descendants by parent ordinal and child index. Null if the root is absent."
             if row["method"]=="pla_slice":
                 row["result_projection"]="Key index, point offset and maximum count. Returns exact time, total points, XYZ triples and optional left/right handle pairs."
             if row["method"].startswith("instance_") and row["method"].endswith("_slice"):
@@ -259,7 +274,7 @@ class ExternalSession:
                 row["result_projection"]="Native key value read back at the exact document frame"
             if row["method"]=="description_at":row["result_projection"]="Visible supported path and label by index or ident:RESOURCE_NAME. Use {identifier_at: index} for the SDK identifier instead of the label. Use {metadata: path} for live dtype, unit and animation IDs, enabled/editable flags, exclusive bounds, slider limits, numeric defaults, step and cycle IDs. Use {offset,count} for visible rows or add choices: path and optional group indices for cycle labels, SDK help symbols, native type IDs and typed integer, real, vector, matrix, filename or time payloads. Follow next_offset until null before editing. Null for absent properties."
             if row["method"]=="parameter_get":row["result_projection"]="copied typed GeData value from the visible path, including ordered container entries with duplicate IDs"
-            if row["method"]=="parameter_set":row["verification_scope"]="native enabling check, exact declared/runtime type, post-write readback and reopened value. For container_edit supply before (the complete container value), indices (zero-based entry path) and after (same-type scalar)"
+            if row["method"]=="parameter_set":row["verification_scope"]="native enabling check, exact declared/runtime type, post-write readback and reopened value. For container_edit supply before (the complete container value), indices (zero-based entry path) and after (same-type scalar). On an attached constraint tag, use constraint_link_edit with exact before/after scoped object IDs or null."
             if row["method"]=="graph_node_asset_at":row["result_projection"]="Pass an ordinal for the asset ID or {version: ordinal} for its version. Null at end."
             if row["method"] in ("set_instance_matrices","set_instance_colors"):
                 row["execution_constraint"]="Pass the complete current and replacement flat arrays. Resize only uncolored instances. RGB in [0,1]. Max 170 matrices or 682 colors."
@@ -271,6 +286,7 @@ class ExternalSession:
             if row["method"]=="set_material_channel":row["execution_constraint"]="Supply a standard material channel, current enabled state and new state."
             if row["method"]=="set_texture_material":row["execution_constraint"]="Supply current and replacement material leases, or null for an unassigned slot. Reacquire the texture tag after assignment."
             if row["method"]=="set_joint_weight":row["execution_constraint"]="Supply joint ordinal, point index, prior weight and new weight. Reacquire tag leases after changes."
+            if row["method"]=="field_layers":row["result_projection"]="Depth-first field layer page by visible FieldList description path, with separate child and mask branches, native layer/channel flags, strength, blend mode and scoped links. No borrowed layer pointers."
             if row["method"]=="joint_rest_state":row["result_projection"]="49 scalars: bone global and inverse matrices, joint global and inverse matrices, bone length. Matrix order offset,v1,v2,v3."
             if row["method"]=="set_joint_rest_state":row["execution_constraint"]="Joint ordinal, exact joint object identity, observed 49 scalars and replacement. Both inverse pairs must compose to identity. Reacquire tag lease after writing."
             if row["method"]=="set_weight_geometry_matrix":row["execution_constraint"]="Pass the observed bind geometry matrix and an invertible replacement; all joint states and weights stay unchanged."
@@ -282,7 +298,7 @@ class ExternalSession:
             if row["method"]=="graph_add_child":row["execution_constraint"]="supported asset ID, explicit child ID, null for empty native DataDictionary; all prior graph leases expire"
             if row["method"]=="graph_connection_at":row["result_projection"]="Connected port by direction and zero-based native callback index, including implicit connections. Null at end."
             if row["method"]=="graph_child_at":row["result_projection"]="zero-based child selected by native callback; null at end"
-            if row["method"] in ("graph_set_bool","graph_set_int32","graph_set_string","graph_set_vector","graph_set_color","graph_set_matrix","graph_set_real","graph_disconnect","graph_connect","graph_add_child","graph_remove","graph_group"):row["transaction"]="native begin/commit; readback; leases expire"
+            if row["method"] in ("graph_set_id","graph_set_int64","graph_set_bool","graph_set_int32","graph_set_string","graph_set_vector","graph_set_color","graph_set_matrix","graph_set_real","graph_disconnect","graph_connect","graph_add_child","graph_remove","graph_group"):row["transaction"]="native begin/commit; readback; leases expire"
             if row["method"]=="graph_group":row["execution_constraint"]="selected live sibling nodes at any editable depth; journaled crossing wires require separate route verification"
             if row["method"]=="graph_remove":row["execution_constraint"]="editable nested node; subtree and affected journal entries removed; root is protected"
             if row["method"]=="graph_disconnect":row["execution_constraint"]="Supply the input port on this graph. Only the exact value wire is removed. All other peer connections must remain intact."
@@ -361,7 +377,7 @@ class ExternalSession:
                 if 0x80000000<n<=0xffffffff:return n
         elif re.fullmatch(self.namespace+r":t[0-9]{9}",value):
             n=int(value.split(":t")[1])
-            if (row["receiver"]=="tag" or row.get("method") in TAG_ARRAYS or row.get("method") in TRACK_PARENTS or row.get("method") in ("get_type","description_at","parameter_get")) and 0x20000000<n<0x30000000:return n
+            if (row["receiver"]=="tag" or row.get("method") in TAG_ARRAYS or row.get("method") in TRACK_PARENTS or row.get("method") in ("get_type","description_at","parameter_get","parameter_set")) and 0x20000000<n<0x30000000:return n
         elif re.fullmatch(self.namespace+r":[sa][0-9]{9}",value):
             prefix=value[len(self.namespace)+1];n=int(value[len(self.namespace)+2:])
             family="shader" if prefix=="s" else "track"
@@ -436,12 +452,12 @@ class ExternalSession:
             if len(values)==3 and (type(values[0]) is not int or not 0<=values[0]<curve_values.MAX_KEYS):raise ValueError("key index")
             offset,count=values[-2:]
             if row["result_type"]=="cache_page" and type(count) is dict:
-                if count.keys() not in ({"faces"},{"path","faces"},{"path","points"}):raise ValueError("cache request")
+                if count.keys() not in ({"faces"},{"path","faces"},{"path","points"},{"tree"}):raise ValueError("cache request")
                 if "path" in count:
                     path=count["path"]
                     if type(path) is not list or not 1<=len(path)<=32 or any(type(i) is not int or not 0<=i<=255 for i in path):
                         raise ValueError("cache child indices")
-                count=count.get("faces",count.get("points"))
+                count=count.get("faces",count.get("points",count.get("tree")))
             if type(offset) is not int or not 0<=offset<=MAX_INDEX or type(count) is not int or not 1<=count<=454:
                 raise ValueError("snapshot bounds")
             return ident,args
@@ -462,6 +478,7 @@ class ExternalSession:
         for k,v in zip(row["arguments"],values):
             if k=="description_message":valid=type(v) is str and v=="MSG_DESCRIPTION_COMMAND"
             elif k=="text":text_bytes(v);valid=True
+            elif k=="graph_int64":valid=self.valid_parameter({"kind":"int64","value":v})
             elif k=="sdk_id":valid=type(v) is str and len(v)<=94 and re.fullmatch(r"[A-Za-z0-9._@-]+",v) is not None
             elif k=="node_asset_index":
                 index=v["version"] if type(v) is dict and v.keys()=={"version"} else v
@@ -482,6 +499,7 @@ class ExternalSession:
             elif k in ("pass_type","pass_layer_type"):valid=type(v) is str and v in ARG[k]["enum"]
             elif k=="joint_ref":self.receiver({"receiver":"object"},v);valid=True
             elif k in ("joint_index","point_index"):valid=type(v) is int and 0<=v<=(1023 if k=="joint_index" else MAX_INDEX)
+            elif k in ("field_offset","field_count"):valid=type(v) is int and ARG[k]["minimum"]<=v<=ARG[k]["maximum"]
             elif k=="joint_map_count":valid=type(v) is int and 1<=v<=4096
             elif k=="joint_rest":valid=type(v) is list and len(v)==49 and all(type(x) in (int,float) and -1e12<=x<=1e12 for x in v)
             elif k=="joint_maps":
@@ -503,7 +521,7 @@ class ExternalSession:
             elif k=="instance_index":valid=type(v) is int and 0<=v<174762
             elif k=="channel":valid=v in ARG["channel"]["enum"]
             elif k=="material_type":valid=(type(v) is int and 1<=v<2**31) or v=="Mmaterial"
-            elif k=="tag_type":valid=(type(v) is int and 1<=v<2**31) or v in ("Tweights","Trigidbody","Ttexture")
+            elif k=="tag_type":valid=(type(v) is int and 1<=v<2**31) or v in ("Tweights","Trigidbody","Ttexture","Tcaconstraint")
             elif k=="positive_int32":valid=type(v) is int and 1<=v<2**31
             elif k=="detached_ref":self.detached(v);valid=True
             elif k=="take_target":
@@ -527,6 +545,17 @@ class ExternalSession:
             elif k=="none_flags":valid=type(v) is int and v==0
             elif k=="desc_path":valid=type(v) is str and len(v)<=94 and re.fullmatch(PATH,v) is not None
             elif k=="parameter_value":
+                if type(v) is dict and v.get("kind")=="constraint_link_edit":
+                    if row["method"]!="parameter_set" or not args["receiver_id"].startswith(self.namespace+":t") or v.keys()!={"kind","value"}:
+                        raise ValueError("constraint target edit requires a tag lease")
+                    edit=v["value"]
+                    if type(edit) is not dict or edit.keys()!={"before","after"} or edit["before"]==edit["after"]:
+                        raise ValueError("constraint target prior and replacement")
+                    for link in edit.values():
+                        if link is not None:self.receiver({"receiver":"object"},link)
+                    continue
+                if row["method"]=="parameter_set" and args["receiver_id"].startswith(self.namespace+":t"):
+                    raise ValueError("tag writes require a guarded constraint target edit")
                 if type(v) is dict and v.get("kind")=="container_edit":
                     self.container_patch(v)
                     continue
@@ -683,7 +712,7 @@ class ExternalSession:
 
     def encode_scoped_parameter(self,item):
         k,v=item["kind"],item["value"]
-        if k=="container_edit":return item
+        if k in ("container_edit","constraint_link_edit"):return item
         if k=="flagged_links":
             return FlaggedLinksArgument(v["flag_count"],v["default_flags"],
                 tuple((self.receiver({"receiver":"object"},x["receiver_id"]),x["flags"]) for x in v["items"]))
@@ -703,12 +732,15 @@ class ExternalSession:
     def invoke(self,ident,args):
         ident,args=self.prepare(ident,args);row=self.rows[ident]
         values=[self.encode_scoped_parameter(v) if k=="parameter_value" else float(v) if k in ("seconds","real") else ResourceArgument(self.receiver({"receiver":"graph_node"},v)) if k=="graph_ref" else ResourceArrayArgument(tuple(self.receiver({"receiver":"graph_node"},x) for x in v)) if k=="graph_array" else ResourceArgument(self.detached(v)) if k=="detached_ref" else ResourceArgument(self.receiver({"receiver":"element"},v)) if k=="element_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"tag"},v)) if k=="tag_or_null" and v is not None else ResourceArgument(self.receiver({"receiver":"shader"},v)) if k in ("shader_or_null","shader_ref") and v is not None else v for k,v in zip(row["arguments"],args["arguments"])]
+        if row["method"]=="graph_set_int64":values=[Int64Argument(int(values[0]))]
         if row["method"]=="graph_node_asset_at" and type(values[0]) is dict:
             values=[values[0]["version"],True]
         if row["result_type"]=="cache_page" and type(values[1]) is dict:
             page=values[1]
-            values=[values[0],page.get("faces",page.get("points")),"faces" in page]
-            if "path" in page:values.append(IndexBufferArgument(tuple(page["path"])))
+            if "tree" in page:values=[values[0],page["tree"],2]
+            else:
+                values=[values[0],page.get("faces",page.get("points")),"faces" in page]
+                if "path" in page:values.append(IndexBufferArgument(tuple(page["path"])))
         if row["method"] in ("add_joint","remove_joint"):
             values=[ResourceArgument(self.receiver({"receiver":"object"},values[0]))]
         if row["method"] in ("set_camera_focus","set_camera_zoom","set_camera_aperture"):
@@ -731,6 +763,10 @@ class ExternalSession:
             values=[len(values[0]),RealBufferArgument(tuple(map(float,values[0]+values[1])))]
         if row["method"]=="set_instance_matrix":
             values=[values[0],RealBufferArgument(tuple(map(float,values[1]+values[2])))]
+        if row["method"]=="parameter_set" and args["arguments"][1]["kind"]=="constraint_link_edit":
+            edit=values[1]["value"]
+            link=lambda x:None if x is None else ResourceArgument(self.receiver({"receiver":"object"},x))
+            values=[values[0],link(edit["before"]),values[2],link(edit["after"])]
         if row["method"]=="parameter_set" and args["arguments"][1]["kind"]=="container_edit":
             item=values[1]
             values[1]=self.encode_parameter(item["value"]["after"])
@@ -801,8 +837,33 @@ class ExternalSession:
             else:raise RuntimeError("native modeling description shape")
         elif codec in ("cache_page","pla_page"):
             if codec=="pla_page":value=curve_values.snapshot_page(result,*values[-2:],True)
+            elif len(values)>2 and type(values[2]) is int and values[2]==2:value=curve_values.cache_tree_page(result,*values[:2])
             elif len(values)>2 and values[2]:value=curve_values.face_page(result,*values[:2])
             else:value=curve_values.snapshot_page(result,*values[:2],False)
+        elif codec=="int64":
+            if len(result)!=1 or type(result[0]) is not Int64Argument or not -2**63<=result[0].value<2**63:raise RuntimeError("invalid graph int64")
+            value=str(result[0].value)
+        elif codec=="sdk_id":
+            if len(result)!=1 or type(result[0]) is not str or len(result[0])>94 or re.fullmatch(r"[A-Za-z0-9._@-]+",result[0]) is None:raise RuntimeError("invalid graph identifier")
+            value=result[0]
+        elif codec=="field_page":
+            if len(result)!=1 or type(result[0]) is not RealBufferArgument:raise RuntimeError("field page receipt")
+            raw=result[0].values
+            if len(raw)<3 or any(type(x) is not float or not math.isfinite(x) for x in raw):raise RuntimeError("field page values")
+            total,offset,flags=raw[:3]
+            if not all(x.is_integer() for x in (total,offset,flags)) or not values[1]==offset<=total<=1024 or not -2**31<=flags<2**31 or len(raw)!=3+11*min(values[2],int(total-offset)):
+                raise RuntimeError("field page header")
+            layers=[]
+            for i in range((len(raw)-3)//11):
+                parent,branch,sibling,kind,mask,flags1,channels,strength,blend,target,secondary=raw[3+11*i:14+11*i]
+                index=int(offset)+i
+                if (not all(x.is_integer() and -2**31<=x<2**31 for x in (parent,branch,sibling,kind,mask,flags1,channels,blend,target,secondary)) or
+                    not -1<=parent<index or branch not in (0,1,2) or (parent==-1)!=(branch==0) or not 0<=sibling<1024 or kind<=0 or mask not in (0,1) or not 0<=target<=9999):
+                    raise RuntimeError("field layer identity")
+                layers.append(dict(index=index,parent=None if parent==-1 else int(parent),branch=("root","child","mask")[int(branch)],
+                    sibling=int(sibling),type=int(kind),has_mask=bool(mask),flags=int(flags1),channels=int(channels),strength=strength,
+                    blending_mode=int(blend),linked=self.namespace+":e"+str(int(target)) if target else None,secondary_type=int(secondary)))
+            value=dict(count=int(total),offset=int(offset),flags=int(flags),layers=layers)
         elif codec in ("joint_rest","joint_map"):
             length=49 if codec=="joint_rest" else values[1]
             lo,hi=(-1e12,1e12) if codec=="joint_rest" else (0.,1.)
