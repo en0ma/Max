@@ -18,6 +18,8 @@ EXTRA={
     "invert_hidden":"MCOMMAND_HIDEINVERT",
     "reveal":"MCOMMAND_UNHIDE",
 
+    "point_ring":"MCOMMAND_SELECTADJACENT",
+    "mirror_points":"MCOMMAND_MIRRORSELECTION",
     "to_points":"MCOMMAND_SELECTPOLYTOPOINT",
     "convert_faces":"MCOMMAND_CONVERTSELECTION",
     "to_faces":"MCOMMAND_SELECTPOINTTOPOLY",

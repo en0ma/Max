@@ -51,6 +51,8 @@ def cases():
     yield "isolate","MCOMMAND_HIDEUNSELECTED","polygon",[4],{}
     yield "invert_hidden","MCOMMAND_HIDEINVERT","polygon",[],{}
     yield "reveal","MCOMMAND_UNHIDE","polygon",[],{}
+    yield "point_ring","MCOMMAND_SELECTADJACENT","point",[5],{}
+    yield "mirror_points","MCOMMAND_MIRRORSELECTION","point",[4],dict(MDATA_MIRRORSELECTION_TOLERANCE=.01,MDATA_MIRRORSELECTION_PLANE=0)
     yield "to_points","MCOMMAND_SELECTPOLYTOPOINT","polygon",[4],{}
     yield "convert_faces","MCOMMAND_CONVERTSELECTION","point",[5,6,9,10],{}
     yield "to_faces","MCOMMAND_SELECTPOINTTOPOLY","point",[5,6,9,10],{}
@@ -95,6 +97,7 @@ def grid():
 
 def operands(label):
     points,faces=grid()
+    if label=="mirror_points":points[::3]=[x-150 for x in points[::3]]
     if label=="align":faces[16:20]=reversed(faces[16:20])
     if label=="mixed":
         points=[0.,0.,0.,100.,0.,0.,50.,100.,0.,0.,0.,100.,100.,0.,100.,100.,100.,100.,0.,100.,100.]
@@ -127,6 +130,7 @@ def snapshot(call,item,label):
             "groups":value(call,"mesh_group_slice",item,0,f)}
     if label in ("automatic","pack","unwrap","relax","tagged seam","projection","uv join","uv split"):
         result["uv"]=value(call,"mesh_uv_slice",item,0,f)
+    if label in ("point_ring","mirror_points"):result["selected"]=value(call,"mesh_selection_slice",item,"point",0,128)
     if label in ("select all","clear"):result["selected"]=value(call,"mesh_selection_slice",item,"polygon",0,128)
     if label in ("hide","isolate","invert_hidden","reveal"):
         result["hidden"]=value(call,"mesh_selection_slice",item,"hidden_polygon",0,128)
@@ -171,6 +175,8 @@ def verify_case(label,before,after):
         return
     pts,faces=after["points"],after["faces"]
     checks={
+        "point_ring":after.get("selected",{}).get("indices")==[1,4,5,6,9] and pts==p and faces==f,
+        "mirror_points":after.get("selected",{}).get("indices")==[7] and pts==p and faces==f,
         "to_points":after.get("selected",{}).get("indices")==[5,6,9,10] and pts==p and faces==f,
         "convert_faces":after.get("selected",{}).get("indices")==[4] and pts==p and faces==f,
         "to_faces":after.get("selected",{}).get("indices")==[4] and pts==p and faces==f,
@@ -259,6 +265,8 @@ def run_cases(call,doc):
             command(mesh,"MCOMMAND_AUTOMATICUV",MDATA_AUTOMATICUV_SPACING=0.02,MDATA_AUTOMATICUV_SPACINGASPECT=1.)
         result=command(mesh,symbol,mode,indices,**options)
         if label in ("split","join"):mesh=insert(result)
+        elif label in ("point_ring","mirror_points"):
+            if result!=([7] if label=="mirror_points" else [1,4,5,6,9]):raise RuntimeError("point selection differs")
         elif label=="select_phong":
             if result!=[6]:raise RuntimeError("wrong Phong edge")
         elif label in ("to_points","to_faces","convert_faces"):

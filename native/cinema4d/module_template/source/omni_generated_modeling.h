@@ -2,7 +2,7 @@
 // Generated from capability_registry/modeling_commands.py.
 namespace omni::external::modeling {
 enum class SettingKind { boolean, integer, real, choice, vector, profile };
-enum class Post { triangles, growth, non_growth, selection_all, selection_none, selection_inverse, shrink, detached_polygon, weld, point_growth, ngon_merge, bridge, selection_path, selection_grow, selection_shrink, selection_connected, selection_convert, spline_order, phong, selection_phong, visibility, disconnect, reverse_normals, align_normals, uv, mirror, ngon_remove, ngon_create };
+enum class Post { triangles, growth, non_growth, selection_all, selection_none, selection_inverse, shrink, detached_polygon, weld, point_growth, ngon_merge, bridge, selection_path, selection_grow, selection_shrink, selection_connected, selection_convert, selection_neighbors, spline_order, phong, selection_phong, visibility, disconnect, reverse_normals, align_normals, uv, mirror, ngon_remove, ngon_create };
 struct Setting { Int32 id; SettingKind kind; double lo; double hi; std::array<Int32,4> choices{}; };
 struct Command { std::string_view name; Int32 id; bool all; bool polygon; bool point; bool edge; bool ngon; Post post; std::size_t count; std::array<Setting,24> settings; };
 inline constexpr Command commands[]={
@@ -49,6 +49,8 @@ inline constexpr Command commands[]={
     {"MCOMMAND_HIDEUNSELECTED", MCOMMAND_HIDEUNSELECTED, false, true, true, false, false, Post::visibility, 0, {{}}},
     {"MCOMMAND_HIDEINVERT", MCOMMAND_HIDEINVERT, false, true, true, false, false, Post::visibility, 0, {{}}},
     {"MCOMMAND_UNHIDE", MCOMMAND_UNHIDE, false, true, true, false, false, Post::visibility, 0, {{}}},
+    {"MCOMMAND_SELECTADJACENT", MCOMMAND_SELECTADJACENT, false, false, true, false, false, Post::selection_neighbors, 0, {{}}},
+    {"MCOMMAND_MIRRORSELECTION", MCOMMAND_MIRRORSELECTION, false, false, true, false, false, Post::selection_neighbors, 2, {{{MDATA_MIRRORSELECTION_TOLERANCE, SettingKind::real, 1e-06, 100}, {MDATA_MIRRORSELECTION_PLANE, SettingKind::integer, 0, 2}}}},
     {"MCOMMAND_SELECTCONNECTED", MCOMMAND_SELECTCONNECTED, false, true, true, true, false, Post::selection_connected, 0, {{}}},
     {"MCOMMAND_DISCONNECT", MCOMMAND_DISCONNECT, false, true, false, false, false, Post::disconnect, 1, {{{MDATA_DISCONNECT_PRESERVEGROUPS, SettingKind::boolean, 0, 1}}}},
     {"MCOMMAND_ALIGNNORMALS", MCOMMAND_ALIGNNORMALS, true, false, false, false, false, Post::align_normals, 1, {{{MDATA_ALIGNNORMALS_USERNORMALS, SettingKind::boolean, 0, 0}}}},

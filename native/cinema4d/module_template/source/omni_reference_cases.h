@@ -135,6 +135,16 @@ inline bool configure(const std::string& label,Int32& id,ModelingCommandData& da
         data.mode=MODELINGCOMMANDMODE::POLYGONSELECTION;
         return true;
     }
+    if(label=="point_ring"){
+        id=MCOMMAND_SELECTADJACENT;data.mode=MODELINGCOMMANDMODE::POINTSELECTION;
+        return seed(data,{5});
+    }
+    if(label=="mirror_points"){
+        id=MCOMMAND_MIRRORSELECTION;data.mode=MODELINGCOMMANDMODE::POINTSELECTION;
+        bc.SetInt32(MDATA_MIRRORSELECTION_MODE,0);bc.SetInt32(MDATA_MIRRORSELECTION_SPACE,0);
+        bc.SetInt32(MDATA_MIRRORSELECTION_PLANE,0);bc.SetFloat(MDATA_MIRRORSELECTION_TOLERANCE,0.01);
+        return seed(data,{4});
+    }
     if(label=="to_points"){
         id=MCOMMAND_SELECTPOLYTOPOINT;
         data.mode=MODELINGCOMMANDMODE::POLYGONSELECTION;

@@ -694,7 +694,8 @@ public:
         const bool visibility=command->post==Post::visibility;
         const bool global_visibility=command->id==MCOMMAND_HIDEINVERT||command->id==MCOMMAND_UNHIDE;
         std::vector<Int32> hidden_result,prior_selection;
-        const bool selection_only=phong||from_phong||visibility||convert||whole||path_selection||command->post==Post::selection_inverse||
+        const bool neighbors=command->post==Post::selection_neighbors;
+        const bool selection_only=neighbors||phong||from_phong||visibility||convert||whole||path_selection||command->post==Post::selection_inverse||
             command->post==Post::selection_grow||command->post==Post::selection_shrink||command->post==Post::selection_connected;
         const bool face_edit=command->post==Post::disconnect||command->post==Post::reverse_normals;
         const bool uv=command->post==Post::uv;
@@ -746,6 +747,18 @@ public:
         BaseContainer options;
         if(!target&&!project&&!create&&(!settings(*command,std::get<native_call::RealBuffer>(r.arguments[3]),options)||
            !resolved_settings(*command)))return Status::invalid_arguments;
+        if(neighbors){
+            if(mode!=2||mesh->GetNgonCount())return Status::invalid_arguments;
+            if(command->id==MCOMMAND_SELECTADJACENT){
+                if(!point_ring(mesh->GetPolygonR(),face_count,mesh->GetPointCount(),indices,converted))return Status::invalid_arguments;
+            }else{
+                options.SetInt32(MDATA_MIRRORSELECTION_MODE,0);
+                options.SetInt32(MDATA_MIRRORSELECTION_SPACE,0);
+                if(!reflected_points(mesh->GetPointR(),mesh->GetPointCount(),indices,
+                    options.GetInt32(MDATA_MIRRORSELECTION_PLANE),options.GetFloat(MDATA_MIRRORSELECTION_TOLERANCE),converted))
+                    return Status::invalid_arguments;
+            }
+        }
         if(command->id==MCOMMAND_CONVERTSELECTION){
             // Point to polygon, with complete face membership required.
             options.SetInt32(MDATA_CONVERTSELECTION_LEFT,0);
@@ -939,6 +952,8 @@ public:
                         if(!std::includes(prior_selection.begin(),prior_selection.end(),actual_selection.begin(),actual_selection.end()))return false;
                         for(auto i:prior_selection)if(!std::binary_search(actual_selection.begin(),actual_selection.end(),i)&&
                             !std::binary_search(hidden_result.begin(),hidden_result.end(),i))return false;
+                    }else if(neighbors){
+                        if(!current_indices(mesh,2,selected_result)||selected_result!=converted)return false;
                     }else if(convert){
                         std::vector<std::int32_t> source;
                         auto sorted=indices;
