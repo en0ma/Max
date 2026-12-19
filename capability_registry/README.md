@@ -2,7 +2,7 @@
 
 Run from the repository root against the output directory of one trusted native lab run:
 
-    python -m unittest discover -s capability_registry -v
+    python -m unittest discover -s tests/capability_registry -t . -v
     python -m capability_registry.registry --run-dir . --out capability-report
 
 The registry combines reviewed typed binding details, expected PE exports and link

@@ -29,7 +29,13 @@ def ident(value):
         raise ValueError("invalid native identifier")
     return value
 def signature(cls,method,ret,args):
-    return f"{ident(cls)}::{ident(method)}({','.join(args)}) const -> {ident(ret)}"
+    # Const borrowed pointer/reference results retain their exact type identity.
+    # Runtime requires an explicit ownership or immediate-copy codec.
+    if isinstance(ret,str) and re.fullmatch(r"const [A-Za-z_][A-Za-z0-9_]*[&*]",ret):
+        result=ret
+    else:
+        result=ident(ret)
+    return f"{ident(cls)}::{ident(method)}({','.join(args)}) const -> {result}"
 def key_for(sig):
     return "ob:"+digest(sig.encode())[:32]
 def read_source(root,name,hashes):
@@ -105,8 +111,8 @@ def build(root,contracts):
             observed=trial["schema"]
             if observed["id"]!=desc["id"] or observed["native_signature"]!=desc["native_signature"]:
                 raise ValueError("parameter schema identity mismatch")
-            sig=signature(row["class"],row["method"],row["return"],row["args"])
-            merge_route(entries,sig,"automatic_parameterized",
+            sig=desc["native_signature"]
+            merge_route(entries,sig,"automatic_mutation_candidate" if desc["effect"]=="write" else "automatic_parameterized",
                 "object_compiled" if observed["evidence"]=="compiled_object_only" else "discovered",
                 desc["id"],observed["evidence"])
     for source in SOURCES:
@@ -129,12 +135,78 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("--run-dir",type=Path,required=True)
     p.add_argument("--out",type=Path,required=True)
+    p.add_argument("--syntax-index",type=Path,help="Private syntax index from the same SDK run")
+    p.add_argument("--archive",type=Path,help="Exact SDK archive for full supported-signature schema synthesis")
+    p.add_argument("--batch-evidence",type=Path,help="Compile-only batch evidence from the same SDK build")
+    p.add_argument("--discovery-link-evidence",type=Path,help="Independent export evidence from a disposable discovery build")
     a=p.parse_args()
     from binding_codegen.typed import CONTRACTS
     registry,summary=build(a.run_dir,CONTRACTS)
+    if a.archive is not None:
+        from capability_registry.binding_discovery import candidates,merge
+        with a.archive.open("rb") as source:
+            archive_hash=hashlib.file_digest(source,"sha256").hexdigest()
+        if registry["sdk_archive_sha256"] not in (None,archive_hash):
+            raise ValueError("SDK archive fingerprint mismatch")
+        proposals,excluded=candidates(a.archive)
+        merge(registry,proposals)
+        registry["sdk_archive_sha256"]=archive_hash
+        registry["input_sha256"]["binding-discovery.sdk_archive"]=archive_hash
+        if a.batch_evidence is not None:
+            from capability_registry.binding_discovery import merge_batch_evidence
+            raw=a.batch_evidence.read_bytes()
+            evidence=json.loads(raw.decode("utf-8-sig"))
+            merge_batch_evidence(registry,evidence)
+            registry["input_sha256"]["native-batch-evidence.private.json"]=digest(raw)
+            summary["native_batch_compilation"]=evidence["report"]
+        if a.discovery_link_evidence is not None:
+            if a.batch_evidence is None:raise ValueError("link evidence requires batch evidence")
+            from capability_registry.binding_discovery import merge_link_evidence
+            raw=a.discovery_link_evidence.read_bytes()
+            evidence=json.loads(raw.decode("utf-8-sig"))
+            merge_link_evidence(registry,evidence)
+            registry["input_sha256"]["native-link-evidence.private.json"]=digest(raw)
+            summary["native_discovery_link"]=evidence["report"]
+        rows=registry["capabilities"]
+        summary.update(unique_signature_candidates=len(rows),best_evidence_counts=dict(Counter(r["best_evidence"] for r in rows)),
+            routes=sum(len(r["routes"]) for r in rows),sdk_archive_sha256=archive_hash,
+            generated_binding_schemas=len(proposals),binding_discovery_exclusions=excluded)
+    elif a.batch_evidence is not None or a.discovery_link_evidence is not None:
+        raise ValueError("batch evidence requires exact SDK archive")
     a.out.mkdir(parents=True,exist_ok=True)
+    from capability_registry.genome import build_genome
+    from capability_registry.scene_catalog import contracts as scene_contracts
+    index=a.syntax_index or a.run_dir/"syntax-report/syntax-index.private.json"
+    syntax=[]
+    if index.is_file():
+        raw=index.read_bytes()
+        syntax=json.loads(raw.decode("utf-8-sig"))
+        if not isinstance(syntax,list): raise ValueError("invalid syntax index")
+        registry["input_sha256"]["syntax-index.private.json"]=digest(raw)
+    compiler=None
+    compiler_report=a.run_dir/"sdk-report/sdk-compiler-report.json"
+    compiler_index=a.run_dir/"sdk-report/compiler-semantics.private.json"
+    if compiler_report.is_file() and compiler_index.is_file():
+        report_raw=compiler_report.read_bytes()
+        report=json.loads(report_raw.decode("utf-8-sig"))
+        raw=compiler_index.read_bytes()
+        if report.get("semantic_status")=="parsed_selected_classes" and report.get("semantic_sha256")==digest(raw):
+            compiler=json.loads(raw.decode("utf-8"))
+            registry["input_sha256"]["sdk-report/sdk-compiler-report.json"]=digest(report_raw)
+            registry["input_sha256"]["sdk-report/compiler-semantics.private.json"]=digest(raw)
+        else:
+            registry["warnings"].append("compiler_semantics_missing_or_invalid")
+    genome=build_genome(registry,scene_contracts(),syntax,compiler)
+    sdk_graph=genome["sdk_semantics"]
+    resolved=genome["compiler_semantics"]
+    summary["compiler_semantics"]={"status":resolved["status"],"types":len(resolved["types"]),
+        "methods":len(resolved["methods"]),"signature_matches":sum(e["kind"]=="compiler_signature_match" for e in resolved["relationships"])}
+    summary["semantic_counts"]={"types":len(sdk_graph["types"]),"declarations":len(sdk_graph["declarations"]),
+                                "type_relationships":len(sdk_graph["relationships"]),
+                                "lexical_signature_matches":sum(e["kind"]=="lexical_signature_match" for e in genome["relationships"])}
     (a.out/"capability-registry.private.json").write_text(json.dumps(registry,indent=2),encoding="utf-8")
     (a.out/"capability-summary.json").write_text(json.dumps(summary,indent=2),encoding="utf-8")
+    (a.out/"application-genome.private.json").write_text(json.dumps(genome,indent=2),encoding="utf-8")
     print(json.dumps(summary,indent=2))
 if __name__=="__main__":
     main()

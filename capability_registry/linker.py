@@ -31,6 +31,7 @@ class Route:
     enabled: bool=False
     # Explicitly reviewed equivalent implementation, not inferred from names.
     equivalence_review: str=""
+    acceptance_only: bool=False
 
 @dataclass(frozen=True)
 class Context:
@@ -60,7 +61,8 @@ def valid_route(r):
         all(isinstance(x,str) and x for x in r.required_context|r.required_permissions))
 
 class Linker:
-    def __init__(self,inventory,reviewed_routes=()):
+    def __init__(self,inventory,reviewed_routes=(),*,acceptance_mode=False):
+        self.acceptance_mode=acceptance_mode is True
         self.capabilities={}
         for item in inventory.get("capabilities",[]):
             key=item["id"]
@@ -87,15 +89,22 @@ class Linker:
         rejected=[]
         for r in self.routes.get(capability,()):
             reason=None
-            if not r.enabled or not r.runtime_verified or not r.verification_id or not r.review_id:
+            # Acceptance contracts are isolated from production routes. They
+            # may be exercised to obtain evidence, never marked verified in advance.
+            if r.acceptance_only:
+                if not self.acceptance_mode or r.enabled or r.runtime_verified or r.verification_id or not r.review_id or "isolated_scene_lab" not in context.available_context:
+                    reason="acceptance_scope_required"
+            elif self.acceptance_mode or not r.enabled or not r.runtime_verified or not r.verification_id or not r.review_id:
                 reason="missing_runtime_review"
+            if reason is not None:
+                pass
             elif r.sdk_hash.lower()!=context.sdk_hash.lower() or r.host_build!=context.host_build or r.binary_hash.lower()!=context.binary_hash.lower():
                 reason="host_identity_mismatch"
             elif r.effect!=requested_effect:
                 reason="effect_mismatch"
             elif r.strategy not in allowed_strategies:
                 reason="strategy_excluded"
-            elif r.strategy!="generated_cpp" and not r.equivalence_review:
+            elif r.strategy!="generated_cpp" and not r.equivalence_review and not r.acceptance_only:
                 reason="missing_equivalence_review"
             elif not r.required_context<=context.available_context:
                 reason="missing_context"

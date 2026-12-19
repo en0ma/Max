@@ -1,11 +1,15 @@
 name: Local Cinema 4D build entrypoint
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'scripts/build-and-test-cinema4d.ps1'
-      - '.github/workflows/local-cinema4d-build.yml'
   workflow_dispatch:
+    inputs:
+      force_rebuild:
+        description: Recompile the native plugin even if an exact cached binary exists
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 permissions:
   contents: read
 jobs:
@@ -13,52 +17,266 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 40
     env:
-      INSTALLER_URL: https://mx-app-blob-prod.maxon.net/mx-package-production/installer/windows/maxon/cinema4d/releases/2027.0.0/Cinema4D_2027_2027.0_Win.exe
+      INSTALLER_URL: https://mx-app-blob-prod.maxon.net/mx-package-production/installer/windows/maxon/cinema4d/releases/2027.1.1/Cinema4D_2027_2027.1.1_Win.exe
+      EXPECTED_SDK_SHA256: CB837C3F758EA1042952B084564F3583BC4A704E61942E62A8392AD2CDBF4DD5
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Download and install official Cinema 4D
+      - name: Verify portable bundle tooling
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens = $null
+          $parseErrors = $null
+          $script = Join-Path $env:GITHUB_WORKSPACE 'scripts/test-cinema4d-bundle.ps1'
+          [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$parseErrors) | Out-Null
+          if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
+          python -m unittest tests.cinema4d.test_plugin_bundle -v
+          if ($LASTEXITCODE -ne 0) { throw 'Portable bundle tests failed' }
+      - name: Fingerprint native build inputs
+        id: fingerprint
+        shell: pwsh
+        env:
+          NATIVE_INPUTS: ${{ hashFiles('native/**', 'scripts/**', 'sdk_compiler/**', 'binding_codegen/**', 'research_sdk/**', 'capability_registry/**', '.github/workflows/local-cinema4d-build.yml') }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:NATIVE_INPUTS -notmatch '^[a-f0-9]{64}$') { throw 'Missing native input hash' }
+          $image = "$env:ImageOS-$env:ImageVersion-$env:RUNNER_ARCH"
+          if (-not $env:ImageOS -or -not $env:ImageVersion) { $image = "unknown-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" }
+          $urlHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($env:INSTALLER_URL)))
+          "installer_key=c4d-installer-v2-$urlHash" >> $env:GITHUB_OUTPUT
+          "plugin_key=omni-plugin-v3-$image-$env:EXPECTED_SDK_SHA256-$env:NATIVE_INPUTS" >> $env:GITHUB_OUTPUT
+      - name: Restore official installer
+        id: installer_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/omni-installer/installer.exe
+          key: ${{ steps.fingerprint.outputs.installer_key }}
+      - name: Restore compiled OmniBridge plugin
+        id: plugin_cache
+        if: inputs.force_rebuild != true
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/omni-plugin-cache
+          key: ${{ steps.fingerprint.outputs.plugin_key }}
+      - name: Download if necessary and verify official installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $dir = Join-Path $env:RUNNER_TEMP 'omni-installer'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $exe = Join-Path $dir 'installer.exe'
+          function IsOfficial([string]$file) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $false }
+            $sig = Get-AuthenticodeSignature -LiteralPath $file
+            return ($sig.Status -eq 'Valid' -and $sig.SignerCertificate.Subject -match 'Maxon')
+          }
+          if (-not (IsOfficial $exe)) {
+            if (Test-Path $exe) { Remove-Item $exe -Force }
+            curl.exe --fail --location --retry 3 --output $exe $env:INSTALLER_URL
+            if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
+            if (-not (IsOfficial $exe)) { throw 'Installer signature verification failed' }
+            Write-Host 'Official installer downloaded and verified'
+          } else {
+            Write-Host 'Reusing signed official installer from cache'
+          }
+          "OMNI_INSTALLER=$exe" >> $env:GITHUB_ENV
+      - name: Install Cinema 4D without launching or licensing
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
           $root = Join-Path $env:RUNNER_TEMP 'c4d-lab'
           New-Item -ItemType Directory -Force $root | Out-Null
-          $exe = Join-Path $root 'installer.exe'
-          curl.exe --fail --location --retry 3 --output $exe $env:INSTALLER_URL
-          if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
-          $sig = Get-AuthenticodeSignature $exe
-          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Maxon') { throw 'Installer signature verification failed' }
-          $sha = (Get-FileHash $exe -Algorithm SHA256).Hash
           $prefix = Join-Path $root 'app'
+          $exe = $env:OMNI_INSTALLER
+          $sha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
           $p = Start-Process -FilePath $exe -ArgumentList @('--prefix', ('"' + $prefix + '"'), '--mode', 'unattended', '--unattendedmodeui', 'none') -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Installer returned $($p.ExitCode)" }
-          Remove-Item $exe
-          $hostExe = Get-ChildItem $prefix -Recurse -Filter c4dpy.exe | Select-Object -First 1
-          if (-not $hostExe) { throw 'c4dpy.exe not found' }
+          $hostExe = Get-ChildItem $prefix -Recurse -Filter Commandline.exe | Select-Object -First 1
+          if (-not $hostExe) { throw 'Commandline.exe not found' }
           $sdk = Get-ChildItem $prefix -Recurse -Filter sdk.zip | Select-Object -First 1
+          if (-not $sdk) { throw 'Bundled official SDK archive missing' }
+          $sdkDigest = (Get-FileHash -LiteralPath $sdk.FullName -Algorithm SHA256).Hash
+          if ($sdkDigest -ne $env:EXPECTED_SDK_SHA256) { throw 'SDK fingerprint changed; review and update pinned hash' }
           @{
             evidence = 'installation_only'
             installer_sha256 = $sha
-            c4dpy_file_version = $hostExe.VersionInfo.FileVersion
-            c4dpy_present = $true
-            bundled_sdk_present = [bool]$sdk
+            sdk_sha256 = $sdkDigest
+            commandline_file_version = $hostExe.VersionInfo.FileVersion
+            commandline_present = $true
+            bundled_sdk_present = $true
             free_gb = [math]::Round((Get-PSDrive C).Free / 1GB,2)
           } | ConvertTo-Json | Set-Content install-report.json
-          "C4D_ROOT=$prefix" >> $env:GITHUB_ENV
-          "OMNI_C4DPY=$($hostExe.FullName)" >> $env:GITHUB_ENV
-          if ($sdk) { "C4D_SDK_ARCHIVE=$($sdk.FullName)" >> $env:GITHUB_ENV }
-      - name: Validate standalone build script using actual installed SDK
+          "OMNI_COMMANDLINE=$($hostExe.FullName)" >> $env:GITHUB_ENV
+          "C4D_SDK_ARCHIVE=$($sdk.FullName)" >> $env:GITHUB_ENV
+      - name: Save signed downloaded installer
+        if: steps.installer_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/omni-installer/installer.exe
+          key: ${{ steps.fingerprint.outputs.installer_key }}
+      - name: Verify cached plugin or request compilation
+        id: plan
+        shell: pwsh
+        env:
+          PLUGIN_HIT: ${{ steps.plugin_cache.outputs.cache-hit }}
+          PLUGIN_KEY: ${{ steps.fingerprint.outputs.plugin_key }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $valid = $false
+          $cache = Join-Path $env:RUNNER_TEMP 'omni-plugin-cache'
+          $reportPath = Join-Path $cache 'build-summary.json'
+          $binaries = @(Get-ChildItem (Join-Path $cache 'plugins') -Recurse -File -Filter 'omnibridge_probe*.xdl64' -ErrorAction SilentlyContinue)
+          $binary = if ($binaries.Count -eq 1) { $binaries[0].FullName } else { $null }
+          if ($env:PLUGIN_HIT -eq 'true' -and $binary -and (Test-Path $reportPath) -and (Test-Path $binary)) {
+            try {
+              $report = Get-Content $reportPath -Raw | ConvertFrom-Json
+              $hash = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash
+              $valid = ($report.native_build_ok -eq $true -and $report.live_requested -eq $false -and $report.evidence -eq 'local_native_build' -and $report.sdk_sha256 -eq $env:EXPECTED_SDK_SHA256 -and $report.cache_key -ceq $env:PLUGIN_KEY -and $report.native_sha256 -eq $hash)
+            } catch { $valid = $false }
+          }
+          if ($valid) {
+            Copy-Item $reportPath local-build-summary.json
+            Write-Host 'Verified exact cached compiled plugin; compilation not required'
+          } else {
+            if (Test-Path $cache) { Remove-Item $cache -Recurse -Force }
+            Write-Host 'Native compilation required'
+          }
+          "compile_needed=$((-not $valid).ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+      - name: Compile and link native module using actual installed SDK (no license)
+        if: steps.plan.outputs.compile_needed == 'true'
+        shell: pwsh
+        env:
+          PLUGIN_KEY: ${{ steps.fingerprint.outputs.plugin_key }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'local-omni-build'
+          ./scripts/build-and-test-cinema4d.ps1 -Cinema4D (Split-Path $env:OMNI_COMMANDLINE) -SdkArchive $env:C4D_SDK_ARCHIVE -OutputDirectory $out -BuildOnly
+          $report = Get-Content (Join-Path $out 'build-summary.json') -Raw | ConvertFrom-Json
+          $binaries = @(Get-ChildItem (Join-Path $out 'plugins') -Recurse -File -Filter 'omnibridge_probe*.xdl64')
+          if ($binaries.Count -ne 1) { throw 'Expected exactly one compiled OmniBridge plugin' }
+          $hash = (Get-FileHash -LiteralPath $binaries[0].FullName -Algorithm SHA256).Hash
+          if ($report.native_build_ok -ne $true -or $report.live_requested -ne $false -or $report.sdk_sha256 -ne $env:EXPECTED_SDK_SHA256 -or $report.native_sha256 -ne $hash) { throw 'Native build evidence missing or invalid' }
+          $cache = Join-Path $env:RUNNER_TEMP 'omni-plugin-cache'
+          New-Item -ItemType Directory -Force $cache | Out-Null
+          Copy-Item -LiteralPath (Join-Path $out 'plugins') -Destination (Join-Path $cache 'plugins') -Recurse
+          $report | Add-Member -NotePropertyName cache_key -NotePropertyValue $env:PLUGIN_KEY
+          $report | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 local-build-summary.json
+          Copy-Item local-build-summary.json (Join-Path $cache 'build-summary.json')
+          Get-Content local-build-summary.json
+      - name: Save compiled plugin and build fingerprint
+        if: steps.plan.outputs.compile_needed == 'true' && steps.plugin_cache.outputs.cache-hit != 'true' && inputs.force_rebuild != true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/omni-plugin-cache
+          key: ${{ steps.fingerprint.outputs.plugin_key }}
+      - name: Compile a discovered native signature batch using the real SDK
+        if: steps.plan.outputs.compile_needed == 'true'
         shell: pwsh
         run: |
-          $out = Join-Path $env:RUNNER_TEMP 'local-omni-build'
-          ./scripts/build-and-test-cinema4d.ps1 -Cinema4D (Split-Path $env:OMNI_C4DPY) -SdkArchive $env:C4D_SDK_ARCHIVE -OutputDirectory $out -BuildOnly
-          Copy-Item (Join-Path $out 'build-summary.json') local-build-summary.json
-          Get-Content local-build-summary.json
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --disable-pip-version-check --only-binary=:all: tree-sitter==0.25.2 tree-sitter-cpp==0.23.4
+          if ($LASTEXITCODE -ne 0) { throw 'SDK discovery dependency installation failed' }
+          $work = Join-Path $env:RUNNER_TEMP 'local-omni-build'
+          $out = Join-Path $env:RUNNER_TEMP 'omni-native-batch'
+          ./scripts/build-native-discovery-acceptance.ps1 -SdkArchive $env:C4D_SDK_ARCHIVE -BuildRoot $work -EvidenceDirectory $out
+          Copy-Item (Join-Path $out 'batch-summary.json') native-batch-summary.json
+      - name: Verify real SDK discovery for reviewed scene contracts
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary=:all: tree-sitter==0.25.2 tree-sitter-cpp==0.23.4
+          if ($LASTEXITCODE -ne 0) { throw 'SDK discovery dependency installation failed' }
+          $index = Join-Path $env:RUNNER_TEMP 'omni-regression-syntax'
+          python research_sdk/inventory.py --archive $env:C4D_SDK_ARCHIVE --out $index
+          if ($LASTEXITCODE -ne 0) { throw 'Real SDK inventory failed' }
+          $catalog = Join-Path $env:RUNNER_TEMP 'omni-regression-catalog.json'
+          python -m capability_registry.scene_catalog --index (Join-Path $index 'syntax-index.private.json') --archive $env:C4D_SDK_ARCHIVE --out $catalog
+          if ($LASTEXITCODE -ne 0) { throw 'Reviewed scene capability discovery failed' }
+          $genome = Join-Path $env:RUNNER_TEMP 'omni-regression-genome'
+          $batch = Join-Path $env:RUNNER_TEMP 'omni-native-batch/batch-evidence.private.json'
+          $extra = @()
+          if (Test-Path $batch) { $extra = @('--batch-evidence',$batch) }
+          $link = Join-Path $env:RUNNER_TEMP 'omni-native-batch/link-evidence.private.json'
+          if (Test-Path $link) { $extra += @('--discovery-link-evidence',$link) }
+          python -m capability_registry.registry --run-dir $index --out $genome --syntax-index (Join-Path $index 'syntax-index.private.json') --archive $env:C4D_SDK_ARCHIVE @extra
+          if ($LASTEXITCODE -ne 0) { throw 'Real SDK semantic graph generation failed' }
+          Copy-Item (Join-Path $genome 'capability-summary.json') genome-summary.json
+          $coverage = Join-Path $env:RUNNER_TEMP 'omni-public-coverage'
+          $coverageArgs = @()
+          if (Test-Path $batch) { $coverageArgs += @('--objects',$batch) }
+          if (Test-Path $link) { $coverageArgs += @('--links',$link) }
+          python -m binding_codegen.coverage --archive $env:C4D_SDK_ARCHIVE --out $coverage @coverageArgs
+          if ($LASTEXITCODE -ne 0) { throw 'Public SDK coverage ledger failed' }
+          Copy-Item (Join-Path $coverage 'coverage-summary.json') coverage-summary.json
+      - name: Summarize regression evidence
+        shell: pwsh
+        env:
+          COMPILE_NEEDED: ${{ steps.plan.outputs.compile_needed }}
+          INSTALLER_HIT: ${{ steps.installer_cache.outputs.cache-hit }}
+        run: |
+          if (-not (Test-Path local-build-summary.json)) { throw 'Missing build evidence' }
+          "Installer cache hit: $env:INSTALLER_HIT" >> $env:GITHUB_STEP_SUMMARY
+          "Native compilation required: $env:COMPILE_NEEDED" >> $env:GITHUB_STEP_SUMMARY
+          'Real SDK discovery verified on this run.' >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: local-build-summary
-          path: local-build-summary.json
+          path: |
+            local-build-summary.json
+            install-report.json
+            genome-summary.json
+            native-batch-summary.json
+            coverage-summary.json
           if-no-files-found: ignore
+      - name: Package portable Cinema 4D module
+        id: portable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sources = @(
+            (Join-Path $env:RUNNER_TEMP 'local-omni-build/plugins'),
+            (Join-Path $env:RUNNER_TEMP 'omni-plugin-cache/plugins')
+          )
+          $source = $null
+          foreach ($candidate in $sources) {
+            if (-not (Test-Path -LiteralPath $candidate -PathType Container)) { continue }
+            $binaries = @(Get-ChildItem -LiteralPath $candidate -Recurse -File -Filter 'omnibridge_probe*.xdl64')
+            if ($binaries.Count -eq 1) { $source = $candidate; break }
+          }
+          if ($null -eq $source) { throw 'No verified OmniBridge module to package' }
+          $catalog = Join-Path $env:RUNNER_TEMP 'omni-regression-catalog.json'
+          if (-not (Test-Path -LiteralPath $catalog -PathType Leaf)) { throw 'Missing generated scene catalog' }
+          $bundle = Join-Path $env:GITHUB_WORKSPACE 'portable-c4d-plugin'
+          $hostVersion = (Get-Item $env:OMNI_COMMANDLINE).VersionInfo.FileVersion
+          # PR runs check out the merge revision; record the actual source used.
+          $revision = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot identify bundle source revision' }
+          python -m host.cinema4d.plugin_bundle package --module $source --catalog $catalog --output $bundle --sdk-sha256 $env:EXPECTED_SDK_SHA256 --host-version $hostVersion --source-sha $revision
+          if ($LASTEXITCODE -ne 0) { throw 'Portable bundle verification failed' }
+          if (Test-Path -LiteralPath 'local-build-summary.json') {
+            Copy-Item -LiteralPath 'local-build-summary.json' -Destination (Join-Path $bundle 'build-summary.json')
+          }
+          @'
+          OmniBridge local Cinema 4D module bundle
+
+          This artifact is compile evidence for the pinned Cinema 4D SDK only.
+          Use it with the exact Cinema 4D version and SDK hash in plugin-metadata.json.
+          Keep the whole module directory together. Do not copy the SDK archive,
+          credentials, or a license into this bundle.
+
+          The artifact intentionally contains no Cinema 4D SDK archive. Use the
+          SDK installed with the matching local Cinema 4D application when
+          launching the native acceptance harness.
+          '@ | Set-Content -Encoding utf8 (Join-Path $bundle 'README.txt')
+      - uses: actions/upload-artifact@v4
+        if: steps.portable.outcome == 'success'
+        with:
+          name: omnibridge-c4d-plugin-${{ github.sha }}
+          path: portable-c4d-plugin
+          retention-days: 14
+          if-no-files-found: error
+

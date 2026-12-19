@@ -10,6 +10,9 @@
 #include "omni_cinema_parameter_write.h"
 #include "omni_cinema_wire.h"
 #include "omni_cinema_mailbox.h"
+#include "omni_persistent_scene.h"
+#include "omni_native_worker.h"
+#include <cstring>
 using namespace cinema;
 namespace {
 struct CinemaSceneAccess {
@@ -26,6 +29,9 @@ public:
     Bool Execute(BaseDocument* doc, GeDialog* parentManager) override
     {
         if (!doc || !GeIsMainThread()) return false;
+        if (doc->GetFirstObject() && (doc->GetFirstObject()->GetName().StartsWith(maxon::String("OmniBridge Session Challenge ")) ||
+                                      doc->GetFirstObject()->GetName().StartsWith(maxon::String("OmniBridge Resume Challenge "))))
+            return omni::persistent_scene_command(doc);
         if (doc->GetFirstObject() && doc->GetFirstObject()->GetName().StartsWith(maxon::String("OmniBridge City Challenge ")))
             return omni::city_command(doc);
         // The RPC lab carrier is separate from the original one-shot smoke.
@@ -114,5 +120,20 @@ Bool cinema::PluginStart()
 void cinema::PluginEnd() { omni::main_mailbox().close(); }
 Bool cinema::PluginMessage(Int32 id, void* data)
 {
+    if(id==C4DPL_COMMANDLINEARGS && data) {
+        auto* args=static_cast<C4DPL_CommandLineArgs*>(data);
+        for(Int32 i=0;i<args->argc;++i) {
+            if(!args->argv[i])continue;
+            const bool inventory=std::strcmp(args->argv[i],"-omnibridge-native-inventory")==0;
+            if(!inventory&&std::strcmp(args->argv[i],"-omnibridge-native-lab")!=0)continue;
+            args->argv[i]=nullptr;
+            if(i+1>=args->argc || !args->argv[i+1]) return false;
+            const std::string workspace(args->argv[i+1]);
+            args->argv[i+1]=nullptr;
+            const bool ok=omni::run_native_worker(workspace,inventory);
+            SetExitCode(ok?0:1);
+            return ok;
+        }
+    }
     return id == C4DPL_INIT_SYS;
 }

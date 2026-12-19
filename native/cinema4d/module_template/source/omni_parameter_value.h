@@ -41,6 +41,14 @@ inline Value text_value(const char* data,std::size_t size) {
     return v;
 }
 struct ParameterLevel { std::int32_t id=0, dtype=0, creator=0; };
+inline bool parameter_path_matches(const std::array<ParameterLevel,16>& expected,std::size_t expected_depth,
+                                  const std::array<ParameterLevel,16>& actual,std::size_t actual_depth) {
+    if(!expected_depth || expected_depth>expected.size() || expected_depth!=actual_depth) return false;
+    for(std::size_t i=0;i<expected_depth;++i)
+        if(expected[i].id!=actual[i].id || expected[i].dtype!=actual[i].dtype ||
+           (expected[i].creator!=-1 && expected[i].creator!=actual[i].creator)) return false;
+    return true;
+}
 struct ParameterRow {
     std::array<ParameterLevel,16> path{};
     std::size_t depth=0;

@@ -1,0 +1,113 @@
+# Live Cinema 4D tests with an Actions build
+
+The Local Cinema 4D build entrypoint workflow publishes
+`omnibridge-c4d-plugin-<commit>`. Download the artifact from a successful run
+and extract it, keeping the complete `module` directory. Fresh and cached
+builds both include the module resources, scene catalog and
+`plugin-metadata.json`. The SDK archive comes from your local Cinema 4D
+installation.
+
+The current workflow pins Cinema 4D 2027.1.1. The preflight compares the actual
+`Commandline.exe` file version, exact SDK archive hash, source revision,
+catalog contract and all module file hashes before starting a process.
+The laptop does not need Visual Studio to use a compiled artifact.
+
+Clone the source and install the external Python client dependencies with
+Python 3.11 or newer:
+
+```powershell
+git clone --branch feature/persistent-scene-runtime https://github.com/en0ma/Max.git
+cd Max
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r host/cinema4d/requirements-mcp.txt
+```
+
+Check the artifact's exact source revision. Pull request builds may use
+GitHub's merge revision, rather than the branch head:
+
+```powershell
+$meta = Get-Content C:\omni-plugin\plugin-metadata.json -Raw | ConvertFrom-Json
+git fetch origin feature/persistent-scene-runtime
+git fetch origin pull/11/merge
+git switch --detach $meta.source_sha
+```
+
+Keep local work committed before switching revisions. If a revision from an
+older run is no longer fetchable, download a new successful build.
+
+Run the preflight with your actual installation and extracted artifact paths:
+
+```powershell
+.\scripts\test-cinema4d-bundle.ps1 -Cinema4D 'C:\Program Files\Maxon Cinema 4D 2027' -Bundle C:\omni-plugin -Python .\.venv\Scripts\python.exe
+```
+
+If the installation has no unique `sdk.zip`, add
+`-SdkArchive C:\path\to\sdk.zip`. Preflight reads local files without
+launching Cinema 4D.
+
+Once Commandline is authorized on the laptop, run the managed live suite:
+
+```powershell
+.\scripts\test-cinema4d-bundle.ps1 -Cinema4D 'C:\Program Files\Maxon Cinema 4D 2027' -Bundle C:\omni-plugin -Python .\.venv\Scripts\python.exe -RunAcceptance -ConfirmAuthorizedHost -Workspace C:\omni-work
+```
+
+The runner starts a dedicated Commandline process, loads the downloaded
+module through `g_additionalModulePath`, runs the existing managed MCP suite,
+and writes receipts, previews, a scene and checkpoint under a new
+`C:\omni-work\omni-<nonce>` directory. The wrapper does not log in, assign
+a seat or alter licensing. A successful managed run establishes only that
+suite; newer external fields, rigging and render operations still need their
+own licensed acceptance cases.
+
+Add `-IncludeRigging` to the live command to create a separate 2,052-point
+mesh and two joints, stage four map pages, verify map reads against individual
+weights, preserve bind and rest data, save, and compare again in a fresh
+Commandline process. The separate result is `rigging-acceptance.json` in the
+managed run directory. This scenario is implemented and tested with protocol
+fixtures; actual licensed execution remains pending.
+
+For startup delays, use `-StartupTimeout 900` (maximum 1800 seconds).
+Add `-IncludeFields` to exercise a newly prepared Plain Effector: discover
+the visible `FIELDS` path, create nested folders and solid layers, edit
+strength and blending, move a layer between branches, and remove temporary
+subtrees while preserving the retained branch.
+
+Add `-IncludeRender` to exercise reflection/specular multipass folders and
+matching child layers. It checks the existing pass tree, appends and removes
+a temporary pair, then saves two persistent pairs. This tests authored render
+outputs and their hierarchy, not rendered pixel files.
+
+Each optional scenario starts from its own copy of the managed suite's saved
+scene, saves its changes, and checks them again in a fresh Commandline
+process. Receipts are `fields-acceptance.json` and
+`render-acceptance.json` in the managed run directory. All three switches
+can be combined:
+
+```powershell
+.\scripts\test-cinema4d-bundle.ps1 -Cinema4D 'C:\Program Files\Maxon Cinema 4D 2027' -Bundle C:\omni-plugin -Python .\.venv\Scripts\python.exe -RunAcceptance -ConfirmAuthorizedHost -Workspace C:\omni-work -IncludeRigging -IncludeFields -IncludeRender
+```
+
+The field and render scenarios have offline orchestration tests; licensed
+execution remains pending. The field fixture expects a fresh empty FieldList.
+The render fixture expects the source has no reflection/specular folders
+that would conflict with the unique-kind insertion contract.
+
+Version, source or hash failures must be resolved before launching; use a
+matching artifact and checkout. SDK compilation and these local checks do not
+substitute for a successful live receipt.
+
+## Transform contract correction
+
+`get_absolute_position` is the canonical `BaseObject::GetAbsPos()` binding:
+it includes frozen transforms but returns coordinates within the parent.
+World position is the translation (first three values) of
+`get_global_matrix`, the existing `BaseObject::GetMg()` binding. For a child
+at `[-272, 100, 0]` under a parent translated by `[40, 0, 0]`, these reads
+must return `[-272, 100, 0]` and `[-232, 100, 0]` respectively.
+
+The earlier catalog called `GetAbsPos` `get_world_position`, and its live
+acceptance stopped after request 15 with `scene_transform`. Use a newly
+built artifact and its exact source revision for the corrected contract;
+the old catalog is deliberately rejected. Do not edit the downloaded
+catalog or metadata to make an older bundle pass verification.
+

@@ -1,0 +1,52 @@
+import unittest
+from capability_registry.genome import build_genome, generated_routes
+from capability_registry.registry import key_for, signature
+from capability_registry.scene_catalog import contracts
+
+class GenomeTests(unittest.TestCase):
+    def test_join_preserves_research_and_review_boundaries(self):
+        rows=contracts()
+        generated=generated_routes(rows)
+        self.assertEqual({r["opcode"] for r in generated.values()},{5,6,11,12,13,14,15,25,37,38,39,40,41,42,43,44,45,46,47})
+        sig=signature("BaseObject","GetRelPos","Vector",())
+        unrelated=signature("BaseTime","GetNumerator","Int32",())
+        research={"sdk_archive_sha256":"a"*64,"capabilities":[
+            {"id":key_for(s),"signature":s,"best_evidence":"linked_export","runtime_enabled":False}
+            for s in (sig,unrelated)]}
+        graph=build_genome(research,rows)
+        nodes={n["id"]:n for n in graph["signature_nodes"]}
+        self.assertEqual(nodes[key_for(sig)]["research_observation"],research["capabilities"][0])
+        self.assertEqual(len(nodes[key_for(sig)]["semantic_relationships"]),2)
+        self.assertEqual(nodes[key_for(sig)]["acceptance_capability"],key_for(sig))
+        self.assertIsNone(nodes[key_for(unrelated)]["acceptance_capability"])
+        self.assertTrue(all(n["runtime_enabled"] is False for n in nodes.values()))
+        self.assertFalse(graph["runtime_enabled"])
+        self.assertEqual(graph["schema_version"],2)
+        self.assertEqual({p["name"] for p in graph["parameter_nodes"]},
+                         {"cube.dimensions","cube.fillet","sphere.radius","sphere.segments","camera.focal_length","light.intensity_permille","bend.strength_mrad","extrude.offset"})
+        known={n["id"] for n in graph["signature_nodes"]+graph["parameter_nodes"]+graph["semantic_contracts"]+graph["compositions"]}
+        self.assertTrue(all(e["from"] in known and e["to"] in known for e in graph["relationships"]))
+        self.assertEqual(next(r for r in rows if r["name"]=="create_object")["resource_policy"]["action"],"allocate_insert")
+        for row in generated.values():
+            self.assertNotEqual(row["id"],key_for("scene.lab.v1:"+row["name"]))
+    def test_inventory_is_native_only(self):
+        from capability_registry.linker import STRATEGIES
+        graph=build_genome({"capabilities":[]},contracts())
+        rows=graph["operational_inventory"]["capabilities"]
+        self.assertEqual(len(rows),len({r["id"] for r in rows}))
+        self.assertEqual({r["document_mode"] for r in rows},{"managed"})
+        self.assertEqual(sum(r["name"]=="save_scene" for r in rows),1)
+        self.assertTrue(all(r["runtime_enabled"] is False and r["execution_strategy"] in STRATEGIES for r in rows))
+        self.assertNotIn("sdk_python",STRATEGIES)
+
+    def test_reject_mismatched_identity_and_write_alias(self):
+        rows=contracts()
+        read=next(r for r in rows if r["opcode"]==6)
+        read["id"]="ob:"+"0"*32
+        with self.assertRaises(ValueError): generated_routes(rows)
+        rows=contracts()
+        write=next(r for r in rows if r["opcode"]==5)
+        write["id"]=write["related_signature_id"]
+        with self.assertRaises(ValueError): generated_routes(rows)
+        with self.assertRaises(ValueError): build_genome({"capabilities":[{"id":"ob:"+"0"*32,"signature":"x"}]},contracts())
+if __name__=="__main__": unittest.main()

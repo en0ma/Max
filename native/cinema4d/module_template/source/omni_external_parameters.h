@@ -1,0 +1,840 @@
+#pragma once
+// Generic native description/GeData adapters. Included after external Scope.
+#include "customgui_inexclude.h"
+#include "omni_description_selector.h"
+#include "omni_description_page.h"
+#include "omni_cycle_payload.h"
+#include "omni_key_data.h"
+#include "omni_render_resources.h"
+#if __has_include("description/oremesh.h")
+#include "description/oremesh.h"
+#include "description/obend.h"
+#else
+#include "c4d_objects/description/oremesh.h"
+#include "c4d_objects/description/obend.h"
+#endif
+namespace omni::external {
+namespace modeling { class ClosedSource; }
+class ParameterOwner {
+    friend class modeling::ClosedSource;
+    // Reserve a disjoint internal range for the shader's preorder position.
+    // The session lease itself must never be compared across document reloads.
+    static constexpr std::uint32_t shader_base=0x30000000u;
+    static std::uint32_t shader_position(BaseList2D* root,const BaseList2D* value,BaseShader*& result){
+        if(!value)return 0;
+        Observation::Row row;
+        std::vector<BaseShader*> seen;
+        if(!Observation::observe_shaders(root->GetFirstShader(),0,row,seen))return 0;
+        for(std::size_t i=0;i<seen.size();++i)if(seen[i]==value&&seen[i]->GetDocument()==root->GetDocument()){
+            result=seen[i];return shader_base+1+static_cast<std::uint32_t>(i);
+        }
+        return 0;
+    }
+    struct Edit {
+        std::uint32_t receiver=0;
+        std::string path;
+        GeData value;
+        Int32 dtype=0;
+        std::uint32_t link_target=0;
+        native_call::FlaggedLinks links{};
+        bool empty_link_data=false;
+        std::vector<double> link_snapshot;
+        std::vector<std::uint32_t> link_references;
+    };
+    std::vector<Edit> edits;
+    static std::string path_for(const DescID& id){
+        const auto count=id.GetDepth();
+        if(count<1||count>16)return {};
+        std::string path;
+        for(Int32 i=0;i<count;++i){
+            const auto level=id[i];
+            if(i)path+="/";
+            path+=std::to_string(level.id)+":"+std::to_string(level.dtype)+":"+std::to_string(level.creator);
+        }
+        if(path.size()>native_call::TextValue::max_size)return {};
+        return path;
+    }
+    static bool supported(Int32 dtype){
+        return dtype==DTYPE_FILENAME||dtype==DTYPE_SUBCONTAINER||dtype==DTYPE_BOOL||dtype==DTYPE_LONG||dtype==DTYPE_REAL||
+               dtype==DTYPE_VECTOR||dtype==DTYPE_COLOR||dtype==DTYPE_STRING||dtype==DTYPE_MATRIX||dtype==DTYPE_TIME||dtype==DTYPE_BASELISTLINK||dtype==CUSTOMDATATYPE_INEXCLUDE_LIST;
+    }
+    static native_call::MatrixValue matrix_value(const Matrix& m){
+        const auto& o=m.off;const auto& a=m.sqmat.v1;const auto& b=m.sqmat.v2;const auto& c=m.sqmat.v3;
+        return {o.x,o.y,o.z,a.x,a.y,a.z,b.x,b.y,b.z,c.x,c.y,c.z};
+    }
+    // Copy the logical link targets and flag metadata rather than retaining
+    // GeData-owned pointers in the persistence journal.
+    static bool copy_links(const GeData& data,const Scope& scope,const BaseDocument* doc,native_call::FlaggedLinks& out){
+        out={};
+        if(!doc||data.GetType()!=CUSTOMDATATYPE_INEXCLUDE_LIST)return false;
+        const auto* list=data.GetCustomDataType<InExcludeData>();
+        if(!list)return false;
+        const auto count=list->GetObjectCount();
+        if(count<0||count>static_cast<Int32>(out.limit))return false;
+        out.count=static_cast<std::size_t>(count);out.flag_count=list->GetFlagCount();out.default_flags=list->GetDefaultFlag();
+        for(Int32 i=0;i<count;++i){
+            out.ids[i]=scope.identity(list->ObjectFromIndex(doc,i));
+            out.flags[i]=list->GetFlags(i);
+            const auto* entry=scope.get(out.ids[i]);
+            if(!entry||!entry->object)return false;
+        }
+        return native_call::valid_links(out);
+    }
+    static bool link_snapshot(const GeData& data,const Scope& scope,const BaseDocument* doc,gedata_observation::Snapshot& out){
+        return gedata_observation::value(data,doc,[&](const BaseList2D* p){return scope.identity(p);},out);
+    }
+    static bool empty_link_data(const GeData& data){
+        if(data.GetType()!=CUSTOMDATATYPE_INEXCLUDE_LIST)return false;
+        const auto* list=data.GetCustomDataType<InExcludeData>();
+        if(!list)return false;
+        for(Int32 i=0;i<list->GetObjectCount();++i){
+            const auto* entry=list->GetData(i);
+            if(entry&&entry->GetIndexId(0)!=NOTOK)return false;
+        }
+        return true;
+    }
+    static bool prepare_links(const GeData& before,const native_call::Scalar& scalar,const Scope& scope,const BaseDocument* doc,GeData& desired,bool& empty_data){
+        if(!valid_arg<native_call::FlaggedLinks>(scalar))return false;
+        native_call::FlaggedLinks old;
+        if(!copy_links(before,scope,doc,old))return false;
+        const auto& wanted=std::get<native_call::FlaggedLinks>(scalar);
+        // Preserve list-wide metadata. Membership replacement/reordering is
+        // safe only for lists with no opaque per-entry container data.
+        if(old.flag_count!=wanted.flag_count||old.default_flags!=wanted.default_flags)return false;
+        bool same_members=old.count==wanted.count;
+        for(std::size_t i=0;i<old.count&&same_members;++i)if(old.ids[i]!=wanted.ids[i])same_members=false;
+        empty_data=empty_link_data(before);
+        if(!same_members&&!empty_data)return false;
+        desired=before;
+        auto* list=desired.GetCustomDataTypeWritable<InExcludeData>();
+        if(!list)return false;
+        if(!same_members)for(Int32 i=list->GetObjectCount();i>0;--i)if(!list->DeleteObject(i-1))return false;
+        for(std::size_t i=0;i<wanted.count;++i){
+            const auto* target=scope.get(wanted.ids[i]);
+            if(!target||!target->object)return false;
+            if(same_members)list->SetFlags(static_cast<Int32>(i),wanted.flags[i]);
+            else if(!list->InsertObject(target->node,wanted.flags[i]))return false;
+        }
+        if(same_members){
+            const auto* original=before.GetCustomDataType<InExcludeData>();
+            for(Int32 i=0;i<static_cast<Int32>(old.count);++i){
+                gedata_observation::Snapshot a;
+                gedata_observation::Snapshot b;
+                auto resolve=[&](const BaseList2D* p){return scope.identity(p);};
+                if(!gedata_observation::container(original->GetData(i),doc,resolve,a)||
+                   !gedata_observation::container(list->GetData(i),doc,resolve,b)||a.tokens!=b.tokens)return false;
+            }
+        }
+        native_call::FlaggedLinks copied;
+        return copy_links(desired,scope,doc,copied)&&native_call::same_links(wanted,copied)&&
+               (!empty_data||empty_link_data(desired));
+    }
+    static bool scalar_result(Int32 dtype,const GeData& value,Result& out,const Scope& scope,const BaseDocument* doc){
+        if((dtype==DTYPE_SUBCONTAINER&&value.GetType()==DA_CONTAINER)||(dtype==DTYPE_FILENAME&&value.GetType()==DA_FILENAME)){
+            native_call::RealBuffer buffer;
+            if(!curve_observation::key_data(value,doc,[&](const BaseList2D* p){return scope.identity(p);},buffer.values))return false;
+            out=std::move(buffer);return true;
+        }
+        if(dtype==CUSTOMDATATYPE_INEXCLUDE_LIST){
+            native_call::FlaggedLinks links;
+            if(!copy_links(value,scope,doc,links))return false;
+            out=links;return true;
+        }
+        if(dtype==DTYPE_BASELISTLINK&&value.GetType()==DA_ALIASLINK&&doc){
+            const auto* target=value.GetLink(doc);
+            const auto id=scope.identity(target);
+            if(target&&!id)return false;
+            out=ResourceValue{id};return true;
+        }
+        if(dtype==DTYPE_BOOL&&value.GetType()==DA_LONG){
+            const auto actual=value.GetInt32();
+            if(actual!=0&&actual!=1)return false;
+            out=actual!=0;return true;
+        }
+        if(dtype==DTYPE_LONG&&value.GetType()==DA_LONG){
+            out=std::array<std::int32_t,1>{value.GetInt32()};return true;
+        }
+        if(dtype==DTYPE_LONG&&value.GetType()==DA_LLONG){
+            out=native_call::Int64Value{value.GetInt64()};return true;
+        }
+        if(dtype==DTYPE_TIME&&value.GetType()==DA_TIME){
+            const auto& t=value.GetTime();
+            native_call::TimeValue v{t.GetNumerator(),t.GetDenominator()};
+            if(!native_call::valid_time(v))return false;
+            out=v;return true;
+        }
+        if(dtype==DTYPE_MATRIX&&value.GetType()==DA_MATRIX){
+            const auto v=matrix_value(value.GetMatrix());
+            for(auto x:v)if(!std::isfinite(x))return false;
+            out=v;return true;
+        }
+        if(dtype==DTYPE_REAL&&value.GetType()==DA_REAL&&std::isfinite(value.GetFloat())){
+            out=std::array<double,1>{value.GetFloat()};return true;
+        }
+        if((dtype==DTYPE_VECTOR||dtype==DTYPE_COLOR)&&value.GetType()==DA_VECTOR){
+            const auto v=copied(value.GetVector());
+            if(!equal_vector(v,v))return false;
+            out=v;return true;
+        }
+        if(dtype==DTYPE_STRING&&value.GetType()==DA_STRING){
+            const auto converted=omni::convert_text(value.GetString());
+            if(converted.kind!=omni::ValueKind::text||converted.text_size>TextValue::max_size)return false;
+            native_call::Utf8Value text{std::string(converted.text.data(),converted.text_size)};
+            if(!native_call::valid_utf8(text))return false;
+            out=std::move(text);return true;
+        }
+        return false;
+    }
+    static bool same(Int32 dtype,const GeData& a,const GeData& b){
+        if(a.GetType()!=b.GetType())return false;
+        if(dtype==DTYPE_LONG&&a.GetType()==DA_LLONG)return a.GetInt64()==b.GetInt64();
+        if(dtype==DTYPE_TIME)return a.GetType()==DA_TIME&&a.GetTime()==b.GetTime();
+        if(dtype==DTYPE_MATRIX){
+            if(a.GetType()!=DA_MATRIX)return false;
+            const auto x=matrix_value(a.GetMatrix());const auto y=matrix_value(b.GetMatrix());
+            for(std::size_t i=0;i<x.size();++i)if(!near(x[i],y[i]))return false;
+            return true;
+        }
+        if(dtype==DTYPE_BOOL||dtype==DTYPE_LONG)return a.GetType()==DA_LONG&&a.GetInt32()==b.GetInt32();
+        if(dtype==DTYPE_REAL)return a.GetType()==DA_REAL&&near(a.GetFloat(),b.GetFloat());
+        if(dtype==DTYPE_VECTOR||dtype==DTYPE_COLOR)return a.GetType()==DA_VECTOR&&equal_vector(copied(a.GetVector()),copied(b.GetVector()));
+        if(dtype==DTYPE_STRING)return a.GetType()==DA_STRING&&a.GetString()==b.GetString();
+        return false;
+    }
+    static bool to_data(Int32 dtype,const native_call::Scalar& scalar,GeData& result,const Scope& scope){
+        if(dtype==DTYPE_BASELISTLINK){
+            if(valid_arg<native_call::NullValue>(scalar)){result.SetBaseList2D(nullptr);return true;}
+            if(!valid_arg<ResourceValue>(scalar))return false;
+            const auto* target=scope.get(std::get<ResourceValue>(scalar).id);
+            if(!target)return false;
+            result.SetBaseList2D(target->node);return true;
+        }
+        if(dtype==DTYPE_BOOL&&valid_arg<bool>(scalar)){
+            result=GeData(static_cast<Int32>(std::get<bool>(scalar)));return true;
+        }
+        if(dtype==DTYPE_LONG&&valid_arg<std::int32_t>(scalar)){
+            result=GeData(std::get<std::int32_t>(scalar));return true;
+        }
+        if(dtype==DTYPE_LONG&&valid_arg<native_call::Int64Value>(scalar)){
+            result.SetInt64(std::get<native_call::Int64Value>(scalar).value);return true;
+        }
+        if(dtype==DTYPE_TIME&&valid_arg<native_call::TimeValue>(scalar)){
+            const auto t=std::get<native_call::TimeValue>(scalar);
+            result.SetBaseTime(BaseTime(t.numerator,t.denominator));return true;
+        }
+        if(dtype==DTYPE_MATRIX&&valid_arg<native_call::MatrixValue>(scalar)){
+            const auto v=std::get<native_call::MatrixValue>(scalar);
+            for(auto x:v)if(std::abs(x)>1e12)return false;
+            Matrix m;m.off=Vector(v[0],v[1],v[2]);
+            m.sqmat.v1=Vector(v[3],v[4],v[5]);m.sqmat.v2=Vector(v[6],v[7],v[8]);m.sqmat.v3=Vector(v[9],v[10],v[11]);
+            result.SetMatrix(m);return true;
+        }
+        if(dtype==DTYPE_REAL&&valid_arg<double>(scalar)){
+            const auto value=std::get<double>(scalar);
+            if(std::abs(value)>1e12)return false;
+            result=GeData(value);return true;
+        }
+        if((dtype==DTYPE_VECTOR||dtype==DTYPE_COLOR)&&valid_arg<VectorValue>(scalar)){
+            const auto v=std::get<VectorValue>(scalar);
+            for(auto x:v)if(std::abs(x)>1e12||(dtype==DTYPE_COLOR&&(x<0||x>1)))return false;
+            result=GeData(Vector(v[0],v[1],v[2]));return true;
+        }
+        if(dtype==DTYPE_STRING&&(valid_arg<TextValue>(scalar)||valid_arg<native_call::Utf8Value>(scalar))){
+            const auto& text=std::holds_alternative<TextValue>(scalar)?std::get<TextValue>(scalar).value:std::get<native_call::Utf8Value>(scalar).value;
+            maxon::String value(text.c_str());
+            const auto roundtrip=omni::convert_text(value);
+            if(roundtrip.kind!=omni::ValueKind::text||std::string(roundtrip.text.data(),roundtrip.text_size)!=text)return false;
+            result=GeData(value);return true;
+        }
+        return false;
+    }
+    static bool container_snapshot(const GeData& data,const Scope& scope,gedata_observation::Snapshot& result){
+        return data.GetType()==DA_CONTAINER&&gedata_observation::value(data,scope.document,
+            [&](const BaseList2D* node){return scope.identity(node);},result);
+    }
+    static bool patch_container(GeData& data,const Scope& scope,const native_call::Scalar& scalar,
+                                const std::vector<Int32>& path,std::size_t depth=0){
+        if(data.GetType()!=DA_CONTAINER||depth>=path.size()||path.size()>3)return false;
+        auto* container=data.GetContainerWritable();
+        const auto index=path[depth];
+        if(!container||index<0||index>=256)return false;
+        const auto* old=container->GetIndexData(index);
+        if(!old)return false;
+        GeData replacement=*old;
+        if(depth+1<path.size()){
+            if(!patch_container(replacement,scope,scalar,path,depth+1))return false;
+        }else{
+            Int32 dtype=0;
+            switch(old->GetType()){
+                case DA_LONG:case DA_LLONG:dtype=DTYPE_LONG;break;
+                case DA_REAL:dtype=DTYPE_REAL;break;
+                case DA_VECTOR:dtype=DTYPE_VECTOR;break;
+                case DA_MATRIX:dtype=DTYPE_MATRIX;break;
+                case DA_TIME:dtype=DTYPE_TIME;break;
+                case DA_STRING:dtype=DTYPE_STRING;break;
+                default:return false;
+            }
+            if(!to_data(dtype,scalar,replacement,scope)||replacement.GetType()!=old->GetType())return false;
+        }
+        return container->SetIndexData(index,replacement);
+    }
+    enum class Lookup { found, absent, failed };
+    static Lookup resolve(BaseList2D* node,const std::string& path,DescID& resolved,BaseContainer& metadata,Int32& dtype,bool fields=false){
+        if(!node||path.empty())return Lookup::absent;
+        omni::DescriptionGuard guard;
+        if(!guard.desc||!node->GetDescription(guard.desc,DESCFLAGS_DESC::NONE))return Lookup::failed;
+        guard.cursor=guard.desc->BrowseInit();
+        if(!guard.cursor)return Lookup::failed;
+        const BaseContainer* info=nullptr;
+        DescID id;
+        DescID group;
+        bool matched=false;
+        std::size_t visited=0;
+        while(guard.desc->GetNext(guard.cursor,&info,id,group)){
+            if(visited++>=description_selector::Page::scan_limit)return Lookup::failed;
+            if(path_for(id)!=path)continue;
+            if(matched||!info)return Lookup::failed;
+            matched=true;
+            if(info->GetBool(DESC_HIDE))return Lookup::absent;
+            dtype=id[id.GetDepth()-1].dtype;
+            if(!(fields?dtype==CUSTOMDATATYPE_FIELDLIST:supported(dtype)))return Lookup::absent;
+            resolved=id;
+            metadata=*info;
+        }
+        return matched?Lookup::found:Lookup::absent;
+    }
+#include "omni_property_metadata.h"
+    using Page=description_selector::Page;
+    static Status cycle_page(BaseList2D* node,const std::string& path,const native_call::IndexBuffer& args,Page& page,Result& out){
+        DescID id;
+        BaseContainer info;
+        Int32 dtype=0;
+        const auto lookup=resolve(node,path,id,info,dtype);
+        if(lookup==Lookup::failed)return Status::failed;
+        const auto* data=info.GetDataPointer(DESC_CYCLE);
+        if(lookup==Lookup::absent||!data){out=VoidValue{};return Status::ok;}
+        if(data->GetType()!=DA_CONTAINER||!data->GetContainer())return Status::failed;
+        const auto* cycle=data->GetContainer();
+        for(std::size_t i=2;i<args.values.size();++i){
+            const auto* entry=cycle->GetIndexData(args.values[i]);
+            if(!entry||entry->GetType()!=DA_CONTAINER||!entry->GetContainer())return Status::invalid_arguments;
+            cycle=entry->GetContainer();
+        }
+        // Symbols are help-export identifiers. Only pair them by exact ID
+        // on the top-level cycle, never by ordinal or translated label.
+        const auto* symbols=info.GetDataPointer(DESC_CYCLESYMBOLS);
+        page.buffer.values[0]=3;
+        for(Int32 i=page.offset;;++i){
+            const auto* entry=cycle->GetIndexData(i);
+            if(!entry)break;
+            if(i>=Page::scan_limit)return Status::failed;
+            if(page.full()){page.more();break;}
+            auto kind=Page::unknown;
+            std::string label;
+            bool present=false;
+            if(entry->GetType()==DA_CONTAINER&&entry->GetContainer())kind=Page::group;
+            if(entry->GetType()==DA_STRING){
+                const auto name=entry->GetString();
+                const auto text=omni::convert_text(name);
+                present=text.kind==omni::ValueKind::text;
+                if(present)label.assign(text.text.data(),text.text_size);
+                kind=name.GetLength()==0?Page::separator:Page::option;
+            }
+            const auto id=cycle->GetIndexId(i);
+            if(!page.choice(id,kind,label,present))return Status::failed;
+            std::string symbol;
+            if(args.values.size()==2&&symbols&&symbols->GetType()==DA_CONTAINER&&symbols->GetContainer()){
+                const auto* name=symbols->GetContainer()->GetDataPointer(id);
+                if(name&&name->GetType()==DA_STRING){
+                    const auto text=omni::convert_text(name->GetString());
+                    if(text.kind==omni::ValueKind::text)symbol.assign(text.text.data(),text.text_size);
+                }
+            }
+            page.text(symbol,!symbol.empty());
+            page.buffer.values.push_back(entry->GetType());
+            if(entry->GetType()==DA_FILENAME){
+                const auto text=omni::convert_text(entry->GetFilename().GetString());
+                const std::string path(text.text.data(),text.text_size);
+                if(text.kind==omni::ValueKind::text&&native_call::valid_utf8({path})){
+                    page.buffer.values.push_back(7);
+                    page.text(path);
+                }else page.buffer.values.push_back(0);
+            }else description_selector::cycle_payload(*entry,page.buffer.values);
+            if(!native_call::valid_buffer(page.buffer))return Status::failed;
+        }
+        out=std::move(page.buffer);
+        return Status::ok;
+    }
+    static Status describe(BaseList2D* node,const typed_wire::Request& r,Result& out,bool buttons=false){
+        if((r.count!=2&&r.count!=3)||!valid_arg<Int32>(r.arguments[1])||std::get<Int32>(r.arguments[1])!=0)return Status::invalid_arguments;
+        Page page;
+        const bool paged=valid_arg<native_call::IndexBuffer>(r.arguments[0]);
+        if(r.count==3&&!paged)return Status::invalid_arguments;
+        Int32 index=-1;
+        Int32 symbol=0;
+        description_selector::Query query;
+        if(paged){
+            const auto& args=std::get<native_call::IndexBuffer>(r.arguments[0]);
+            if(!page.begin(args,r.count==3))return Status::invalid_arguments;
+            if(r.count==3){
+                if(!valid_arg<TextValue>(r.arguments[2]))return Status::invalid_arguments;
+                return cycle_page(node,std::get<TextValue>(r.arguments[2]).value,args,page,out);
+            }
+        }else if(valid_arg<TextValue>(r.arguments[0])){
+            const auto& name=std::get<TextValue>(r.arguments[0]).value;
+            if(name.find(':')!=std::string::npos&&!name.empty()&&(name[0]=='-'||(name[0]>='0'&&name[0]<='9')))return property_metadata(node,name,out);
+            if(node->GetType()==Obend&&name=="BENDOBJECT_STRENGTH")symbol=BENDOBJECT_STRENGTH;
+            else if(node->GetType()==Oremesh&&name=="ID_REMESH_GUIDE_SPLINES")symbol=ID_REMESH_GUIDE_SPLINES;
+            else if(node->GetType()==Oremesh&&name=="ID_REMESHALGORITHM")symbol=ID_REMESHALGORITHM;
+            else if(!query.parse(name))return Status::invalid_arguments;
+            else index=query.index;
+        }else{
+            if(!valid_arg<Int32>(r.arguments[0]))return Status::invalid_arguments;
+            index=std::get<Int32>(r.arguments[0]);
+            if(index<0||index>=description_selector::limit)return Status::invalid_arguments;
+        }
+        omni::DescriptionGuard guard;
+        if(!guard.desc||!node->GetDescription(guard.desc,DESCFLAGS_DESC::NONE))return Status::failed;
+        guard.cursor=guard.desc->BrowseInit();
+        if(!guard.cursor)return Status::failed;
+        const BaseContainer* info=nullptr;
+        DescID id;
+        DescID group;
+        Int32 visited=0;
+        Int32 visible=0;
+        std::string match;
+        while(guard.desc->GetNext(guard.cursor,&info,id,group)){
+            if(visited++>=description_selector::Page::scan_limit)return Status::failed;
+            // FieldList values have a dedicated tree codec. Discover their
+            // paths without admitting them to the scalar parameter codec.
+            if(!info||info->GetBool(DESC_HIDE)||id.GetDepth()<1||(!supported(id[id.GetDepth()-1].dtype)&&id[id.GetDepth()-1].dtype!=CUSTOMDATATYPE_FIELDLIST&&!(buttons&&id.GetDepth()==1&&id[0].dtype==DTYPE_BUTTON&&(id[0].id==RIGIDBODY_PBD_DO_CALCULATE||id[0].id==RIGIDBODY_PBD_DELCACHE))))continue;
+            auto path=path_for(id);
+            if(path.empty()||path.size()>=TextValue::max_size)continue;
+            if(paged){
+                if(visible++<page.offset)continue;
+                if(page.full()){page.more();break;}
+                const auto key=omni::convert_text(info->GetString(DESC_IDENT));
+                std::string ident;
+                if(key.kind==omni::ValueKind::text)ident.assign(key.text.data(),key.text_size);
+                if(!description_selector::identifier(ident))ident.clear();
+                const auto label=omni::convert_text(info->GetString(DESC_NAME));
+                if(!page.append(path,ident,std::string(label.text.data(),label.text_size),label.kind==omni::ValueKind::text))return Status::failed;
+                continue;
+            }
+            if(!query.ident.empty()){
+                const auto key=omni::convert_text(info->GetString(DESC_IDENT));
+                if(key.kind!=omni::ValueKind::text||std::string(key.text.data(),key.text_size)!=query.ident)continue;
+                if(!match.empty())return Status::invalid_arguments;
+            }else if(index<0?(id.GetDepth()!=1||id[0].id!=symbol):visible++!=index)continue;
+            const auto label=omni::convert_text(info->GetString(query.index>=0?DESC_IDENT:DESC_NAME));
+            path+="|";
+            if(label.kind==omni::ValueKind::text&&path.size()+label.text_size<=TextValue::max_size){
+                const TextValue text{std::string(label.text.data(),label.text_size)};
+                if(native_call::valid_text(text))path+=text.value;
+            }
+            if(query.index>=0&&!description_selector::identifier(path.substr(path.find('|')+1)))path.resize(path.find('|')+1);
+            if(!query.ident.empty()){match=std::move(path);continue;}
+            out=TextValue{std::move(path)};return Status::ok;
+        }
+        if(paged){out=std::move(page.buffer);return Status::ok;}
+        if(!match.empty()){out=TextValue{std::move(match)};return Status::ok;}
+        out=VoidValue{};return Status::ok;
+    }
+    const Element* property_owner(const Scope& scope,unsigned id,Element& transient,bool reopen=false)const{
+        if(const auto* e=scope.get(id))return e;
+        auto* node=render.resolve(scope.document,id,reopen);
+        if(!node)return nullptr;
+        transient={node,nullptr,nullptr,0,id};
+        return &transient;
+    }
+public:
+    PassOrder outputs;
+    RenderResources render;
+    static Status read_fields(const Scope& scope,const typed_wire::Request& r,Result& out){
+        const auto* e=scope.get(r.receiver);
+        if(!e||!e->object)return Status::invalid_receiver;
+        if(r.count!=3||!valid_arg<TextValue>(r.arguments[0])||!valid_arg<Int32>(r.arguments[1])||
+           !valid_arg<Int32>(r.arguments[2]))return Status::invalid_arguments;
+        DescID id;BaseContainer metadata;Int32 dtype=0;
+        const auto lookup=resolve(e->node,std::get<TextValue>(r.arguments[0]).value,id,metadata,dtype,true);
+        if(lookup!=Lookup::found)return lookup==Lookup::failed?Status::failed:Status::invalid_arguments;
+        GeData value;
+        if(!e->node->GetParameter(id,value,DESCFLAGS_GET::NONE))return Status::failed;
+        std::vector<double> field;native_call::RealBuffer page;
+        if(!field_values(value,scope.document,[&](const BaseList2D* target){return scope.identity(target);},field)||
+           !field_page(field,std::get<Int32>(r.arguments[1]),std::get<Int32>(r.arguments[2]),page.values))return Status::invalid_arguments;
+        out=std::move(page);return Status::ok;
+    }
+    template<class Invalidate>
+    static Status edit_field(const Scope& scope,const typed_wire::Request& r,Method method,Result& out,Invalidate invalidate){
+        const auto* e=scope.get(r.receiver);
+        if(!e||!e->object)return Status::invalid_receiver;
+        const bool strength=method==Method::set_field_strength;
+        const bool blend=method==Method::set_field_blend;
+        const bool folder=method==Method::append_field_folder;
+        const bool object_layer=method==Method::append_field_object_layer;
+        const bool solid_layer=method==Method::append_field_solid_layer;
+        const bool appending=folder||object_layer||solid_layer;
+        const bool moving=method==Method::field_move_before||method==Method::field_move_after;
+        const bool removing=method==Method::free_field_subtree;
+        const bool nested_layer=appending&&r.count==(object_layer?5:4);
+        const auto expected_count=appending?(object_layer?(nested_layer?5:4):(nested_layer?4:3)):(removing?3:(strength||blend||moving?4:5));
+        if(e->object->GetFirstCTrack()||r.count!=expected_count||
+           !valid_arg<TextValue>(r.arguments[0])||!valid_arg<Int32>(r.arguments[1])||
+           !valid_arg<native_call::RealBuffer>(r.arguments[2]))return Status::invalid_arguments;
+        const auto index=std::get<Int32>(r.arguments[1]);
+        DescID id;BaseContainer metadata;Int32 dtype=0;
+        if(resolve(e->node,std::get<TextValue>(r.arguments[0]).value,id,metadata,dtype,true)!=Lookup::found)return Status::invalid_arguments;
+        auto snapshot=[&](const GeData& value,std::vector<double>& rows){
+            return field_values(value,scope.document,[&](const BaseList2D* target){return scope.identity(target);},rows,true);
+        };
+        GeData before;
+        const auto* editable=metadata.GetDataPointer(DESC_EDITABLE);
+        if(!e->node->GetParameter(id,before,DESCFLAGS_GET::NONE)||
+           (editable&&(editable->GetType()!=DA_LONG||!editable->GetInt32()))||
+           !e->node->GetEnabling(id,before,DESCFLAGS_ENABLE::NONE,&metadata))return Status::invalid_arguments;
+        std::vector<double> original,actual;
+        const auto& prior_tree=std::get<native_call::RealBuffer>(r.arguments[2]).values;
+        if(!snapshot(before,original))return Status::failed;
+        int parent=-1,target=-1;
+        unsigned field_object_id=0;
+        BaseObject* field_object=nullptr;
+        if(nested_layer){
+            if(!valid_arg<Int32>(r.arguments[3]))return Status::invalid_arguments;
+            parent=std::get<Int32>(r.arguments[3]);
+            if(!field_edit_prior(original,prior_tree,parent)||original[1+11*parent+3]!=FLfolder)return Status::invalid_arguments;
+            int depth=0;
+            for(int i=parent;i>=0;i=static_cast<int>(original[1+11*i]))++depth;
+            if(depth>32)return Status::invalid_arguments;
+        }
+        if(object_layer){
+            const auto argument=nested_layer?4:3;
+            if(!valid_arg<ResourceValue>(r.arguments[argument]))return Status::invalid_arguments;
+            field_object_id=std::get<ResourceValue>(r.arguments[argument]).id;
+            const auto* selected=scope.get(field_object_id);
+            if(!selected||!selected->object||selected->object->GetDocument()!=scope.document||
+               !selected->object->IsInstanceOf(Ofield)||!scope.permits_instance(r.receiver,field_object_id))return Status::invalid_arguments;
+            field_object=selected->object;
+        }
+        if(appending){
+            if(index<0||index>=128||original.size()!=1+11*static_cast<size_t>(index)||original!=prior_tree)return Status::invalid_arguments;
+        }else if(!field_edit_prior(original,prior_tree,index))return Status::invalid_arguments;
+        auto expected=original;
+        FIELDLAYER_CHANNELFLAG channel=FIELDLAYER_CHANNELFLAG::ENABLE;
+        bool state=false;
+        double next=0;
+        if(strength){
+            if(!valid_arg<double>(r.arguments[3]))return Status::invalid_arguments;
+            next=std::get<double>(r.arguments[3]);
+            if(next<0||next>1||!field_patch(expected,index,7,next))return Status::invalid_arguments;
+        }else if(blend){
+            if(!valid_arg<Int32>(r.arguments[3]))return Status::invalid_arguments;
+            const auto code=std::get<Int32>(r.arguments[3]);
+            const Int32 modes[]={ID_FIELDLAYER_BLENDINGMODE_NORMAL,ID_FIELDLAYER_BLENDINGMODE_MULTIPLY,ID_FIELDLAYER_BLENDINGMODE_ADD,
+                ID_FIELDLAYER_BLENDINGMODE_SCREEN,ID_FIELDLAYER_BLENDINGMODE_OVERLAY,ID_FIELDLAYER_BLENDINGMODE_DARKEN,
+                ID_FIELDLAYER_BLENDINGMODE_LIGHTEN,ID_FIELDLAYER_BLENDINGMODE_TRUESUBTRACT,ID_FIELDLAYER_BLENDINGMODE_LAYERMASK};
+            if(code<0||code>=9||!field_patch(expected,index,8,modes[code]))return Status::invalid_arguments;
+            next=modes[code];
+        }else if(moving){
+            if(!valid_arg<Int32>(r.arguments[3]))return Status::invalid_arguments;
+            target=std::get<Int32>(r.arguments[3]);
+            if(!field_move_projection(original,index,target,method==Method::field_move_after,expected))return Status::invalid_arguments;
+        }else if(removing){
+            if(!field_remove_projection(original,index,expected))return Status::invalid_arguments;
+        }else if(!appending){
+            if(!valid_arg<Int32>(r.arguments[3])||!valid_arg<Bool>(r.arguments[4]))return Status::invalid_arguments;
+            const auto code=std::get<Int32>(r.arguments[3]);
+            if(code<0||code>2)return Status::invalid_arguments;
+            const FIELDLAYER_CHANNELFLAG channels[]={FIELDLAYER_CHANNELFLAG::ENABLE,FIELDLAYER_CHANNELFLAG::VALUE,FIELDLAYER_CHANNELFLAG::COLOR};
+            channel=channels[code];state=std::get<Bool>(r.arguments[4]);
+            const auto mask=static_cast<Int32>(channel);
+            const auto prior=static_cast<Int32>(original[1+11*index+6]);
+            if(!field_patch(expected,index,6,state?(prior|mask):(prior&~mask)))return Status::invalid_arguments;
+        }
+        GeData desired=before;
+        auto* list=desired.GetCustomDataTypeWritable<FieldList>();
+        auto* root=list?list->GetLayersRootWritable(appending):nullptr;
+        if(!root)return Status::failed;
+        auto first=[](GeListHead* h)->FieldLayer*{return h?static_cast<FieldLayer*>(h->GetFirst()):nullptr;};
+        FieldLayer* layer=nullptr;
+        FieldLayer* folder_parent=nullptr;
+        FieldLayer* anchor=nullptr;
+        if(!walk_field_tree<FieldLayer>(first(root),[&](FieldLayer* x){return first(x->GetMaskHead());},
+           [&](FieldLayer* x,int i,int,int,int){
+               if(i==index)layer=x;
+               if(i==parent)folder_parent=x;
+               if(i==target)anchor=x;
+               return true;
+           }))return Status::failed;
+        if((!appending&&!layer)||(nested_layer&&!folder_parent)||(moving&&!anchor))return Status::failed;
+        // From this point on a failed observation invalidates the owning session.
+        invalidate();
+        if(appending){
+            auto* previous=folder_parent?folder_parent->GetDownLast():static_cast<FieldLayer*>(root->GetLast());
+            auto* added=FieldLayer::Alloc(object_layer?FLfield:(solid_layer?FLsolid:FLfolder));
+            if(!added)return Status::failed;
+            if(list->InsertLayer(added,folder_parent,previous)==maxon::FAILED){
+                FieldLayer::Free(added);return Status::failed;
+            }
+            if(object_layer){
+                added->SetLinkedObject(FieldLayerLink(field_object));
+                const auto link=added->GetLinkedObject(scope.document);
+                if(link._object!=field_object||link._secondaryData.GetType()!=DA_NIL)return Status::failed;
+            }
+            if((folder_parent?folder_parent->GetDownLast():root->GetLast())!=added||!snapshot(desired,expected)||
+               !appended_layer(original,expected,object_layer?FLfield:(solid_layer?FLsolid:FLfolder),DA_NIL,parent,field_object_id,FLfolder))return Status::failed;
+        }else if(moving){
+            layer->Remove();
+            if(method==Method::field_move_after)layer->InsertAfter(anchor);
+            else layer->InsertBefore(anchor);
+            if((method==Method::field_move_after?anchor->GetNext():anchor->GetPred())!=layer)return Status::failed;
+        }else if(removing){
+            layer->Remove();
+            FieldLayer::Free(layer);
+            if(layer)return Status::failed;
+        }else if(blend)layer->SetBlendingMode(static_cast<Int32>(next));
+        else if(strength)layer->SetStrength(next);
+        else layer->SetChannelFlag(channel,state);
+        GeData unchanged;
+        if(!snapshot(desired,actual)||actual!=expected||!e->node->GetParameter(id,unchanged,DESCFLAGS_GET::NONE)||
+           !snapshot(unchanged,actual)||actual!=original)return Status::failed;
+        if(!e->node->SetParameter(id,desired,DESCFLAGS_SET::NONE))return Status::failed;
+        GeData readback;
+        if(!e->node->GetParameter(id,readback,DESCFLAGS_GET::NONE)||!snapshot(readback,actual)||actual!=expected)return Status::failed;
+        Scope live;
+        if(!live.collect(scope.document,&scope)||!scope.same_members(live))return Status::failed;
+        out=VoidValue{};return Status::ok;
+    }
+    template<class Invalidate>
+    static Status set_constraint_target(const Scope& scope,BaseTag* tag,const typed_wire::Request& r,Result& out,Invalidate invalidate){
+        if(!tag||tag->GetType()!=Tcaconstraint||!tag->GetObject()||tag->GetFirstCTrack()||r.count!=4||
+           !valid_arg<TextValue>(r.arguments[0])||!valid_arg<Int32>(r.arguments[2])||std::get<Int32>(r.arguments[2])!=0)return Status::invalid_arguments;
+        const auto owner=scope.identity(tag->GetObject());
+        if(!owner||tag->GetDocument()!=scope.document)return Status::invalid_receiver;
+        auto target=[&](const auto& value,unsigned& id)->bool{
+            if(valid_arg<native_call::NullValue>(value)){id=0;return true;}
+            if(!valid_arg<ResourceValue>(value))return false;
+            id=std::get<ResourceValue>(value).id;
+            const auto* e=scope.get(id);
+            return e&&e->object&&e->object->GetDocument()==scope.document;
+        };
+        unsigned prior=0,next=0;
+        if(!target(r.arguments[1],prior)||!target(r.arguments[3],next)||prior==next||
+           !scope.permits_instance(owner,next))return Status::invalid_arguments;
+        DescID id;BaseContainer metadata;Int32 dtype=0;
+        if(resolve(tag,std::get<TextValue>(r.arguments[0]).value,id,metadata,dtype)!=Lookup::found||
+           dtype!=DTYPE_BASELISTLINK||id.GetDepth()!=1)return Status::invalid_arguments;
+        GeData before;
+        const auto* editable=metadata.GetDataPointer(DESC_EDITABLE);
+        if(!tag->GetParameter(id,before,DESCFLAGS_GET::NONE)||before.GetType()!=DA_ALIASLINK||
+           (editable&&(editable->GetType()!=DA_LONG||!editable->GetInt32()))||
+           !tag->GetEnabling(id,before,DESCFLAGS_ENABLE::NONE,&metadata))return Status::invalid_arguments;
+        const auto* old=before.GetLink(scope.document);
+        if((old&&!scope.identity(old))||scope.identity(old)!=prior)return Status::invalid_arguments;
+        std::vector<std::pair<Int32,unsigned>> expected,actual;
+        auto snapshot=[&](auto& rows){return constraint_links(tag,scope.document,[&](const BaseList2D* p){return scope.identity(p);},rows);};
+        if(!snapshot(expected))return Status::invalid_arguments;
+        if(!patch_constraint_target(expected,id[0].id,prior,next))return Status::invalid_arguments;
+        GeData desired;desired.SetBaseList2D(next?scope.get(next)->object:nullptr);
+        invalidate();
+        if(!tag->SetParameter(id,desired,DESCFLAGS_SET::NONE))return Status::failed;
+        GeData readback;
+        if(!tag->GetParameter(id,readback,DESCFLAGS_GET::NONE)||readback.GetType()!=DA_ALIASLINK||
+           readback.GetLink(scope.document)!=(next?scope.get(next)->object:nullptr)||!snapshot(actual)||actual!=expected)return Status::failed;
+        Scope live;
+        if(!live.collect(scope.document,&scope)||!scope.same_members(live)||tag->GetObject()!=scope.get(owner)->object||
+           tag->GetDocument()!=scope.document)return Status::failed;
+        out=true;return Status::ok;
+    }
+    static std::string description_path(const DescID& id){return path_for(id);}
+    static bool track_description(BaseList2D* node,const std::string& path,DescID& id){
+        BaseContainer metadata;Int32 dtype=0;
+        return resolve(node,path,id,metadata,dtype)==Lookup::found&&metadata.GetInt32(DESC_ANIMATE)!=DESC_ANIMATE_OFF;
+    }
+    // Implicit vector channels are not necessarily returned by GetNext.
+    // Resolve the parent again and let the host complete the channel ID.
+    static bool component_track(BaseList2D* node,const std::string& path,Int32 axis,DescID& complete){
+        DescID parent;
+        if(axis<0||axis>5||!track_description(node,path,parent)||parent.GetDepth()!=1||
+           parent[0].dtype!=(axis<3?DTYPE_VECTOR:DTYPE_COLOR))return false;
+        omni::DescriptionGuard guard;
+        AutoAlloc<AtomArray> objects;
+        if(!guard.desc||!objects||!node->GetDescription(guard.desc,DESCFLAGS_DESC::NONE))return false;
+        const Int32 axes[]={VECTOR_X,VECTOR_Y,VECTOR_Z,COLOR_R,COLOR_G,COLOR_B};
+        DescID requested=parent;
+        requested.PushId(DescLevel(axes[axis]));
+        if(!guard.desc->CheckDescID(requested,objects,&complete)||complete.GetDepth()!=2||
+           complete[0].id!=parent[0].id||complete[0].dtype!=parent[0].dtype||
+           complete[0].creator!=parent[0].creator||complete[1].id!=axes[axis]||
+           complete[1].dtype!=DTYPE_REAL||path_for(complete).empty())return false;
+        GeData value;
+        return node->GetParameter(complete,value,DESCFLAGS_GET::NONE)&&value.GetType()==DA_REAL&&std::isfinite(value.GetFloat());
+    }
+    static bool real_track(BaseList2D* node,const DescID& id){
+        DescID live;
+        if(id.GetDepth()==1)return id[0].dtype==DTYPE_REAL&&track_description(node,path_for(id),live)&&live==id;
+        if(id.GetDepth()!=2||(id[0].dtype!=DTYPE_VECTOR&&id[0].dtype!=DTYPE_COLOR)||id[1].dtype!=DTYPE_REAL)return false;
+        DescID parent;
+        parent.PushId(id[0]);
+        const Int32 axis=id[0].dtype==DTYPE_COLOR?
+            (id[1].id==COLOR_R?3:id[1].id==COLOR_G?4:id[1].id==COLOR_B?5:-1):
+            (id[1].id==VECTOR_X?0:id[1].id==VECTOR_Y?1:id[1].id==VECTOR_Z?2:-1);
+        return component_track(node,path_for(parent),axis,live)&&live==id;
+    }
+    static Status describe_tag(BaseTag* tag,const typed_wire::Request& r,Result& out){return describe(tag,r,out,tag->GetType()==Trigidbody);}
+    bool uses_render_node(BaseList2D* node,BaseDocument* doc)const{
+        for(const auto& edit:edits)if(render.resolve(doc,edit.receiver)==node)return true;
+        return false;
+    }
+    bool references(std::uint32_t id)const{
+        for(const auto& e:edits){
+            if(e.receiver==id||(id&&e.link_target==id))return true;
+            for(std::size_t i=0;i<e.links.count;++i)if(id&&e.links.ids[i]==id)return true;
+            if(id&&std::find(e.link_references.begin(),e.link_references.end(),id)!=e.link_references.end())return true;
+        }
+        return false;
+    }
+    bool verify(const Scope& scope)const{
+        if(!outputs.verify(scope.document->GetActiveRenderData()))return false;
+        for(const auto& edit:edits){
+            Element transient;
+            const auto* e=property_owner(scope,edit.receiver,transient,true);
+            DescID id;
+            BaseContainer metadata;
+            Int32 dtype=0;
+            GeData actual;
+            if(!e||resolve(e->node,edit.path,id,metadata,dtype)!=Lookup::found||dtype!=edit.dtype||
+               !e->node->GetParameter(id,actual,DESCFLAGS_GET::NONE))return false;
+            if(dtype==DTYPE_BASELISTLINK){
+                if(actual.GetType()!=DA_ALIASLINK||!e->node->GetDocument())return false;
+                const auto* target=actual.GetLink(e->node->GetDocument());
+                if(edit.link_target>shader_base){
+                    BaseShader* shader=nullptr;
+                    if(shader_position(e->node,target,shader)!=edit.link_target)return false;
+                }else if(edit.link_target){const auto* expected=scope.get(edit.link_target);if(!expected||target!=expected->node)return false;}
+                else if(target)return false;
+            }else if(dtype==CUSTOMDATATYPE_INEXCLUDE_LIST){
+                native_call::FlaggedLinks actual_links;
+                if(!copy_links(actual,scope,e->node->GetDocument(),actual_links)||!native_call::same_links(edit.links,actual_links)||
+                   (edit.empty_link_data&&!empty_link_data(actual)))return false;
+                gedata_observation::Snapshot observed;
+                if(!link_snapshot(actual,scope,e->node->GetDocument(),observed)||observed.tokens!=edit.link_snapshot||observed.references!=edit.link_references)return false;
+            }else if(dtype==DTYPE_SUBCONTAINER){
+                gedata_observation::Snapshot observed;
+                if(!container_snapshot(actual,scope,observed)||observed.tokens!=edit.link_snapshot||
+                   observed.references!=edit.link_references)return false;
+            }else if(!same(dtype,edit.value,actual))return false;
+        }
+        return true;
+    }
+    Status invoke(const Scope& scope,Method method,const typed_wire::Request& r,Result& out,GraphOwner& graphs,BaseShader* shader=nullptr,BaseShader** linked_read=nullptr){
+        Element transient;
+        const auto* e=property_owner(scope,r.receiver,transient);
+        if(!e)return Status::invalid_receiver;
+        if(method==Method::description_at)return describe(e->node,r,out);
+        const bool write=method==Method::parameter_set;
+        const std::size_t flags=write?2:1;
+        const bool patch=write&&r.count==5;
+        if((!patch&&r.count!=flags+1)||!valid_arg<TextValue>(r.arguments[0])||
+           !valid_arg<std::int32_t>(r.arguments[flags])||std::get<std::int32_t>(r.arguments[flags])!=0)return Status::invalid_arguments;
+        const auto path=std::get<TextValue>(r.arguments[0]).value;
+        DescID id;
+        BaseContainer metadata;
+        Int32 dtype=0;
+        const auto status=resolve(e->node,path,id,metadata,dtype);
+        if(status==Lookup::absent)return Status::invalid_arguments;
+        if(status!=Lookup::found)return Status::failed;
+        GeData before;
+        if(!e->node->GetParameter(id,before,DESCFLAGS_GET::NONE))return Status::failed;
+        Result copied_value;
+        if(!scalar_result(dtype,before,copied_value,scope,e->node->GetDocument())){
+            BaseShader* linked=nullptr;
+            if(dtype!=DTYPE_BASELISTLINK||before.GetType()!=DA_ALIASLINK||
+               !shader_position(e->node,before.GetLink(e->node->GetDocument()),linked))return Status::invalid_arguments;
+            if(!write){
+                if(!linked_read)return Status::invalid_arguments;
+                *linked_read=linked;return Status::ok;
+            }
+        }
+        if(!write){out=std::move(copied_value);return Status::ok;}
+        GeData desired;
+        bool empty_data=false;
+        auto* document=e->node->GetDocument();
+        if(!document)return Status::invalid_receiver;
+        BaseShader* resolved_shader=nullptr;
+        const auto position=shader_position(e->node,shader,resolved_shader);
+        if(shader){
+            if(!position||dtype!=DTYPE_BASELISTLINK)return Status::invalid_arguments;
+            desired.SetBaseList2D(resolved_shader);
+        }
+        if(patch){
+            if(dtype!=DTYPE_SUBCONTAINER||!valid_arg<native_call::IndexBuffer>(r.arguments[3])||
+               !valid_arg<native_call::RealBuffer>(r.arguments[4])||
+               !curve_observation::matches_container(copied_value,r.arguments[4]))return Status::invalid_arguments;
+            desired=before;
+            if(!patch_container(desired,scope,r.arguments[1],std::get<native_call::IndexBuffer>(r.arguments[3]).values))
+                return Status::invalid_arguments;
+        }
+        const auto* editable=metadata.GetDataPointer(DESC_EDITABLE);
+        if((editable&&(editable->GetType()!=DA_LONG||!editable->GetInt32()))||
+           !e->node->GetEnabling(id,before,DESCFLAGS_ENABLE::NONE,&metadata)||
+           !(patch||shader|| (dtype==CUSTOMDATATYPE_INEXCLUDE_LIST?prepare_links(before,r.arguments[1],scope,document,desired,empty_data):to_data(dtype,r.arguments[1],desired,scope)))||
+           desired.GetType()!=before.GetType()||edits.size()>=256)return Status::invalid_arguments;
+        if(e->object&&e->object->GetType()!=Olight&&dtype==CUSTOMDATATYPE_INEXCLUDE_LIST){
+            native_call::FlaggedLinks links;
+            if(!copy_links(desired,scope,document,links))return Status::invalid_arguments;
+            for(std::size_t i=0;i<links.count;++i)
+                if(!scope.permits_instance(r.receiver,links.ids[i]))return Status::invalid_arguments;
+        }
+        if(e->object&&e->object->GetType()==Oinstance&&dtype==DTYPE_BASELISTLINK&&valid_arg<ResourceValue>(r.arguments[1])){
+            const auto target=std::get<ResourceValue>(r.arguments[1]).id;
+            if(!scope.permits_instance(r.receiver,target))return Status::invalid_arguments;
+        }
+        gedata_observation::Snapshot expected_snapshot;
+        if(patch&&!container_snapshot(desired,scope,expected_snapshot))return Status::invalid_arguments;
+        if(dtype==CUSTOMDATATYPE_INEXCLUDE_LIST&&!link_snapshot(desired,scope,document,expected_snapshot))return Status::invalid_arguments;
+        graphs.invalidate();
+        if(!e->node->SetParameter(id,desired,DESCFLAGS_SET::NONE))return Status::failed;
+        // Re-resolve membership and the complete description path before
+        // dereferencing the receiver after a plugin parameter callback.
+        Scope live;
+        if(!live.collect(document,&scope)||!scope.same_members(live))return Status::failed;
+        Element refreshed;
+        const auto* target=property_owner(live,r.receiver,refreshed);
+        DescID current_id;
+        BaseContainer current_metadata;
+        Int32 current_dtype=0;
+        GeData actual;
+        if(!target||resolve(target->node,path,current_id,current_metadata,current_dtype)!=Lookup::found||current_dtype!=dtype||
+           !target->node->GetParameter(current_id,actual,DESCFLAGS_GET::NONE))return Status::failed;
+        std::uint32_t link_target=0;
+        native_call::FlaggedLinks links;
+        gedata_observation::Snapshot snapshot;
+        if(dtype==DTYPE_BASELISTLINK){
+            if(actual.GetType()!=DA_ALIASLINK)return Status::failed;
+            const auto* desired_node=desired.GetLink(document);
+            const auto* actual_node=actual.GetLink(document);
+            if(desired_node!=actual_node)return Status::failed;
+            link_target=live.identity(actual_node);
+            if(shader){
+                if(actual_node!=shader||shader_position(target->node,actual_node,resolved_shader)!=position)return Status::failed;
+                link_target=position;
+            }
+            if(actual_node&&!link_target)return Status::failed;
+        }else if(dtype==CUSTOMDATATYPE_INEXCLUDE_LIST){
+            if(!copy_links(actual,live,document,links)||!native_call::same_links(std::get<native_call::FlaggedLinks>(r.arguments[1]),links)||
+               (empty_data&&!empty_link_data(actual)))return Status::failed;
+            if(!link_snapshot(actual,live,document,snapshot)||expected_snapshot.tokens!=snapshot.tokens||expected_snapshot.references!=snapshot.references)return Status::failed;
+        }else if(patch){
+            if(!container_snapshot(actual,live,snapshot)||snapshot.tokens!=expected_snapshot.tokens||
+               snapshot.references!=expected_snapshot.references)return Status::failed;
+        }else if(!same(dtype,desired,actual))return Status::failed;
+        const bool linked=patch||dtype==DTYPE_BASELISTLINK||dtype==CUSTOMDATATYPE_INEXCLUDE_LIST;
+        for(auto& edit:edits)if(edit.receiver==r.receiver&&edit.path==path){
+            edit.value=linked?GeData():actual;edit.dtype=dtype;edit.link_target=link_target;edit.links=links;edit.empty_link_data=empty_data;edit.link_snapshot=std::move(snapshot.tokens);edit.link_references=std::move(snapshot.references);out=true;return Status::ok;
+        }
+        edits.push_back({r.receiver,path,linked?GeData():actual,dtype,link_target,links,empty_data,std::move(snapshot.tokens),std::move(snapshot.references)});
+        out=true;return Status::ok;
+    }
+};
+}

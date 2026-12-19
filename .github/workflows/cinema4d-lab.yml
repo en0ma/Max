@@ -11,7 +11,7 @@ on:
       - 'research_sdk/**'
       - 'dependency_engine/**'
       - 'native/cinema4d/**'
-      - 'native/tests/**'
+      - 'tests/native/**'
   workflow_dispatch:
     inputs:
       compile_sdk:
@@ -19,7 +19,7 @@ on:
         type: boolean
         default: true
       run_licensed_smoke:
-        description: Run c4dpy on a separately configured licensed self-hosted runner
+        description: Run native acceptance on an existing licensed runner
         type: boolean
         default: false
 permissions:
@@ -39,17 +39,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          g++ -std=c++20 -Wall -Wextra -Werror -pthread -I native/cinema4d/module_template/source native/tests/handle_scope_test.cpp -o "$RUNNER_TEMP/handle-scope-test"
+          g++ -std=c++20 -Wall -Wextra -Werror -pthread -I native/cinema4d/module_template/source tests/native/handle_scope_test.cpp -o "$RUNNER_TEMP/handle-scope-test"
           "$RUNNER_TEMP/handle-scope-test"
-          g++ -std=c++20 -Wall -Wextra -Werror -pthread -I native/cinema4d/module_template/source native/tests/scene_snapshot_test.cpp -o "$RUNNER_TEMP/scene-snapshot-test"
+          g++ -std=c++20 -Wall -Wextra -Werror -pthread -I native/cinema4d/module_template/source tests/native/scene_snapshot_test.cpp -o "$RUNNER_TEMP/scene-snapshot-test"
           "$RUNNER_TEMP/scene-snapshot-test"
-          g++ -std=c++20 -Wall -Wextra -Werror -I native/cinema4d/module_template/source native/tests/parameter_value_test.cpp -o "$RUNNER_TEMP/parameter-value-test"
+          g++ -std=c++20 -Wall -Wextra -Werror -I native/cinema4d/module_template/source tests/native/parameter_value_test.cpp -o "$RUNNER_TEMP/parameter-value-test"
           "$RUNNER_TEMP/parameter-value-test"
-          g++ -std=c++20 -Wall -Wextra -Werror -I native/cinema4d/module_template/source native/tests/parameter_write_test.cpp -o "$RUNNER_TEMP/parameter-write-test"
+          g++ -std=c++20 -Wall -Wextra -Werror -I native/cinema4d/module_template/source tests/native/parameter_write_test.cpp -o "$RUNNER_TEMP/parameter-write-test"
           "$RUNNER_TEMP/parameter-write-test"
-          g++ -std=c++20 -Wall -Wextra -Werror -I native/cinema4d/module_template/source native/tests/container_snapshot_test.cpp -o "$RUNNER_TEMP/container-snapshot-test"
+          g++ -std=c++20 -Wall -Wextra -Werror -I native/cinema4d/module_template/source tests/native/container_snapshot_test.cpp -o "$RUNNER_TEMP/container-snapshot-test"
           "$RUNNER_TEMP/container-snapshot-test"
-          g++ -std=c++20 -Wall -Wextra -Werror -I native/cinema4d/module_template/source native/tests/plugin_registry_test.cpp -o "$RUNNER_TEMP/plugin-registry-test"
+          g++ -std=c++20 -Wall -Wextra -Werror -I native/cinema4d/module_template/source tests/native/plugin_registry_test.cpp -o "$RUNNER_TEMP/plugin-registry-test"
           "$RUNNER_TEMP/plugin-registry-test"
   install:
     runs-on: windows-2022
@@ -81,14 +81,14 @@ jobs:
           $p = Start-Process -FilePath $exe -ArgumentList @('--prefix', ('"' + $prefix + '"'), '--mode', 'unattended', '--unattendedmodeui', 'none') -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Installer returned $($p.ExitCode)" }
           Remove-Item $exe
-          $hostExe = Get-ChildItem $prefix -Recurse -Filter c4dpy.exe | Select-Object -First 1
-          if (-not $hostExe) { throw 'c4dpy.exe not found' }
+          $hostExe = Get-ChildItem $prefix -Recurse -Filter Commandline.exe | Select-Object -First 1
+          if (-not $hostExe) { throw 'Commandline.exe not found' }
           $sdk = Get-ChildItem $prefix -Recurse -Filter sdk.zip | Select-Object -First 1
           @{
             evidence = 'installation_only'
             installer_sha256 = $sha
-            c4dpy_file_version = $hostExe.VersionInfo.FileVersion
-            c4dpy_present = $true
+            commandline_file_version = $hostExe.VersionInfo.FileVersion
+            commandline_present = $true
             bundled_sdk_present = [bool]$sdk
             free_gb = [math]::Round((Get-PSDrive C).Free / 1GB,2)
           } | ConvertTo-Json | Set-Content install-report.json
@@ -104,9 +104,9 @@ jobs:
       - name: Test SDK compiler logic
         shell: pwsh
         run: |
-          python -m unittest discover -s sdk_compiler -v
+          python -m unittest discover -s tests/sdk_compiler -t . -v
           if ($LASTEXITCODE -ne 0) { throw 'Compiler tests failed' }
-          python -m unittest discover -s binding_codegen -v
+          python -m unittest discover -s tests/binding_codegen -t . -v
           if ($LASTEXITCODE -ne 0) { throw 'Typed generator tests failed' }
       - name: SDK-wide syntax discovery (no native toolchain required)
         shell: pwsh
@@ -114,11 +114,11 @@ jobs:
           $ErrorActionPreference = 'Stop'
           python -m pip install --disable-pip-version-check --only-binary=:all: tree-sitter==0.25.2 tree-sitter-cpp==0.23.4
           if ($LASTEXITCODE -ne 0) { throw 'Parser install failed' }
-          python -m unittest discover -s research_sdk -v
+          python -m unittest discover -s tests/research_sdk -t . -v
           if ($LASTEXITCODE -ne 0) { throw 'Syntax inventory tests failed' }
-          python -m unittest discover -s auto_discovery -v
+          python -m unittest discover -s tests/auto_discovery -t . -v
           if ($LASTEXITCODE -ne 0) { throw 'Automatic synthesis tests failed' }
-          python -m unittest discover -s parameter_synthesis -v
+          python -m unittest discover -s tests/parameter_synthesis -t . -v
           if ($LASTEXITCODE -ne 0) { throw 'Parameterized synthesis tests failed' }
           python research_sdk/inventory.py --archive $env:C4D_SDK_ARCHIVE --out syntax-report
           if ($LASTEXITCODE -ne 0) { throw 'Syntax inventory failed' }
@@ -126,7 +126,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          python -m unittest discover -s dependency_engine -v
+          python -m unittest discover -s tests/dependency_engine -t . -v
           if ($LASTEXITCODE -ne 0) { throw 'Dependency index tests failed' }
           python dependency_engine/dependency.py --index syntax-report/syntax-index.private.json --syntax-report syntax-report/syntax-report.json --out dependency-report
           if ($LASTEXITCODE -ne 0) { throw 'Dependency indexing failed' }
@@ -261,6 +261,8 @@ jobs:
           if ($scanExit -ne 0) { Write-Warning 'Clang semantic analysis incomplete; MSVC results are independent' }
           if ($autoExit -ne 0) { throw 'Automatic signature synthesis did not compile any candidates' }
           if ($parameterExit -ne 0) { throw 'Parameterized signature synthesis did not compile any candidates' }
+          python -m capability_registry.registry --run-dir "$workspace" --out "$workspace/genome-report" --syntax-index "$workspace/syntax-report/syntax-index.private.json"
+          if ($LASTEXITCODE -ne 0) { throw 'Application Genome generation failed' }
           exit 0
       - uses: actions/upload-artifact@v4
         if: always()
@@ -280,6 +282,18 @@ jobs:
           name: sdk-archive-report
           path: sdk-archive-report.json
           if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: application-genome-summary
+          path: genome-report/capability-summary.json
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event.repository.private == true
+        with:
+          name: application-genome-private
+          path: genome-report/*.private.json
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -389,25 +403,22 @@ jobs:
           path: native-output/
           if-no-files-found: error
   licensed-smoke:
-    if: github.event_name == 'workflow_dispatch' && inputs.run_licensed_smoke == true && github.event.repository.private == true
+    if: github.event_name == 'workflow_dispatch' && inputs.run_licensed_smoke == true && github.event.repository.private == true && github.actor == 'en0ma'
     runs-on: [self-hosted, Windows, X64, cinema4d-licensed]
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Test real host
+      - run: python -m pip install -r host/cinema4d/requirements-mcp.txt
+      - name: Run native-only acceptance
         shell: pwsh
         env:
-          C4DPY: ${{ vars.C4DPY_PATH }}
+          C4D_COMMANDLINE: ${{ vars.C4D_COMMANDLINE_PATH }}
+          C4D_MODULE: ${{ vars.C4D_MODULE_PATH }}
+          C4D_CATALOG: ${{ vars.C4D_SCENE_CATALOG_PATH }}
+          C4D_ARCHIVE: ${{ vars.C4D_SDK_ARCHIVE_PATH }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if (-not $env:C4DPY -or -not (Test-Path $env:C4DPY)) { throw 'Configure C4DPY_PATH on licensed runner' }
-          $env:OMNIBRIDGE_REPORT = Join-Path $pwd 'host-report.json'
-          & $env:C4DPY (Join-Path $pwd 'host/cinema4d/smoke.py')
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $env:OMNIBRIDGE_REPORT)) { throw 'Live host smoke failed' }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cinema4d-live-host-report
-          path: host-report.json
-          if-no-files-found: error
+          python -m host.cinema4d.native_mcp --commandline $env:C4D_COMMANDLINE --module $env:C4D_MODULE --catalog $env:C4D_CATALOG --archive $env:C4D_ARCHIVE --workspace $env:RUNNER_TEMP --confirm-authorized-host --acceptance
+          if ($LASTEXITCODE -ne 0) { throw 'Native-only acceptance failed' }
