@@ -196,8 +196,14 @@ public:
             graphs.invalidate();
             Scope after;
             const auto count=detached_count;
-            auto result=transfer_to_host(object,[&](BaseObject* node){doc->InsertObject(node,p,pred,false,true);},[&](BaseObject* node){
-                return after.collect(doc,&before)&&after.entries.size()==before.entries.size()+count&&after.preserves(before,{})&&
+            bool prepared=true;
+            auto result=transfer_to_host(object,[&](BaseObject* node){
+                doc->InsertObject(node,p,pred,false,true);
+                // Public MoGraph initialization switches a newly allocated
+                // Plain Effector from legacy falloff mode to Fields.
+                if(node->GetType()==Omgplain)prepared=node->Message(MSG_MENUPREPARE,doc);
+            },[&](BaseObject* node){
+                return prepared&&after.collect(doc,&before)&&after.entries.size()==before.entries.size()+count&&after.preserves(before,{})&&
                     after.identity(node)&&node->GetUp()==expected_parent&&(!pred||node->GetPred()==pred)&&detached_geometry.matches(node);
             });
             clear_id();

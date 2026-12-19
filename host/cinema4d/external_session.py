@@ -252,6 +252,7 @@ class ExternalSession:
             if row["method"]=="evaluate":row["execution_constraint"]="start at frame 0, advance sequentially; at most frame 240; authored save disabled after evaluation"
             if row["method"]=="plugin_name":row["result_projection"]="Installed name by positive plugin ID and family (0 objects, 1 materials, 2 tags, 3 shaders). Use the numeric ID for allocation."
             if row["method"]=="plugin_at":row["result_projection"]="native registered plugin ID by index; 0=objects, 1=materials, 2=tags, 3=shaders; null at end"
+            if row["method"]=="alloc_object":row["execution_constraint"]="Registered object types only. Newly inserted Plain Effectors receive public MSG_MENUPREPARE initialization to expose Fields. Discover the visible FIELDS path before editing its tree."
             if row["method"] in ("alloc_spline","alloc_polygon","alloc_object","alloc_material","alloc_tag","alloc_shader","alloc_track","remove_element"):row["ownership"]="detached resource; transfer or free before further edits"
             if row["method"] in ("insert_object","insert_material","insert_tag","insert_shader","insert_track","insert_under"):row["ownership_transfer_receipt"]=True
             if row["method"]=="description_at":row["native_symbols"]=list(MODELING_FIELDS)

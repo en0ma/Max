@@ -8,7 +8,7 @@ SPLINE_PRIMITIVES=(
 
 OBJECT_TYPES=(
     *SPLINE_PRIMITIVES,
-    "Onull","Ojoint","Ocamera","Olight","Ocube","Osphere","Ocone","Ocylinder","Oplane","Otorus","Odisc","Otube","Opyramid",
+    "Onull","Ojoint","Omgplain","Ocamera","Olight","Ocube","Osphere","Ocone","Ocylinder","Oplane","Otorus","Odisc","Otube","Opyramid",
     "Ocapsule","Oplatonic","Ooiltank","Osinglepoly","Oinstance","Osds","Oboole","Obooleangenerator",
     "Osymmetry","Osymmetrygenerator","Oremesh","Oarray","Oloft","Olathe","Osweep","Oextrude",
     "Obend","Obulge","Oshear","Otaper","Otwist","Osplinedeformer","Ospherify","Owrap","Omelt",

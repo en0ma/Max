@@ -405,7 +405,9 @@ class ParameterOwner {
         std::string match;
         while(guard.desc->GetNext(guard.cursor,&info,id,group)){
             if(visited++>=description_selector::Page::scan_limit)return Status::failed;
-            if(!info||info->GetBool(DESC_HIDE)||id.GetDepth()<1||(!supported(id[id.GetDepth()-1].dtype)&&!(buttons&&id.GetDepth()==1&&id[0].dtype==DTYPE_BUTTON&&(id[0].id==RIGIDBODY_PBD_DO_CALCULATE||id[0].id==RIGIDBODY_PBD_DELCACHE))))continue;
+            // FieldList values have a dedicated tree codec. Discover their
+            // paths without admitting them to the scalar parameter codec.
+            if(!info||info->GetBool(DESC_HIDE)||id.GetDepth()<1||(!supported(id[id.GetDepth()-1].dtype)&&id[id.GetDepth()-1].dtype!=CUSTOMDATATYPE_FIELDLIST&&!(buttons&&id.GetDepth()==1&&id[0].dtype==DTYPE_BUTTON&&(id[0].id==RIGIDBODY_PBD_DO_CALCULATE||id[0].id==RIGIDBODY_PBD_DELCACHE))))continue;
             auto path=path_for(id);
             if(path.empty()||path.size()>=TextValue::max_size)continue;
             if(paged){
