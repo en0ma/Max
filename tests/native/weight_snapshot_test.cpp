@@ -43,12 +43,14 @@ int main(){
     assert(!w.change_joint(1,true)&&!w.change_joint(1,false));
     assert(!w.patch(0,1,0,1)&&!w.patch(0,1,.5,2)&&!w.patch(0,2,0,1));
     std::vector<double> page;
-    assert(WeightSnapshot::map_page(std::vector<float>{.5f,0.f,.75f},1,4096,page));
+    assert(WeightSnapshot::map_page(std::vector<float>{.5f,0.f,.75f},1,4094,page));
     assert(page==std::vector<double>({3.,1.,0.,.75}));
     assert(WeightSnapshot::map_page(std::vector<float>{.5f},1,1,page)&&page==std::vector<double>({1.,1.}));
     assert(!WeightSnapshot::map_page(std::vector<float>{.5f},-1,1,page));
     assert(!WeightSnapshot::map_page(std::vector<float>{.5f},0,0,page));
     assert(!WeightSnapshot::map_page(std::vector<float>{std::nanf("")},0,1,page));
+    assert(WeightSnapshot::map_page(std::vector<float>(5000,.5f),0,4094,page)&&page.size()==4096);
+    assert(!WeightSnapshot::map_page(std::vector<float>(5000,.5f),0,4095,page));
     assert(w.patch(0,1,.5,0)&&w.change_joint(1,false)&&w.change_joint(3,true));
     assert(w.weights==std::vector<float>(4)&&w.joints[0]==2&&w.joints[1]==3);
     auto added=w;
@@ -106,6 +108,24 @@ int main(){
     assert(upload.accept(7,first,{.5,0,.25,.5,0,.25})==WeightMapUpload::State::pending);
     assert(upload.accept(7,second,{.5,1,.5,.5,1,.5})==WeightMapUpload::State::complete);
     assert(!upload.apply(staged));
+    upload.reset();
+    // A different double prior must not be accepted just because float
+    // conversion would round it back to the stored value.
+    assert(upload.accept(7,first,{.25+1e-12,0,.5,.5,0,.5})==WeightMapUpload::State::pending);
+    assert(upload.accept(7,second,{.75,1,.5,.5,1,.5})==WeightMapUpload::State::complete);
+    const auto untouched=staged;
+    assert(!upload.apply(staged)&&staged==untouched);
+    upload.reset();
+    // Exercise a true multi-page upload, including a final short page.
+    staged.points=4097;staged.weights.assign(8194,.5f);
+    for(int j=0;j<2;++j)for(int offset=0;offset<4097;offset+=2048){
+        const int count=std::min(2048,4097-offset);
+        std::vector<double> values(2*count,.5);
+        std::fill(values.begin()+count,values.end(),j==0?.25:.75);
+        const auto status=upload.accept(7,{1,2,4097,j,offset},values);
+        assert(status==(j==1&&offset==4096?WeightMapUpload::State::complete:WeightMapUpload::State::pending));
+    }
+    assert(upload.apply(staged)&&staged.weights.front()==.25f&&staged.weights.back()==.75f);
     Colors colors;
     std::vector<double> matrices(12),rgb;
     std::size_t budget=3;

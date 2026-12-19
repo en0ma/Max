@@ -23,7 +23,7 @@ struct WeightSnapshot {
     }
     template<class Values>
     static bool map_page(const Values& values,int offset,int count,std::vector<double>& result){
-        if(values.empty()||values.size()>map_page_limit||offset<0||count<1||count>4096||offset>static_cast<int>(values.size()))return false;
+        if(values.empty()||values.size()>map_page_limit||offset<0||count<1||count>4094||offset>static_cast<int>(values.size()))return false;
         const int total=static_cast<int>(values.size());
         const int end=std::min(total,offset+count);
         result={double(total),double(offset)};
@@ -173,7 +173,7 @@ private:
     std::uint32_t tag_id=0;
     int point_count=0;
     std::vector<unsigned> joint_ids;
-    std::vector<float> before_values;
+    std::vector<double> before_values;
     std::vector<float> after_values;
     std::vector<unsigned char> received;
     std::size_t received_count=0;
@@ -202,10 +202,11 @@ public:
             const auto size=joint_ids.size()*static_cast<std::size_t>(point_count);
             before_values.assign(size,0.f);after_values.assign(size,0.f);received.assign(size,0);
         }else if(tag_id!=receiver||point_count!=total||joint_ids!=ids){reset();return State::rejected;}
-        std::vector<float> before(page),after(page);
+        std::vector<double> before(page);
+        std::vector<float> after(page);
         for(std::size_t i=0;i<page;++i){
             if(!finite_weight(values[i])||!finite_weight(values[page+i])){reset();return State::rejected;}
-            before[i]=static_cast<float>(values[i]);after[i]=static_cast<float>(values[page+i]);
+            before[i]=values[i];after[i]=static_cast<float>(values[page+i]);
         }
         const auto begin=static_cast<std::size_t>(joint)*point_count+offset;
         for(std::size_t i=0;i<page;++i)if(received[begin+i]){reset();return State::rejected;}

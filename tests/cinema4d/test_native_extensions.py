@@ -369,6 +369,7 @@ class NativeExtensions(unittest.TestCase):
         self.reply=[RealBufferArgument((5.,2.,.5,1.1))]
         with self.assertRaises(RuntimeError):self.invoke("joint_weight_map",tag,0,2,2)
         with self.assertRaises(ValueError):self.invoke("joint_weight_map",tag,0,-1,2)
+        with self.assertRaises(ValueError):self.invoke("joint_weight_map",tag,0,0,4095)
         self.reply=[True]
         maps=dict(joints=[joint,self.namespace+":e3"],total_points=2,joint_index=0,offset=0,before=[.5,0],after=[.25,0])
         self.assertTrue(self.invoke("set_joint_weight_maps",tag,maps))
