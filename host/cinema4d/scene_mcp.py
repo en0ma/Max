@@ -587,8 +587,12 @@ async def check(session,listed):
     seconds=(await call("get_time_seconds",frame=1))["seconds"]
     if abs(seconds-1/24)>1e-12: raise ValueError("native time mismatch")
     if await call("get_stored_int",object_id=s,parameter="sphere.segments")!={"value":24}: raise ValueError("stored Int32 mismatch")
-    if abs((await call("get_stored_float",object_id=light,parameter="light.intensity_permille"))["value"]-0.75)>1e-12:
+    if abs((await call("get_stored_float",object_id=s,parameter="sphere.radius"))["value"]-75.)>1e-12:
         raise ValueError("stored Float mismatch")
+    # The intensity was verified with GetParameter after SetParameter above.
+    # LightObject description values need not exist in its raw BaseContainer.
+    bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["get_stored_float"],"arguments":{"object_id":light,"parameter":"light.intensity_permille"}})
+    if not bad.isError: raise ValueError("virtual parameter accepted as stored data")
     bad=await session.call_tool("invoke_capability",arguments={"capability_id":ids["get_stored_int"],"arguments":{"object_id":s,"parameter":"sphere.radius"}})
     if not bad.isError: raise ValueError("wrong stored parameter type accepted")
     if await call("get_parent",object_id=mesh)!={"object_id":group}: raise ValueError("managed parent mismatch")

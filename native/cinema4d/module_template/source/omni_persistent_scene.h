@@ -163,7 +163,7 @@ inline wire::Response direct_scene_read(BaseDocument* doc,BaseObject* root,const
         case ReceiverKind::container_int:
         case ReceiverKind::container_float: {
             const bool real=policy.receiver==ReceiverKind::container_float;
-            if(!ob_scene::scalar_parameter(x,parameter) || object->GetType()!=parameter.kind || parameter.real!=real)
+            if(!ob_scene::stored_parameter(x) || !ob_scene::scalar_parameter(x,parameter) || object->GetType()!=parameter.kind || parameter.real!=real)
                 return reply(Code::invalid);
             const auto* data=object->GetDataInstance();
             if(!data) return reply(Code::uncertain);
@@ -810,7 +810,8 @@ inline native_call::Status typed_scene_read(BaseDocument* doc,BaseObject* root,
     if(container) {
         const auto* selector=std::get_if<std::int32_t>(&request.arguments[0]);
         const bool real=policy->receiver==ReceiverKind::container_float;
-        if(!selector || *selector<=0 || !ob_scene::scalar_parameter(static_cast<std::uint32_t>(*selector),parameter) ||
+        if(!selector || *selector<=0 || !ob_scene::stored_parameter(static_cast<std::uint32_t>(*selector)) ||
+           !ob_scene::scalar_parameter(static_cast<std::uint32_t>(*selector),parameter) ||
            object->GetType()!=parameter.kind || parameter.real!=real) return Status::invalid_arguments;
         const auto* data=object->GetDataInstance();
         if(!data)return Status::failed;

@@ -8,6 +8,23 @@ from host.cinema4d import rpc_lab as rpc
 from tests.cinema4d.test_preview import png
 
 class SceneTests(unittest.TestCase):
+    def test_description_parameters_are_not_implicitly_raw_container_values(self):
+        from capability_registry.scene_catalog import contracts
+        from capability_registry.scene_schema import compile_models
+        rows={row['opcode']:row for row in contracts()}
+        self.assertEqual(set(rows[44]['scalar_parameters']),{'sphere.radius'})
+        self.assertEqual(set(rows[43]['scalar_parameters']),{'sphere.segments'})
+        self.assertIn('light.intensity_permille',rows[18]['scalar_parameters'])
+        model,_=compile_models(rows[44])
+        with self.assertRaises(ValueError):model.model_validate({
+            'object_id':'a'*32+':45','parameter':'light.intensity_permille'})
+        # Hand-crafted frames cannot bypass the same selector restriction.
+        for selector in (3,4,5,6):
+            with self.assertRaises(ValueError):rpc.scene_request(100,44,45,selector)
+        raw=rpc.scene_request(100,44,4,1)
+        header=rpc.RES.pack(rpc.MAGIC,100,0,1,0,0)
+        self.assertEqual(rpc.scene_response(raw,header+struct.pack('<d',75.)),(0,(75.,)))
+
     def test_absolute_position_contract_preserves_sdk_identity(self):
         from capability_registry.scene_catalog import contracts, lab_catalog, REGISTRY
         rows=contracts()
@@ -297,7 +314,7 @@ class SceneTests(unittest.TestCase):
         from capability_registry.scene_schema import compile_models
         rows={r["opcode"]:r for r in contracts()}
         oid="a"*32+":1"
-        for op,selector,name,value in ((43,2,"sphere.segments",24),(44,4,"light.intensity_permille",0.75)):
+        for op,selector,name,value in ((43,2,"sphere.segments",24),(44,1,"sphere.radius",75.0)):
             inputs,outputs=compile_models(rows[op])
             inputs.model_validate({"object_id":oid,"parameter":name})
             raw=rpc.scene_request(8,op,1,selector)
@@ -305,7 +322,7 @@ class SceneTests(unittest.TestCase):
             result=rpc.scene_response(raw,header+struct.pack("<d",value))[1][0]
             self.assertEqual(outputs.model_validate({"value":result}).value,value)
             with self.assertRaises(ValueError): rpc.scene_request(8,op,1,4 if op==43 else 2)
-            with self.assertRaises(ValueError): rpc.scene_response(raw,header+struct.pack("<d",999))
+            with self.assertRaises(ValueError): rpc.scene_response(raw,header+struct.pack("<d",0))
         raw=rpc.scene_request(8,43,1,2)
         with self.assertRaises(ValueError): rpc.scene_response(raw,rpc.RES.pack(rpc.MAGIC,8,0,1,0,0)+struct.pack("<d",24.5))
         for op in (45,46,47):

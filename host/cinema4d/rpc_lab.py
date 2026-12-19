@@ -165,7 +165,8 @@ def scene_request(seq,op,ident=0,x=0,y=0,z=0,index=0,reserved=0):
             raise ValueError("invalid native numeric read")
         if meta["receiver"]=="container":
             p=_SCENE_CATALOG["scalar_parameter"](x)
-            if not ident or p is None or p["native_type"]!=meta["parameter_type"]: raise ValueError("invalid stored parameter selector")
+            if not ident or p is None or x not in {p["selector"] for p in row["scalar_parameters"].values()}:
+                raise ValueError("invalid stored parameter selector")
     elif "native_scalar_read" in row:
         if bool(ident)!=("object_id" in row["input_types"]) or x or y or z: raise ValueError("invalid native scalar read")
     elif op==4:

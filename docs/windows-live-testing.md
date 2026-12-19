@@ -115,3 +115,17 @@ built artifact and its exact source revision for the corrected contract;
 the old catalog is deliberately rejected. Do not edit the downloaded
 catalog or metadata to make an older bundle pass verification.
 
+## Stored values and description parameters
+
+Raw `BaseContainer::GetInt32` / `GetFloat` reads are restricted to the reviewed
+sphere segments/radius entries and require a present value of the exact native
+type. A description parameter is not necessarily stored in that container;
+Maxon's [BaseList2D documentation](https://developers.maxon.net/docs/cpp/2027_0_0/classcinema_1_1_base_list2_d.html)
+specifically lists `LightObject` among these
+cases. Light intensity continues to use the reviewed `GetParameter` description
+route. The earlier acceptance request 100 incorrectly requested light intensity
+through `GetFloat` and received native rejection status 3. The corrected fixture
+verifies the sphere's stored radius, retains the separate light-intensity
+description readback, and rejects raw-container requests for light intensity
+before dispatch. Download a matching new bundle/catalog to run this correction.
+

@@ -159,6 +159,11 @@ SCALAR_PARAMETERS={
     "extrude.offset":{"selector":5,"object_kind":"extrude","object_symbol":"Oextrude","sdk_symbol":"EXTRUDEOBJECT_EXTRUSIONOFFSET","native_type":"Float","minimum":1,"maximum":10000,"factor":1},
 }
 
+# Description access does not imply BaseContainer storage (notably lights).
+# Raw GetInt32/GetFloat receivers are restricted independently of description
+# parameters and still require a present entry with the exact native type.
+CONTAINER_PARAMETERS=frozenset({"sphere.radius","sphere.segments"})
+
 # A single reviewed description catalog includes the vector parameter as well.
 PARAMETERS={**SCALAR_PARAMETERS,
     "cube.dimensions":{"selector":7,"object_kind":"cube","object_symbol":"Ocube",
@@ -236,7 +241,8 @@ def contracts():
                                             "count":count,"minimum":lo,"maximum":hi})
             if receiver=="container":
                 row["native_numeric_read"]["parameter_type"]=ret
-                row["scalar_parameters"]={k:dict(v) for k,v in SCALAR_PARAMETERS.items() if v["native_type"]==ret}
+                row["scalar_parameters"]={k:dict(v) for k,v in SCALAR_PARAMETERS.items()
+                                          if k in CONTAINER_PARAMETERS and v["native_type"]==ret}
                 inputs={"object_id":"object_id","parameter":"stored_parameter"}
             else:
                 inputs=({"object_id":"object_id"} if receiver=="object" else {"frame":"animation_frame"})

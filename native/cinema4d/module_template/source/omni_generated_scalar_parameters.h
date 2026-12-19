@@ -18,6 +18,9 @@ inline bool scalar_parameter(std::uint32_t selector,ScalarParameter& out) {
     default: return false;
     }
 }
+inline bool stored_parameter(std::uint32_t selector) {
+    return selector==1 || selector==2;
+}
 struct DescriptionParameter { Int32 kind=0; std::array<omni::ParameterLevel,16> path{}; std::size_t depth=0; };
 constexpr std::uint32_t description_selector_limit = 8;
 inline bool description_parameter(std::uint32_t selector,DescriptionParameter& out) {

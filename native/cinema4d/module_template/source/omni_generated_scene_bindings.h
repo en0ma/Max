@@ -422,7 +422,7 @@ inline ScalarReadStatus numeric_read(std::uint32_t opcode,const cinema::BaseObje
         if(!id) return ScalarReadStatus::invalid;
         if(!object) return ScalarReadStatus::stale;
         ScalarParameter p{};
-        if(!scalar_parameter(frame,p) || object->GetType()!=p.kind || p.real!=false) return ScalarReadStatus::invalid;
+        if(!stored_parameter(frame) || !scalar_parameter(frame,p) || object->GetType()!=p.kind || p.real!=false) return ScalarReadStatus::invalid;
         const auto* container=object->GetDataInstance();
         if(!container) return ScalarReadStatus::uncertain;
         const auto* data=container->GetDataPointer(p.id);
@@ -438,7 +438,7 @@ inline ScalarReadStatus numeric_read(std::uint32_t opcode,const cinema::BaseObje
         if(!id) return ScalarReadStatus::invalid;
         if(!object) return ScalarReadStatus::stale;
         ScalarParameter p{};
-        if(!scalar_parameter(frame,p) || object->GetType()!=p.kind || p.real!=true) return ScalarReadStatus::invalid;
+        if(!stored_parameter(frame) || !scalar_parameter(frame,p) || object->GetType()!=p.kind || p.real!=true) return ScalarReadStatus::invalid;
         const auto* container=object->GetDataInstance();
         if(!container) return ScalarReadStatus::uncertain;
         const auto* data=container->GetDataPointer(p.id);
