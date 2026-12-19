@@ -95,3 +95,19 @@ that would conflict with the unique-kind insertion contract.
 Version, source or hash failures must be resolved before launching; use a
 matching artifact and checkout. SDK compilation and these local checks do not
 substitute for a successful live receipt.
+
+## Transform contract correction
+
+`get_absolute_position` is the canonical `BaseObject::GetAbsPos()` binding:
+it includes frozen transforms but returns coordinates within the parent.
+World position is the translation (first three values) of
+`get_global_matrix`, the existing `BaseObject::GetMg()` binding. For a child
+at `[-272, 100, 0]` under a parent translated by `[40, 0, 0]`, these reads
+must return `[-272, 100, 0]` and `[-232, 100, 0]` respectively.
+
+The earlier catalog called `GetAbsPos` `get_world_position`, and its live
+acceptance stopped after request 15 with `scene_transform`. Use a newly
+built artifact and its exact source revision for the corrected contract;
+the old catalog is deliberately rejected. Do not edit the downloaded
+catalog or metadata to make an older bundle pass verification.
+

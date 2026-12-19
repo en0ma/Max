@@ -8,7 +8,31 @@ from host.cinema4d import rpc_lab as rpc
 from tests.cinema4d.test_preview import png
 
 class SceneTests(unittest.TestCase):
+    def test_absolute_position_contract_preserves_sdk_identity(self):
+        from capability_registry.scene_catalog import contracts, lab_catalog, REGISTRY
+        rows=contracts()
+        absolute=next(row for row in rows if row["opcode"]==11)
+        self.assertEqual(absolute["name"],"get_absolute_position")
+        self.assertEqual(absolute["id"],REGISTRY["key_for"]("BaseObject::GetAbsPos() const -> Vector"))
+        world=next(row for row in rows if row["name"]=="get_global_matrix")
+        self.assertEqual(world["native_readback_signature"],"BaseObject::GetMg() const -> Matrix")
+        self.assertNotEqual(absolute["id"],world["id"])
+        # An old artifact catalog must not silently retain the wrong semantics.
+        manifest={"evidence":"scene_reviewed_contracts_sdk_syntax","runtime_enabled":False,
+                  "sdk_archive_sha256":"a"*64,"capabilities":[
+                      {**row,"syntax_symbols_observed":True if row["native_symbols"] else None}
+                      for row in rows]}
+        lab_catalog(manifest)
+        next(row for row in manifest["capabilities"] if row["opcode"]==11)["name"]="get_world_position"
+        with self.assertRaises(ValueError): lab_catalog(manifest)
+
     def test_composable_session(self):
+        self._composable_session()
+
+    def test_world_matrix_must_include_parent_transform(self):
+        self._composable_session(corrupt_world=True)
+
+    def _composable_session(self,corrupt_world=False):
         owner=threading.get_ident()
         objects={}
         materials={}
@@ -73,7 +97,7 @@ class SceneTests(unittest.TestCase):
                 if op==47: result=(next((n for n,v in objects.items() if n>i and v["parent"]==obj["parent"]),0),0,0)
                 if op in (39,40,41):
                     pos=[v-10000 for v in obj["pos"]]
-                    if op==39:
+                    if op==39 and not corrupt_world:
                         parent=obj["parent"]
                         while parent:
                             p=objects[parent]
@@ -83,14 +107,9 @@ class SceneTests(unittest.TestCase):
                     return rpc.RES.pack(rpc.MAGIC,seq,0,12,0,0)+struct.pack("<12d",*matrix)
                 if op==5: obj["pos"]=(x,y,z)
                 if op in (5,6): result=obj["pos"]
-                if op==11:
-                    result=list(obj["pos"])
-                    parent=obj["parent"]
-                    while parent:
-                        p=objects[parent]
-                        result=[x+y-10000 for x,y in zip(result,p["pos"])]
-                        parent=p["parent"]
-                    result=tuple(result)
+                # SDK GetAbsPos is local to the parent; GetMg above composes
+                # the hierarchy. No frozen transform is set in this fixture.
+                if op==11: result=obj["pos"]
                 if op in (7,8):
                     if obj["kind"]!=2: status=3
                     else:
@@ -160,6 +179,11 @@ class SceneTests(unittest.TestCase):
                         result=(i,len(removed),0)
             return rpc.RES.pack(rpc.MAGIC,seq,status,*result)
         report=rpc.run_exchange(execute,sys.executable,mcp_info={"host":"fixture","version":1,"pid":123},scene=True,preview_bytes=lambda:png(*preview_dimensions))
+        if corrupt_world:
+            self.assertFalse(report["verified"],report)
+            self.assertEqual(calls[-1],39)
+            self.assertNotIn(10,calls)
+            return
         self.assertTrue(report["verified"],report)
         self.assertTrue(report["session_closed"])
         self.assertEqual(report["batches"],rpc.SCENE_CALLS)
@@ -483,3 +507,4 @@ class SceneTests(unittest.TestCase):
         self.assertEqual(result["parent_id"],"")
         self.assertTrue(result["object_id"].endswith(":1"))
 if __name__=="__main__": unittest.main()
+

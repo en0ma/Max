@@ -21,7 +21,7 @@ SPECS=(
     ("get_cube_dimensions",8,"read",("GetParameter","CheckDescID"),"Read reviewed cube dimensions and verify nested XYZ components."),
     ("inspect_object",9,"read",("GetType","GetUp"),"Inspect stable object identity, type and parent."),
     ("save_scene",10,"write",(),"Save and reopen the isolated scene; close the session."),
-    ("get_world_position",11,"read",("GetAbsPos",),"Read world position in integer scene units."),
+    ("get_absolute_position",11,"read",("GetAbsPos",),"Read absolute local position within the parent, including frozen transforms, in integer scene units. For world position use the translation of get_global_matrix (GetMg)."),
     ("set_rotation",12,"write",("SetRelRot","GetRelRot"),"Set local HPB rotation in milliradians and read back."),
     ("get_rotation",13,"read",("GetRelRot",),"Read local HPB rotation in milliradians."),
     ("set_scale",14,"write",("SetRelScale","GetRelScale"),"Set positive local scale in thousandths (1000 is 1.0) and read back."),

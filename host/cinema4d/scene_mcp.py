@@ -478,7 +478,9 @@ async def check(session,listed):
     if batch.isError or batch.structuredContent!={"completed":True,"outcomes":expected}: raise ValueError("batch readback mismatch")
     if (await call("inspect_object",object_id=b))!={"object_id":b,"kind":"cube","parent_id":group}: raise ValueError("identity mismatch")
     if (await call("get_position",object_id=a))["position"]!=[-ax,100,0]: raise ValueError("position lost")
-    if (await call("get_world_position",object_id=a))["position"]!=[-ax+40,100,0]: raise ValueError("world position mismatch")
+    # GetAbsPos includes frozen transforms but remains local to the parent.
+    # World-space translation is independently checked via GetMg below.
+    if (await call("get_absolute_position",object_id=a))["position"]!=[-ax,100,0]: raise ValueError("absolute local position mismatch")
     if (await call("get_cube_dimensions",object_id=b))["dimensions"]!=[150,300,150]: raise ValueError("size lost")
     if (await call("get_rotation",object_id=b))["rotation_mrad"]!=[200,-300,100]: raise ValueError("rotation lost")
     if (await call("get_scale",object_id=s))["scale_permille"]!=[1200,1500,800]: raise ValueError("scale lost")
