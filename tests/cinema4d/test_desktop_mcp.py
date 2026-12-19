@@ -42,7 +42,7 @@ class Fixture:
         self.stop=threading.Event();self.error=None;self.calls=[];self.objects={};self.detached={}
 
     def ready(self,version='2027101',binary=None):
-        (self.directory/'desktop.ready').write_text('OBD1 '+self.nonce+' '+version+'\n'+str(binary or self.binary))
+        (self.directory/'desktop.ready').write_bytes(('OBD1 '+self.nonce+' '+version+'\n'+str(binary or self.binary)).encode('utf-8'))
 
     @staticmethod
     def arguments(raw):
@@ -123,6 +123,9 @@ class DesktopTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             fixture=Fixture(tmp);worker=desktop.DesktopWorker(fixture.directory)
             with self.assertRaises(ValueError):worker.connect(fixture.bundle,fixture.archive,source_sha='2'*40)
+            ready=fixture.directory/'desktop.ready'
+            ready.write_bytes(ready.read_bytes().replace(b'\n',b'\r\n'))
+            with self.assertRaises(ValueError):worker.connect(fixture.bundle,fixture.archive,source_sha='1'*40)
             fixture.ready(version='2027000')
             with self.assertRaises(ValueError):worker.connect(fixture.bundle,fixture.archive,source_sha='1'*40)
             fixture.ready(binary=fixture.source/'omnibridge_probe.xdl64')
