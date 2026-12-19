@@ -20,6 +20,7 @@ from capability_registry.desktop import rows as desktop_rows, OBJECT_TYPES
 from host.cinema4d.external_session import ExternalSession, RESULT
 from host.cinema4d.native_mcp import NativeProcess, publish
 from host.cinema4d.plugin_bundle import verify
+from host.cinema4d.receipt_reads import ReceiptRead
 
 ROOT=Path(__file__).resolve().parents[2]
 GRANT=re.compile(rb"OBD1 ([a-f0-9]{32}) ([a-f0-9]{64})")
@@ -87,9 +88,12 @@ class DesktopWorker(NativeProcess):
 
     def wait(self,name,limit):
         deadline=time.monotonic()+self.timeout
+        sharing=ReceiptRead()
         while True:
             path=self.directory/name
-            if path.exists() or path.is_symlink():return regular_bytes(path,limit)
+            if path.exists() or path.is_symlink():
+                value=sharing.attempt(lambda:regular_bytes(path,limit))
+                if value is not None:return value
             closed=self.directory/"desktop.closed"
             if name!="desktop.closed" and (closed.exists() or closed.is_symlink()):
                 self.failed=True

@@ -24,6 +24,7 @@ from capability_registry.scene_catalog import load_manifest,lab_catalog
 from host.cinema4d import rpc_lab as rpc
 from host.cinema4d.native_wire import managed_request,managed_response,encode_request,decode_result,MAX_RESPONSE
 from host.cinema4d.scene_owner import SceneOwner
+from host.cinema4d.receipt_reads import ReceiptRead
 
 def enabled_opcodes(manifest):
     return frozenset(r["opcode"] for r in lab_catalog(manifest))
@@ -49,12 +50,16 @@ class NativeProcess:
     def wait(self,name,limit):
         path=self.directory/name
         deadline=time.monotonic()+self.timeout
+        sharing=ReceiptRead()
+        def read():
+            with path.open("rb") as stream:return stream.read(limit+1)
         while True:
             if path.is_symlink():raise RuntimeError("invalid native receipt")
             if path.is_file():
-                with path.open("rb") as stream:data=stream.read(limit+1)
-                if not data or len(data)>limit:raise RuntimeError("native receipt size")
-                return data
+                data=sharing.attempt(read)
+                if data is not None:
+                    if not data or len(data)>limit:raise RuntimeError("native receipt size")
+                    return data
             if self.process.poll() is not None:raise RuntimeError("native process stopped without receipt")
             if time.monotonic()>=deadline:raise TimeoutError("native receipt deadline")
             time.sleep(.02)

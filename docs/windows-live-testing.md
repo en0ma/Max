@@ -129,3 +129,14 @@ verifies the sphere's stored radius, retains the separate light-intensity
 description readback, and rejects raw-container requests for light intensity
 before dispatch. Download a matching new bundle/catalog to run this correction.
 
+## Windows receipt sharing
+
+A receipt can briefly exist while Windows still prevents another process from
+opening it. The runner retries only the receipt read for up to two seconds,
+within the existing deadline, for sharing/lock errors (32/33) or the CRT's
+ambiguous `EACCES` without a Windows error code. Explicit access denial (5),
+invalid receipts and correlation failures still fail. The original native
+request and sequence are never resubmitted. The same handling applies to
+desktop receipt polling. A startup failure while reading `ready` occurs before
+feature requests; a fresh acceptance run is safe after that startup failure.
+
