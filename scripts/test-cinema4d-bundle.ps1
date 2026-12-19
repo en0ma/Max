@@ -9,6 +9,8 @@ param(
     [ValidateRange(1,1800)][int]$StartupTimeout = 600,
     [switch]$RunAcceptance,
     [switch]$IncludeRigging,
+    [switch]$IncludeFields,
+    [switch]$IncludeRender,
     [switch]$ConfirmAuthorizedHost
 )
 $ErrorActionPreference = 'Stop'
@@ -17,6 +19,7 @@ if ($RunAcceptance -and -not $ConfirmAuthorizedHost) {
 }
 if ($RunAcceptance -and -not $Workspace) { throw 'Supply a dedicated -Workspace for acceptance outputs.' }
 if ($IncludeRigging -and -not $RunAcceptance) { throw '-IncludeRigging requires -RunAcceptance.' }
+if (($IncludeFields -or $IncludeRender) -and -not $RunAcceptance) { throw '-IncludeFields and -IncludeRender require -RunAcceptance.' }
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $app = (Resolve-Path -LiteralPath $Cinema4D).Path
 $exe = Join-Path $app 'Commandline.exe'
@@ -48,6 +51,8 @@ try {
     if ($work -match '[^\x00-\x7F]') { throw 'Resolved workspace must use ASCII characters.' }
     $extra = @()
     if ($IncludeRigging) { $extra += '--rigging-acceptance' }
+    if ($IncludeFields) { $extra += '--fields-acceptance' }
+    if ($IncludeRender) { $extra += '--render-acceptance' }
     & $Python -m host.cinema4d.native_mcp --commandline $exe --module (Join-Path $bundleRoot 'module') --catalog (Join-Path $bundleRoot 'scene-catalog.json') --archive $archive --workspace $work --startup-timeout $StartupTimeout --confirm-authorized-host --acceptance @extra
     if ($LASTEXITCODE -ne 0) { throw 'Live acceptance failed. Review the generated workspace receipts.' }
     Write-Host "Live acceptance completed. Receipts and generated scenes are under $work."

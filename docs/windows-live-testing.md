@@ -67,6 +67,31 @@ managed run directory. This scenario is implemented and tested with protocol
 fixtures; actual licensed execution remains pending.
 
 For startup delays, use `-StartupTimeout 900` (maximum 1800 seconds).
+Add `-IncludeFields` to exercise a newly prepared Plain Effector: discover
+the visible `FIELDS` path, create nested folders and solid layers, edit
+strength and blending, move a layer between branches, and remove temporary
+subtrees while preserving the retained branch.
+
+Add `-IncludeRender` to exercise reflection/specular multipass folders and
+matching child layers. It checks the existing pass tree, appends and removes
+a temporary pair, then saves two persistent pairs. This tests authored render
+outputs and their hierarchy, not rendered pixel files.
+
+Each optional scenario starts from its own copy of the managed suite's saved
+scene, saves its changes, and checks them again in a fresh Commandline
+process. Receipts are `fields-acceptance.json` and
+`render-acceptance.json` in the managed run directory. All three switches
+can be combined:
+
+```powershell
+.\scripts\test-cinema4d-bundle.ps1 -Cinema4D 'C:\Program Files\Maxon Cinema 4D 2027' -Bundle C:\omni-plugin -Python .\.venv\Scripts\python.exe -RunAcceptance -ConfirmAuthorizedHost -Workspace C:\omni-work -IncludeRigging -IncludeFields -IncludeRender
+```
+
+The field and render scenarios have offline orchestration tests; licensed
+execution remains pending. The field fixture expects a fresh empty FieldList.
+The render fixture expects the source has no reflection/specular folders
+that would conflict with the unique-kind insertion contract.
+
 Version, source or hash failures must be resolved before launching; use a
 matching artifact and checkout. SDK compilation and these local checks do not
 substitute for a successful live receipt.

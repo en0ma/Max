@@ -226,8 +226,11 @@ def main():
     parser.add_argument("--discovery-reviews",type=Path,help="Trusted local binary-bound native signature review manifest")
     parser.add_argument("--acceptance",action="store_true",help="Run existing managed MCP conformance instead of serving stdio")
     parser.add_argument("--rigging-acceptance",action="store_true",help="After managed acceptance, verify staged joint maps and fresh-process reopen")
+    parser.add_argument("--fields-acceptance",action="store_true",help="Verify native field-tree edits and fresh-process reopen")
+    parser.add_argument("--render-acceptance",action="store_true",help="Verify nested multipass edits and fresh-process reopen")
     args=parser.parse_args()
     if args.rigging_acceptance and not args.acceptance:parser.error("rigging acceptance requires --acceptance")
+    if (args.fields_acceptance or args.render_acceptance) and not args.acceptance:parser.error("field/render acceptance requires --acceptance")
     if args.acceptance and (args.resume or args.input):parser.error("fresh scene required for acceptance")
     if args.input and (args.resume or args.contextual):parser.error("external input is its own native document scope")
     discovery_files=(args.discovery_object_evidence,args.discovery_link_evidence,args.discovery_reviews)
@@ -278,4 +281,10 @@ def main():
         rigging = run_rigging(args,Path(report["scene"]["path"]),identity)
         (worker.directory/"rigging-acceptance.json").write_text(json.dumps(rigging,indent=2),encoding="utf-8")
         print(json.dumps({"rigging":rigging}))
+    for scenario, requested in (("fields",args.fields_acceptance),("render",args.render_acceptance)):
+        if requested:
+            from host.cinema4d.native_field_render_acceptance import run_scenario
+            result = run_scenario(args,Path(report["scene"]["path"]),identity,scenario)
+            (worker.directory/(scenario+"-acceptance.json")).write_text(json.dumps(result,indent=2),encoding="utf-8")
+            print(json.dumps({scenario:result}))
 if __name__=="__main__":main()
