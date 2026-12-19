@@ -35,7 +35,7 @@ jobs:
           if (-not $env:ImageOS -or -not $env:ImageVersion) { $image = "unknown-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" }
           $urlHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($env:INSTALLER_URL)))
           "installer_key=c4d-installer-v2-$urlHash" >> $env:GITHUB_OUTPUT
-          "plugin_key=omni-plugin-v2-$image-$env:EXPECTED_SDK_SHA256-$env:NATIVE_INPUTS" >> $env:GITHUB_OUTPUT
+          "plugin_key=omni-plugin-v3-$image-$env:EXPECTED_SDK_SHA256-$env:NATIVE_INPUTS" >> $env:GITHUB_OUTPUT
       - name: Restore official installer
         id: installer_cache
         uses: actions/cache/restore@v4
@@ -118,8 +118,9 @@ jobs:
           $valid = $false
           $cache = Join-Path $env:RUNNER_TEMP 'omni-plugin-cache'
           $reportPath = Join-Path $cache 'build-summary.json'
-          $binary = Join-Path $cache 'omnibridge_probe.xdl64'
-          if ($env:PLUGIN_HIT -eq 'true' -and (Test-Path $reportPath) -and (Test-Path $binary)) {
+          $binaries = @(Get-ChildItem (Join-Path $cache 'plugins') -Recurse -File -Filter 'omnibridge_probe*.xdl64' -ErrorAction SilentlyContinue)
+          $binary = if ($binaries.Count -eq 1) { $binaries[0].FullName } else { $null }
+          if ($env:PLUGIN_HIT -eq 'true' -and $binary -and (Test-Path $reportPath) -and (Test-Path $binary)) {
             try {
               $report = Get-Content $reportPath -Raw | ConvertFrom-Json
               $hash = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash
@@ -150,7 +151,7 @@ jobs:
           if ($report.native_build_ok -ne $true -or $report.live_requested -ne $false -or $report.sdk_sha256 -ne $env:EXPECTED_SDK_SHA256 -or $report.native_sha256 -ne $hash) { throw 'Native build evidence missing or invalid' }
           $cache = Join-Path $env:RUNNER_TEMP 'omni-plugin-cache'
           New-Item -ItemType Directory -Force $cache | Out-Null
-          Copy-Item -LiteralPath $binaries[0].FullName -Destination (Join-Path $cache 'omnibridge_probe.xdl64')
+          Copy-Item -LiteralPath (Join-Path $out 'plugins') -Destination (Join-Path $cache 'plugins') -Recurse
           $report | Add-Member -NotePropertyName cache_key -NotePropertyValue $env:PLUGIN_KEY
           $report | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 local-build-summary.json
           Copy-Item local-build-summary.json (Join-Path $cache 'build-summary.json')
@@ -221,12 +222,13 @@ jobs:
             coverage-summary.json
           if-no-files-found: ignore
       - name: Package portable Cinema 4D module
+        id: portable
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $sources = @(
             (Join-Path $env:RUNNER_TEMP 'local-omni-build/plugins'),
-            (Join-Path $env:RUNNER_TEMP 'omni-plugin-cache')
+            (Join-Path $env:RUNNER_TEMP 'omni-plugin-cache/plugins')
           )
           $source = $null
           foreach ($candidate in $sources) {
@@ -238,24 +240,15 @@ jobs:
           $catalog = Join-Path $env:RUNNER_TEMP 'omni-regression-catalog.json'
           if (-not (Test-Path -LiteralPath $catalog -PathType Leaf)) { throw 'Missing generated scene catalog' }
           $bundle = Join-Path $env:GITHUB_WORKSPACE 'portable-c4d-plugin'
-          $module = Join-Path $bundle 'module'
-          New-Item -ItemType Directory -Force $module | Out-Null
-          Get-ChildItem -LiteralPath $source -Force | Copy-Item -Destination $module -Recurse -Force
-          $packaged = @(Get-ChildItem -LiteralPath $module -Recurse -File -Filter 'omnibridge_probe*.xdl64')
-          if ($packaged.Count -ne 1) { throw 'Portable module must contain exactly one plugin binary' }
-          $hash = (Get-FileHash -LiteralPath $packaged[0].FullName -Algorithm SHA256).Hash
-          Copy-Item -LiteralPath $catalog -Destination (Join-Path $bundle 'scene-catalog.json')
+          $hostVersion = (Get-Item $env:OMNI_COMMANDLINE).VersionInfo.FileVersion
+          # PR runs check out the merge revision; record the actual source used.
+          $revision = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot identify bundle source revision' }
+          python -m host.cinema4d.plugin_bundle package --module $source --catalog $catalog --output $bundle --sdk-sha256 $env:EXPECTED_SDK_SHA256 --host-version $hostVersion --source-sha $revision
+          if ($LASTEXITCODE -ne 0) { throw 'Portable bundle verification failed' }
           if (Test-Path -LiteralPath 'local-build-summary.json') {
             Copy-Item -LiteralPath 'local-build-summary.json' -Destination (Join-Path $bundle 'build-summary.json')
           }
-          @{
-            artifact_schema = 1
-            source_sha = $env:GITHUB_SHA
-            sdk_sha256 = $env:EXPECTED_SDK_SHA256
-            plugin_sha256 = $hash
-            commandline_version = (Get-Item $env:OMNI_COMMANDLINE).VersionInfo.FileVersion
-            module_file = $packaged[0].Name
-          } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $bundle 'plugin-metadata.json')
           @'
           OmniBridge local Cinema 4D module bundle
 
@@ -269,9 +262,10 @@ jobs:
           launching the native acceptance harness.
           '@ | Set-Content -Encoding utf8 (Join-Path $bundle 'README.txt')
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: steps.portable.outcome == 'success'
         with:
           name: omnibridge-c4d-plugin-${{ github.sha }}
           path: portable-c4d-plugin
           retention-days: 14
-          if-no-files-found: ignore
+          if-no-files-found: error
+
