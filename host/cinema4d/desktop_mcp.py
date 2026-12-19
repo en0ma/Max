@@ -1,0 +1,244 @@
+"""Attach the four generic MCP tools to an explicitly selected desktop scene.
+
+Never launches or terminates Cinema 4D. Native execution belongs to the
+plugin's nonblocking main-thread dialog and the existing typed OB03 ABI.
+"""
+import argparse
+import asyncio
+from contextlib import contextmanager
+import csv
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+import time
+
+from capability_registry.desktop import rows as desktop_rows, OBJECT_TYPES
+from host.cinema4d.external_session import ExternalSession, RESULT
+from host.cinema4d.native_mcp import NativeProcess, publish
+from host.cinema4d.plugin_bundle import verify
+
+ROOT=Path(__file__).resolve().parents[2]
+GRANT=re.compile(rb"OBD1 ([a-f0-9]{32}) ([a-f0-9]{64})")
+
+def regular_bytes(path,limit):
+    if path.is_symlink() or not path.is_file():raise ValueError("desktop receipt must be a regular file")
+    with path.open("rb") as stream:value=stream.read(limit+1)
+    if not value or len(value)>limit:raise ValueError("desktop receipt size")
+    return value
+
+def session_directory(path):
+    path=Path(path).absolute()
+    if any(p.is_symlink() for p in (path,*path.parents)):raise ValueError("desktop directory links unsupported")
+    path=path.resolve(strict=True)
+    if not path.is_dir() or not re.fullmatch("omni-[a-f0-9]{32}",path.name):raise ValueError("desktop session directory")
+    return path
+
+def private_directory(path):
+    path.mkdir(mode=0o700)
+    if os.name=="nt":
+        # Remove inherited Windows permissions before writing the bearer.
+        result=subprocess.run(["whoami","/user","/fo","csv","/nh"],check=True,capture_output=True,text=True)
+        entries=list(csv.reader(result.stdout.splitlines()))
+        if len(entries)!=1 or len(entries[0])!=2 or not re.fullmatch(r"S-1-5-[0-9-]+",entries[0][1]):
+            raise RuntimeError("could not identify desktop Windows account")
+        subprocess.run(["icacls",str(path),"/inheritance:r","/grant:r","*"+entries[0][1]+":(OI)(CI)F"],
+                       check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+
+def prepare(workspace):
+    workspace=Path(workspace).absolute()
+    if any(p.is_symlink() for p in (workspace,*workspace.parents)):raise ValueError("desktop workspace links unsupported")
+    workspace.mkdir(parents=True,exist_ok=True)
+    directory=workspace/("omni-"+secrets.token_hex(16))
+    if not str(directory).isascii():raise ValueError("ASCII desktop workspace required")
+    try:
+        private_directory(directory)
+        grant=b"OBD1 "+directory.name[5:].encode()+b" "+secrets.token_hex(32).encode()
+        publish(directory/"desktop.session",grant)
+    except BaseException:
+        if directory.is_dir() and not any(directory.iterdir()):directory.rmdir()
+        raise
+    return directory
+
+def checkout_revision():
+    return subprocess.run(["git","rev-parse","HEAD"],cwd=ROOT,check=True,capture_output=True,text=True).stdout.strip()
+
+def host_build(version):
+    match=re.fullmatch(r"([1-9][0-9]{3})\.([0-9])\.([0-9]{1,2})",version)
+    if match is None:raise ValueError("unsupported desktop host version")
+    major,minor,patch=map(int,match.groups())
+    return str(major*1000+minor*100+patch)
+
+class NoOwnedProcess:
+    def poll(self):return None
+
+class DesktopWorker(NativeProcess):
+    def __init__(self,directory,*,timeout=60):
+        directory=session_directory(directory)
+        grant=regular_bytes(directory/"desktop.session",102)
+        match=GRANT.fullmatch(grant)
+        if match is None or match[1].decode()!=directory.name[5:]:raise ValueError("desktop grant identity")
+        if type(timeout) is not int or not 1<=timeout<=1800:raise ValueError("desktop timeout")
+        super().__init__(directory,NoOwnedProcess(),external=True,timeout=timeout)
+        self.grant=grant;self.connected=False
+
+    def wait(self,name,limit):
+        deadline=time.monotonic()+self.timeout
+        while True:
+            path=self.directory/name
+            if path.exists() or path.is_symlink():return regular_bytes(path,limit)
+            closed=self.directory/"desktop.closed"
+            if name!="desktop.closed" and (closed.exists() or closed.is_symlink()):
+                self.failed=True
+                raise RuntimeError("desktop session ended; prepare and select a fresh session")
+            if time.monotonic()>=deadline:
+                self.failed=True
+                raise TimeoutError("desktop receipt deadline")
+            time.sleep(.02)
+
+    def connect(self,bundle,archive,*,source_sha):
+        metadata=verify(bundle,archive=archive,source_sha=source_sha)
+        lines=self.wait("desktop.ready",16384).decode("utf-8").split("\n")
+        build=host_build(metadata["commandline_version"])
+        if len(lines)!=2 or lines[0]!="OBD1 "+self.nonce+" "+build:raise ValueError("desktop host/session identity mismatch")
+        binary=Path(bundle)/"module"/metadata["module_binary"]
+        loaded=Path(lines[1])
+        if loaded.is_symlink() or not loaded.is_file() or loaded.resolve()!=binary.resolve(strict=True):
+            raise ValueError("desktop loaded a different plugin; update the search path and restart Cinema 4D")
+        self.identity=(metadata["sdk_sha256"],build,metadata["module_files"][metadata["module_binary"]])
+        publish(self.directory/"desktop.claim",self.grant)
+        self.connected=True
+        if self.wait("desktop.accepted",37)!=b"OBD1 "+self.nonce.encode():raise ValueError("desktop claim correlation")
+        return metadata
+
+    def close(self):
+        # Never enter the headless process termination path.
+        with self.lock:
+            try:
+                if self.connected and not (self.directory/"desktop.closed").exists():
+                    if not (self.directory/"desktop.stop").exists():publish(self.directory/"desktop.stop",self.grant)
+                    prior=self.timeout;self.timeout=min(prior,2)
+                    try:self.wait("desktop.closed",37)
+                    finally:self.timeout=prior
+            except (OSError,ValueError,RuntimeError,TimeoutError):pass
+            finally:self.failed=True;self.connected=False;self.grant=b""
+
+    def exchange_contextual(self,ident,receiver,arguments):
+        with self.lock:
+            closed=self.directory/"desktop.closed"
+            if closed.exists() or closed.is_symlink():
+                self.failed=True
+                raise RuntimeError("desktop session ended; prepare and select a fresh session")
+            return super().exchange_contextual(ident,receiver,arguments)
+
+class DesktopBindings(ExternalSession):
+    def __init__(self,worker):
+        super().__init__(worker)
+        existing=self.rows;self.rows={}
+        for row in desktop_rows():
+            if row["method"]=="get_mg":
+                template=next(r for r in existing.values() if r["method"]=="get_pos")
+                item={**template,**row,"output_schema":{"type":"object","properties":{
+                    "value":RESULT["matrix"]},"required":["value"],"additionalProperties":False}}
+            else:item={**existing[row["id"]],**row}
+            if row["method"]=="alloc_object":
+                item["input_schema"]={**item["input_schema"],"properties":{
+                    **item["input_schema"]["properties"],"arguments":{"type":"array",
+                    "prefixItems":[{"type":"string","enum":list(OBJECT_TYPES)}],"minItems":1,"maxItems":1,"items":False}}}
+                item["execution_constraint"]="Desktop allocation accepts only Onull, Ocube, Osphere, Ocamera and Olight; insert or free before another edit."
+            item["desktop_lifecycle"]="Bound document only. Stop on document switch/close, manual scene edits or Undo. Attached writes have native Undo entries."
+            self.rows[item["id"]]=item
+
+    def prepare(self,ident,args):
+        ident,args=super().prepare(ident,args)
+        if self.rows[ident]["method"]=="alloc_object" and args["arguments"][0] not in OBJECT_TYPES:
+            raise ValueError("unsupported desktop object type")
+        return ident,args
+
+class DesktopSession:
+    def __init__(self,worker):
+        self.worker=worker;self.lock=worker.lock;self.discovery=DesktopBindings(worker)
+    def invoke_discovery(self,ident,args):return self.discovery.invoke(ident,args)
+    def close(self):self.worker.close()
+
+@contextmanager
+def attach(args):
+    worker=DesktopWorker(args.session,timeout=args.startup_timeout)
+    try:
+        worker.connect(args.bundle,args.archive,source_sha=checkout_revision())
+        worker.timeout=60
+        yield worker,DesktopSession(worker)
+    finally:worker.close()
+
+async def smoke(args):
+    from mcp import ClientSession,StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    from host.cinema4d.scene_mcp import GENERIC
+    parameters=StdioServerParameters(command=sys.executable,args=["-m","host.cinema4d.desktop_mcp","serve",
+        "--session",str(args.session),"--bundle",str(args.bundle),"--archive",str(args.archive),
+        "--startup-timeout",str(args.startup_timeout)],cwd=str(ROOT))
+    async with stdio_client(parameters) as (reader,writer):
+        async with ClientSession(reader,writer) as client:
+            await client.initialize()
+            if {t.name for t in (await client.list_tools()).tools}!=GENERIC:raise RuntimeError("desktop MCP tool surface")
+            result=await client.call_tool("search_capabilities",{"query":""})
+            if result.isError:raise RuntimeError("desktop catalog search")
+            rows={row["method"]:row for row in result.structuredContent["capabilities"]}
+            async def call(method,receiver,*values):
+                result=await client.call_tool("invoke_capability",{"capability_id":rows[method]["id"],
+                    "arguments":{"receiver_id":receiver,"arguments":list(values)}})
+                if result.isError:raise RuntimeError("desktop smoke native invocation failed: "+method)
+                return result.structuredContent["result"]["value"]
+            description=await client.call_tool("describe_capability",{"capability_id":rows["first_object"]["id"]})
+            if description.isError:raise RuntimeError("desktop MCP description")
+            document=description.structuredContent["input_schema"]["properties"]["receiver_id"]["const"]
+            group=await call("alloc_object",document,"Onull")
+            group=await call("insert_object",document,group,None,None,False,True)
+            await call("set_name",group,"OmniBridge Live Demo",True)
+            cube=await call("alloc_object",document,"Ocube")
+            cube=await call("insert_object",document,cube,group,None,False,True)
+            edits=[("set_name",cube,["OmniBridge Live Cube",True]),("set_pos",group,[[40.,0.,0.]]),
+                   ("set_pos",cube,[[-272.,100.,0.]])]
+            result=await client.call_tool("invoke_batch",{"calls":[{"capability_id":rows[method]["id"],
+                "arguments":{"receiver_id":receiver,"arguments":values}} for method,receiver,values in edits]})
+            if result.isError or not result.structuredContent.get("completed"):raise RuntimeError("desktop MCP batch")
+            local=await call("get_pos",cube)
+            absolute=await call("abs_pos",cube)
+            world=(await call("get_mg",cube))[:3]
+            name=await call("get_name",cube)
+            if local!=[-272.,100.,0.] or absolute!=local or world!=[-232.,100.,0.] or name!="OmniBridge Live Cube":
+                raise RuntimeError("desktop visible scene readback mismatch")
+            return {"verified":True,"cube_id":cube,"position":local,"world_position":world,
+                    "document_remains_open":True,"execution_backend":"native_cpp_desktop"}
+
+def main():
+    parser=argparse.ArgumentParser(description="Prepare or attach a local Cinema 4D desktop MCP session")
+    commands=parser.add_subparsers(dest="command",required=True)
+    prepare_parser=commands.add_parser("prepare")
+    prepare_parser.add_argument("--workspace",type=Path,required=True)
+    for name in ("serve","smoke"):
+        sub=commands.add_parser(name)
+        sub.add_argument("--session",type=Path,required=True)
+        sub.add_argument("--bundle",type=Path,required=True)
+        sub.add_argument("--archive",type=Path,required=True)
+        sub.add_argument("--startup-timeout",type=int,default=600)
+    args=parser.parse_args()
+    if args.command=="prepare":
+        directory=prepare(args.workspace)
+        print(json.dumps({"session":str(directory),"select_in_cinema4d":str(directory/"desktop.session")}))
+    elif args.command=="smoke":print(json.dumps(asyncio.run(smoke(args))))
+    else:
+        from mcp.server.fastmcp import FastMCP
+        from host.cinema4d.scene_mcp import register
+        from capability_registry.scene_catalog import load_manifest
+        with attach(args) as (worker,session):
+            manifest=load_manifest(args.bundle/"scene-catalog.json",args.archive)
+            server=FastMCP("OmniBridge Cinema 4D desktop")
+            register(server,session,manifest,namespace=worker.namespace,start_sequence=0,
+                     enabled_opcodes=[],discovery=session.discovery)
+            server.run(transport="stdio")
+
+if __name__=="__main__":main()

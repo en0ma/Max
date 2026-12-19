@@ -1,5 +1,9 @@
 # Live Cinema 4D tests with an Actions build
 
+For changes in an already opened desktop window, use the separate
+[desktop live-session instructions](desktop-live-testing.md). The commands
+below launch an isolated Commandline process and do not attach to the UI.
+
 The Local Cinema 4D build entrypoint workflow publishes
 `omnibridge-c4d-plugin-<commit>`. Download the artifact from a successful run
 and extract it, keeping the complete `module` directory. Fresh and cached

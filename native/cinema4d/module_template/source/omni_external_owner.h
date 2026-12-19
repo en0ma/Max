@@ -739,6 +739,13 @@ public:
     }
     bool valid()const{return ready;}
     bool complete()const{return saved;}
+    // Trusted desktop Undo adapter only; pointers never leave the owner.
+    BaseList2D* desktop_element(std::uint32_t id,bool object_only=false) {
+        Scope current;
+        if(!GeIsMainThread()||!ready||!current.collect(doc,&initial)||!initial.same_members(current))return nullptr;
+        const auto* entry=current.get(id);
+        return entry?(object_only?entry->object:entry->node):nullptr;
+    }
     Status invoke(const typed_wire::Request& r,Result& out){
         if(!GeIsMainThread()||!ready||saved||!modeling_owner.valid())return Status::failed;
         const auto* policy=find(r.identity());
