@@ -59,6 +59,13 @@ a seat or alter licensing. A successful managed run establishes only that
 suite; newer external fields, rigging and render operations still need their
 own licensed acceptance cases.
 
+Add `-IncludeRigging` to the live command to create a separate 2,052-point
+mesh and two joints, stage four map pages, verify map reads against individual
+weights, preserve bind and rest data, save, and compare again in a fresh
+Commandline process. The separate result is `rigging-acceptance.json` in the
+managed run directory. This scenario is implemented and tested with protocol
+fixtures; actual licensed execution remains pending.
+
 For startup delays, use `-StartupTimeout 900` (maximum 1800 seconds).
 Version, source or hash failures must be resolved before launching; use a
 matching artifact and checkout. SDK compilation and these local checks do not

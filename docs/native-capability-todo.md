@@ -126,7 +126,8 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 
 - [x] Preserve the complete plugin module and resources in Actions caches and downloadable artifacts. Record and verify every module file, catalog hash, SDK fingerprint, executable version and checked-out source revision. Tests: `tests/cinema4d/test_plugin_bundle.py`.
 - [x] Add a Windows preflight and optional managed acceptance launcher for downloaded artifacts, including configurable startup timeout. Usage: [Windows live testing](windows-live-testing.md). PowerShell syntax is checked in the Windows build workflow.
-- [ ] Run the downloaded module on the authorized laptop and record managed acceptance receipts. Extend licensed scenarios to the newer field, rigging and render operations; an offline tooling check does not establish their live behavior.
+- [x] Add optional staged joint-map acceptance with a 2,052-point mesh, two joints, four upload pages, individual weight cross-checks and fresh-process reopen comparison. Enable with `-IncludeRigging`. Protocol fixture: `tests/cinema4d/test_native_rigging_acceptance.py`.
+- [ ] Run the downloaded module on the authorized laptop and record managed and rigging acceptance receipts. Extend licensed scenarios to the newer field and render operations; an offline tooling check does not establish their live behavior.
 
 ## Open work in priority order
 

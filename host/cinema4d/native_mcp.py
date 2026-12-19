@@ -225,7 +225,9 @@ def main():
     parser.add_argument("--discovery-link-evidence",type=Path)
     parser.add_argument("--discovery-reviews",type=Path,help="Trusted local binary-bound native signature review manifest")
     parser.add_argument("--acceptance",action="store_true",help="Run existing managed MCP conformance instead of serving stdio")
+    parser.add_argument("--rigging-acceptance",action="store_true",help="After managed acceptance, verify staged joint maps and fresh-process reopen")
     args=parser.parse_args()
+    if args.rigging_acceptance and not args.acceptance:parser.error("rigging acceptance requires --acceptance")
     if args.acceptance and (args.resume or args.input):parser.error("fresh scene required for acceptance")
     if args.input and (args.resume or args.contextual):parser.error("external input is its own native document scope")
     discovery_files=(args.discovery_object_evidence,args.discovery_link_evidence,args.discovery_reviews)
@@ -271,4 +273,9 @@ def main():
                 session.discovery=discovery
             register(server,session,manifest,start_sequence=worker.sequence,namespace=worker.namespace,enabled_opcodes=[] if args.input else enabled_opcodes(manifest),discovery=discovery,runtime_inventory=worker.runtime_inventory)
             server.run(transport="stdio")
+    if args.rigging_acceptance:
+        from host.cinema4d.native_rigging_acceptance import run_rigging
+        rigging = run_rigging(args,Path(report["scene"]["path"]),identity)
+        (worker.directory/"rigging-acceptance.json").write_text(json.dumps(rigging,indent=2),encoding="utf-8")
+        print(json.dumps({"rigging":rigging}))
 if __name__=="__main__":main()
