@@ -1,5 +1,7 @@
 # Live Cinema 4D tests with an Actions build
 
+The [recorded managed live baseline](managed-live-acceptance.md) completed all 182 requests on Cinema 4D 2027.1.1. The optional rigging, fields and render-resource scenarios below still require their own successful live reports.
+
 For changes in an already opened desktop window, use the separate
 [desktop live-session instructions](desktop-live-testing.md). The commands
 below launch an isolated Commandline process and do not attach to the UI.

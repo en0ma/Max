@@ -1,5 +1,7 @@
 # Native agent capability checklist
 
+The [managed C++ live acceptance](managed-live-acceptance.md) now has an operator-reported pass: 182 requests across all 50 managed capabilities on Cinema 4D 2027.1.1, including two previews and save/reopen. The separate rigging, fields, multipass, desktop and other scenario checks remain outstanding; offline checkboxes do not imply those live checks passed.
+
 The agent chooses the scene and composes public SDK operations. Keep one Application Genome, the four generic MCP tools, canonical signatures, typed transport, scoped ownership and the dedicated C++ owner. A checked box means the specified implementation and offline checks exist. SDK compilation, execution evidence and production admission are separate. This list tracks work that can proceed without a Cinema 4D license.
 
 ## Decisions from PR 11

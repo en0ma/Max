@@ -1,5 +1,7 @@
 # Live runtime handoff
 
+For the current C++ runtime, see the [successful managed live acceptance record](managed-live-acceptance.md). The implementation and licensing history below predates that result.
+
 > Historical implementation record, retained for evidence. The C++-only migration supersedes any earlier launch instructions, workflow names, Python SDK paths and coverage claims below. Use the [current roadmap](cinema4d-agent-roadmap.md) and [native licensed integration](local-licensed-integration.md).
 
 
