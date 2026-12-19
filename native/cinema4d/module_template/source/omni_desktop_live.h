@@ -145,7 +145,7 @@ public:
     }
     Bool CreateLayout() override {
         SetTitle(maxon::String("OmniBridge Live Session"));
-        AddStaticText(STATUS,BFH_SCALEFIT,560,0,maxon::String("Select a prepared session to bind the active document."),BORDER::NONE);
+        AddStaticText(STATUS,BFH_SCALEFIT,560,0,maxon::String("Select a prepared session to bind the active document."),BORDER_NONE);
         AddButton(START,BFH_LEFT,0,0,maxon::String("Start: select desktop.session"));
         AddButton(STOP,BFH_LEFT,0,0,maxon::String("Stop session"));
         SetTimer(50);return true;

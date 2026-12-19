@@ -408,11 +408,12 @@ async def check(session,listed):
     if {tool.name for tool in listed.tools}!=GENERIC: raise ValueError("unexpected scene tool surface")
     ids={}
     async def call(name,**args):
+        print("OMNI_CAPABILITY "+name,flush=True)
         r=await session.call_tool("invoke_capability",arguments={"capability_id":ids[name],"arguments":args})
         if r.isError:
             # Emit only fixed diagnostic categories, never the SDK error text.
             details=" ".join(getattr(c,"text","") for c in r.content).lower()
-            category=next((label for needle,label in (("validation error","validation"),("unexpected keyword","unexpected_keyword"),("not defined","name_error"),("has no attribute","attribute_error"),("missing","missing_argument"),("not found","not_found")) if needle in details),"tool_error")
+            category=next((label for needle,label in (("object missing or operation unsupported","native_rejection"),("validation error","validation"),("unexpected keyword","unexpected_keyword"),("not defined","name_error"),("has no attribute","attribute_error"),("missing","missing_argument"),("not found","not_found")) if needle in details),"tool_error")
             print("OMNI_TOOL_ERROR "+category,flush=True)
             raise RuntimeError("scene tool failed")
         if not isinstance(r.structuredContent,dict):

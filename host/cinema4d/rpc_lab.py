@@ -33,7 +33,7 @@ ERROR_TYPES={"RuntimeError","ValueError","TypeError","AttributeError","ImportErr
              "BrokenPipeError","ExceptionGroup","ValidationError","McpError",
              "JSONDecodeError","CancelledError","AssertionError","OtherException"}
 SERVER_STAGES={"handler_enter","exchange_enter","frame_encode","socket_connect","socket_send","handler_return"}
-TOOL_ERRORS={"validation","unexpected_keyword","name_error","attribute_error","missing_argument","not_found","tool_error","missing_structured_result"}
+TOOL_ERRORS={"validation","unexpected_keyword","name_error","attribute_error","missing_argument","not_found","tool_error","missing_structured_result","native_rejection"}
 BROKER_STAGES={"listen","reject_auth","accept_auth","read_batch","owner_dispatch","respond","complete"}
 
 def child_environment(source):
@@ -46,7 +46,10 @@ def error_type(exc):
 def child_diagnostics(raw):
     report={"client_stage":None,"client_error_type":None}
     for line in raw.splitlines():
-        if line.startswith(b"OMNI_STAGE "):
+        if line.startswith(b"OMNI_CAPABILITY "):
+            name=line[len(b"OMNI_CAPABILITY "):].decode("ascii",errors="ignore")
+            if name in {r["name"] for r in _SCENE_ROWS.values()}:report["client_capability"]=name
+        elif line.startswith(b"OMNI_STAGE "):
             stage=line[len(b"OMNI_STAGE "):].decode("ascii",errors="ignore")
             if stage in STAGES: report["client_stage"]=stage
         elif line.startswith(b"OMNI_ERROR "):

@@ -5,6 +5,13 @@ import unittest
 from host.cinema4d import rpc_lab as rpc
 
 class RPCLabTests(unittest.TestCase):
+    def test_diagnostics_only_export_reviewed_capability_names(self):
+        report=rpc.child_diagnostics(b'OMNI_CAPABILITY get_stored_float\nOMNI_TOOL_ERROR native_rejection\n')
+        self.assertEqual(report['client_capability'],'get_stored_float')
+        self.assertEqual(report['tool_error_category'],'native_rejection')
+        for raw in (b'OMNI_CAPABILITY arbitrary_private_sdk_text\n',b'private SDK exception details\n'):
+            self.assertNotIn('client_capability',rpc.child_diagnostics(raw))
+
     def test_cross_process_roundtrip_and_auth_rejection(self):
         owner=threading.get_ident()
         calls=[]
