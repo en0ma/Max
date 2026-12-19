@@ -122,6 +122,12 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 
 [Native fixtures](../tests/native/snapshot_pages_test.cpp) and [host schema/wire fixtures](../tests/cinema4d/test_native_extensions.py) cover malformed pages, cycles, stale link slots and the typed graph codecs. Actual SDK and licensed application behavior remain separate pending evidence.
 
+### Windows build delivery and local acceptance
+
+- [x] Preserve the complete plugin module and resources in Actions caches and downloadable artifacts. Record and verify every module file, catalog hash, SDK fingerprint, executable version and checked-out source revision. Tests: `tests/cinema4d/test_plugin_bundle.py`.
+- [x] Add a Windows preflight and optional managed acceptance launcher for downloaded artifacts, including configurable startup timeout. Usage: [Windows live testing](windows-live-testing.md). PowerShell syntax is checked in the Windows build workflow.
+- [ ] Run the downloaded module on the authorized laptop and record managed acceptance receipts. Extend licensed scenarios to the newer field, rigging and render operations; an offline tooling check does not establish their live behavior.
+
 ## Open work in priority order
 
 1. [ ] **Property metadata**. Additional plugin cycle payloads need evidence for their meaning. Unknown payloads remain opaque.
@@ -130,9 +136,9 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 4. [ ] **Camera and lighting**. Extend renderer-specific custom codecs as public contracts become available.
 5. [ ] **Modeling**. Verify the [remaining command families](public-sdk-parity.md#modeling-command-review) and topology-changing attribute remaps. Spline patches preserve array sizes.
 6. [ ] **Materials and nodes**. Resolve additional graph resource values and asset repositories beyond typed identifier defaults. Verify rollback and persistence for additional graph families.
-7. [ ] **Procedural scenes and rigging**. Handle field-layer types beyond folders, `FLfield` and `FLsolid`, constraint target slot allocation and evaluated behavior, computed bind/rest authoring, large weight-map writes, automatic normalization if supported by a reviewed SDK contract, and joint remapping across topology changes.
+7. [ ] **Procedural scenes and rigging**. Handle field-layer types beyond folders, `FLfield` and `FLsolid`, constraint target slot allocation and evaluated behavior, computed bind/rest authoring, weight maps beyond the aggregate snapshot budget, automatic normalization if supported by a reviewed SDK contract, and joint remapping across topology changes.
 8. [ ] **Simulation**. Extend public cache and time evaluation contracts beyond hierarchy/geometry inspection and the existing rigid-body path. Keep authored state separate from evaluated snapshots.
-9. [ ] **Rendering and delivery**. Extend output edits to additional nested group types, folder creation and existing passes with ownership and dependency checks. Resolve asset references to scoped document resources and verify rendered output paths.
+9. [ ] **Rendering and delivery**. Extend output edits to groups beyond reflection/specular folders and to existing passes with ownership and dependency checks. Resolve asset references to scoped document resources and verify rendered output paths.
 10. [ ] **Persistence**. Extend reopen checks to newly supported custom types and verify interrupted native saves across processes.
 
 For each change, update the relevant row with its exact scope and test path. Split partially finished rows. Report missing public contracts separately. The SDK coverage summary measures evidence and outstanding work, never a percentage of creative parity.

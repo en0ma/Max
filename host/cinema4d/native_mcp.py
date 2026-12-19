@@ -216,6 +216,7 @@ def main():
     parser.add_argument("--archive",type=Path,required=True)
     parser.add_argument("--workspace",type=Path,required=True)
     parser.add_argument("--confirm-authorized-host",action="store_true")
+    parser.add_argument("--startup-timeout",type=int,default=60,help="Seconds to wait for native startup (1..1800)")
     parser.add_argument("--input",type=Path,help="Trusted local C4D document; edit a staged copy only")
     parser.add_argument("--resume",type=Path,help="Trusted local native checkpoint directory")
     parser.add_argument("--runtime-inventory",action="store_true",help="Observe public registered commands and aggregate native reflection at startup")

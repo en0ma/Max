@@ -79,3 +79,23 @@ class PluginBundleTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             self.pack()
         self.assertEqual((self.bundle / 'plugin-metadata.json').read_bytes(), before)
+
+    def test_current_reviewed_catalog_is_required_even_with_valid_hash(self):
+        self.loader.stop()
+        from capability_registry.scene_catalog import contracts
+        catalog = dict(schema_version=1, evidence='scene_reviewed_contracts_sdk_syntax',
+                       sdk_archive_sha256=self.sdk, runtime_enabled=False,
+                       capabilities=[dict(row, syntax_symbols_observed=True if row['native_symbols'] else None)
+                                     for row in contracts()])
+        self.catalog.write_text(json.dumps(catalog))
+        self.pack()
+        verify(self.bundle, archive=self.archive)
+        catalog['capabilities'].pop()
+        path = self.bundle / 'scene-catalog.json'
+        path.write_text(json.dumps(catalog))
+        metadata_path = self.bundle / 'plugin-metadata.json'
+        metadata = json.loads(metadata_path.read_text())
+        metadata['catalog_sha256'] = digest(path)
+        metadata_path.write_text(json.dumps(metadata))
+        with self.assertRaises(ValueError):
+            verify(self.bundle)

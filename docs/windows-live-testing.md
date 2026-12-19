@@ -1,0 +1,65 @@
+# Live Cinema 4D tests with an Actions build
+
+The Local Cinema 4D build entrypoint workflow publishes
+`omnibridge-c4d-plugin-<commit>`. Download the artifact from a successful run
+and extract it, keeping the complete `module` directory. Fresh and cached
+builds both include the module resources, scene catalog and
+`plugin-metadata.json`. The SDK archive comes from your local Cinema 4D
+installation.
+
+The current workflow pins Cinema 4D 2027.1.1. The preflight compares the actual
+`Commandline.exe` file version, exact SDK archive hash, source revision,
+catalog contract and all module file hashes before starting a process.
+The laptop does not need Visual Studio to use a compiled artifact.
+
+Clone the source and install the external Python client dependencies with
+Python 3.11 or newer:
+
+```powershell
+git clone --branch feature/persistent-scene-runtime https://github.com/en0ma/Max.git
+cd Max
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r host/cinema4d/requirements-mcp.txt
+```
+
+Check the artifact's exact source revision. Pull request builds may use
+GitHub's merge revision, rather than the branch head:
+
+```powershell
+$meta = Get-Content C:\omni-plugin\plugin-metadata.json -Raw | ConvertFrom-Json
+git fetch origin feature/persistent-scene-runtime
+git fetch origin pull/11/merge
+git switch --detach $meta.source_sha
+```
+
+Keep local work committed before switching revisions. If a revision from an
+older run is no longer fetchable, download a new successful build.
+
+Run the preflight with your actual installation and extracted artifact paths:
+
+```powershell
+.\scripts\test-cinema4d-bundle.ps1 -Cinema4D 'C:\Program Files\Maxon Cinema 4D 2027' -Bundle C:\omni-plugin -Python .\.venv\Scripts\python.exe
+```
+
+If the installation has no unique `sdk.zip`, add
+`-SdkArchive C:\path\to\sdk.zip`. Preflight reads local files without
+launching Cinema 4D.
+
+Once Commandline is authorized on the laptop, run the managed live suite:
+
+```powershell
+.\scripts\test-cinema4d-bundle.ps1 -Cinema4D 'C:\Program Files\Maxon Cinema 4D 2027' -Bundle C:\omni-plugin -Python .\.venv\Scripts\python.exe -RunAcceptance -ConfirmAuthorizedHost -Workspace C:\omni-work
+```
+
+The runner starts a dedicated Commandline process, loads the downloaded
+module through `g_additionalModulePath`, runs the existing managed MCP suite,
+and writes receipts, previews, a scene and checkpoint under a new
+`C:\omni-work\omni-<nonce>` directory. The wrapper does not log in, assign
+a seat or alter licensing. A successful managed run establishes only that
+suite; newer external fields, rigging and render operations still need their
+own licensed acceptance cases.
+
+For startup delays, use `-StartupTimeout 900` (maximum 1800 seconds).
+Version, source or hash failures must be resolved before launching; use a
+matching artifact and checkout. SDK compilation and these local checks do not
+substitute for a successful live receipt.

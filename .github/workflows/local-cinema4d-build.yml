@@ -23,6 +23,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Verify portable bundle tooling
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens = $null
+          $parseErrors = $null
+          $script = Join-Path $env:GITHUB_WORKSPACE 'scripts/test-cinema4d-bundle.ps1'
+          [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$parseErrors) | Out-Null
+          if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
+          python -m unittest tests.cinema4d.test_plugin_bundle -v
+          if ($LASTEXITCODE -ne 0) { throw 'Portable bundle tests failed' }
       - name: Fingerprint native build inputs
         id: fingerprint
         shell: pwsh
