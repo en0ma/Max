@@ -25,6 +25,15 @@ inline bool edit_arguments(const Policy& policy,const typed_wire::Request& reque
         if(request.count==2&&(!valid_arg<std::int32_t>(request.arguments[1])||std::get<std::int32_t>(request.arguments[1])<0||
            std::get<std::int32_t>(request.arguments[1])>2))return false;
     }
+    if(policy.action==Action::allocate_spline){
+        if(request.receiver!=0x7fffffffu||request.count<2||request.count>4||
+           !valid_arg<RealBuffer>(request.arguments[0])||!valid_arg<TextValue>(request.arguments[1]))return false;
+    }
+    if(policy.action==Action::modeling){
+        if(!request.receiver||request.receiver>9999||request.count!=4||
+           !valid_arg<TextValue>(request.arguments[0])||!modeling_command(std::get<TextValue>(request.arguments[0]).value))return false;
+    }
+    if(policy.action==Action::geometry_change&&(!request.receiver||request.receiver>9999))return false;
     if(policy.action==Action::track_change){
         if(request.receiver<=0x34000000u||request.receiver>=0x38000000u)return false;
     }

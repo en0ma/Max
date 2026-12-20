@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 
-from capability_registry.desktop import rows as desktop_rows, OBJECT_TYPES
+from capability_registry.desktop import rows as desktop_rows, OBJECT_TYPES, MODELING_COMMANDS, GEOMETRY_WRITES
 from host.cinema4d.external_session import ExternalSession, RESULT, ARG, PARAMETER_TYPES
 from host.cinema4d.native_mcp import NativeProcess, publish
 from host.cinema4d.plugin_bundle import verify
@@ -167,6 +167,23 @@ class DesktopBindings(ExternalSession):
             if row["method"] in ("first_track","alloc_track","insert_track"):
                 item["input_schema"]={**item["input_schema"],"properties":{**item["input_schema"]["properties"],
                     "receiver_id":{"type":"string","pattern":"^"+self.namespace+r":e[1-9][0-9]{0,3}$"}}}
+            if row["method"] in ("modeling_command","modeling_description"):
+                props={**item["input_schema"]["properties"]}
+                arguments={**props["arguments"]};prefix=list(arguments["prefixItems"])
+                prefix[0]={"type":"string","enum":list(MODELING_COMMANDS)}
+                props["arguments"]={**arguments,"prefixItems":prefix}
+                item["input_schema"]={**item["input_schema"],"properties":props}
+                item["native_command_policies"]=MODELING_COMMANDS
+                item["execution_constraint"]=item.get("execution_constraint","")+" Desktop admits only in-place commands; detached conversions are excluded. Native Undo includes object substructures."
+            if row["method"] in GEOMETRY_WRITES:
+                item["input_schema"]={**item["input_schema"],"properties":{**item["input_schema"]["properties"],
+                    "receiver_id":{"type":"string","pattern":"^"+self.namespace+r":e[1-9][0-9]{0,3}$"}}}
+            if row["method"] in ("track_move_key","track_delete_key"):
+                props={**item["input_schema"]["properties"]};arguments={**props["arguments"]}
+                prefix=list(arguments["prefixItems"]);prefix[0]=ARG["numeric_key"]
+                props["arguments"]={**arguments,"prefixItems":prefix}
+                item["input_schema"]={**item["input_schema"],"properties":props}
+                item["execution_constraint"]=item.get("execution_constraint","")+" Desktop key edits require complete numeric snapshots on object/material tracks."
             if row["method"]=="save_copy":
                 item["execution_constraint"]="Terminal workspace copy from a native clone, with independent load/readback. Does not rename or save the selected original document. Reconnect after saving."
             if row["method"] in ("description_at","parameter_get","parameter_set"):
@@ -193,6 +210,13 @@ class DesktopBindings(ExternalSession):
         values=args["arguments"]
         if (method=="alloc_material" and values[0]!="Mmaterial") or (method=="alloc_tag" and values[0] not in ("Ttexture","Tphong")):
             raise ValueError("unsupported desktop allocation type")
+        if method in ("modeling_command","modeling_description") and values[0] not in MODELING_COMMANDS:
+            raise ValueError("desktop modeling requires an in-place command")
+        if method in GEOMETRY_WRITES and not re.fullmatch(self.namespace+r":e[1-9][0-9]{0,3}",args["receiver_id"]):
+            raise ValueError("desktop geometry write requires an attached object")
+        if method in ("track_move_key","track_delete_key"):
+            from host.cinema4d.curve_values import key_buffer
+            key_buffer(values[0])
         if method=="alloc_polygon" and (values[0]>4096 or values[1]>4096):raise ValueError("desktop mesh budget")
         if method in ("first_track","alloc_track","insert_track") and not re.fullmatch(self.namespace+r":e[1-9][0-9]{0,3}",args["receiver_id"]):
             raise ValueError("desktop track requires an object/material")
@@ -270,13 +294,15 @@ async def smoke(args):
             description=await client.call_tool("describe_capability",{"capability_id":rows["first_object"]["id"]})
             if description.isError:raise RuntimeError("desktop MCP description")
             document=description.structuredContent["input_schema"]["properties"]["receiver_id"]["const"]
-            if getattr(args,"command",None)=="bell-smoke":
-                from host.cinema4d.desktop_bell import exercise
+            if getattr(args,"command",None) in ("bell-smoke","modeling-smoke","animation-smoke"):
+                if args.command=="bell-smoke":from host.cinema4d.desktop_bell import exercise
+                elif args.command=="modeling-smoke":from host.cinema4d.desktop_modeling import exercise
+                else:from host.cinema4d.desktop_animation import exercise
                 report=await exercise(call,document)
                 saved=await client.call_tool("invoke_capability",{"capability_id":rows["save_copy"]["id"],
                     "arguments":{"receiver_id":document,"arguments":[]}})
                 if saved.isError or saved.structuredContent["result"]["value"] is not True:
-                    raise RuntimeError("bell native save/reload failed")
+                    raise RuntimeError("desktop smoke native save/reload failed")
                 report.update(artifact=saved.structuredContent["result"]["artifact"],
                     native_save_reload_verified=True,execution_backend="native_cpp_desktop",document_remains_open=True)
                 return report
@@ -333,7 +359,7 @@ def main():
     lifecycle=commands.add_parser("lifecycle-check")
     lifecycle.add_argument("--session",type=Path,required=True)
     lifecycle.add_argument("--timeout",type=int,default=60)
-    for name in ("serve","smoke","authoring-smoke","bell-smoke"):
+    for name in ("serve","smoke","authoring-smoke","bell-smoke","modeling-smoke","animation-smoke"):
         sub=commands.add_parser(name)
         sub.add_argument("--session",type=Path,required=True)
         sub.add_argument("--bundle",type=Path,required=True)
@@ -346,7 +372,7 @@ def main():
     elif args.command=="lifecycle-check":
         print(json.dumps({"stage":"waiting_for_session_close"}),flush=True)
         print(json.dumps(lifecycle_check(args.session,args.timeout)))
-    elif args.command in ("smoke","authoring-smoke","bell-smoke"):print(json.dumps(asyncio.run(smoke(args))))
+    elif args.command in ("smoke","authoring-smoke","bell-smoke","modeling-smoke","animation-smoke"):print(json.dumps(asyncio.run(smoke(args))))
     else:
         from mcp.server.fastmcp import FastMCP
         from host.cinema4d.scene_mcp import register

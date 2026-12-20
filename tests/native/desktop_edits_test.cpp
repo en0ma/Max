@@ -58,4 +58,13 @@ int main(){
     request.receiver=0x38000000;assert(!edit_arguments(key,request));
     request.count=1;request.arguments[0]=TextValue{"Tphong"};assert(edit_arguments(tag,request));
 
+    const Policy modeling{"",Action::modeling},geometry{"",Action::geometry_change};
+    request.receiver=1;request.count=4;request.arguments[0]=TextValue{"MCOMMAND_TRIANGULATE"};
+    assert(edit_arguments(modeling,request));
+    request.arguments[0]=TextValue{"MCOMMAND_SPLIT"};assert(!edit_arguments(modeling,request));
+    request.arguments[0]=TextValue{"MCOMMAND_JOIN"};assert(!edit_arguments(modeling,request));
+    request.arguments[0]=TextValue{"MCOMMAND_UNKNOWN"};assert(!edit_arguments(modeling,request));
+    assert(edit_arguments(geometry,request));request.receiver=0x20000001;
+    assert(!edit_arguments(geometry,request));
+
 }

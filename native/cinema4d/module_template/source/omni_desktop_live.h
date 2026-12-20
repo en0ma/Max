@@ -17,6 +17,7 @@ using namespace cinema;
 }
 #include "omni_desktop_tag_watch.h"
 #include "omni_desktop_track_watch.h"
+#include "omni_desktop_geometry_watch.h"
 namespace omni::desktop {
 inline std::string loaded_module() {
 #if defined(_WIN32)
@@ -55,7 +56,21 @@ class Watch {
         native_call::VectorValue position,rotation,scale;
         std::unique_ptr<TagWatch> tags;
         std::unique_ptr<TrackWatch> tracks;
+        GeometryWatch geometry;
     };
+    static bool geometry(BaseObject* object,std::vector<double>& out,std::size_t& budget){
+        if(!object)return true;
+        if(!external::Observation::observe_mesh(object,out,budget)||
+           !external::Observation::observe_mesh_tags(object,out,budget))return false;
+        if(object->GetType()==Opolygon)
+            return external::mesh_topology::observe(static_cast<PolygonObject*>(object),out,budget);
+        if(object->GetType()==Ospline){
+            auto* spline=static_cast<SplineObject*>(object);
+            return external::mesh_topology::selection(spline->GetPointS(),spline->GetPointCount(),out,budget)&&
+                external::mesh_topology::selection(spline->GetPointH(),spline->GetPointCount(),out,budget);
+        }
+        return true;
+    }
     BaseLink* document=nullptr;
     std::vector<Item> items;
     UInt32 dirty=0;double seconds=0;Int32 fps=0;
@@ -71,7 +86,7 @@ public:
         document=BaseLink::Alloc();if(!document)return false;
         document->SetLink(doc);dirty=doc->GetDirty(DIRTYFLAGS::DATA);
         seconds=doc->GetTime().Get();fps=doc->GetFps();
-        std::size_t tag_budget=4096,track_budget=4096,key_budget=32768;
+        std::size_t tag_budget=4096,track_budget=4096,key_budget=32768,geometry_budget=external::mesh_topology::observation_limit;
         for(const auto& entry:scope.entries) {
             auto* link=BaseLink::Alloc();if(!link){clear();return false;}
             link->SetLink(entry.node);
@@ -81,7 +96,8 @@ public:
                 object?external::copied(object->GetRelPos()):native_call::VectorValue{},
                 object?external::copied(object->GetRelRot()):native_call::VectorValue{},
                 object?external::copied(object->GetRelScale()):native_call::VectorValue{},
-                object?std::make_unique<TagWatch>():nullptr,std::make_unique<TrackWatch>()});
+                object?std::make_unique<TagWatch>():nullptr,std::make_unique<TrackWatch>(),{}});
+            if(!items.back().geometry.capture([&](auto& data,auto& remaining){return geometry(object,data,remaining);},geometry_budget)){clear();return false;}
             if(!items.back().tracks->capture(entry.node,track_budget,key_budget)){clear();return false;}
             if(object&&!items.back().tags->capture(object,tag_budget)){clear();return false;}
         }
@@ -94,11 +110,12 @@ public:
         if(!present||doc->GetDirty(DIRTYFLAGS::DATA)!=dirty||doc->GetTime().Get()!=seconds||doc->GetFps()!=fps)return false;
         external::Scope current;
         if(!current.collect(doc)||current.entries.size()!=items.size())return false;
-        std::size_t index=0,key_budget=32768;
+        std::size_t index=0,key_budget=32768,geometry_budget=external::mesh_topology::observation_limit;
         for(const auto& item:items) {
             // Resolve weak links before dereferencing any old pointer.
             if(item.link->GetLink(doc)!=item.expected||current.entries[index++].node!=item.expected||
                item.expected->GetDirty(DIRTYFLAGS::DATA)!=item.dirty||!item.tracks->unchanged(item.expected,doc,key_budget))return false;
+            if(!item.geometry.unchanged([&](auto& data,auto& remaining){return geometry(item.object,data,remaining);},geometry_budget))return false;
             if(item.object&&(!item.tags->unchanged(item.object,doc)||item.object->GetUp()!=item.parent||external::copied(item.object->GetRelPos())!=item.position||
                 external::copied(item.object->GetRelRot())!=item.rotation||external::copied(item.object->GetRelScale())!=item.scale))return false;
         }
@@ -128,11 +145,11 @@ class LiveDialog final:public GeDialog {
                 for(double value:{v.x,v.y,v.z})copied[i++]=value;
             out=copied;return Status::ok;
         }
-        const bool change=policy->action==Action::change||policy->action==Action::parameter_change||policy->action==Action::texture_change||policy->action==Action::track_change;
+        const bool change=policy->action==Action::change||policy->action==Action::parameter_change||policy->action==Action::texture_change||policy->action==Action::track_change||policy->action==Action::modeling||policy->action==Action::geometry_change;
         const bool insert=policy->action==Action::insert;
         if(!change&&!insert){if(policy->action==Action::save)StopAllThreads();return owner->invoke(request,out);}
         StopAllThreads();
-        auto* target=change?owner->desktop_element(request.receiver,false,policy->action==Action::texture_change,policy->action==Action::track_change):nullptr;
+        auto* target=change?owner->desktop_element(request.receiver,policy->action==Action::modeling||policy->action==Action::geometry_change,policy->action==Action::texture_change,policy->action==Action::track_change):nullptr;
         if(change&&!target)return Status::invalid_receiver;
         struct Undo {
             BaseDocument* doc;external::Owner* owner;BaseList2D* target;bool track;

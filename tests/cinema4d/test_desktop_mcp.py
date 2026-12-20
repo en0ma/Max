@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from fractions import Fraction
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -41,7 +42,7 @@ class Fixture:
         self.ready()
         self.stop=threading.Event();self.error=None;self.calls=[];self.objects={};self.detached={};self.materials={};self.tags={};self.leases={};self.lease=0x20000000
         self.corrupt_property=False;self.corrupt_assignment=False
-        self.tracks={};self.track_leases={};self.track_lease=0x34000000
+        self.tracks={};self.track_leases={};self.track_lease=0x34000000;self.corrupt_uv=False;self.corrupt_key_edit=False
 
     def ready(self,version='2027101',binary=None):
         (self.directory/'desktop.ready').write_bytes(('OBD1 '+self.nonce+' '+version+'\n'+str(binary or self.binary)).encode('utf-8'))
@@ -62,6 +63,9 @@ class Fixture:
                 size=struct.unpack_from('<I',raw,offset)[0];offset+=4
                 value=list(struct.unpack_from('<'+str(size)+('d' if tag==14 else 'I'),raw,offset))
                 offset+=size*(8 if tag==14 else 4)
+            elif tag==11:
+                n,d=struct.unpack_from('<2d',raw,offset);offset+=16
+                value=Fraction(int(n),int(d))
             elif tag==8:value=None
             else:raise AssertionError('unexpected fixture argument tag')
             values.append(value)
@@ -153,6 +157,51 @@ class Fixture:
             array=self.objects[receiver]['mesh'][field][values[0]*width:(values[0]+values[1])*width]
             tag=14 if field=='points' else 15
             payload=struct.pack('<I',len(array))+struct.pack('<'+str(len(array))+('d' if tag==14 else 'I'),*array)
+        elif method=='alloc_spline':
+            ident=0x40000000+len(self.calls);self.detached[ident]={'points':values[0],'faces':[]}
+            tag=6;payload=struct.pack('<I',ident)
+        elif method=='modeling_description':
+            tag=15;payload=struct.pack('<II',1,0)
+        elif method=='mesh_selection_slice':
+            selected=self.objects[receiver].get('selection',[])
+            array=[len(selected),*selected[values[1]:values[1]+values[2]]]
+            tag=15;payload=struct.pack('<I',len(array))+struct.pack('<'+str(len(array))+'I',*array)
+        elif method=='mesh_point_write':
+            points=self.objects[receiver]['mesh']['points'];points[3*values[0]:3*values[0]+len(values[1])]=values[1]
+            tag=5;payload=b'\x01'
+        elif method=='modeling_command':
+            node=self.objects[receiver];mesh=node['mesh'];command,mode,selection,options=values
+            if command=='MCOMMAND_SELECTALL':
+                node['selection']=list(range(len(mesh['faces'])//4));array=node['selection']
+                tag=15;payload=struct.pack('<I',len(array))+struct.pack('<'+str(len(array))+'I',*array)
+            elif command=='MCOMMAND_DESELECTALL':
+                node['selection']=[];tag=15;payload=struct.pack('<I',0)
+            elif command=='ID_MODELING_EXTRUDE_TOOL':
+                assert mode==1 and selection==[4] and options[0]==15.
+                face=mesh['faces'][16:20];start=len(mesh['points'])//3
+                for index in face:mesh['points'].extend([*mesh['points'][3*index:3*index+2],15.])
+                mesh['faces'][16:20]=list(range(start,start+4))
+                for j in range(4):mesh['faces'].extend([face[j],face[(j+1)%4],start+(j+1)%4,start+j])
+                tag=5;payload=b'\x01'
+            elif command=='MCOMMAND_TRIANGULATE':
+                triangles=[]
+                for i in range(0,len(mesh['faces']),4):
+                    a,b,c,d=mesh['faces'][i:i+4];triangles.extend([a,b,c,c,a,c,d,d])
+                mesh['faces']=triangles;tag=5;payload=b'\x01'
+            elif command=='MCOMMAND_SPLINE_REVERSE':
+                mesh['points']=[v for i in reversed(range(0,len(mesh['points']),3)) for v in mesh['points'][i:i+3]]
+                tag=5;payload=b'\x01'
+            else:raise AssertionError(command)
+        elif method=='mesh_project_uv':
+            self.objects[receiver]['uv']=[0.,0.,0.,1.,0.,0.,1.,1.,0.,1.,1.,0.]
+            tag=5;payload=b'\x01'
+        elif method=='mesh_uv_write':
+            assert values[0]==0;self.objects[receiver]['uv']=values[1]
+            if self.corrupt_uv:self.objects[receiver]['uv'][0]+=1
+            tag=5;payload=b'\x01'
+        elif method=='mesh_uv_slice':
+            array=self.objects[receiver]['uv'];tag=14
+            payload=struct.pack('<I',len(array))+struct.pack('<'+str(len(array))+'d',*array)
         elif method=='get_fps':tag=1;payload=struct.pack('<i',30)
         elif method in ('get_min_time','get_max_time','get_time'):
             tag=2;payload=struct.pack('<d',3. if method=='get_max_time' else 0.)
@@ -173,7 +222,7 @@ class Fixture:
             if index<len(members):
                 self.track_lease+=1;ident=self.track_lease;self.track_leases[ident]=members[index]
             tag=6;payload=struct.pack('<I',ident)
-        elif method in ('track_description','track_add_key','track_curve','curve_value'):
+        elif method in ('track_description','track_add_key','track_curve','curve_value','track_set_key','track_move_key','track_delete_key'):
             record=self.tracks[self.track_leases[receiver]]
             if method=='track_description':
                 data=record['path'].encode();tag=7;payload=struct.pack('<H',len(data))+data
@@ -182,8 +231,21 @@ class Fixture:
                 tag=2;payload=struct.pack('<d',values[1])
             elif method=='track_curve':
                 keys=sorted(record['keys'].items());data=[len(keys),values[0],1,0,0,0]
-                for frame,value in keys[values[0]:values[0]+values[1]]:data.extend([frame,30,value,1,0,1,0,0,1,0])
+                for frame,value in keys[values[0]:values[0]+values[1]]:
+                    at=Fraction(frame,30);data.extend([at.numerator,at.denominator,value,1,0,1,0,0,1,0])
                 tag=14;payload=struct.pack('<I',len(data))+struct.pack('<'+str(len(data))+'d',*data)
+            elif method in ('track_set_key','track_move_key','track_delete_key'):
+                before=values[0];frame=Fraction(int(before[0]),int(before[1]))*30
+                if record['keys'].get(frame)!=before[2]:return RESULT_HEADER.pack(b'OR03',sequence,signature,receiver,3,0)
+                if method=='track_delete_key':
+                    del record['keys'][frame];tag=5;payload=b'\x01'
+                else:
+                    after=values[1] if method=='track_set_key' else [values[1].numerator,values[1].denominator,*before[2:]]
+                    del record['keys'][frame];record['keys'][Fraction(int(after[0]),int(after[1]))*30]=after[2]
+                    data=before+after
+                    if self.corrupt_key_edit:data[12]+=1
+                    tag=14;payload=struct.pack('<I',len(data))+struct.pack('<'+str(len(data))+'d',*data)
+                self.track_leases.clear()
             else:
                 frame=values[0]*30;keys=sorted(record['keys'].items())
                 left,right=next((a,b) for a,b in zip(keys,keys[1:]) if a[0]<=frame<=b[0])
@@ -278,6 +340,22 @@ class DesktopTests(unittest.TestCase):
             bindings.prepare(methods['parameter_set']['id'],{'receiver_id':element,'arguments':['1000:23:0',{'kind':'vector','value':[1.,.5,0.]},0]})
             self.assertFalse(list(worker.directory.glob('*.request')))
 
+    def test_modeling_and_animation_preflight_blocks_unreviewed_contexts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker=desktop.DesktopWorker(desktop.prepare(tmp));bindings=desktop.DesktopBindings(worker)
+            methods={row['method']:row for row in bindings.rows.values()};doc=worker.namespace+':document';node=worker.namespace+':e1'
+            for command in ('MCOMMAND_JOIN','MCOMMAND_SPLIT','MCOMMAND_CURRENTSTATETOOBJECT','MCOMMAND_MAKEEDITABLE'):
+                for method,args in (('modeling_description',[command]),('modeling_command',[command,'all',[],{}])):
+                    with self.assertRaises(ValueError):bindings.prepare(methods[method]['id'],{'receiver_id':doc if method=='modeling_description' else node,'arguments':args})
+            for receiver in (worker.namespace+':t536870913',doc):
+                with self.assertRaises(ValueError):bindings.prepare(methods['mesh_uv_write']['id'],{'receiver_id':receiver,'arguments':[0,[0.]*12]})
+            key={'time':{'numerator':0,'denominator':1},'kind':'int32','value':1}
+            with self.assertRaises(ValueError):bindings.prepare(methods['track_delete_key']['id'],{'receiver_id':worker.namespace+':a872415233','arguments':[key]})
+            policies=methods['modeling_command']['native_command_policies']
+            self.assertEqual(set(policies),set(desktop.MODELING_COMMANDS))
+            self.assertNotIn('MCOMMAND_JOIN',methods['modeling_command']['input_schema']['properties']['arguments']['prefixItems'][0]['enum'])
+            self.assertFalse(list(worker.directory.glob('*.request')))
+
     def test_terminal_copy_requires_native_success_and_a_regular_artifact(self):
         for fault in (None,'false','missing','symlink','hardlink','status'):
             with self.subTest(fault=fault),tempfile.TemporaryDirectory() as tmp:
@@ -333,25 +411,30 @@ class DesktopTests(unittest.TestCase):
             with self.assertRaises(ValueError):desktop.lifecycle_check(other,1)
             self.assertFalse(list(other.glob('*.request')))
 
-    def check_stdio(self,corrupt=False,authoring=False,bad_property=False,bad_assignment=False,bell=False):
+    def check_stdio(self,corrupt=False,authoring=False,bad_property=False,bad_assignment=False,bell=False,modeling=False,animation=False,bad_uv=False,bad_key=False):
         import mcp
         actual=mcp.StdioServerParameters
         with tempfile.TemporaryDirectory() as tmp:
-            fixture=Fixture(tmp,corrupt);fixture.corrupt_property=bad_property;fixture.corrupt_assignment=bad_assignment;thread=threading.Thread(target=fixture.run);thread.start()
+            fixture=Fixture(tmp,corrupt);fixture.corrupt_property=bad_property;fixture.corrupt_assignment=bad_assignment;fixture.corrupt_uv=bad_uv;fixture.corrupt_key_edit=bad_key;thread=threading.Thread(target=fixture.run);thread.start()
             def parameters(**kwargs):
                 # Test-only process bootstrap pins the synthetic bundle SHA.
                 script='from host.cinema4d import desktop_mcp as d; d.checkout_revision=lambda:"'+('1'*40)+'"; d.main()'
                 kwargs['args']=['-c',script,*kwargs['args'][2:]]
                 return actual(**kwargs)
-            args=SimpleNamespace(session=fixture.directory,bundle=fixture.bundle,archive=fixture.archive,startup_timeout=5,command="bell-smoke" if bell else "authoring-smoke" if authoring else "smoke")
+            args=SimpleNamespace(session=fixture.directory,bundle=fixture.bundle,archive=fixture.archive,startup_timeout=5,command="modeling-smoke" if modeling else "animation-smoke" if animation else "bell-smoke" if bell else "authoring-smoke" if authoring else "smoke")
             try:
                 with patch.object(mcp,'StdioServerParameters',parameters):
-                    if corrupt or bad_property or bad_assignment:
+                    if corrupt or bad_property or bad_assignment or bad_uv or bad_key:
                         with self.assertRaises(ExceptionGroup):asyncio.run(desktop.smoke(args))
                     else:
                         result=asyncio.run(desktop.smoke(args))
                         self.assertTrue(result['verified'])
-                        if bell:
+                        if modeling or animation:
+                            for flag in (('selection_verified','point_edit_verified','extrusion_verified','triangulation_verified','uv_edit_verified','spline_order_verified') if modeling else ('replacement_verified','move_verified','deletion_verified')):
+                                self.assertTrue(result[flag])
+                            self.assertTrue(result['native_save_reload_verified'])
+                            self.assertFalse(result['undo_redo_verified'])
+                        elif bell:
                             self.assertEqual(result['keys'],18);self.assertEqual(len(fixture.tracks),2)
                             self.assertTrue(result['native_save_reload_verified'])
                             self.assertFalse(result['timeline_playback_verified'])
@@ -366,9 +449,14 @@ class DesktopTests(unittest.TestCase):
                 thread.join(timeout=5)
                 self.assertFalse(thread.is_alive());self.assertIsNone(fixture.error)
                 self.assertTrue((fixture.directory/'desktop.closed').is_file())
-                self.assertEqual(len(fixture.objects),7 if bell else 5 if authoring and not bad_property else 2)
-                self.assertIn('save_copy' if bell else 'get_mg',fixture.calls)
+                self.assertEqual(len(fixture.objects),1 if animation else 1 if bad_uv else 2 if modeling else 7 if bell else 5 if authoring and not bad_property else 2)
+                self.assertIn('track_set_key' if animation else 'mesh_uv_write' if modeling else 'save_copy' if bell else 'get_mg',fixture.calls)
             finally:fixture.stop.set();thread.join(timeout=5)
+
+    def test_real_mcp_desktop_modeling_and_terminal_copy(self):self.check_stdio(modeling=True)
+    def test_modeling_rejects_bad_native_uv_readback(self):self.check_stdio(modeling=True,bad_uv=True)
+    def test_real_mcp_desktop_animation_edits_and_terminal_copy(self):self.check_stdio(animation=True)
+    def test_animation_rejects_bad_native_key_receipt(self):self.check_stdio(animation=True,bad_key=True)
 
     def test_real_mcp_bell_mesh_keys_curves_and_terminal_copy(self):self.check_stdio(bell=True)
 

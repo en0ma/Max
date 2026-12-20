@@ -2,7 +2,7 @@
 // Generated from capability_registry/desktop.py.
 #include <string_view>
 namespace omni::desktop {
-enum class Action { read, change, allocate, allocate_material, allocate_tag, insert, release, world, describe, parameter_read, parameter_change, texture_change, mesh, allocate_track, track_change, track_root, save };
+enum class Action { read, change, allocate, allocate_material, allocate_tag, insert, release, world, describe, parameter_read, parameter_change, texture_change, mesh, allocate_track, track_change, track_root, save, allocate_spline, modeling, geometry_change };
 struct Policy { std::string_view id; Action action; };
 inline constexpr Policy policies[]={
     {"ob:5b9a6f2df8545144839665e645f79965",Action::read},
@@ -44,9 +44,14 @@ inline constexpr Policy policies[]={
     {"ob:5d6c967ccf3b562d449243db61b1d36a",Action::track_root},
     {"ob:304b91571909421acad9e9f4bfa7440e",Action::read},
     {"ob:ee17dca86bf748ee287ba930a3a43111",Action::read},
+    {"ob:35398da86c313202af147dd43795d42a",Action::track_change},
+    {"ob:12672540666219e76f645c64e0347832",Action::track_change},
+    {"ob:743e982c0da5d9e719536a0322d681d9",Action::track_change},
     {"ob:144c6a3a5bc2de80876813959bb7b2bd",Action::track_change},
     {"ob:cc7587b742a99b0ca5587a01b4153f0d",Action::read},
     {"ob:2984d20d0a40bc166e9a4db0f8d87ffd",Action::read},
+    {"ob:b673c2f9e1e827defb769434e8ff0e24",Action::modeling},
+    {"ob:708001ae3b16cff1840a393aa75b974a",Action::allocate_spline},
     {"ob:dc2cec89889414d98383b48ed56b1c25",Action::mesh},
     {"ob:0d67ec77afe0178187b93cc2c518d236",Action::read},
     {"ob:df48c35d5ee3e74e1d44f1f47cb126ab",Action::read},
@@ -56,10 +61,30 @@ inline constexpr Policy policies[]={
     {"ob:9a364aaa3d18f4646e4d7354d1cbc9c4",Action::texture_change},
     {"ob:765d3c0a6957913bcead42c1d4dd2997",Action::read},
     {"ob:29de6f0d09a10cddc6f5069afca242b7",Action::read},
+    {"ob:7071932afe2880c2cd013e10d10379f1",Action::geometry_change},
+    {"ob:eb90a360a09f05dfbd1ada22f0ac884a",Action::geometry_change},
+    {"ob:f3b4b95db0b02123b8d673feb1ab3516",Action::geometry_change},
+    {"ob:9a7f57e43eb230e5b9a9e57c481629cd",Action::read},
+    {"ob:e3de783af2cea35ececd8d0cc05a93d2",Action::read},
+    {"ob:665ddc67c1feffe8020a4b09f985982f",Action::read},
+    {"ob:61280889cbc50e23925164a1faca5b5f",Action::read},
+    {"ob:469b43afff48b77c4ba8534add93b8a0",Action::read},
     {"ob:4ac46727730fb7a06cc7e6663bb55469",Action::read},
     {"ob:f841f4a9b130432b0ca4d8c6d3f1a0e3",Action::read},
+    {"ob:69f4216811cd3024ac66d16e263c7be9",Action::read},
+    {"ob:e5c5dc6ffe2bd881f874b7dfd6459f0b",Action::read},
+    {"ob:f543a9faef426d80ecb71d42027b5829",Action::geometry_change},
+    {"ob:94dbf84b680b07dcc5044e0e1173aba3",Action::geometry_change},
+    {"ob:0ea8c12e14fc16fc8f889de67802e432",Action::geometry_change},
+    {"ob:90d8697b12e1a98f05e970cf45a27bf0",Action::geometry_change},
+    {"ob:663a30141cdb036d097aea889987eb64",Action::geometry_change},
+    {"ob:7d2acd2503c8b71884a9fc6ac3486edd",Action::geometry_change},
+    {"ob:459fecaa958959d134ca366c7d82d142",Action::read},
     {"ob:31fb5b8b50204c9ba6d6134003d24b12",Action::world},
 };
+inline bool modeling_command(std::string_view name) {
+    return name=="MCOMMAND_AUTOMATICUV" || name=="MCOMMAND_PACKUVRASTERIZED" || name=="MCOMMAND_UVUNWRAP" || name=="MCOMMAND_UVWELDRELAX" || name=="MCOMMAND_MELT" || name=="ID_NGON_REMOVE_MENU" || name=="MCOMMAND_MIRROR" || name=="ID_MODELING_KNIFE_PLANE" || name=="ID_MODELING_KNIFE_PATH" || name=="MCOMMAND_KNIFE" || name=="MCOMMAND_TRIANGULATE" || name=="MCOMMAND_SUBDIVIDE" || name=="ID_MODELING_EXTRUDE_TOOL" || name=="ID_MODELING_EXTRUDE_INNER_TOOL" || name=="MCOMMAND_UNTRIANGULATE" || name=="ID_MODELING_LOOP_TOOL" || name=="ID_MODELING_RING_TOOL" || name=="MCOMMAND_SELECTALL" || name=="MCOMMAND_DESELECTALL" || name=="MCOMMAND_SELECTINVERSE" || name=="MCOMMAND_SELECTGROW" || name=="MCOMMAND_SELECTSHRINK" || name=="MCOMMAND_CONVERTSELECTION" || name=="MCOMMAND_SELECTPOINTTOPOLY" || name=="MCOMMAND_SELECTPOLYTOPOINT" || name=="MCOMMAND_SPLINE_LINEUP" || name=="MCOMMAND_SPLINE_EQUALLENGTH" || name=="MCOMMAND_SPLINE_EQUALDIRECTION" || name=="MCOMMAND_SPLINE_SOFTINTERPOLATION" || name=="MCOMMAND_SPLINE_REORDER" || name=="MCOMMAND_SPLINE_BREAKSEGMENT" || name=="MCOMMAND_SPLINE_JOINSEGMENT" || name=="MCOMMAND_SPLINE_ADDPOINT" || name=="MCOMMAND_SPLINE_REVERSE" || name=="MCOMMAND_SPLINE_MOVEUP" || name=="MCOMMAND_SPLINE_MOVEDOWN" || name=="MCOMMAND_SPLINE_HARDINTERPOLATION" || name=="MCOMMAND_BREAKPHONG" || name=="MCOMMAND_UNBREAKPHONG" || name=="MCOMMAND_PHONGTOSELECTION" || name=="MCOMMAND_HIDESELECTED" || name=="MCOMMAND_HIDEUNSELECTED" || name=="MCOMMAND_HIDEINVERT" || name=="MCOMMAND_UNHIDE" || name=="MCOMMAND_SELECTADJACENT" || name=="MCOMMAND_MIRRORSELECTION" || name=="MCOMMAND_SELECTCONNECTED" || name=="MCOMMAND_DISCONNECT" || name=="MCOMMAND_ALIGNNORMALS" || name=="MCOMMAND_REVERSENORMALS" || name=="MCOMMAND_DELETE" || name=="ID_XBEVELTOOL" || name=="ID_MODELING_WELD_TOOL" || name=="ID_MODELING_EDGECUT_TOOL" || name=="ID_MODELING_BRIDGE_TOOL" || name=="MCOMMAND_OPTIMIZE";
+}
 inline const Policy* find(std::string_view id) {
     for(const auto& p:policies) {if(p.id==id)return &p;} return nullptr;
 }
