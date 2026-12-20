@@ -51,5 +51,5 @@ int main() {
     assert(wrong_sequence.poll(raw)==d::Poll::failed);wrong_sequence.close();
     assert(d::object_type("Ocube")&&!d::object_type("Omgplain"));
     assert(d::find("ob:00000000000000000000000000000000")==nullptr);
-    assert(std::size(d::policies)==21);
+    assert(std::size(d::policies)==36);
 }

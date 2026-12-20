@@ -3,18 +3,23 @@ from capability_registry.external import rows as external_rows
 from capability_registry.scene_catalog import contracts
 
 READS=frozenset({"first_object","first_material","down","up","next_object","next_material",
-                "get_type","get_name","get_pos","abs_pos","get_rot","get_scale","get_fps"})
-CHANGES=frozenset({"set_name","set_pos","set_rot","set_scale"})
-FACTORIES={"alloc_object":"allocate","insert_object":"insert","free_object":"release"}
+                "get_type","get_name","get_pos","abs_pos","get_rot","get_scale","get_fps",
+                "first_tag","next_tag","texture_material","material_channel"})
+CHANGES=frozenset({"set_name","set_pos","set_rot","set_scale","set_material_channel"})
+FACTORIES={"alloc_object":"allocate","insert_object":"insert","free_object":"release",
+           "alloc_material":"allocate_material","insert_material":"insert","free_material":"release",
+           "alloc_tag":"allocate_tag","insert_tag":"insert","free_tag":"release"}
+PARAMETERS={"description_at":"describe","parameter_get":"parameter_read","parameter_set":"parameter_change",
+            "set_texture_material":"texture_change"}
 OBJECT_TYPES=("Onull","Ocube","Osphere","Ocamera","Olight")
 
 def rows():
     selected=[]
     for row in external_rows():
         method=row["method"]
-        if method not in READS|CHANGES|FACTORIES.keys():continue
+        if method not in READS|CHANGES|FACTORIES.keys()|PARAMETERS.keys():continue
         row.update(scope="desktop_selected_document",desktop_action=(
-            "read" if method in READS else "change" if method in CHANGES else FACTORIES[method]))
+            "read" if method in READS else "change" if method in CHANGES else FACTORIES[method] if method in FACTORIES else PARAMETERS[method]))
         selected.append(row)
     matrix=next(row for row in contracts() if row["opcode"]==39)
     selected.append({"id":matrix["id"],"name":matrix["native_readback_signature"],
@@ -27,7 +32,7 @@ def rows():
 def generated_header():
     lines=['#pragma once','// Generated from capability_registry/desktop.py.',
         '#include <string_view>','namespace omni::desktop {',
-        'enum class Action { read, change, allocate, insert, release, world };',
+        'enum class Action { read, change, allocate, allocate_material, allocate_tag, insert, release, world, describe, parameter_read, parameter_change, texture_change };',
         'struct Policy { std::string_view id; Action action; };',
         'inline constexpr Policy policies[]={']
     lines.extend('    {"'+row['id']+'",Action::'+row['desktop_action']+'},' for row in rows())

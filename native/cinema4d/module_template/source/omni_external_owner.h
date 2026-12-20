@@ -742,9 +742,13 @@ public:
     bool complete()const{return saved;}
     const char* diagnostic()const{return weight_diagnostic?weight_diagnostic:structure.diagnostic();}
     // Trusted desktop Undo adapter only; pointers never leave the owner.
-    BaseList2D* desktop_element(std::uint32_t id,bool object_only=false) {
+    BaseList2D* desktop_element(std::uint32_t id,bool object_only=false,bool texture_tag=false) {
         Scope current;
         if(!GeIsMainThread()||!ready||!current.collect(doc,&initial)||!initial.same_members(current))return nullptr;
+        if(texture_tag&&TagOwner::is_tag(id)){
+            auto* tag=tags.attached(current,id);
+            return tag&&tag->GetType()==Ttexture?tag:nullptr;
+        }
         const auto* entry=current.get(id);
         return entry?(object_only?entry->object:entry->node):nullptr;
     }
@@ -1410,8 +1414,8 @@ public:
             ready=false;graphs.invalidate();tags.invalidate();nested.invalidate();
             material->SetChannelState(channel,!prior);
             Scope live;
-            if(!material->Message(MSG_UPDATE)||!live.collect(doc,&scope)||!scope.same_members(live)||
-               channel_mask(material)!=expected)return Status::failed;
+            material->Message(MSG_UPDATE); // notification; prove the channel mask below
+            if(!live.collect(doc,&scope)||!scope.same_members(live)||channel_mask(material)!=expected)return Status::failed;
             out=VoidValue{};ready=true;return Status::ok;
         }
         if(method==Method::get_name){

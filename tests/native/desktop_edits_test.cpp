@@ -1,0 +1,46 @@
+#include "omni_desktop_edits.h"
+#include <cassert>
+#include <vector>
+using namespace omni;
+struct Undo {
+    std::vector<int> events;
+    int failure=0;
+    bool begin(){events.push_back(1);return failure!=1;}
+    bool before(){events.push_back(2);return failure!=2;}
+    bool after(const native_call::Result&){events.push_back(4);return failure!=4;}
+    bool end(){events.push_back(5);return failure!=5;}
+    void publish(){events.push_back(6);}
+};
+int main(){
+    using namespace desktop;using namespace native_call;
+    Result out=ResourceValue{1};
+    for(bool change:{false,true}){
+        Undo undo;
+        assert(undo_edit(undo,change,[&]{undo.events.push_back(3);return Status::ok;},out)==Status::ok);
+        assert(undo.events==(change?std::vector<int>{1,2,3,5,6}:std::vector<int>{1,3,4,5,6}));
+        for(int fail:{1,2,3,4,5}){
+            if((fail==2&&!change)||(fail==4&&change))continue;
+            Undo broken;broken.failure=fail;
+            const auto status=undo_edit(broken,change,[&]{broken.events.push_back(3);return fail==3?Status::failed:Status::ok;},out);
+            assert(status==Status::failed&&broken.events.back()!=6);
+            if(fail!=1)assert(broken.events.back()==5);
+            if(fail==2)assert(broken.events==std::vector<int>({1,2,5}));
+        }
+    }
+    Undo thrown;
+    assert(undo_edit(thrown,true,[&]() -> Status {thrown.events.push_back(3);throw 1;},out)==Status::failed);
+    assert(thrown.events==std::vector<int>({1,2,3,5}));
+    typed_wire::Request request{};request.count=1;request.receiver=1;
+    const Policy material{"",Action::allocate_material},tag{"",Action::allocate_tag},parameter{"",Action::parameter_change};
+    request.arguments[0]=TextValue{"Mmaterial"};assert(edit_arguments(material,request));
+    request.arguments[0]=std::int32_t{5703};assert(!edit_arguments(material,request));
+    request.arguments[0]=TextValue{"Ttexture"};assert(edit_arguments(tag,request));
+    request.arguments[0]=TextValue{"Tweights"};assert(!edit_arguments(tag,request));
+    request.count=3;request.arguments[0]=TextValue{"1000:19:0"};request.arguments[2]=std::int32_t{0};
+    for(const Scalar& value:{Scalar{true},Scalar{std::int32_t{2}},Scalar{1.25},Scalar{VectorValue{1.,.5,0.}},Scalar{Utf8Value{"color"}}}){
+        request.arguments[1]=value;assert(edit_arguments(parameter,request));
+    }
+    request.arguments[1]=ResourceValue{2};assert(!edit_arguments(parameter,request));
+    request.arguments[1]=1.;request.receiver=0x20000001;assert(!edit_arguments(parameter,request));
+    request.receiver=1;request.arguments[2]=std::int32_t{1};assert(!edit_arguments(parameter,request));
+}

@@ -17,7 +17,7 @@ import sys
 import time
 
 from capability_registry.desktop import rows as desktop_rows, OBJECT_TYPES
-from host.cinema4d.external_session import ExternalSession, RESULT
+from host.cinema4d.external_session import ExternalSession, RESULT, ARG, PARAMETER_TYPES
 from host.cinema4d.native_mcp import NativeProcess, publish
 from host.cinema4d.plugin_bundle import verify
 from host.cinema4d.receipt_reads import ReceiptRead
@@ -153,6 +153,24 @@ class DesktopBindings(ExternalSession):
                     **item["input_schema"]["properties"],"arguments":{"type":"array",
                     "prefixItems":[{"type":"string","enum":list(OBJECT_TYPES)}],"minItems":1,"maxItems":1,"items":False}}}
                 item["execution_constraint"]="Desktop allocation accepts only Onull, Ocube, Osphere, Ocamera and Olight; insert or free before another edit."
+            if row["method"] in ("alloc_material","alloc_tag"):
+                symbol="Mmaterial" if row["method"]=="alloc_material" else "Ttexture"
+                item["input_schema"]={**item["input_schema"],"properties":{
+                    **item["input_schema"]["properties"],"arguments":{"type":"array",
+                    "prefixItems":[{"type":"string","const":symbol}],"minItems":1,"maxItems":1,"items":False}}}
+            if row["method"] in ("description_at","parameter_get","parameter_set"):
+                properties={**item["input_schema"]["properties"]}
+                properties["receiver_id"]={"type":"string","pattern":"^"+self.namespace+r":e[1-9][0-9]{0,3}$"}
+                arguments={**properties["arguments"]}
+                prefix=list(arguments["prefixItems"])
+                if row["method"]=="parameter_get":prefix[0]=ARG["desc_path"]
+                if row["method"]=="parameter_set":
+                    prefix[1]={"oneOf":[{"type":"object","properties":{"kind":{"const":kind},"value":PARAMETER_TYPES[kind]},
+                        "required":["kind","value"],"additionalProperties":False}
+                        for kind in ("bool","int32","real","vector","text")]}
+                properties["arguments"]={**arguments,"prefixItems":prefix}
+                item["input_schema"]={**item["input_schema"],"properties":properties}
+                item["execution_constraint"]="Visible supported object/material properties only. Scalar, vector/color and text writes use native metadata, enabling and readback checks and individual Undo entries. No link/container writes or render/tag property receivers."
             item["desktop_lifecycle"]="Bound document only. Stop on document switch/close, manual scene edits or Undo. Attached writes have native Undo entries."
             self.rows[item["id"]]=item
 
@@ -160,6 +178,16 @@ class DesktopBindings(ExternalSession):
         ident,args=super().prepare(ident,args)
         if self.rows[ident]["method"]=="alloc_object" and args["arguments"][0] not in OBJECT_TYPES:
             raise ValueError("unsupported desktop object type")
+        method=self.rows[ident]["method"]
+        values=args["arguments"]
+        if method in ("alloc_material","alloc_tag") and values[0]!=("Mmaterial" if method=="alloc_material" else "Ttexture"):
+            raise ValueError("unsupported desktop allocation type")
+        if method in ("description_at","parameter_get","parameter_set"):
+            if not re.fullmatch(self.namespace+r":e[1-9][0-9]{0,3}",args["receiver_id"]):
+                raise ValueError("desktop property receiver requires an object/material")
+            if method=="parameter_get" and values[0]=="MULTIPASSOBJECT_TYPE":raise ValueError("desktop property path")
+            if method=="parameter_set" and values[1]["kind"] not in ("bool","int32","real","vector","text"):
+                raise ValueError("unsupported desktop property value")
         return ident,args
 
 class DesktopSession:

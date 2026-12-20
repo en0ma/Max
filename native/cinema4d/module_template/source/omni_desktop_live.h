@@ -1,6 +1,7 @@
 #pragma once
 #include "omni_desktop_transport.h"
 #include "omni_generated_desktop.h"
+#include "omni_desktop_edits.h"
 #include "omni_external_owner.h"
 #include <memory>
 #include <chrono>
@@ -13,6 +14,9 @@
 
 namespace omni::desktop {
 using namespace cinema;
+}
+#include "omni_desktop_tag_watch.h"
+namespace omni::desktop {
 inline std::string loaded_module() {
 #if defined(_WIN32)
     HMODULE module=nullptr;
@@ -48,6 +52,7 @@ class Watch {
         BaseLink* link;BaseList2D* expected;UInt32 dirty;
         BaseObject* object;BaseObject* parent;
         native_call::VectorValue position,rotation,scale;
+        std::unique_ptr<TagWatch> tags;
     };
     BaseLink* document=nullptr;
     std::vector<Item> items;
@@ -63,6 +68,7 @@ public:
         if(!doc||!scope.collect(doc))return false;
         document=BaseLink::Alloc();if(!document)return false;
         document->SetLink(doc);dirty=doc->GetDirty(DIRTYFLAGS::DATA);
+        std::size_t tag_budget=4096;
         for(const auto& entry:scope.entries) {
             auto* link=BaseLink::Alloc();if(!link){clear();return false;}
             link->SetLink(entry.node);
@@ -71,7 +77,9 @@ public:
                 object?object->GetUp():nullptr,
                 object?external::copied(object->GetRelPos()):native_call::VectorValue{},
                 object?external::copied(object->GetRelRot()):native_call::VectorValue{},
-                object?external::copied(object->GetRelScale()):native_call::VectorValue{}});
+                object?external::copied(object->GetRelScale()):native_call::VectorValue{},
+                object?std::make_unique<TagWatch>():nullptr});
+            if(object&&!items.back().tags->capture(object,tag_budget)){clear();return false;}
         }
         return true;
     }
@@ -87,7 +95,7 @@ public:
             // Resolve weak links before dereferencing any old pointer.
             if(item.link->GetLink(doc)!=item.expected||current.entries[index++].node!=item.expected||
                item.expected->GetDirty(DIRTYFLAGS::DATA)!=item.dirty)return false;
-            if(item.object&&(item.object->GetUp()!=item.parent||external::copied(item.object->GetRelPos())!=item.position||
+            if(item.object&&(!item.tags->unchanged(item.object,doc)||item.object->GetUp()!=item.parent||external::copied(item.object->GetRelPos())!=item.position||
                 external::copied(item.object->GetRelRot())!=item.rotation||external::copied(item.object->GetRelScale())!=item.scale))return false;
         }
         return true;
@@ -106,10 +114,7 @@ class LiveDialog final:public GeDialog {
         using native_call::Status;
         const auto* policy=find(request.identity());
         if(!policy)return Status::unknown_signature;
-        if(policy->action==Action::allocate) {
-            if(request.count!=1||!std::holds_alternative<native_call::TextValue>(request.arguments[0])||
-               !object_type(std::get<native_call::TextValue>(request.arguments[0]).value))return Status::invalid_arguments;
-        }
+        if(!edit_arguments(*policy,request))return Status::invalid_arguments;
         if(policy->action==Action::world) {
             auto* element=owner->desktop_element(request.receiver,true);
             if(request.count||!element)return Status::invalid_receiver;
@@ -119,23 +124,35 @@ class LiveDialog final:public GeDialog {
                 for(double value:{v.x,v.y,v.z})copied[i++]=value;
             out=copied;return Status::ok;
         }
-        const bool change=policy->action==Action::change,insert=policy->action==Action::insert;
+        const bool change=policy->action==Action::change||policy->action==Action::parameter_change||policy->action==Action::texture_change;
+        const bool insert=policy->action==Action::insert;
         if(!change&&!insert)return owner->invoke(request,out);
         StopAllThreads();
-        auto* target=change?owner->desktop_element(request.receiver):nullptr;
+        auto* target=change?owner->desktop_element(request.receiver,false,policy->action==Action::texture_change):nullptr;
         if(change&&!target)return Status::invalid_receiver;
-        if(!document->StartUndo())return Status::failed;
-        Status result=Status::failed;
-        if(!change||document->AddUndo(UNDOTYPE::CHANGE,target))result=owner->invoke(request,out);
-        if(result==Status::ok&&insert) {
-            const auto* resource=std::get_if<native_call::ResourceValue>(&out);
-            auto* added=resource?owner->desktop_element(resource->id):nullptr;
-            if(!added||!document->AddUndo(UNDOTYPE::NEWOBJ,added))result=Status::failed;
-        }
-        if(!document->EndUndo())result=Status::failed;
-        if(result==Status::ok){document->SetChanged();EventAdd();}
-        return result;
+        struct Undo {
+            BaseDocument* doc;external::Owner* owner;BaseList2D* target;
+            bool begin(){return doc->StartUndo();}
+            bool before(){return doc->AddUndo(UNDOTYPE::CHANGE,target);}
+            bool after(const native_call::Result& value){
+                const auto* resource=std::get_if<native_call::ResourceValue>(&value);
+                target=resource?owner->desktop_element(resource->id,false,true):nullptr;
+                return target&&doc->AddUndo(UNDOTYPE::NEWOBJ,target);
+            }
+            bool end(){return doc->EndUndo();}
+            void publish(){
+                // Notify only after the owner's independent membership/value
+                // proof and Undo publication. Message is a notification.
+                if(target){
+                    if(target->GetType()==Ttexture)target->SetDirty(DIRTYFLAGS::DATA);
+                    else target->Message(MSG_UPDATE);
+                }
+                doc->SetChanged();EventAdd();
+            }
+        } undo{document,owner.get(),target};
+        return undo_edit(undo,change,[&]{return owner->invoke(request,out);},out);
     }
+
 public:
     LiveDialog(){live_dialog=this;}
     ~LiveDialog(){stop();if(live_dialog==this)live_dialog=nullptr;}
