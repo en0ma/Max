@@ -1,6 +1,6 @@
 # Live Cinema 4D tests with an Actions build
 
-The [recorded managed live baseline](managed-live-acceptance.md) completed all 182 requests on Cinema 4D 2027.1.1. The fields and render-resource scenarios also have operator-reported edit/save/reopen passes. Rigging acceptance remains open; see the latest report in that evidence file.
+The [recorded managed live baseline](managed-live-acceptance.md) completed all 182 requests on Cinema 4D 2027.1.1. Managed acceptance and all three optional scenarios (rigging, fields and render resources) now have a successful operator-reported combined run, including fresh-process reopen; see the latest report in that evidence file.
 
 For changes in an already opened desktop window, use the separate
 [desktop live-session instructions](desktop-live-testing.md). The commands

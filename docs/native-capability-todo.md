@@ -133,7 +133,9 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 - [x] Add optional staged joint-map acceptance with a 2,052-point mesh, two joints, four upload pages, individual weight cross-checks and fresh-process reopen comparison. Enable with `-IncludeRigging`. Protocol fixture: `tests/cinema4d/test_native_rigging_acceptance.py`.
 - [x] Add optional field-tree and multipass acceptance with guarded edits, preservation checks, temporary subtree/pass removal and independent fresh-process reopen comparisons. Enable with `-IncludeFields -IncludeRender`. Offline orchestration tests: `tests/cinema4d/test_native_field_render_acceptance.py`.
 - [x] Record operator-reported managed, field-tree and render-resource edits/save/reopen passes with exact native build identity. See [live evidence](managed-live-acceptance.md).
-- [ ] Complete licensed rigging acceptance; the latest report reaches `set_joint_weight_maps` and returns status 4. Field sampling and rendered pixel/output-file verification still require additional scenarios; offline tooling checks do not establish live behavior.
+- [x] Record the complete licensed combined managed/rigging/fields/render acceptance report at merge `3ec089e`; includes staged weight maps on 2,052 points/two joints and fresh-process reopen for each optional scenario. Exact identities, digests and operator-evidence scope: [live evidence](managed-live-acceptance.md).
+- [ ] Run the desktop attach smoke, visible viewport edits, manual Undo and document close/switch invalidation on the licensed installation. See [desktop testing](desktop-live-testing.md).
+- [ ] Verify actual skin deformation, field sampling and rendered pixels/output files with additional scenarios; the combined authored-state acceptance does not establish these behaviors.
 
 ## Open work in priority order
 

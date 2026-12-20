@@ -47,10 +47,10 @@ This establishes the bounded assertions in the managed acceptance fixture for
 the identity above. It does not establish arbitrary SDK invocation or full
 Cinema 4D feature parity.
 
-## Live checks still outstanding
+## Live scope and remaining checks
 
-- Staged joint/weight maps, bind/rest preservation and fresh-process reopen:
-  `--rigging-acceptance`.
+- Staged joint/weight maps now have an operator-reported pass below. Actual
+  skin deformation, IK and broader rig behavior retain separate requirements.
 - The fields scenario now has an operator-reported pass below; broader field
   types and evaluation scenarios retain separate evidence requirements.
 - Reflection/specular multipass authoring now has an operator-reported
@@ -200,3 +200,49 @@ and map-value checks. These are tested offline; licensed rigging verification
 remains pending a new matched build and rerun.
 
 [Maxon SDK specialist explanation of UInt16 weight storage](https://developers.maxon.net/forum/topic/16437/using-setweightmap-multiple-times-can-lead-to-inexplicable-changes-in-weight-values/7).
+
+## Complete combined acceptance on merge 3ec089e
+
+The operator checked out `3ec089e1efdef5abbd0f30ac7af96538a9d87cab`,
+the merge of head `e56ba50ed52eab04b066ab39bdb84067e3e55cbf`, and
+reported the first successful combined managed/rigging/fields/render run.
+The result has `optional_acceptance.verified: true`, `managed_verified: true`,
+and all three requested optional scenarios verified.
+
+| Identity/evidence | Reported value |
+| --- | --- |
+| Host | Cinema 4D 2027.1.1 / build `2027101` |
+| SDK SHA-256 | `cb837c3f758ea1042952b084564f3583bc4a704e61942e62a8392ad2cdbf4dd5` |
+| Loaded binary SHA-256 | `7c5b5d0d6f2a26cc744f26eed37e875ca92581e173c47589251831ca81ded137` |
+| Managed contract SHA-256 | `6b32482fe944d2222d4e9342608e6b2cedb1dff7c346f1d52c592dd35ddc10ea` |
+| Managed scene SHA-256 | `93976e2cf6e074b819dee46f56459ef25c2a34e4a4f7384bb9aaf17b3208d25a` |
+| Managed run | `omni-17cb4ec939bc2443125b422b023c49e1` |
+| Rigging scene SHA-256 | `ef8afe8917c4edb56c347477c9ed2af6833081acb7c50fb6a651975b6de743d4` |
+| Fields scene SHA-256 | `4e63dc505d4d735a738037c0fd51ef7fb334e99d66c417090d9802afd6d9de8a` |
+| Render-resource scene SHA-256 | `c388d393416eaa47b6f7539f6480ee5fc43b8efb1a935872d1c4b7aec3458e19` |
+
+| Scenario | Scope of the successful report |
+| --- | --- |
+| Managed | 182 routed requests, client exit 0, completed broker/client and closed session |
+| Rigging | 2,052 points, two joints, staged maps verified and fresh-process reopen verified |
+| Fields | Guarded field-tree edits and fresh-process reopen verified |
+| Render resources | Multipass hierarchy edits and fresh-process reopen verified |
+
+The rigging receipt identifies `uint16_bins_float32_projection`, with
+`weight_quantum: 1.5259021896696422e-05` and
+`max_weight_error: 1.1444091796875e-05`. The maximum authored error is below
+one bin. The fixture also checks joint identities, geometry/bind matrices and
+joint rest data, independent individual-weight reads, and exact persisted
+readback of the native state that was published.
+
+This report confirms the bounded scenario assertions for the exact build
+above. It is operator-supplied terminal evidence; saved scenes and receipt
+files have not been independently retrieved. `runtime_enabled: false` remains
+unchanged. Actual skin deformation, field evaluation, rendered-pixel/output-file
+verification, other external contracts and production admission remain separate.
+
+The next live milestone is the [desktop attach smoke](desktop-live-testing.md),
+visible viewport changes, manual Undo and document close/switch invalidation.
+The same tested bundle and matching source checkout can be used; these
+documentation updates do not require a replacement plugin or another headless
+acceptance run.

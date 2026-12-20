@@ -22,6 +22,14 @@ OmniBridge search path so that exactly one version is loaded. The command is
 **OmniBridge Live Session**, available through Extensions or command search.
 Keep the full `module\omnibridge_probe` folder, not just the `.xdl64` file.
 
+The bundle from the [successful combined headless run](managed-live-acceptance.md#complete-combined-acceptance-on-merge-3ec089e)
+contains this desktop implementation as well. Keep that bundle and its matching
+`3ec089e` source checkout. If it is already extracted at `C:\omni-plugin`, add
+`C:\omni-plugin\module` in Preferences and use `--bundle C:\omni-plugin`
+in the commands below. No new download or headless rerun is needed for these
+documentation updates. Desktop viewport, Undo and lifetime behavior still need
+their own live verification.
+
 ## Prepare and select a desktop session
 
 From your checked-out repository, run:
