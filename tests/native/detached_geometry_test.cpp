@@ -10,7 +10,7 @@
 using Int32=int;
 namespace maxon {using String=std::string;}
 using VectorValue=std::array<double,3>;
-constexpr Int32 Opolygon=1,Ospline=2,Onull=3,Tpoint=10,Tpolygon=11,Tuvw=12,Tphong=13,Tvertexmap=14,Tnormal=15;
+constexpr Int32 Opolygon=1,Ospline=2,Onull=3,Tpoint=10,Tpolygon=11,Tuvw=12,Tphong=13,Tvertexmap=14,Tnormal=15,Tsegment=16,Ttangent=17;
 struct BaseDocument{};
 struct VariableTag {
     Int32 type,count;
@@ -23,6 +23,7 @@ struct VariableTag {
     const void* GetFirstCTrack()const{return tracked?this:nullptr;}
     const void* GetFirstShader()const{return nullptr;}
 };
+using BaseTag=VariableTag;
 struct BaseObject {
     Int32 type=Opolygon;
     VariableTag* tag=nullptr;
@@ -48,6 +49,12 @@ struct BaseObject {
 struct PolygonObject:BaseObject {
     Int32 GetPointCount()const{return 2052;}
     Int32 GetPolygonCount()const{return 684;}
+};
+struct SplineObject:BaseObject {
+    SplineObject(){type=Ospline;}
+    Int32 GetPointCount()const{return 4;}
+    Int32 GetSegmentCount()const{return 1;}
+    Int32 GetTangentCount()const{return 4;}
 };
 namespace omni::external {
 inline VectorValue copied(VectorValue v){return v;}
@@ -84,4 +91,9 @@ int main(){
         assert(!invalid.capture(&mesh)&&invalid.size()==0);
         assert(std::string(invalid.diagnostic())=="mesh_detached_tags");
     }
+    SplineObject spline;VariableTag spline_points{Tpoint,4},segments{Tsegment,1},tangents{Ttangent,4};
+    spline.tag=&spline_points;spline_points.next=&segments;segments.next=&tangents;
+    DetachedGeometry spline_proof;assert(spline_proof.capture(&spline));
+    tangents.count=3;assert(!spline_proof.matches(&spline));
+
 }

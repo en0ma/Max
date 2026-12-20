@@ -1,4 +1,5 @@
 #pragma once
+#include "omni_geometry_storage.h"
 namespace omni::external {
 // A native result can be a polygon leaf or a null hierarchy of polygon
 // leaves. Observe the actual native hierarchy, not a reconstructed mesh.
@@ -74,7 +75,10 @@ class DetachedGeometry {
             if(!mesh_topology::observe(mesh,row.topology,budget))return false;
             ++polygons;
         }else if(row.type==Ospline&&depth==0){
-            if(node->GetDown()||node->GetFirstTag()||!Observation::observe_mesh(node,row.mesh,budget))return false;
+            if(node->GetDown()||!geometry_storage::only(static_cast<SplineObject*>(node))||!Observation::observe_mesh(node,row.mesh,budget))return false;
+            for(auto* tag=node->GetFirstTag();tag;tag=tag->GetNext()){
+                row.tag_types.push_back(tag->GetType());row.tag_names.push_back(tag->GetName());
+            }
         }else if(row.type!=Onull||node->GetFirstTag()||!node->GetDown())return false;
         rows.push_back(std::move(row));
         const auto identity=rows.size();

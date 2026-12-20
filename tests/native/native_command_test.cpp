@@ -20,4 +20,15 @@ int main(){
     state=0;
     assert(execute_checked([]{return true;},invalidate,[]()->bool{throw 1;},observe)==Status::failed);
     assert(state==1);
+    struct Node{bool response;int value=0;bool Message(int){return response;}};
+    for(bool response:{false,true})for(bool corrupt:{false,true}){
+        Node node{response};
+        const auto result=execute_checked([]{return true;},[]{},[&]{
+            node.value=corrupt?2:1;
+            omni::native_command::notify_updated(&node,0);
+            return true;
+        },[&]{return node.value==1;});
+        assert(result==(corrupt?Status::failed:Status::ok));
+    }
+
 }

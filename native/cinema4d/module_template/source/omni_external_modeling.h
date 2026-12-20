@@ -197,7 +197,7 @@ inline bool static_leaf(PolygonObject* mesh){
     return mesh&&!mesh->GetFirstCTrack()&&!mesh->GetFirstShader()&&!mesh->GetDown();
 }
 inline bool editable(PolygonObject* mesh){
-    return static_leaf(mesh)&&mesh->GetNgonCount()==0&&!mesh->GetFirstTag();
+    return static_leaf(mesh)&&mesh->GetNgonCount()==0&&geometry_storage::only(mesh);
 }
 // Canonical group IDs are a projection of the current SDK polygon translation
 // map. They are never native pointers or durable topology identifiers.
@@ -229,9 +229,16 @@ inline bool ngon_creation(PolygonObject* mesh,const std::vector<double>& before,
 // without remapping topology. Do not admit unobserved/custom tag payloads.
 inline bool position_editable(PolygonObject* mesh){
     if(!mesh||mesh->GetFirstCTrack()||mesh->GetFirstShader()||mesh->GetDown())return false;
-    for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext())
+    unsigned storage=0;
+    std::size_t count=0;
+    for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext()){
+        if(++count>1024)return false;
+        const auto internal=geometry_storage::inspect(tag,mesh->GetPointCount(),mesh->GetPolygonCount(),storage);
+        if(internal==geometry_storage::Kind::invalid)return false;
+        if(internal==geometry_storage::Kind::valid)continue;
         if((tag->GetType()!=Tuvw&&tag->GetType()!=Tphong&&tag->GetType()!=Tnormal&&tag->GetType()!=Tvertexmap)||
            tag->GetFirstCTrack()||tag->GetFirstShader())return false;
+    }
     return true;
 }
 // A first same-mesh bridge uses two disjoint faces of equal arity. The native tool
@@ -336,7 +343,7 @@ Status write_spline(BaseDocument* doc,const Scope& scope,const typed_wire::Reque
     const auto* entry=scope.get(r.receiver);
     if(!entry||!entry->object||entry->object->GetType()!=Ospline)return Status::invalid_receiver;
     auto* spline=static_cast<SplineObject*>(entry->object);
-    if(!GeIsMainThread()||spline->GetDocument()!=doc||spline->GetFirstCTrack()||spline->GetFirstTag()||
+    if(!GeIsMainThread()||spline->GetDocument()!=doc||spline->GetFirstCTrack()||!geometry_storage::only(spline)||
        r.count!=2||!valid_arg<Int32>(r.arguments[0]))return Status::invalid_arguments;
     const auto offset=std::get<Int32>(r.arguments[0]);
     std::vector<double> expected,actual;
@@ -493,8 +500,9 @@ public:
                     for(std::size_t i=0;i<values.size()/3;++i)
                         points[offset+i]=Vector(values[3*i],values[3*i+1],values[3*i+2]);
                 }
-                if(selected&&!selected->Message(MSG_UPDATE))return false;
-                return mesh->Message(MSG_UPDATE);
+                if(selected)native_command::notify_updated(selected,MSG_UPDATE);
+                native_command::notify_updated(mesh,MSG_UPDATE);
+                return true;
             },
             [&]{
                 Scope live;
@@ -570,7 +578,7 @@ public:
         if(!object||object->GetType()!=Ospline||object->GetDocument()!=doc)return Status::invalid_receiver;
         auto* spline=static_cast<SplineObject*>(object);
         auto eligible=[&]{
-            return !spline->GetFirstCTrack()&&!spline->GetFirstTag()&&!spline->GetDown()&&
+            return !spline->GetFirstCTrack()&&geometry_storage::only(spline)&&!spline->GetDown()&&
                 spline->GetPointS()&&!spline->GetPointS()->GetCount()&&spline->GetPointH()&&!spline->GetPointH()->GetCount();
         };
         const bool join=cmd.id==MCOMMAND_SPLINE_JOINSEGMENT,split=cmd.id==MCOMMAND_SPLINE_BREAKSEGMENT;
@@ -743,10 +751,10 @@ public:
             if(!face_edit_state(mesh))return Status::invalid_arguments;
         }else if(create){
             std::vector<Int32> original;
-            if(!static_leaf(mesh)||mesh->GetFirstTag()||!mesh_topology::groups(mesh,original)||
+            if(!static_leaf(mesh)||!geometry_storage::only(mesh)||!mesh_topology::groups(mesh,original)||
                !created.prepare(mesh->GetPolygonR(),original,mesh->GetPointCount(),loop))return Status::invalid_arguments;
         }else if(removing){
-            if(!static_leaf(mesh)||mesh->GetFirstTag()||mesh->GetNgonCount()<1)return Status::invalid_arguments;
+            if(!static_leaf(mesh)||!geometry_storage::only(mesh)||mesh->GetNgonCount()<1)return Status::invalid_arguments;
         }else if(!editable(mesh))return Status::invalid_arguments;
         const auto face_count=mesh->GetPolygonCount();
         if(command->post==Post::align_normals&&(!face_edit_state(mesh)||
@@ -987,14 +995,14 @@ public:
                 }else if(create){
                     const auto point_end=2+3ull*mesh->GetPointCount();
                     std::vector<Int32> actual;
-                    if(!static_leaf(mesh)||mesh->GetFirstTag()||before[0]!=after[0]||
+                    if(!static_leaf(mesh)||!geometry_storage::only(mesh)||before[0]!=after[0]||
                        !std::equal(before.begin()+2,before.begin()+point_end,after.begin()+2)||
                        !mesh_topology::groups(mesh,actual)||!created.verify(mesh->GetPolygonR(),actual)||
                        !connected_groups(mesh->GetPolygonR(),actual))return false;
                 }else if(removing){
                     if(!editable(mesh)||before!=after)return false;
                 }else if(command->post==Post::ngon_merge){
-                    if(!static_leaf(mesh)||mesh->GetFirstTag()||!ngon_creation(mesh,before,after))return false;
+                    if(!static_leaf(mesh)||!geometry_storage::only(mesh)||!ngon_creation(mesh,before,after))return false;
                     if(command->id==MCOMMAND_MELT){
                         std::vector<Int32> merged;
                         if(!mesh_topology::groups(mesh,merged)||merged.size()!=static_cast<std::size_t>(face_count))return false;

@@ -1,6 +1,7 @@
 #pragma once
 #include "omni_triangulation_verifier.h"
 #include <map>
+#include "omni_geometry_storage.h"
 namespace omni::external::modeling {
 // Native triangulation preserves authored state according to the same
 // oriented face/corner mapping for selected and unselected polygons.
@@ -45,11 +46,15 @@ class TaggedTriangulation {
     }
     static bool capture(PolygonObject* mesh,std::vector<Tag>& out){
         std::size_t budget=mesh_topology::observation_limit;
+        unsigned storage=0;
         for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext()){
             if(out.size()>=16||tag->GetFirstCTrack()||tag->GetFirstShader())return false;
             Tag row;
             row.type=tag->GetType();row.name=tag->GetName();
-            if(row.type==Tuvw){
+            const auto internal=geometry_storage::inspect(tag,mesh->GetPointCount(),mesh->GetPolygonCount(),storage);
+            if(internal==geometry_storage::Kind::invalid)return false;
+            if(internal==geometry_storage::Kind::valid){}
+            else if(row.type==Tuvw){
                 auto* uvw=static_cast<UVWTag*>(tag);
                 const auto count=uvw->GetDataCount();
                 if(count!=mesh->GetPolygonCount()||count<1||16ull*count>budget||
