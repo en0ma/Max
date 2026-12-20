@@ -74,6 +74,18 @@ struct WeightSnapshot {
         assign_matrix(s.m_bMg,r.data());assign_matrix(s.m_bMi,r.data()+12);
         assign_matrix(s.m_oMg,r.data()+24);assign_matrix(s.m_oMi,r.data()+36);s.m_Len=r.back();
     }
+    // Binding may compute rest/bone data, but may not change weights,
+    // identities, geometry or the independently observed joint object pose.
+    bool bind_readback(const WeightSnapshot& actual,const std::vector<MatrixValues>& pose)const{
+        if(points<=0||joints.empty()||actual.points!=points||actual.joints!=joints||
+           actual.weights!=weights||actual.geometry!=geometry||pose.size()!=joints.size()||actual.rest.size()!=pose.size())return false;
+        for(std::size_t j=0;j<pose.size();++j){
+            if(!matrix_valid(pose[j].data())||!rest_valid(actual.rest[j]))return false;
+            for(std::size_t k=0;k<12;++k)
+                if(std::abs(actual.rest[j][24+k]-pose[j][k])>1e-7+1e-12*std::abs(pose[j][k]))return false;
+        }
+        return true;
+    }
     bool patch_rest(int index,unsigned id,const std::vector<double>& data){
         if(index<0||static_cast<std::size_t>(index)>=joints.size()||joints[index]!=id||data.size()!=98||
            !std::equal(rest[index].begin(),rest[index].end(),data.begin()))return false;

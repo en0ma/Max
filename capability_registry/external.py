@@ -8,7 +8,7 @@ SPLINE_PRIMITIVES=(
 
 OBJECT_TYPES=(
     *SPLINE_PRIMITIVES,
-    "Onull","Ojoint","Omgplain","Ocamera","Olight","Ocube","Osphere","Ocone","Ocylinder","Oplane","Otorus","Odisc","Otube","Opyramid",
+    "Onull","Ojoint","Oskin","Omgplain","Ocamera","Olight","Ocube","Osphere","Ocone","Ocylinder","Oplane","Otorus","Odisc","Otube","Opyramid",
     "Ocapsule","Oplatonic","Ooiltank","Osinglepoly","Oinstance","Osds","Oboole","Obooleangenerator",
     "Osymmetry","Osymmetrygenerator","Oremesh","Oarray","Oloft","Olathe","Osweep","Oextrude",
     "Obend","Obulge","Oshear","Otaper","Otwist","Osplinedeformer","Ospherify","Owrap","Omelt",
@@ -290,6 +290,7 @@ SPECS = [
 {"method":"append_field_solid_layer","signature":"FieldLayer::Alloc(Int32) -> FieldLayer*","receiver":"object","effect":"write","args":["desc_path","field_folder_request"],"result":"void"},
 {"method":"set_field_strength","signature":"FieldLayer::SetStrength(Float) -> void","receiver":"object","effect":"write","args":["desc_path","field_offset","field_prior","weight"],"result":"void"},
 {"method":"set_field_channel","signature":"FieldLayer::SetChannelFlag(FIELDLAYER_CHANNELFLAG,Bool) -> void","receiver":"object","effect":"write","args":["desc_path","field_offset","field_prior","field_channel","bool"],"result":"void"},
+{"method":"set_bind_pose","signature":"CAWeightTag::SetBindPose(BaseDocument*,Bool) -> Bool","receiver":"tag","effect":"write","args":["false"],"result":"bool"},
 {"method":"joint_rest_state","signature":"CAWeightTag::GetJointRestState(Int32) const -> JointRestState","receiver":"tag","effect":"read","args":["joint_index"],"result":"joint_rest"},
 {"method":"set_joint_rest_state","signature":"CAWeightTag::SetJointRestState(Int32,const JointRestState&) -> void","receiver":"tag","effect":"write","args":["joint_index","joint_ref","joint_rest","joint_rest"],"result":"void"},
 {"method":"weight_geometry_matrix","signature":"CAWeightTag::GetGeomMg() const -> Matrix","receiver":"tag","effect":"read","args":[],"result":"matrix"},

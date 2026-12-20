@@ -932,6 +932,54 @@ public:
                texture->GetMaterial()!=links[1])return Status::failed;
             tags.invalidate();ready=true;out=VoidValue{};return Status::ok;
         }
+        if(method==Method::set_bind_pose){
+            if(evaluated()||cache_changed||structure.pending()||tags.pending()||nested.pending()||
+               r.count!=1||!valid_arg<bool>(r.arguments[0])||std::get<bool>(r.arguments[0]))return Status::invalid_arguments;
+            auto* tag=tags.attached(scope,r.receiver);
+            if(!tag||tag->GetType()!=Tweights||tag->GetFirstCTrack()||!tag->GetObject()||
+               !tag->GetObject()->IsInstanceOf(Opoint)||tag->GetObject()->GetFirstCTrack())return Status::invalid_receiver;
+            auto* mesh=static_cast<PointObject*>(tag->GetObject());
+            auto* weights=static_cast<CAWeightTag*>(tag);
+            std::size_t weight_tags=0,tag_count=0;
+            for(auto* current=mesh->GetFirstTag();current;current=current->GetNext()){
+                if(++tag_count>1024)return Status::invalid_arguments;
+                if(current->GetType()==Tweights)++weight_tags;
+            }
+            if(weight_tags!=1)return Status::invalid_arguments;
+            WeightSnapshot expected,actual;
+            auto snapshot=[&](WeightSnapshot& state){
+                std::size_t budget=mesh_topology::observation_limit;
+                return state.collect(weights,doc,mesh->GetPointCount(),budget,[&](const BaseObject* joint){return scope.identity(joint);});
+            };
+            if(!snapshot(expected)||expected.points<=0||expected.joints.empty()||
+               expected.geometry!=WeightSnapshot::matrix(mesh->GetMg())||!WeightSnapshot::matrix_valid(expected.geometry.data()))return Status::invalid_arguments;
+            std::vector<WeightSnapshot::MatrixValues> pose;
+            for(std::size_t j=0;j<expected.joints.size();++j){
+                auto* joint=weights->GetJoint(static_cast<Int32>(j),doc);
+                if(!joint||joint->GetType()!=Ojoint||joint->GetFirstCTrack())return Status::invalid_arguments;
+                auto matrix=WeightSnapshot::matrix(joint->GetMg());
+                if(!WeightSnapshot::matrix_valid(matrix.data()))return Status::invalid_arguments;
+                pose.push_back(matrix);
+            }
+            Observation before,after;
+            if(!before.collect(doc,scope))return Status::invalid_arguments;
+            const auto owner=scope.identity(mesh);
+            auto row=std::find_if(scope.entries.begin(),scope.entries.end(),[&](const auto& e){return e.id==owner;});
+            if(row==scope.entries.end())return Status::invalid_receiver;
+            const auto index=static_cast<std::size_t>(row-scope.entries.begin());
+            if(before.rows[index].rigs.size()!=1)return Status::invalid_arguments;
+            ready=false;graphs.invalidate();nested.invalidate();
+            if(!weights->SetBindPose(doc,false)){weight_diagnostic="weight_bind_call";return Status::failed;}
+            weights->WeightDirty();
+            Scope live;
+            if(!live.collect(doc,&scope)||!scope.same_members(live)||tags.attached(live,r.receiver)!=tag||
+               !snapshot(actual)||!expected.bind_readback(actual,pose)){
+                weight_diagnostic="weight_bind_readback";return Status::failed;
+            }
+            before.rows[index].rigs[0]=actual;
+            if(!after.collect(doc,live)||!before.equal(after)){weight_diagnostic="weight_bind_scene";return Status::failed;}
+            tags.invalidate();ready=true;out=true;return Status::ok;
+        }
         if(method==Method::joint_rest_state||method==Method::set_joint_rest_state||
            method==Method::weight_geometry_matrix||method==Method::set_weight_geometry_matrix||
            method==Method::joint_weight_map||method==Method::set_joint_weight_maps){

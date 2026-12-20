@@ -68,6 +68,25 @@ int main(){
     for(int i=0;i<4;++i)std::copy(identity.begin(),identity.end(),state.begin()+12*i);
     state.back()=1;bind.rest={state,state};
     assert(WeightSnapshot::rest_valid(state));
+    {
+        auto prior=bind;prior.geometry=identity;prior.rest={state,state};
+        auto actual=prior;
+        std::vector<WeightSnapshot::MatrixValues> pose={identity,identity};
+        pose[1][1]=100.;actual.rest[1][25]=100.;actual.rest[1][37]=-100.;
+        assert(prior.bind_readback(actual,pose));
+        for(int fault=0;fault<7;++fault){
+            auto broken=actual;
+            if(fault==0)broken.weights[0]+=.01f;
+            if(fault==1)broken.joints[1]=3;
+            if(fault==2)broken.points=3;
+            if(fault==3)broken.geometry[0]=1;
+            if(fault==4)broken.rest[1][37]=100;
+            if(fault==5)broken.rest[1][25]=99;
+            if(fault==6)broken.rest[1][48]=-1;
+            assert(!prior.bind_readback(broken,pose));
+        }
+        actual.rest.pop_back();assert(!prior.bind_readback(actual,pose));
+    }
     auto after=state;after[0]=2;after[12]=-2;after.back()=3;
     std::vector<double> restEdit(state.begin(),state.end());restEdit.insert(restEdit.end(),after.begin(),after.end());
     assert(!bind.patch_rest(1,1,restEdit)&&!bind.patch_rest(2,2,restEdit));
