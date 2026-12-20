@@ -31,7 +31,7 @@ The offline research plane can discover more signatures than can currently be ex
 - [Native dispatcher](native/cinema4d/module_template/source/omni_persistent_scene.h): typed OB01/OB02/OB03 calls, scoped resource identities, context checks, ownership transfers, undo and readback.
 - [Native artifacts](native/cinema4d/module_template/source/omni_native_artifacts.h): bounded managed state observations, rollback checks, native save/reopen and PNG preview rendering.
 - [External transport](host/cinema4d/native_mcp.py): ordinary Python starts the dedicated licensed host, verifies response correlation and artifact bytes, and serves the existing MCP interface. No scene objects or raw pointers cross into the client.
-- [Desktop attach](docs/desktop-live-testing.md): an explicit Live Session panel binds the visible document to the same four tools through a private typed mailbox. Native main-thread edits have Undo entries. This Windows subset has offline transport/MCP coverage; licensed viewport and Undo verification remain pending.
+- [Desktop attach](docs/desktop-live-testing.md): an explicit Live Session panel binds the visible document to the same four tools through a private typed mailbox. Native main-thread edits have Undo entries. This Windows subset has offline transport/MCP coverage; licensed viewport and Undo verification remain pending. The 54-signature desktop subset includes a hollow bell modeling/keyframe recipe and native clone-save/load checks; run `bell-smoke` with a fresh matching build.
 
 ## Current scope
 

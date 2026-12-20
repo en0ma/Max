@@ -73,3 +73,25 @@ recorded here. The expanded flow has synthetic MCP stdio tests and compiled
 native guard/Undo/tag-watch fixtures. Fresh SDK builds, licensed authoring,
 viewport changes, native Undo/Redo and session revocation checks must still be
 performed using the [new testing procedure](desktop-live-testing.md#parameter-and-material-authoring-batch).
+
+
+## Bell batch: implementation only
+
+The desktop catalog now admits 54 signatures. `bell-smoke` authors a 768-point,
+768-quad hollow bell, hanger and clapper, four standard material assignments,
+and two rotation tracks containing 18 linear keys. It checks the complete mesh,
+key data and native intermediate curve values, then requests a terminal clone
+save with independent native load/readback and an artifact hash. The external
+bridge does not require a headless input file for this desktop copy.
+
+Regression coverage includes real MCP stdio/mailbox calls against a synthetic
+owner, malformed copy receipts, lease reacquisition, oriented manifold mesh
+checks, curve readback rejection and compiled numeric-track watcher/admission
+fixtures. The Windows `GetObject` macro conflict discovered in the earlier
+SDK build has been fixed and has a compiled regression fixture.
+
+No licensed bell run, viewport playback, native Undo/Redo or manual reopen has
+been reported yet. The successful twelve-call desktop smoke above remains the
+licensed desktop baseline. Follow the [bell procedure](desktop-live-testing.md#bell-modeling-and-animation-batch)
+with a newly compiled matching artifact; the report deliberately leaves
+`timeline_playback_verified` false until separate operator evidence is supplied.

@@ -92,8 +92,11 @@ traversal, names and types, FPS, local/absolute position, local rotation and sca
 global matrix, and detached object allocation/insertion/free. Allocation accepts
 only `Onull`, `Ocube`, `Osphere`, `Ocamera` and `Olight`; insert or free a detached
 allocation before another edit. Rotation uses radians; scale uses plain factors.
-The expanded catalog below adds parameter and material operations. Saving,
-deletion, simulation and graph edits remain outside this desktop mode. Batch edits are serialized and have individual Undo entries;
+The current catalog has 54 canonical signatures, including the parameter/material
+and bell batches below. It adds bounded mesh allocation, numeric tracks/keys,
+read-only curve evaluation and a terminal workspace scene copy. Deletion,
+simulation and graph edits remain outside this desktop mode. Batch edits are
+serialized and have individual Undo entries;
 they are not an atomic multi-operation Undo transaction.
 
 ## Session lifetime
@@ -126,13 +129,15 @@ no paths yet, preparation has not provided a usable session result.
 
 ## Parameter and material authoring batch
 
-The expanded desktop catalog contains 36 canonical SDK signatures. It adds
+The parameter/material batch expanded the desktop catalog to 36 signatures;
+the bell batch below brings the current total to 54. The earlier batch adds
 visible object/material description discovery and typed property reads/writes,
 standard material allocation/insertion, channel state, attached-tag traversal,
 and texture-tag material assignment. Writable property kinds are Boolean,
 Int32, real, vector/color and text. Link/container property writes, render
 setting property receivers and generic tag property writes remain excluded.
-Only `Mmaterial` and `Ttexture` can be allocated by the new material/tag paths.
+Material allocation accepts `Mmaterial`; tag allocation accepts `Ttexture`
+and, with the bell batch, `Tphong`.
 Every attached write has an individual native Undo entry; detached allocations
 remain owned by the session until inserted or freed. Batches are serialized,
 not one atomic Undo group. Tag leases must be reacquired after mutations.
@@ -199,3 +204,76 @@ Native Undo ordering/failure cleanup and tag-change detection have compiled
 fixtures. The authoring flow has real MCP stdio tests against a synthetic
 native owner, including bad-value and bad-assignment rejection. Actual SDK
 compilation and licensed desktop authoring/Undo/revocation remain pending.
+
+
+## Bell modeling and animation batch
+
+Install a **new successful build containing this batch**, match the checkout to
+its metadata `source_sha`, and restart Cinema 4D with that single module path.
+The older `3ec089e` artifact cannot run this recipe. The previous authoring
+build failed because Windows aliased the SDK's `GetObject` method; the source
+now explicitly removes that macro before the desktop tag/track watchers.
+A successful earlier artifact does not establish that this batch compiled.
+
+Create a new empty document, stop playback and move the timeline to its first
+frame **before** preparing/selecting a fresh session. Keep the timeline at that
+frame until the client exits. The recipe requires a nonnegative timeline with
+at least eight frames, at 1–240 FPS; a standard new document is suitable.
+Changing the timeline, FPS, curves or scene during the session revokes it.
+
+After selecting `$live.select_in_cinema4d` in the Live Session panel, run:
+
+```powershell
+.\.venv\Scripts\python.exe -m host.cinema4d.desktop_mcp bell-smoke `
+  --session $live.session `
+  --bundle C:\omni-plugin `
+  --archive 'C:\Program Files\Maxon Cinema 4D 2027\sdk.zip'
+```
+
+The recipe creates **OmniBridge Bell**, with a hollow polygon body, a vertical
+hanger, a clapper rod and ball, and a brass-colored standard material. It uses
+48 radial segments and a 16-point cross-section: 768 points and 768 quads,
+with wall thickness, an open mouth and a small crown opening. It reads back
+every coordinate and polygon index and verifies the four material assignments.
+The standard color is not a calibrated metallic shader or a rendered image.
+
+Two rotation tracks receive nine linear keys each, for a damped-looking authored
+bell/clapper swing. Keys use the document's FPS and start frame, spaced up to
+eight frames apart to fit its range. The client checks all key times, values and
+interpolation, then evaluates the native numeric curves at eight intermediate
+times per track. Track leases are reacquired after every mutation. This is
+keyframed motion; it does not simulate contact, dynamics or bell sound.
+
+The final call saves a native **clone** into the private session's
+`external-result.c4d`. The plugin independently loads that file and compares
+its supported authored state, including mesh geometry, tracks and materials,
+then verifies the original scene still matches. The bridge hashes the saved
+file and publishes `desktop-artifact.json` with the session/build identity.
+This terminal save closes the binding; it does not rename the open original or
+mark it saved. It uses an independent load in the same process, rather than the
+separate-process reopen used by the optional headless scenarios.
+
+Success reports `verified: true`, `keys: 18`,
+`mesh_readback_verified: true`, `curve_evaluation_verified: true` and
+`native_save_reload_verified: true`, plus the scene copy's path and SHA-256.
+`timeline_playback_verified` remains **false**: curve samples alone do not
+establish visible document playback. A rejected operation stops the recipe;
+completed edits may remain in the document and can be undone after closure.
+
+After the session has closed:
+
+1. Frame the bell in the viewport and play the timeline. Confirm that the body
+   swings about its crown and the clapper swings relative to the body.
+2. Stop playback, inspect the two rotation tracks, and test native Undo/Redo
+   through key insertion, track insertion, texture assignment and mesh creation.
+3. Open the reported `.c4d` copy in another document and inspect/play it again.
+   Record visible playback, Undo/Redo and manual reopen separately from the JSON.
+4. Test timeline or key editing during a **new** bound session with
+   `lifecycle-check`; confirm the old session stops and cannot dispatch writes.
+
+The desktop mesh allocation limit is 4,096 points and 4,096 quads per object.
+Numeric track authoring covers attached objects/materials and x/y/z component
+paths. The watcher bounds the document to 4,096 tracks and 32,768 keys and
+rejects unsupported keyed payloads. Render settings, arbitrary scene save
+paths and timeline evaluation writes are not part of this desktop subset.
+Offline recipe/MCP/guard fixtures do not replace the licensed checks above.
