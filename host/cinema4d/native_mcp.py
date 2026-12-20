@@ -117,12 +117,12 @@ class NativeProcess:
                 response=self.wait(str(seq)+".response",MAX_RESPONSE)
                 try:return "verified",decode_result(raw,response)
                 except RuntimeError as exc:
-                    from host.cinema4d.acceptance_diagnostics import geometry_stage
+                    from host.cinema4d.acceptance_diagnostics import native_stage
                     diagnostic=self.directory/(str(seq)+".diagnostic")
                     try:
                         if not diagnostic.is_symlink():
                             with diagnostic.open("rb") as stream:
-                                stage=geometry_stage(stream.read(161),self.nonce,seq)
+                                stage=native_stage(stream.read(161),self.nonce,seq)
                             if stage is not None:exc.native_stage=stage
                     except OSError:
                         pass  # Diagnostics never replace the original failure.
@@ -246,10 +246,10 @@ def optional_acceptance(args,managed,identity,directory,*,runners=None):
             result={**result,"verified":True}
         except Exception as exc:
             result={"verified":False,"error_type":rpc.error_type(exc)}
-            from host.cinema4d.acceptance_diagnostics import AcceptanceFailure,GEOMETRY_STAGES,SCENARIO_CHECKS
+            from host.cinema4d.acceptance_diagnostics import AcceptanceFailure,NATIVE_STAGES,SCENARIO_CHECKS
             if isinstance(exc,AcceptanceFailure):result["error_type"]="RuntimeError"
             stage=getattr(exc,"native_stage",None)
-            if type(stage) is str and stage in GEOMETRY_STAGES:result["native_stage"]=stage
+            if type(stage) is str and stage in NATIVE_STAGES:result["native_stage"]=stage
             check=getattr(exc,"acceptance_check",None)
             if type(check) is str and check in SCENARIO_CHECKS:result["acceptance_check"]=check
             from capability_registry.external import rows as external_rows

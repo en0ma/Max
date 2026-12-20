@@ -55,10 +55,15 @@ class RiggingAcceptanceTests(unittest.TestCase):
         after['maps'] = [[w] * rig.POINTS for w in (.25, .75)]
         return before, after
 
-    def exercise(self, *, premature=False, changed_rest=False):
+    def exercise(self, *, premature=False, changed_rest=False, quantized=False, wrong_weights=False):
         before, after = self.states()
         if changed_rest:
             after['rest'][0][0] = 9
+        if quantized:
+            after['maps'] = [[rig.float32(int(weight * 65535) / 65535) for weight in row]
+                             for row in after['maps']]
+        if wrong_weights:
+            after['maps'][0][-1] = .25 - 2. / 65535.
         pages = []
         allocated = []
         attached = []
@@ -86,6 +91,17 @@ class RiggingAcceptanceTests(unittest.TestCase):
         self.assertTrue(all(p['before'] == [0.] * len(p['after']) for p in pages))
         self.assertEqual(result['maps'], self.states()[1]['maps'])
 
+    def test_native_quantized_readback_and_error_bound(self):
+        _, observed = self.exercise(quantized=True)
+        self.assertNotEqual(observed['maps'], self.states()[1]['maps'])
+        self.assertTrue(rig.weight_matches(.25, observed['maps'][0][0]))
+        with self.assertRaisesRegex(RuntimeError, 'preserved state'):
+            self.exercise(quantized=True, changed_rest=True)
+        with self.assertRaisesRegex(RuntimeError, 'wrong weights'):
+            self.exercise(wrong_weights=True)
+        for bad in (-1e-8, 1. + 1e-8, float('nan'), float('inf')):
+            self.assertFalse(rig.weight_matches(.25, bad))
+
     def test_premature_publication_and_rest_changes_fail(self):
         with self.assertRaisesRegex(RuntimeError, 'publication boundary'):
             self.exercise(premature=True)
@@ -112,14 +128,15 @@ class RiggingAcceptanceTests(unittest.TestCase):
             elif method == 'get_name':
                 result = receiver
             elif method == 'joint_weight_map':
-                result = dict(count=rig.POINTS, offset=0, weights=[(.25, .75)[args[0]]] * rig.POINTS)
+                result = dict(count=rig.POINTS, offset=0, weights=[rig.float32((16383, 49151)[args[0]] / 65535)] * rig.POINTS)
             elif method == 'joint_weight':
-                result = 0. if mismatch else (.25, .75)[args[0]]
+                result = 0. if mismatch else (16383, 49151)[args[0]] / 65535
             else:
                 self.fail('Unexpected native read: ' + method)
             return {'value': result}
         observed = rig.observe(call, 'mesh')
-        self.assertEqual(observed['maps'], [[.25] * rig.POINTS, [.75] * rig.POINTS])
+        self.assertEqual(observed['maps'], [[rig.float32(16383 / 65535)] * rig.POINTS,
+                                            [rig.float32(49151 / 65535)] * rig.POINTS])
         mismatch = True
         with self.assertRaisesRegex(RuntimeError, 'independent weight differs'):
             rig.observe(call, 'mesh')
@@ -137,6 +154,9 @@ class RiggingAcceptanceTests(unittest.TestCase):
             result = rig.run_rigging(SimpleNamespace(), 'source.c4d', identity, start=start)
         self.assertEqual(sources, [Path('source.c4d'), Path('saved.c4d')])
         self.assertTrue(result['fresh_process_reopen_verified'])
+        self.assertEqual(result['weight_precision'], 'uint16_bins_float32_projection')
+        self.assertEqual(result['weight_quantum'], 1. / 65535.)
+        self.assertEqual(result['max_weight_error'], 0.)
         with patch.object(rig, 'bind', return_value=(call, 'doc')), patch.object(rig, 'exercise', return_value=expected), patch.object(rig, 'find_named', return_value='mesh'), patch.object(rig, 'observe', return_value={}):
             with self.assertRaisesRegex(RuntimeError, 'persistence differs'):
                 rig.run_rigging(SimpleNamespace(), 'source.c4d', identity, start=start)

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <utility>
 #include <cstdint>
+#include <limits>
 namespace omni::external {
 struct WeightSnapshot {
     using MatrixValues=std::array<double,12>;
@@ -111,6 +112,25 @@ struct WeightSnapshot {
     std::vector<unsigned> joints;
     std::vector<float> weights;
     bool operator==(const WeightSnapshot&)const=default;
+    // CA weights use UInt16 bins in the native character backend. Only the
+    // authored bulk-map readback admits one bin plus Float32 projection error.
+    // Exact equality remains the default for priors, untouched state and saves.
+    static constexpr double map_quantum=1.0/65535.0;
+    static constexpr double map_tolerance=map_quantum+std::numeric_limits<float>::epsilon();
+    static bool map_value_matches(double authored,double observed){
+        return std::isfinite(authored)&&std::isfinite(observed)&&authored>=0&&authored<=1&&observed>=0&&observed<=1&&
+            std::abs(authored-observed)<=map_tolerance;
+    }
+    bool same_map_metadata(const WeightSnapshot& actual)const{
+        return points>0&&!joints.empty()&&weights.size()==static_cast<std::size_t>(points)*joints.size()&&
+            points==actual.points&&joints==actual.joints&&geometry==actual.geometry&&rest==actual.rest&&
+            weights.size()==actual.weights.size();
+    }
+    bool map_readback(const WeightSnapshot& actual)const{
+        if(!same_map_metadata(actual))return false;
+        for(std::size_t i=0;i<weights.size();++i)if(!map_value_matches(weights[i],actual.weights[i]))return false;
+        return true;
+    }
     template<class Tag,class Doc,class Resolve>
     bool collect(Tag* tag,Doc* doc,int count,std::size_t& budget,Resolve resolve){
         const int n=tag->GetJointCount();

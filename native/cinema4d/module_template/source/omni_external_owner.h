@@ -622,6 +622,7 @@ class Owner {
     PlaUpload pla_upload;
     modeling::MeshUpload upload;
     WeightMapUpload weight_upload;
+    const char* weight_diagnostic=nullptr;
     bool cache_changed=false;
     bool ready=false;
     bool saved=false;
@@ -739,7 +740,7 @@ public:
     }
     bool valid()const{return ready;}
     bool complete()const{return saved;}
-    const char* diagnostic()const{return structure.diagnostic();}
+    const char* diagnostic()const{return weight_diagnostic?weight_diagnostic:structure.diagnostic();}
     // Trusted desktop Undo adapter only; pointers never leave the owner.
     BaseList2D* desktop_element(std::uint32_t id,bool object_only=false) {
         Scope current;
@@ -748,7 +749,7 @@ public:
         return entry?(object_only?entry->object:entry->node):nullptr;
     }
     Status invoke(const typed_wire::Request& r,Result& out){
-        structure.reset_diagnostic();
+        structure.reset_diagnostic();weight_diagnostic=nullptr;
         if(!GeIsMainThread()||!ready||saved||!modeling_owner.valid())return Status::failed;
         const auto* policy=find(r.identity());
         if(pla_upload.pending()&&(!policy||(policy->method!=Method::track_move_key&&policy->method!=Method::track_delete_key)||
@@ -1004,14 +1005,21 @@ public:
                 for(int j=0;j<joints;++j){
                     auto begin=expected.weights.begin()+j*points;
                     std::vector<Float32> map(begin,begin+points);
-                    if(!weights->SetWeightMap(j,map.data(),points)){weight_upload.reset();return Status::failed;}
+                    if(!weights->SetWeightMap(j,map.data(),points)){weight_diagnostic="weight_set_map";weight_upload.reset();return Status::failed;}
                 }
                 out=true;
             }
             weights->WeightDirty();
             Scope live;
-            if(!live.collect(doc,&scope)||!scope.same_members(live)||tags.attached(live,r.receiver)!=tag||
-               mesh->GetPointCount()!=points||!snapshot(actual)||expected!=actual){weight_upload.reset();return Status::failed;}
+            auto failed=[&](const char* stage){weight_diagnostic=stage;weight_upload.reset();return Status::failed;};
+            if(!live.collect(doc,&scope)||!scope.same_members(live)||tags.attached(live,r.receiver)!=tag)
+                return failed("weight_scope_readback");
+            if(mesh->GetPointCount()!=points)return failed("weight_point_count");
+            if(!snapshot(actual))return failed("weight_snapshot_readback");
+            if(method==Method::set_joint_weight_maps){
+                if(!expected.same_map_metadata(actual))return failed("weight_preserved_state");
+                if(!expected.map_readback(actual))return failed("weight_map_readback");
+            }else if(expected!=actual)return failed("weight_preserved_state");
             weight_upload.reset();tags.invalidate();ready=true;return Status::ok;
         }
         if(method==Method::joint_count||method==Method::weight_joint||method==Method::joint_weight||

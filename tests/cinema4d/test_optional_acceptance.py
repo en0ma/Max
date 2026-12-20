@@ -43,6 +43,21 @@ class OptionalAcceptanceTests(unittest.TestCase):
             for name in ('rigging','fields','render'):
                 self.assertEqual(json.loads((directory/(name+'-acceptance.json')).read_text()),result['scenarios'][name])
 
+    def test_weight_publication_failure_reports_its_native_phase(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def fail(*_):
+                error=RuntimeError('native typed call rejected: 4')
+                error.native_method='set_joint_weight_maps'
+                error.native_stage='weight_map_readback'
+                raise error
+            with redirect_stdout(StringIO()):
+                result=native.optional_acceptance(SimpleNamespace(rigging_acceptance=True),
+                    {'verified':True,'scene':{'path':'scene.c4d'}}, self.identity,Path(tmp),
+                    runners={'rigging':fail})
+            self.assertEqual(result['scenarios']['rigging'],
+                {'verified':False,'error_type':'RuntimeError','native_method':'set_joint_weight_maps',
+                 'native_status':4,'native_stage':'weight_map_readback'})
+
     def test_reviewed_assertion_labels_keep_runtime_error_category(self):
         from host.cinema4d.acceptance_diagnostics import AcceptanceFailure
         with tempfile.TemporaryDirectory() as tmp:

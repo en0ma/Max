@@ -126,6 +126,32 @@ int main(){
         assert(status==(j==1&&offset==4096?WeightMapUpload::State::complete:WeightMapUpload::State::pending));
     }
     assert(upload.apply(staged)&&staged.weights.front()==.25f&&staged.weights.back()==.75f);
+    // Real CA backends use UInt16 bins. Validate only authored map values
+    // within that documented resolution; retain exact metadata and priors.
+    auto quantized=staged;
+    for(auto& value:quantized.weights)value=static_cast<float>(std::floor(double(value)*65535.)/65535.);
+    assert(staged!=quantized&&staged.map_readback(quantized));
+    for(int failure=0;failure<7;++failure){
+        auto changed=quantized;
+        if(failure==0)changed.geometry[0]+=1.;
+        if(failure==1)std::swap(changed.joints[0],changed.joints[1]);
+        if(failure==2)changed.rest.emplace_back();
+        if(failure==3)changed.points-=1;
+        if(failure==4)changed.weights.pop_back();
+        if(failure==5)changed.weights[0]=static_cast<float>(.25-2./65535.);
+        if(failure==6)changed.weights.back()=std::nanf("");
+        assert(!staged.map_readback(changed));
+    }
+    assert(WeightSnapshot::map_value_matches(0.,0.)&&WeightSnapshot::map_value_matches(1.,1.));
+    assert(!WeightSnapshot::map_value_matches(0.,-1e-8)&&!WeightSnapshot::map_value_matches(1.,1.+1e-8));
+    assert(!WeightSnapshot::map_value_matches(std::nan(""),.5));
+    // The new readback policy must not relax exact stale-prior checks.
+    WeightMapUpload stale;
+    const std::vector<std::int32_t> stale_first={1,2,3,0,0},stale_second={1,2,3,1,0};
+    WeightSnapshot prior_map;prior_map.points=3;prior_map.joints={1,2};prior_map.weights.assign(6,.5f);
+    assert(stale.accept(7,stale_first,{.5+1e-12,.5,.5,.25,.25,.25})==WeightMapUpload::State::pending);
+    assert(stale.accept(7,stale_second,{.5,.5,.5,.75,.75,.75})==WeightMapUpload::State::complete);
+    assert(!stale.apply(prior_map)&&prior_map.weights==std::vector<float>(6,.5f));
     Colors colors;
     std::vector<double> matrices(12),rgb;
     std::size_t budget=3;

@@ -1,5 +1,7 @@
 """Live staged-weight acceptance on a copied scene and fresh native process."""
 from pathlib import Path
+import math
+import struct
 import secrets
 from types import SimpleNamespace
 
@@ -9,6 +11,18 @@ from host.cinema4d.acceptance_diagnostics import AcceptanceFailure
 POINTS = 2052
 PAGE = 2048
 TWEIGHTS = 1019365
+WEIGHT_QUANTUM = 1.0 / 65535.0
+WEIGHT_TOLERANCE = WEIGHT_QUANTUM + 2.0 ** -23
+
+
+def weight_matches(authored, observed):
+    return (math.isfinite(authored) and 0 <= authored <= 1
+            and math.isfinite(observed) and 0 <= observed <= 1
+            and abs(authored - observed) <= WEIGHT_TOLERANCE)
+
+
+def float32(value):
+    return struct.unpack('<f', struct.pack('<f', value))[0]
 
 
 def weight_tag(call, mesh):
@@ -44,7 +58,8 @@ def observe(call, mesh):
             raise AcceptanceFailure('rig_map_dimensions', 'rig fixture map dimensions differ')
         # Cross-check the map projection with separate individual-weight calls.
         for point in (0, PAGE - 1, POINTS - 1):
-            if value(call, 'joint_weight', tag, joint, point) != page['weights'][point]:
+            # Bulk maps are Float32; the separate SDK GetWeight result is Float64.
+            if float32(value(call, 'joint_weight', tag, joint, point)) != page['weights'][point]:
                 raise AcceptanceFailure('rig_weight_crosscheck', 'rig fixture independent weight differs')
         result['maps'].append(page['weights'])
     return result
@@ -85,7 +100,8 @@ def exercise(call, doc, name):
     after = observe(call, mesh)
     if (after['geometry'] != before['geometry'] or after['rest'] != before['rest']
             or after['joints'] != before['joints']
-            or after['maps'] != [[w] * POINTS for w in expected]):
+            or any(not weight_matches(target, observed)
+                   for target, values in zip(expected, after['maps']) for observed in values)):
         raise AcceptanceFailure('rig_preserved_state', 'rig fixture upload changed preserved state or wrong weights')
     return after
 
@@ -113,4 +129,7 @@ def run_rigging(args, source, expected_identity, *, start=None):
         if observe(call, find_named(call, doc, name)) != expected:
             raise AcceptanceFailure('rig_reopen_state', 'rig fixture fresh-process persistence differs')
     return dict(staged_maps_verified=True, fresh_process_reopen_verified=True,
-                points=POINTS, joints=2, scene_sha256=artifact['sha256'])
+                points=POINTS, joints=2, scene_sha256=artifact['sha256'],
+                weight_precision='uint16_bins_float32_projection', weight_quantum=WEIGHT_QUANTUM,
+                max_weight_error=max(abs(target - observed)
+                    for target, values in zip((.25, .75), expected['maps']) for observed in values))

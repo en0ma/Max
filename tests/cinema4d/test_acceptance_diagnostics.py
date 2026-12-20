@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from host.cinema4d.acceptance_diagnostics import geometry_stage
+from host.cinema4d.acceptance_diagnostics import native_stage
 from host.cinema4d.native_mcp import NativeProcess
 from host.cinema4d.native_wire import encode_request
 
@@ -12,11 +12,12 @@ class DiagnosticTests(unittest.TestCase):
     def test_receipt_requires_exact_session_sequence_and_known_phase(self):
         nonce = 'a' * 32
         raw = f'OBD1 {nonce} 2 mesh_detached_tags'.encode()
-        self.assertEqual(geometry_stage(raw, nonce, 2), 'mesh_detached_tags')
+        self.assertEqual(native_stage(raw, nonce, 2), 'mesh_detached_tags')
+        self.assertEqual(native_stage(raw.replace(b'mesh_detached_tags', b'weight_set_map'), nonce, 2), 'weight_set_map')
         for invalid in (raw + b'\n', raw.replace(b' 2 ', b' 3 '),
                         raw.replace(b'a', b'b', 1), raw.replace(b'mesh_detached_tags', b'private detail'),
                         b'x' * 161):
-            self.assertIsNone(geometry_stage(invalid, nonce, 2))
+            self.assertIsNone(native_stage(invalid, nonce, 2))
 
     def test_failed_call_attaches_correlated_label_without_replaying_request(self):
         ident = 'ob:' + 'b' * 32

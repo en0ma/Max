@@ -5,6 +5,11 @@ GEOMETRY_STAGES = frozenset((
     'mesh_detached_transform', 'mesh_detached_shape', 'mesh_detached_tags',
     'mesh_snapshot_geometry', 'mesh_snapshot_tags', 'mesh_snapshot_topology',
 ))
+WEIGHT_STAGES = frozenset((
+    'weight_set_map', 'weight_scope_readback', 'weight_point_count',
+    'weight_snapshot_readback', 'weight_preserved_state', 'weight_map_readback',
+))
+NATIVE_STAGES = GEOMETRY_STAGES | WEIGHT_STAGES
 SCENARIO_CHECKS = frozenset((
     'render_tree_bounds', 'render_pass_description', 'render_pass_kind',
     'render_nested_insertion', 'render_lifo_removal', 'render_persistent_hierarchy',
@@ -23,7 +28,7 @@ class AcceptanceFailure(RuntimeError):
         self.acceptance_check = check
 
 
-def geometry_stage(raw, nonce, sequence):
+def native_stage(raw, nonce, sequence):
     """Accept only a bounded receipt for this exact owner session and request."""
     if type(raw) is not bytes or len(raw) > 160:
         return None
@@ -31,4 +36,4 @@ def geometry_stage(raw, nonce, sequence):
     if not raw.startswith(prefix):
         return None
     stage = raw[len(prefix):].decode('ascii', errors='replace')
-    return stage if stage in GEOMETRY_STAGES else None
+    return stage if stage in NATIVE_STAGES else None
