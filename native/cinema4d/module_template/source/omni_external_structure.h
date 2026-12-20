@@ -19,6 +19,7 @@ class StructureOwner {
     std::uint32_t next=0x40000000u;
     std::size_t detached_count=0;
     DetachedGeometry detached_geometry;
+    const char* mesh_diagnostic_=nullptr;
     bool issue(Result& out,std::size_t count){
         if(next>=0x4ffffffeu)return false;
         detached_id=++next;detached_count=count;out=ResourceValue{detached_id};return true;
@@ -51,6 +52,8 @@ class StructureOwner {
         out=std::array<std::int32_t,1>{plugin->GetID()};return Status::ok;
     }
 public:
+    void reset_diagnostic(){mesh_diagnostic_=nullptr;}
+    const char* diagnostic()const{return mesh_diagnostic_;}
     bool pending()const{return static_cast<bool>(object)||static_cast<bool>(material);}
     Status adopt_geometry(OwnedResource<BaseObject,release_object>&& candidate,Result& out){
         if(pending()||!candidate||candidate.get()->GetDocument()||candidate.get()->GetUp()||candidate.get()->GetNext()||candidate.get()->GetPred()||
@@ -63,8 +66,11 @@ public:
         auto* mesh=PolygonObject::Alloc(input.points,input.polygons);
         if(!mesh)return Status::invalid_arguments;
         OwnedResource<BaseObject,release_object> candidate(mesh);
-        if(mesh->GetDocument()||mesh->GetDown()||!input.write(mesh))return Status::failed;
-        return adopt_geometry(std::move(candidate),out);
+        if(mesh->GetDocument()||mesh->GetDown()){mesh_diagnostic_="mesh_allocation_membership";return Status::failed;}
+        if(!input.write(mesh,&mesh_diagnostic_))return Status::failed;
+        const auto status=adopt_geometry(std::move(candidate),out);
+        if(status==Status::failed)mesh_diagnostic_=detached_geometry.diagnostic()?detached_geometry.diagnostic():"mesh_adoption";
+        return status;
     }
     static bool handles(Method m){
         return m==Method::alloc_spline||m==Method::plugin_at||m==Method::alloc_object||m==Method::alloc_material||

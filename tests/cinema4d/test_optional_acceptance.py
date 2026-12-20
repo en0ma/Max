@@ -24,6 +24,7 @@ class OptionalAcceptanceTests(unittest.TestCase):
                     if name=='rigging':
                         error=RuntimeError('native typed call rejected: 4')
                         error.native_method='alloc_polygon'
+                        error.native_stage='mesh_detached_tags'
                         error.native_transfer={'method':'alloc_polygon','page':2,'pages':2,'sequence':2}
                         raise error
                     return {'edits_verified':True,'fresh_process_reopen_verified':True,'scene_sha256':'a'*64}
@@ -35,7 +36,7 @@ class OptionalAcceptanceTests(unittest.TestCase):
             self.assertTrue(all(source==Path(managed['scene']['path']) and identity==self.identity for _,source,identity in calls))
             self.assertFalse(result['verified']);self.assertTrue(result['managed_verified'])
             self.assertEqual(result['scenarios']['rigging'],{'verified':False,'error_type':'RuntimeError','native_status':4,
-                'native_method':'alloc_polygon',
+                'native_method':'alloc_polygon','native_stage':'mesh_detached_tags',
                 'native_transfer':{'method':'alloc_polygon','page':2,'pages':2,'sequence':2}})
             self.assertTrue(result['scenarios']['fields']['verified']);self.assertTrue(result['scenarios']['render']['verified'])
             self.assertEqual(json.loads((directory/'optional-acceptance.json').read_text()),result)
@@ -48,6 +49,8 @@ class OptionalAcceptanceTests(unittest.TestCase):
             def private(*_):
                 error=ValueError('private SDK declaration or user path')
                 error.native_method='private SDK declaration'
+                error.native_stage='private SDK declaration'
+                error.acceptance_check='private SDK declaration'
                 raise error
             output=StringIO()
             with redirect_stdout(output):

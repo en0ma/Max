@@ -739,6 +739,7 @@ public:
     }
     bool valid()const{return ready;}
     bool complete()const{return saved;}
+    const char* diagnostic()const{return structure.diagnostic();}
     // Trusted desktop Undo adapter only; pointers never leave the owner.
     BaseList2D* desktop_element(std::uint32_t id,bool object_only=false) {
         Scope current;
@@ -747,6 +748,7 @@ public:
         return entry?(object_only?entry->object:entry->node):nullptr;
     }
     Status invoke(const typed_wire::Request& r,Result& out){
+        structure.reset_diagnostic();
         if(!GeIsMainThread()||!ready||saved||!modeling_owner.valid())return Status::failed;
         const auto* policy=find(r.identity());
         if(pla_upload.pending()&&(!policy||(policy->method!=Method::track_move_key&&policy->method!=Method::track_delete_key)||

@@ -2,11 +2,12 @@
 #include "omni_mesh_upload.h"
 namespace omni::external::modeling {
 struct MeshInput : MeshData {
-    bool write(PolygonObject* mesh)const{
-        if(!mesh||mesh->GetPointCount()!=points||mesh->GetPolygonCount()!=polygons||mesh->GetNgonCount()!=0)return false;
+    bool write(PolygonObject* mesh,const char** diagnostic=nullptr)const{
+        const auto fail=[&](const char* stage){if(diagnostic)*diagnostic=stage;return false;};
+        if(!mesh||mesh->GetPointCount()!=points||mesh->GetPolygonCount()!=polygons||mesh->GetNgonCount()!=0)return fail("mesh_dimensions");
         auto* p=mesh->GetPointW();
         auto* f=mesh->GetPolygonW();
-        if(!p||!f)return false;
+        if(!p||!f)return fail("mesh_writable_arrays");
         for(Int32 i=0;i<points;++i){
             const auto o=3*static_cast<std::size_t>(i);
             p[i]=Vector(coordinates[o],coordinates[o+1],coordinates[o+2]);
@@ -18,7 +19,7 @@ struct MeshInput : MeshData {
         // MSG_UPDATE notifies geometry/bounds changes; Message() does not
         // define a universal success Boolean. Prove the write by readback.
         mesh->Message(MSG_UPDATE);
-        return matches(mesh);
+        return matches(mesh)||fail("mesh_geometry_readback");
     }
     bool matches(const PolygonObject* mesh)const{
         if(!mesh||mesh->GetPointCount()!=points||mesh->GetPolygonCount()!=polygons||mesh->GetNgonCount()!=0)return false;

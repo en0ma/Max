@@ -116,7 +116,16 @@ class NativeProcess:
                 publish(self.directory/(str(seq)+".request"),raw)
                 response=self.wait(str(seq)+".response",MAX_RESPONSE)
                 try:return "verified",decode_result(raw,response)
-                except RuntimeError:
+                except RuntimeError as exc:
+                    from host.cinema4d.acceptance_diagnostics import geometry_stage
+                    diagnostic=self.directory/(str(seq)+".diagnostic")
+                    try:
+                        if not diagnostic.is_symlink():
+                            with diagnostic.open("rb") as stream:
+                                stage=geometry_stage(stream.read(161),self.nonce,seq)
+                            if stage is not None:exc.native_stage=stage
+                    except OSError:
+                        pass  # Diagnostics never replace the original failure.
                     if response[28] in (2,3):return "invalid_arguments",[]
                     raise
             except Exception:
@@ -237,6 +246,11 @@ def optional_acceptance(args,managed,identity,directory,*,runners=None):
             result={**result,"verified":True}
         except Exception as exc:
             result={"verified":False,"error_type":rpc.error_type(exc)}
+            from host.cinema4d.acceptance_diagnostics import GEOMETRY_STAGES,SCENARIO_CHECKS
+            stage=getattr(exc,"native_stage",None)
+            if type(stage) is str and stage in GEOMETRY_STAGES:result["native_stage"]=stage
+            check=getattr(exc,"acceptance_check",None)
+            if type(check) is str and check in SCENARIO_CHECKS:result["acceptance_check"]=check
             from capability_registry.external import rows as external_rows
             method=getattr(exc,"native_method",None)
             if type(method) is str and method in {r["method"] for r in external_rows()}:result["native_method"]=method

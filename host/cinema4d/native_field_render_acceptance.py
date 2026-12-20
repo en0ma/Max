@@ -4,6 +4,7 @@ import secrets
 from types import SimpleNamespace
 
 from host.cinema4d.native_external_acceptance import bind, find_named, value
+from host.cinema4d.acceptance_diagnostics import AcceptanceFailure
 
 
 def field_path(call, owner):
@@ -67,14 +68,14 @@ def render_tree(call, doc):
         sibling = 0
         while node is not None:
             if node in seen or len(seen) >= 256 or len(prefix) >= 32:
-                raise RuntimeError('render fixture hierarchy bounds or cycle')
+                raise AcceptanceFailure('render_tree_bounds', 'render fixture hierarchy bounds or cycle')
             seen.add(node)
             row = value(call, 'description_at', node, 'ident:MULTIPASSOBJECT_TYPE', 0)
             if row is None:
-                raise RuntimeError('render fixture pass type description missing')
+                raise AcceptanceFailure('render_pass_description', 'render fixture pass type description missing')
             kind = value(call, 'parameter_get', node, row['path'], 0)
             if kind['kind'] != 'int32':
-                raise RuntimeError('render fixture pass kind is not an integer')
+                raise AcceptanceFailure('render_pass_kind', 'render fixture pass kind is not an integer')
             path = [*prefix, sibling]
             result.append(dict(path=path, kind=kind['value']))
             walk(value(call, 'multipass_child', node), path)
@@ -93,18 +94,18 @@ def exercise_render(call, doc):
     index = sum(len(row['path']) == 1 for row in before)
     if (after[:-2] != before or len(after) != len(before) + 2
             or [row['path'] for row in after[-2:]] != [[index], [index, 0]]):
-        raise RuntimeError('render fixture nested insertion changed unrelated outputs')
+        raise AcceptanceFailure('render_nested_insertion', 'render fixture nested insertion changed unrelated outputs')
     call('free_multipass', layer)
     call('free_multipass', folder)
     if render_tree(call, doc) != before:
-        raise RuntimeError('render fixture LIFO removal changed unrelated outputs')
+        raise AcceptanceFailure('render_lifo_removal', 'render fixture LIFO removal changed unrelated outputs')
     for family in ('REFLECTION', 'SPECULAR'):
         folder = value(call, 'insert_multipass', root, 'VPBUFFER_' + family + '_FOLDER')
         value(call, 'insert_multipass_child', folder, 'VPBUFFER_' + family + '_LAYER')
     after = render_tree(call, doc)
     if (after[:-4] != before or len(after) != len(before) + 4
             or [row['path'] for row in after[-4:]] != [[index], [index, 0], [index + 1], [index + 1, 0]]):
-        raise RuntimeError('render fixture persistent hierarchy differs')
+        raise AcceptanceFailure('render_persistent_hierarchy', 'render fixture persistent hierarchy differs')
     return after
 
 
@@ -118,17 +119,17 @@ def run_scenario(args, source, expected_identity, scenario, *, start=None):
     name = 'OmniBridge fields ' + secrets.token_hex(6)
     with start(local) as (worker, manifest, identity):
         if identity != expected_identity:
-            raise RuntimeError('field/render native build mismatch')
+            raise AcceptanceFailure('scenario_build_identity', 'field/render native build mismatch')
         call, doc = bind(worker, manifest, identity)
         expected = exercise_fields(call, doc, name) if scenario == 'fields' else exercise_render(call, doc)
         receipt = call('save_copy', doc)
         if receipt['value'] is not True:
-            raise RuntimeError('field/render save failed')
+            raise AcceptanceFailure('scenario_save', 'field/render save failed')
         artifact = receipt['artifact']
         local.input = Path(artifact['path'])
     with start(local) as (worker, manifest, identity):
         if identity != expected_identity:
-            raise RuntimeError('field/render reopened native build mismatch')
+            raise AcceptanceFailure('scenario_reopen_identity', 'field/render reopened native build mismatch')
         call, doc = bind(worker, manifest, identity)
         if scenario == 'fields':
             owner = find_named(call, doc, name)
@@ -136,6 +137,6 @@ def run_scenario(args, source, expected_identity, scenario, *, start=None):
         else:
             observed = render_tree(call, doc)
         if observed != expected:
-            raise RuntimeError(scenario + ' fresh-process persistence differs')
+            raise AcceptanceFailure(scenario + '_reopen_state', scenario + ' fresh-process persistence differs')
     return dict(scenario=scenario, edits_verified=True, fresh_process_reopen_verified=True,
                 scene_sha256=artifact['sha256'])

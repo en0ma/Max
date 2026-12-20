@@ -33,7 +33,9 @@ class DetachedGeometry {
     std::vector<const BaseObject*> seen;
     std::size_t budget=mesh_topology::observation_limit;
     std::size_t polygons=0;
+    const char* diagnostic_=nullptr;
     bool walk(BaseObject* node,std::size_t parent,BaseDocument* doc,unsigned depth){
+        diagnostic_="mesh_detached_hierarchy";
         if(!node||depth>=32||rows.size()>=256||node->GetDocument()!=doc||
            std::find(seen.begin(),seen.end(),node)!=seen.end()||node->GetFirstCTrack()||node->GetFirstShader())return false;
         seen.push_back(node);
@@ -41,17 +43,35 @@ class DetachedGeometry {
         row.parent=parent;row.type=node->GetType();row.name=node->GetName();
         row.pos=copied(node->GetRelPos());row.rot=copied(node->GetRelRot());row.scale=copied(node->GetRelScale());
         row.frozen_pos=copied(node->GetFrozenPos());row.frozen_rot=copied(node->GetFrozenRot());row.frozen_scale=copied(node->GetFrozenScale());
+        diagnostic_="mesh_detached_transform";
         if(!row.equal(row))return false;
         if(row.type==Opolygon){
             auto* mesh=static_cast<PolygonObject*>(node);
+            diagnostic_="mesh_detached_shape";
             if(mesh->GetDown()||mesh->GetPointCount()<3||mesh->GetPolygonCount()<1)return false;
+            diagnostic_="mesh_detached_tags";
+            unsigned storage=0;
             for(auto* tag=mesh->GetFirstTag();tag;tag=tag->GetNext()){
-                if(row.tag_types.size()>=16||(tag->GetType()!=Tuvw&&tag->GetType()!=Tphong&&tag->GetType()!=Tvertexmap&&tag->GetType()!=Tnormal)||
-                   tag->GetFirstCTrack()||tag->GetFirstShader())return false;
+                const auto type=tag->GetType();
+                if(row.tag_types.size()>=16||tag->GetFirstCTrack()||tag->GetFirstShader())return false;
+                // Allocated polygon objects own hidden point/polygon storage
+                // tags. Their contents are already copied by observe_mesh.
+                // Validate their counts and uniqueness; do not admit arbitrary
+                // hidden payloads or discard the storage-tag topology.
+                if(type==Tpoint||type==Tpolygon){
+                    const unsigned bit=type==Tpoint?1u:2u;
+                    const auto expected=type==Tpoint?mesh->GetPointCount():mesh->GetPolygonCount();
+                    if((storage&bit)||static_cast<const VariableTag*>(tag)->GetDataCount()!=expected)return false;
+                    storage|=bit;
+                }else if(type!=Tuvw&&type!=Tphong&&type!=Tvertexmap&&type!=Tnormal)return false;
                 row.tag_types.push_back(tag->GetType());row.tag_names.push_back(tag->GetName());
             }
-            if(!Observation::observe_mesh(mesh,row.mesh,budget)||!Observation::observe_mesh_tags(mesh,row.tags,budget)||
-               !mesh_topology::observe(mesh,row.topology,budget))return false;
+            diagnostic_="mesh_snapshot_geometry";
+            if(!Observation::observe_mesh(mesh,row.mesh,budget))return false;
+            diagnostic_="mesh_snapshot_tags";
+            if(!Observation::observe_mesh_tags(mesh,row.tags,budget))return false;
+            diagnostic_="mesh_snapshot_topology";
+            if(!mesh_topology::observe(mesh,row.topology,budget))return false;
             ++polygons;
         }else if(row.type==Ospline&&depth==0){
             if(node->GetDown()||node->GetFirstTag()||!Observation::observe_mesh(node,row.mesh,budget))return false;
@@ -68,12 +88,15 @@ class DetachedGeometry {
 public:
     void clear(){rows.clear();seen.clear();budget=mesh_topology::observation_limit;polygons=0;}
     std::size_t size()const{return rows.size();}
+    const char* diagnostic()const{return diagnostic_;}
     bool capture(BaseObject* root){
         clear();
+        diagnostic_="mesh_detached_hierarchy";
         const bool ok=root&&walk(root,0,root->GetDocument(),0)&&(polygons>0||root->GetType()==Ospline);
         // Pointers are traversal-local only, never stored in the lease.
         seen.clear();
         if(!ok)clear();
+        else diagnostic_=nullptr;
         return ok;
     }
     bool matches(BaseObject* root)const{

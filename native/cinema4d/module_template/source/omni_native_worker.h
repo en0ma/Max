@@ -177,6 +177,11 @@ inline bool run_native_worker(const std::string& workspace,bool inventory=false)
                 std::vector<std::uint8_t> bytes(raw.begin(),raw.end());
                 typed_wire::Response response;
                 if(!typed_wire::owner_exchange(bytes,[&](const typed_wire::Request& r,native_call::Result& v){return external_owner.invoke(r,v);},response))return false;
+                // Publish a fixed, correlated phase before the failed response.
+                // No exception text, paths, SDK declarations or scene data.
+                if(response.bytes[28]==4&&external_owner.diagnostic()&&
+                   !publish(directory/(std::to_string(seq)+".diagnostic"),
+                       "OBD1 "+nonce+" "+std::to_string(seq)+" "+external_owner.diagnostic()))return false;
                 if(!publish(directory/(std::to_string(seq)+".response"),std::string(reinterpret_cast<const char*>(response.bytes.data()),response.size)))return false;
                 if(external_owner.complete())return publish(directory/"closed","OBN1 "+nonce);
                 if(response.bytes[28]==1||response.bytes[28]==4)return false;

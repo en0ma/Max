@@ -66,6 +66,10 @@ int main(){
         if(failure==3)mesh.ngons=1;
         if(failure==4)mesh.missing_points=true;
         if(failure==5)mesh.missing_faces=true;
-        assert(!input.write(&mesh));
+        const char* diagnostic=nullptr;
+        assert(!input.write(&mesh,&diagnostic));
+        assert(diagnostic!=nullptr);
+        const std::string expected=failure<2?"mesh_geometry_readback":failure<4?"mesh_dimensions":"mesh_writable_arrays";
+        assert(expected==diagnostic);
     }
 }

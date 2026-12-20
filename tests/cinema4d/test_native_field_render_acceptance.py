@@ -127,6 +127,16 @@ class FieldRenderAcceptanceTests(unittest.TestCase):
         self.assertEqual([r['kind'] for r in result], [9, 10, 11, 12, 13])
         self.assertEqual([r['path'] for r in result], [[0], [1], [1, 0], [2], [2, 0]])
 
+    def test_render_missing_description_has_a_fixed_failure_label(self):
+        fixture = RenderFixture()
+        def call(method, receiver, *args):
+            if method == 'description_at':
+                return {'value': None}
+            return fixture(method, receiver, *args)
+        with self.assertRaises(scenario.AcceptanceFailure) as caught:
+            scenario.render_tree(call, 'doc')
+        self.assertEqual(caught.exception.acceptance_check, 'render_pass_description')
+
     def test_render_unrelated_pass_change_and_cycle(self):
         fixture = RenderFixture()
         fixture.corrupt = True
