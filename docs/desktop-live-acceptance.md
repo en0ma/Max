@@ -58,3 +58,18 @@ The previous session in this archive is closed and cannot be reused.
 
 See [desktop setup and client connection](desktop-live-testing.md) and the
 separate [complete headless acceptance evidence](managed-live-acceptance.md).
+
+## Expanded authoring batch: implementation only
+
+The subsequent parameter/material desktop batch expands the catalog to 36
+canonical signatures, adds `authoring-smoke`, and records native Undo entries
+for property edits, standard material/channel operations and texture assignment.
+A bounded weak-link tag watcher also detects manual tag topology/data changes.
+`lifecycle-check` can observe a native close receipt and verify client-side
+write dispatch is blocked; it does not infer which operator action caused it.
+
+The original twelve-call smoke above remains the only licensed desktop evidence
+recorded here. The expanded flow has synthetic MCP stdio tests and compiled
+native guard/Undo/tag-watch fixtures. Fresh SDK builds, licensed authoring,
+viewport changes, native Undo/Redo and session revocation checks must still be
+performed using the [new testing procedure](desktop-live-testing.md#parameter-and-material-authoring-batch).
