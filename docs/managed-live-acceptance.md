@@ -119,3 +119,41 @@ not yet a licensed confirmation of the reported failure's cause or resolution.
 The new diagnostic receipt identifies the failed mesh validation phase, while
 render assertion labels distinguish missing descriptions from hierarchy or
 persistence mismatches. Neither scenario is marked verified pending rerun.
+
+## Follow-up report with explicit render failure
+
+The operator's next transcript again passed managed acceptance (182 routed
+requests, client exit 0 and a closed session) and fields edits/fresh-process
+reopen. The SDK, host build and managed contract hashes are unchanged. The
+loaded binary SHA-256 was
+`a90fea95f42b2e7b2df997bd6350ad67d551b0804c13413a45f4187c6eb36ddb`.
+The transcript did not include the checkout revision or plugin metadata.
+
+| Evidence | Reported value |
+| --- | --- |
+| Managed scene SHA-256 | `4f31cfc26eb2473398e3889371bbf75e24a6c5d60e19a009efd923a5b5459c42` |
+| Managed run | `omni-e03f3f4e6511b8f3621a815226ebcf12` |
+| Fields scene SHA-256 | `aa5bf3b59ee2aa018886154c06eff4618c71afd93a48b637af358c76f1fea3e9` |
+| Rigging | `RuntimeError`, without a native method or stage label |
+| Render resources | `acceptance_check: render_pass_description` |
+| Combined optional group | `verified: false` |
+
+The missing native rejection label does not by itself prove rigging completed
+mesh creation. Code review found another fixture defect: it requires the
+weight tag to be the object's only tag, excluding Cinema 4D's geometry storage
+tags. The follow-up searches by the native `Tweights` type, rejects missing or
+duplicate weights and bounded-traversal failures, and labels all rig assertions.
+
+Render failure identifies a fixture lookup assumption: the multipass type is
+not present in the visible description observed on this host. Maxon's RenderData
+manual documents reading `MULTIPASSOBJECT_TYPE` using `GetParameter` directly.
+The follow-up uses that exact native read with a reviewed, read-only symbolic
+selector on a revalidated multipass lease. Generic hidden fields stay outside
+the description contract. Offline tests cover the missing-description case,
+receiver/type/flag guards, rejected writes and tag traversal. Neither follow-up
+is a licensed rigging or render acceptance pass until the rebuilt module is run.
+
+References: [Maxon RenderData manual](https://developers.maxon.net/docs/cpp/2026_2_0/page_manual_renderdata.html)
+and [Maxon tag types/icons](https://developers.maxon.net/docs/py/2024_0_0/modules/c4d.bitmaps/RESOURCEIMAGE.html).
+The terminal evidence remains operator-supplied; scenes/receipts have not been
+independently retrieved.

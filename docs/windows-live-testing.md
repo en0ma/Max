@@ -1,6 +1,6 @@
 # Live Cinema 4D tests with an Actions build
 
-The [recorded managed live baseline](managed-live-acceptance.md) completed all 182 requests on Cinema 4D 2027.1.1. The optional rigging, fields and render-resource scenarios below still require their own successful live reports.
+The [recorded managed live baseline](managed-live-acceptance.md) completed all 182 requests on Cinema 4D 2027.1.1. The fields scenario also has operator-reported edit/save/reopen passes. Rigging and render-resource acceptance remain open; see the latest report in that evidence file.
 
 For changes in an already opened desktop window, use the separate
 [desktop live-session instructions](desktop-live-testing.md). The commands
@@ -93,8 +93,9 @@ can be combined:
 .\scripts\test-cinema4d-bundle.ps1 -Cinema4D 'C:\Program Files\Maxon Cinema 4D 2027' -Bundle C:\omni-plugin -Python .\.venv\Scripts\python.exe -RunAcceptance -ConfirmAuthorizedHost -Workspace C:\omni-work -IncludeRigging -IncludeFields -IncludeRender
 ```
 
-The field and render scenarios have offline orchestration tests; licensed
-execution remains pending. The field fixture expects a fresh empty FieldList.
+The fields scenario has operator-reported licensed edit/save/reopen passes.
+Render-resource acceptance remains pending. Both scenarios have offline
+orchestration tests. The field fixture expects a fresh empty FieldList.
 The render fixture expects the source has no reflection/specular folders
 that would conflict with the unique-kind insertion contract.
 
@@ -158,3 +159,17 @@ Mesh diagnostics are fixed phase labels in `<sequence>.diagnostic`, correlated
 to the session nonce and request sequence and published before the response.
 They do not alter the wire status or replay any SDK operation. Missing, stale
 or unrecognized diagnostic receipts leave the original failure intact.
+
+The render acceptance reader uses `parameter_get` with the reviewed symbolic
+selector `MULTIPASSOBJECT_TYPE` and flags `0`. The native owner resolves the
+SDK DescID only on a current multipass render lease and validates the returned
+Int32. The selector is read-only; generic hidden-description access and
+`parameter_set` are not expanded. Existing numeric description paths continue
+through their visible-description checks. The external read argument schema
+changes, so use a matching artifact/source checkout and regenerate any pinned
+external catalog or job fingerprints rather than resuming old jobs silently.
+
+The rigging fixture finds its single native `Tweights` tag by type while
+walking a bounded attached-tag chain, including the internal geometry storage
+tags. Missing, duplicate or cyclic tags fail with `rig_tag_search`. All rigging
+fixture assertions now carry a fixed `acceptance_check` label.
