@@ -15,7 +15,9 @@ struct MeshInput : MeshData {
             const auto o=4*static_cast<std::size_t>(i);
             f[i]=CPolygon(indices[o],indices[o+1],indices[o+2],indices[o+3]);
         }
-        if(!mesh->Message(MSG_UPDATE))return false;
+        // MSG_UPDATE notifies geometry/bounds changes; Message() does not
+        // define a universal success Boolean. Prove the write by readback.
+        mesh->Message(MSG_UPDATE);
         return matches(mesh);
     }
     bool matches(const PolygonObject* mesh)const{
