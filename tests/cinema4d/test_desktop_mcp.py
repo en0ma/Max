@@ -39,7 +39,8 @@ class Fixture:
         self.grant=(self.directory/'desktop.session').read_bytes()
         self.binary=self.bundle/'module/omnibridge_probe/omnibridge_probe.xdl64'
         self.ready()
-        self.stop=threading.Event();self.error=None;self.calls=[];self.objects={};self.detached={}
+        self.stop=threading.Event();self.error=None;self.calls=[];self.objects={};self.detached={};self.materials={};self.tags={};self.leases={};self.lease=0x20000000
+        self.corrupt_property=False;self.corrupt_assignment=False
 
     def ready(self,version='2027101',binary=None):
         (self.directory/'desktop.ready').write_bytes(('OBD1 '+self.nonce+' '+version+'\n'+str(binary or self.binary)).encode('utf-8'))
@@ -50,6 +51,7 @@ class Fixture:
         for _ in range(raw[28]):
             tag=raw[offset];offset+=1
             if tag in (1,6):value=struct.unpack_from('<i' if tag==1 else '<I',raw,offset)[0];offset+=4
+            elif tag==2:value=struct.unpack_from('<d',raw,offset)[0];offset+=8
             elif tag==3:value=list(struct.unpack_from('<3d',raw,offset));offset+=24
             elif tag==5:value=bool(raw[offset]);offset+=1
             elif tag==7:
@@ -74,7 +76,57 @@ class Fixture:
             self.objects[ident]={'type':self.detached.pop(values[0]),'parent':values[1],
                                  'name':'Object','pos':[0.,0.,0.]}
             tag=6;payload=struct.pack('<I',ident)
-        elif method=='set_name':self.objects[receiver]['name']=values[0]
+        elif method=='alloc_material':
+            ident=0x40000000+len(self.calls);self.detached[ident]=values[0]
+            tag=6;payload=struct.pack('<I',ident)
+        elif method=='insert_material':
+            ident=100+len(self.materials);self.detached.pop(values[0]);self.materials[ident]={'type':'Mmaterial','name':'Material','color':False}
+            tag=6;payload=struct.pack('<I',ident)
+        elif method=='set_name':(self.objects if receiver in self.objects else self.materials)[receiver]['name']=values[0]
+        elif method in ('description_at','parameter_get','parameter_set'):
+            node=(self.objects if receiver in self.objects else self.materials)[receiver]
+            definitions={'Ocube':('PRIM_CUBE_LEN','1000:23:0',[200.,200.,200.]),
+                         'Osphere':('PRIM_SPHERE_RAD','1001:19:0',100.),
+                         'Olight':('LIGHT_BRIGHTNESS','1002:19:0',1.),
+                         'Ocamera':('CAMERA_FOCUS','1003:19:0',36.),
+                         'Mmaterial':('MATERIAL_COLOR_COLOR','1004:23:0',[1.,1.,1.])}
+            identifier,path,default=definitions[node['type']]
+            if method=='description_at':
+                assert values==['ident:'+identifier,0]
+                raw=(path+'|'+identifier).encode();tag=7;payload=struct.pack('<H',len(raw))+raw
+            else:
+                assert values[0]==path
+                if method=='parameter_set':node['parameter']=values[1];tag=5;payload=b'\x01'
+                else:
+                    result=node.get('parameter',default)
+                    if self.corrupt_property and 'parameter' in node:result=[0.,0.,0.] if isinstance(result,list) else 0.
+                    tag=3 if isinstance(result,list) else 2
+                    payload=struct.pack('<3d',*result) if tag==3 else struct.pack('<d',result)
+        elif method=='material_channel':
+            tag=5;payload=bytes([self.materials[receiver]['color']])
+        elif method=='set_material_channel':self.materials[receiver]['color']=values[2]
+        elif method=='alloc_tag':
+            ident=0x50000000+len(self.calls);self.detached[ident]=values[0]
+            tag=6;payload=struct.pack('<I',ident)
+        elif method=='insert_tag':
+            self.detached.pop(values[0]);ident=len(self.tags)+1
+            self.tags[ident]={'owner':receiver,'material':None};self.leases.clear();self.lease+=1;self.leases[self.lease]=ident
+            tag=6;payload=struct.pack('<I',self.lease)
+        elif method in ('first_tag','next_tag'):
+            members=[key for key,value in self.tags.items() if value['owner']==(receiver if method=='first_tag' else self.tags[self.leases[receiver]]['owner'])]
+            index=0 if method=='first_tag' else members.index(self.leases[receiver])+1
+            ident=0
+            if index<len(members):
+                self.lease+=1;ident=self.lease;self.leases[ident]=members[index]
+            tag=6;payload=struct.pack('<I',ident)
+        elif method=='get_type':tag=1;payload=struct.pack('<i',5616)
+        elif method=='texture_material':
+            if receiver not in self.leases:return RESULT_HEADER.pack(b'OR03',sequence,signature,receiver,2,0)
+            tag=6;payload=struct.pack('<I',self.tags[self.leases[receiver]]['material'] or 0)
+        elif method=='set_texture_material':
+            record=self.tags[self.leases[receiver]];assert record['material']==values[0]
+            record['material']=None if self.corrupt_assignment else values[1];self.leases.clear()
+
         elif method=='set_pos':self.objects[receiver]['pos']=values[0]
         elif method in ('get_pos','abs_pos'):
             tag=3;payload=struct.pack('<3d',*self.objects[receiver]['pos'])
@@ -146,6 +198,21 @@ class DesktopTests(unittest.TestCase):
             with self.assertRaises(ValueError):bindings.prepare(save['id'],{'receiver_id':worker.namespace+':document','arguments':[]})
             self.assertFalse(list(worker.directory.glob('*.request')))
 
+    def test_authoring_preflight_blocks_unreviewed_factories_and_link_writes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker=desktop.DesktopWorker(desktop.prepare(tmp));bindings=desktop.DesktopBindings(worker)
+            methods={row['method']:row for row in bindings.rows.values()}
+            document=worker.namespace+':document';element=worker.namespace+':e1'
+            for method,receiver,args in (
+                ('alloc_material',document,[5703]),('alloc_tag',document,['Tweights']),
+                ('parameter_set',element,['1000:133:0',{'kind':'link','value':None},0]),
+                ('parameter_get',worker.namespace+':r268435457',['MULTIPASSOBJECT_TYPE',0]),
+                ('parameter_set',worker.namespace+':t536870913',['1000:19:0',{'kind':'real','value':.5},0]),
+            ):
+                with self.assertRaises(ValueError):bindings.prepare(methods[method]['id'],{'receiver_id':receiver,'arguments':args})
+            bindings.prepare(methods['parameter_set']['id'],{'receiver_id':element,'arguments':['1000:23:0',{'kind':'vector','value':[1.,.5,0.]},0]})
+            self.assertFalse(list(worker.directory.glob('*.request')))
+
     def test_closed_ui_session_cannot_issue_or_retry_writes(self):
         with tempfile.TemporaryDirectory() as tmp:
             worker=desktop.DesktopWorker(desktop.prepare(tmp),timeout=1)
@@ -157,30 +224,50 @@ class DesktopTests(unittest.TestCase):
             self.assertFalse((worker.directory/'2.request').exists())
             self.assertFalse((worker.directory/'1.request').exists())
 
-    def check_stdio(self,corrupt=False):
+    def test_lifecycle_check_requires_correlated_close_and_never_dispatches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory=desktop.prepare(tmp);nonce=directory.name[5:]
+            desktop.publish(directory/'desktop.closed',('OBD1 '+nonce).encode())
+            result=desktop.lifecycle_check(directory,1)
+            self.assertTrue(result['session_closed']);self.assertTrue(result['writes_blocked_before_dispatch'])
+            self.assertFalse(list(directory.glob('*.request')))
+            other=desktop.prepare(tmp)
+            desktop.publish(other/'desktop.closed',('OBD1 '+'b'*32).encode())
+            with self.assertRaises(ValueError):desktop.lifecycle_check(other,1)
+            self.assertFalse(list(other.glob('*.request')))
+
+    def check_stdio(self,corrupt=False,authoring=False,bad_property=False,bad_assignment=False):
         import mcp
         actual=mcp.StdioServerParameters
         with tempfile.TemporaryDirectory() as tmp:
-            fixture=Fixture(tmp,corrupt);thread=threading.Thread(target=fixture.run);thread.start()
+            fixture=Fixture(tmp,corrupt);fixture.corrupt_property=bad_property;fixture.corrupt_assignment=bad_assignment;thread=threading.Thread(target=fixture.run);thread.start()
             def parameters(**kwargs):
                 # Test-only process bootstrap pins the synthetic bundle SHA.
                 script='from host.cinema4d import desktop_mcp as d; d.checkout_revision=lambda:"'+('1'*40)+'"; d.main()'
                 kwargs['args']=['-c',script,*kwargs['args'][2:]]
                 return actual(**kwargs)
-            args=SimpleNamespace(session=fixture.directory,bundle=fixture.bundle,archive=fixture.archive,startup_timeout=5)
+            args=SimpleNamespace(session=fixture.directory,bundle=fixture.bundle,archive=fixture.archive,startup_timeout=5,command="authoring-smoke" if authoring else "smoke")
             try:
                 with patch.object(mcp,'StdioServerParameters',parameters):
-                    if corrupt:
+                    if corrupt or bad_property or bad_assignment:
                         with self.assertRaises(ExceptionGroup):asyncio.run(desktop.smoke(args))
                     else:
                         result=asyncio.run(desktop.smoke(args))
                         self.assertTrue(result['verified']);self.assertEqual(result['world_position'],[-232.,100.,0.])
+                        if authoring:
+                            self.assertTrue(result['authoring']['assignment_verified'])
+                            self.assertEqual(len(result['authoring']['parameters']),5)
+                            self.assertEqual(len(fixture.materials),1)
                 thread.join(timeout=5)
                 self.assertFalse(thread.is_alive());self.assertIsNone(fixture.error)
                 self.assertTrue((fixture.directory/'desktop.closed').is_file())
-                self.assertEqual(len(fixture.objects),2)
+                self.assertEqual(len(fixture.objects),5 if authoring and not bad_property else 2)
                 self.assertIn('get_mg',fixture.calls)
             finally:fixture.stop.set();thread.join(timeout=5)
+
+    def test_authoring_mcp_edits_properties_creates_material_and_reacquires_tag(self):self.check_stdio(authoring=True)
+    def test_authoring_rejects_wrong_native_parameter_readback(self):self.check_stdio(authoring=True,bad_property=True)
+    def test_authoring_rejects_wrong_material_assignment(self):self.check_stdio(authoring=True,bad_assignment=True)
 
     def test_real_mcp_stdio_discovers_creates_batches_and_verifies_scene(self):self.check_stdio()
     def test_real_mcp_smoke_rejects_incorrect_parent_world_transform(self):self.check_stdio(corrupt=True)

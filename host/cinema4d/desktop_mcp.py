@@ -243,15 +243,44 @@ async def smoke(args):
             name=await call("get_name",cube)
             if local!=[-272.,100.,0.] or absolute!=local or world!=[-232.,100.,0.] or name!="OmniBridge Live Cube":
                 raise RuntimeError("desktop visible scene readback mismatch")
-            return {"verified":True,"cube_id":cube,"position":local,"world_position":world,
+            report={"verified":True,"cube_id":cube,"position":local,"world_position":world,
                     "document_remains_open":True,"execution_backend":"native_cpp_desktop"}
+            if getattr(args,"command",None)=="authoring-smoke":
+                from host.cinema4d.desktop_authoring import exercise
+                report["authoring"]=await exercise(call,document,group,cube)
+            return report
+
+def lifecycle_check(directory,timeout=60):
+    """Observe a native close and verify that the local client cannot dispatch.
+
+    The operator supplies the UI action (switch/close/edit/Undo/Stop). A closed
+    receipt alone does not identify which UI action caused the revocation.
+    """
+    worker=DesktopWorker(directory,timeout=timeout)
+    receipt=worker.wait("desktop.closed",37)
+    if receipt!=("OBD1 "+worker.nonce).encode("ascii"):
+        raise ValueError("desktop close receipt identity")
+    requests=set(worker.directory.glob("*.request"))
+    method=next(row for row in desktop_rows() if row["method"]=="set_pos")
+    try:
+        worker.exchange_contextual(method["id"],1,[[0.,0.,0.]])
+    except RuntimeError:
+        if not worker.failed:raise
+    else:raise RuntimeError("closed desktop session accepted a write")
+    if set(worker.directory.glob("*.request"))!=requests:
+        raise RuntimeError("closed desktop session dispatched a write")
+    return {"verified":True,"session_closed":True,"writes_blocked_before_dispatch":True,
+            "trigger":"operator_action","document_remains_unowned":True}
 
 def main():
     parser=argparse.ArgumentParser(description="Prepare or attach a local Cinema 4D desktop MCP session")
     commands=parser.add_subparsers(dest="command",required=True)
     prepare_parser=commands.add_parser("prepare")
     prepare_parser.add_argument("--workspace",type=Path,required=True)
-    for name in ("serve","smoke"):
+    lifecycle=commands.add_parser("lifecycle-check")
+    lifecycle.add_argument("--session",type=Path,required=True)
+    lifecycle.add_argument("--timeout",type=int,default=60)
+    for name in ("serve","smoke","authoring-smoke"):
         sub=commands.add_parser(name)
         sub.add_argument("--session",type=Path,required=True)
         sub.add_argument("--bundle",type=Path,required=True)
@@ -261,7 +290,10 @@ def main():
     if args.command=="prepare":
         directory=prepare(args.workspace)
         print(json.dumps({"session":str(directory),"select_in_cinema4d":str(directory/"desktop.session")}))
-    elif args.command=="smoke":print(json.dumps(asyncio.run(smoke(args))))
+    elif args.command=="lifecycle-check":
+        print(json.dumps({"stage":"waiting_for_session_close"}),flush=True)
+        print(json.dumps(lifecycle_check(args.session,args.timeout)))
+    elif args.command in ("smoke","authoring-smoke"):print(json.dumps(asyncio.run(smoke(args))))
     else:
         from mcp.server.fastmcp import FastMCP
         from host.cinema4d.scene_mcp import register
