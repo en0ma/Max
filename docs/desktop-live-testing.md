@@ -287,9 +287,8 @@ the 60-policy shared native registry. Selection commands, extrusion, bevel,
 cuts, subdivision, triangulation, UV operations and spline operations retain
 the headless owner's exact input, static-object, tag-layout and remap checks.
 Read each capability's current schema and `native_command_policies` before use.
-Make Editable, Current State to Object, Join and Split remain excluded from the
-desktop binding because they return detached results requiring another ownership
-and Undo policy. No arbitrary command ID or UI command replay is introduced.
+The subsequent conversion batch below admits Make Editable, Current State to
+Object, Join and Split through detached root ownership and insertion Undo. No arbitrary command ID or UI command replay is introduced.
 
 Other additions are spline allocation and fixed-size segment/tangent writes;
 point, polygon-group, component-selection, UV, normal and vertex-weight reads;
@@ -364,3 +363,81 @@ point, component selection, UV or key edit. A close receipt proves revocation,
 while the operator's recorded action identifies its trigger. The new scenarios
 have real MCP stdio/mailbox tests with a synthetic owner, including rejected
 corrupt UV/key receipts. Those tests do not establish licensed SDK behavior.
+
+
+## Source-preserving desktop conversions
+
+The desktop catalog still contains **76 canonical signatures**; its existing
+`SendModelingCommand` binding now admits all **60 reviewed policies**, including
+Make Editable, Current State to Object, Join and Split. `Osds` is also admitted
+by the existing registered object factory. This does not expose arbitrary
+commands, automatic source deletion, or all generator/plugin combinations.
+
+A conversion runs on a scratch copy and the native owner independently compares
+the supported authored source scene before returning. Its result is a **detached
+root lease** (`:d...`), not a scene element. Insert it with `insert_object` on the
+document, or release it with `free_object`. Insert or free before another edit;
+never retry an uncertain transfer or reuse an already consumed lease. Closing
+the session releases uninserted ownership while leaving the desktop document open.
+
+Conversion creates no source CHANGE Undo entry. After the full result hierarchy
+has been inserted and verified, one NEWOBJ Undo entry is recorded for its root.
+The existing descendants remain owned by that root; they are not individually
+inserted or given duplicate NEWOBJ entries. Naming or moving the inserted result
+is a separate normal edit. The intended Undo behavior must be checked in the
+licensed application; synthetic fixtures cannot establish the native Undo buffer.
+
+| Command | Required source and operands |
+| --- | --- |
+| `MCOMMAND_MAKEEDITABLE` | Supported static primitive; `all`, empty selection, empty settings |
+| `MCOMMAND_CURRENTSTATETOOBJECT` | Reviewed closed generator/dependency hierarchy; `all`, empty selection and explicit CSTO settings |
+| `MCOMMAND_JOIN` | Null with 2–16 static polygon children and compatible supported tags; `all`, empty selection, `MDATA_JOIN_MERGE_SELTAGS: false` |
+| `MCOMMAND_SPLIT` | Supported static polygon mesh; `polygon`, selected face indices or `current`, `MDATA_SPLIT_KEEPPOLYGONS: true` |
+
+Current State to Object can return a polygon or a null/polygon hierarchy;
+multiple independent SDK roots are grouped under one native null for transfer.
+The native owner verifies transforms, hierarchy, geometry and supported attributes.
+Join/ Split retain their exact native corner/attribute comparisons. Unknown tag
+payloads and unreviewed dependencies remain rejected. Native point/polygon storage
+tags on Join inputs are accepted only with unique matching array counts.
+
+Install a **new matching build containing this conversion batch**, check out its
+metadata source SHA, restart Cinema 4D and create a new empty document with
+playback stopped. Prepare and select a fresh session as above, then run:
+
+```powershell
+.\.venv\Scripts\python.exe -m host.cinema4d.desktop_mcp conversion-smoke `
+  --session $live.session `
+  --bundle C:\omni-plugin `
+  --archive 'C:\Program Files\Maxon Cinema 4D 2027\sdk.zip'
+```
+
+The scenario constructs an explicitly sized cube, a subdivision generator with
+another cube, and two editable panels under a Join null. It converts each source
+and inserts the returned root under **OmniBridge Conversion Results**. It checks:
+
+- All prior elements retain their names, hierarchy order, parent, transforms,
+  matrices and complete polygon arrays after each insertion. Cube parameters
+  are read again. The native owner separately checks its broader source snapshot.
+- The editable cube matches the authored 80 × 100 × 60 dimensions, the generator
+  produces subdivided polygon geometry, Join produces 10 points/3 polygons and
+  Split returns the selected second panel face with matching corner coordinates.
+- Every added node belongs to the one inserted root. A fifth, unused conversion
+  is explicitly freed and the document snapshot must remain unchanged.
+- The final scene copy passes the existing native clone-save/load checks and
+  receives the standard hashed `external-result.c4d` artifact receipt.
+
+The source fixtures remain under **OmniBridge Conversion Sources**. Result
+transforms are the native returned transforms, so some copies may overlap their
+sources. Inspect or move them after the session closes. The small fixture is
+kept within the existing 1,024-request session budget; do not add arbitrary
+scene content to this acceptance document.
+
+Success reports four `conversions`, `source_preservation_verified`,
+`result_hierarchies_verified`, `detached_release_verified` and
+`native_save_reload_verified`. `viewport_verified` and `undo_redo_verified`
+remain false. After closure, inspect all four results, Undo/Redo result naming
+and insertion (including every child), confirm the originals remain, and open
+the saved scene copy in another document. Record those manual results separately.
+Also test stopping a fresh session while it owns an uninserted conversion result;
+Cinema 4D and the original source must remain usable.

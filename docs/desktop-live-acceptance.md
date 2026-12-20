@@ -118,3 +118,24 @@ semantics. Real MCP stdio tests use a synthetic owner and reject corrupt UV/key
 receipts. Neither new scenario has an operator-reported licensed result yet;
 full viewport, playback, native Undo/Redo and manual reopen remain pending.
 See the [current procedure](desktop-live-testing.md#modeling-and-animation-editing-batch).
+
+
+## Conversion batch: implementation only
+
+The existing desktop modeling binding now admits all 60 reviewed command
+policies, including Make Editable, Current State to Object, Join and Split;
+there are still 76 canonical desktop signatures. Conversion uses the native
+scratch-copy path and returns detached ownership. Verified insertion records
+one root/subtree NEWOBJ Undo without a source CHANGE entry. The registered
+`Osds` factory is admitted for the generator acceptance fixture.
+
+`conversion-smoke` checks complete prior scene hierarchy/transform/mesh state,
+source cube dimensions, subdivision output, joined counts, selected Split
+corners, result-root ancestry, explicit detached disposal and native clone-save/load.
+Its real MCP stdio tests use a synthetic owner and reject source mutation,
+wrong-parent insertion and corrupt Split corners. Production-header fixtures
+cover storage-aware conversion sources, hierarchy transfer and Undo dispatch.
+These fixtures do not prove native Undo/Redo or licensed conversion execution.
+No operator-reported conversion run has been recorded yet. Follow the
+[new procedure](desktop-live-testing.md#source-preserving-desktop-conversions)
+with the newly built matching artifact.

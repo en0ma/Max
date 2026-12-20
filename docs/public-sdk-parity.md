@@ -300,13 +300,16 @@ Use `MCOMMAND_SELECTPOLYTOPOINT` with polygon mode for the union of selected ver
 
 ### Current desktop modeling and animation projection
 
-The selected-document bridge admits 76 canonical signatures and 56 in-place
-policies from the same 60-command registry. It excludes detached results from
-Make Editable, Current State to Object, Join and Split until their multi-resource
-ownership and Undo path is reviewed. It adds spline allocation, geometry and
-attribute reads/writes and numeric key replacement/movement/deletion. Shared
-native command preconditions, tag/remap restrictions and persistence checks
-remain in force. See [desktop scenarios](desktop-live-testing.md#modeling-and-animation-editing-batch).
+The selected-document bridge admits 76 canonical signatures and all 60 reviewed
+policies from the shared command registry. Make Editable, Current State to Object,
+Join and Split execute on scratch copies and return one owned detached root/tree.
+The existing insertion verifies ownership of the whole hierarchy and records one
+root NEWOBJ Undo; conversion itself does not mutate or add Undo for the source.
+The source remains in the document. `Osds` can be allocated through the existing
+factory for the subdivision-generator scenario. See [conversion acceptance](desktop-live-testing.md#source-preserving-desktop-conversions).
+Spline allocation, object-scoped geometry/attribute access and numeric key editing
+retain their existing restrictions. These routes do not establish universal
+plugin/tag support or licensed Undo behavior.
 
 In-place writes record full object/substructure Undo before mutation. Numeric
 key edits record track Undo and require a complete prior numeric key. Point,
