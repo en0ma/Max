@@ -52,6 +52,7 @@ ARG={"key_frame":{"type":"integer","minimum":0,"maximum":1000000},"description_m
          {"type":"object","properties":{"identifier_at":{"type":"integer","minimum":0,"maximum":DESCRIPTION_LIMIT-1}},
           "required":["identifier_at"],"additionalProperties":False}]},"none_flags":{"type":"integer","const":0},
      "desc_path":{"type":"string","maxLength":94,"pattern":"^"+PATH+"$"},"parameter_value":PARAMETER_VALUE}
+ARG["read_desc_path"]={"oneOf":[ARG["desc_path"],{"type":"string","enum":["MULTIPASSOBJECT_TYPE"]}]}
 INDEX = {"type":"integer","minimum":0,"maximum":MAX_INDEX}
 PAGE_MODES=(*COMPONENT_MODES,"hidden_polygon","hidden_point","phong_break")
 COMPONENT = {"type":"string","enum":list(COMPONENT_MODES)}
@@ -282,7 +283,7 @@ class ExternalSession:
                 row["execution_constraint"]="Insert at an integer frame or rational seconds on a real object, material, tag or shader track or verified component. Optional tangent offsets are relative to the key. Existing keys are protected. Reacquire the track after each write."
                 row["result_projection"]="Native key value read back at the exact document frame"
             if row["method"]=="description_at":row["result_projection"]="Visible supported path and label by index or ident:RESOURCE_NAME. Use {identifier_at: index} for the SDK identifier instead of the label. Use {metadata: path} for live dtype, unit and animation IDs, enabled/editable flags, exclusive bounds, slider limits, numeric defaults, step and cycle IDs. Use {offset,count} for visible rows or add choices: path and optional group indices for cycle labels, SDK help symbols, native type IDs and typed integer, real, vector, matrix, filename or time payloads. Follow next_offset until null before editing. Null for absent properties."
-            if row["method"]=="parameter_get":row["result_projection"]="copied typed GeData value from the visible path, including ordered container entries with duplicate IDs"
+            if row["method"]=="parameter_get":row["result_projection"]="copied typed GeData value from a visible path or the reviewed read-only MULTIPASSOBJECT_TYPE selector on a render lease; includes ordered container entries with duplicate IDs"
             if row["method"]=="parameter_set":row["verification_scope"]="native enabling check, exact declared/runtime type, post-write readback and reopened value. For container_edit supply before (the complete container value), indices (zero-based entry path) and after (same-type scalar). On an attached constraint tag, use constraint_link_edit with exact before/after scoped object IDs or null."
             if row["method"]=="graph_node_asset_at":row["result_projection"]="Pass an ordinal for the asset ID or {version: ordinal} for its version. Null at end."
             if row["method"] in ("set_instance_matrices","set_instance_colors"):
@@ -590,7 +591,10 @@ class ExternalSession:
                 valid=(type(path) is str and len(path)<=94 and re.fullmatch(PATH,path) and
                        (type(v) is str or v.keys()=={"path","component"} and v["component"] in ("x","y","z","r","g","b")))
             elif k=="none_flags":valid=type(v) is int and v==0
-            elif k=="desc_path":valid=type(v) is str and len(v)<=94 and re.fullmatch(PATH,v) is not None
+            elif k in ("desc_path","read_desc_path"):
+                valid=type(v) is str and len(v)<=94 and re.fullmatch(PATH,v) is not None
+                if k=="read_desc_path" and v=="MULTIPASSOBJECT_TYPE":
+                    valid=type(args.get("receiver_id")) is str and args["receiver_id"].startswith(self.namespace+":r")
             elif k=="parameter_value":
                 if type(v) is dict and v.get("kind")=="constraint_link_edit":
                     if row["method"]!="parameter_set" or not args["receiver_id"].startswith(self.namespace+":t") or v.keys()!={"kind","value"}:

@@ -70,10 +70,9 @@ def render_tree(call, doc):
             if node in seen or len(seen) >= 256 or len(prefix) >= 32:
                 raise AcceptanceFailure('render_tree_bounds', 'render fixture hierarchy bounds or cycle')
             seen.add(node)
-            row = value(call, 'description_at', node, 'ident:MULTIPASSOBJECT_TYPE', 0)
-            if row is None:
-                raise AcceptanceFailure('render_pass_description', 'render fixture pass type description missing')
-            kind = value(call, 'parameter_get', node, row['path'], 0)
+            # The pass type need not appear in the visible description.
+            # The native owner resolves this single reviewed DescID, read-only.
+            kind = value(call, 'parameter_get', node, 'MULTIPASSOBJECT_TYPE', 0)
             if kind['kind'] != 'int32':
                 raise AcceptanceFailure('render_pass_kind', 'render fixture pass kind is not an integer')
             path = [*prefix, sibling]

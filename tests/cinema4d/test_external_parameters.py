@@ -29,6 +29,28 @@ class ExternalParameterTests(unittest.TestCase):
         s.evaluated=True
         with self.assertRaises(ValueError):call("parameter_set",[path,{"kind":"real","value":20},0])
 
+    def test_multipass_type_selector_is_read_only_and_render_scoped(self):
+        worker = Worker()
+        session = ExternalSession(worker)
+        get = next(r['id'] for r in session.rows.values() if r['method'] == 'parameter_get')
+        put = next(r['id'] for r in session.rows.values() if r['method'] == 'parameter_set')
+        receiver = worker.namespace + ':r268435458'
+        request = {'receiver_id': receiver, 'arguments': ['MULTIPASSOBJECT_TYPE', 0]}
+        session.invoke(get, request)
+        self.assertEqual(worker.last, ('parameter_get', 268435458, ['MULTIPASSOBJECT_TYPE', 0]))
+        before = worker.sequence
+        for bad in (
+            {'receiver_id': worker.namespace + ':e1', 'arguments': ['MULTIPASSOBJECT_TYPE', 0]},
+            {'receiver_id': receiver, 'arguments': ['MULTIPASSOBJECT_OTHER', 0]},
+            {'receiver_id': receiver, 'arguments': ['MULTIPASSOBJECT_TYPE', 1]},
+        ):
+            with self.assertRaises(ValueError):
+                session.invoke(get, bad)
+        with self.assertRaises(ValueError):
+            session.invoke(put, {'receiver_id': receiver,
+                'arguments': ['MULTIPASSOBJECT_TYPE', {'kind': 'int32', 'value': 1}, 0]})
+        self.assertEqual(worker.sequence, before)
+
     def test_extended_parameter_values(self):
         from host.cinema4d.native_wire import TimeArgument,Int64Argument,encode_request,decode_result,RESULT_HEADER
         import struct

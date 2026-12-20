@@ -6,6 +6,7 @@
 #include "omni_cycle_payload.h"
 #include "omni_key_data.h"
 #include "omni_render_resources.h"
+#include "omni_multipass_parameter.h"
 #if __has_include("description/oremesh.h")
 #include "description/oremesh.h"
 #include "description/obend.h"
@@ -732,6 +733,9 @@ public:
         const auto* e=property_owner(scope,r.receiver,transient);
         if(!e)return Status::invalid_receiver;
         if(method==Method::description_at)return describe(e->node,r,out);
+        if(method==Method::parameter_get&&r.count&&valid_arg<TextValue>(r.arguments[0])&&
+           std::get<TextValue>(r.arguments[0]).value=="MULTIPASSOBJECT_TYPE")
+            return multipass_parameter::read(e->node,render.resolve(scope.document,r.receiver)==e->node,r,out);
         const bool write=method==Method::parameter_set;
         const std::size_t flags=write?2:1;
         const bool patch=write&&r.count==5;

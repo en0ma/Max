@@ -83,9 +83,8 @@ class RenderFixture:
                     break
             index = peers.index(receiver) + 1
             result = peers[index] if index < len(peers) else None
-        elif method == 'description_at':
-            result = dict(path='1000:15:0')
         elif method == 'parameter_get':
+            assert args == ('MULTIPASSOBJECT_TYPE', 0)
             result = dict(kind='int32', value=self.nodes[receiver]['kind'])
         elif method in ('insert_multipass', 'insert_multipass_child'):
             self.counter += 1
@@ -127,15 +126,18 @@ class FieldRenderAcceptanceTests(unittest.TestCase):
         self.assertEqual([r['kind'] for r in result], [9, 10, 11, 12, 13])
         self.assertEqual([r['path'] for r in result], [[0], [1], [1, 0], [2], [2, 0]])
 
-    def test_render_missing_description_has_a_fixed_failure_label(self):
+    def test_render_pass_types_do_not_require_visible_descriptions(self):
         fixture = RenderFixture()
-        def call(method, receiver, *args):
-            if method == 'description_at':
-                return {'value': None}
+        # RenderFixture deliberately has no description_at route.
+        result = scenario.exercise_render(fixture, 'doc')
+        self.assertEqual([row['kind'] for row in result], [9, 10, 11, 12, 13])
+        def wrong_type(method, receiver, *args):
+            if method == 'parameter_get':
+                return {'value': {'kind': 'real', 'value': 10.}}
             return fixture(method, receiver, *args)
         with self.assertRaises(scenario.AcceptanceFailure) as caught:
-            scenario.render_tree(call, 'doc')
-        self.assertEqual(caught.exception.acceptance_check, 'render_pass_description')
+            scenario.render_tree(wrong_type, 'doc')
+        self.assertEqual(caught.exception.acceptance_check, 'render_pass_kind')
 
     def test_render_unrelated_pass_change_and_cycle(self):
         fixture = RenderFixture()
