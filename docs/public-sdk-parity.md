@@ -288,6 +288,25 @@ Use `MCOMMAND_SELECTPOLYTOPOINT` with polygon mode for the union of selected ver
 
 ### Authoring and inspection limits
 
+The external tag binding `set_bind_pose` invokes public
+[`CAWeightTag::SetBindPose(BaseDocument*,Bool)`](https://developers.maxon.net/docs/cpp/2027_0_0/classcinema_1_1_c_a_weight_tag.html)
+with the document inferred from the attached weight tag and one explicit
+`false` argument for SDK Undo. It requires exactly one weight tag on a static
+point object, scoped joints without tracks, and the geometry bind matrix
+already matching the mesh global matrix. Computed rest matrices must form
+valid inverse pairs, and their joint object matrices must match independently
+captured current global matrices. Joint identities, weights, geometry and the
+remaining observed scene must be preserved. A failed postcondition closes the
+owner to further edits and saves. Reacquire tag leases after binding.
+
+`alloc_object` also accepts public `Oskin`, whose public description is
+[`ocaskin.h`](https://developers.maxon.net/docs/cpp/2027_0_0/page_resource_ocaskin.html).
+The opt-in [Skin scenario](windows-live-testing.md) composes that factory,
+binding, existing joint maps, numeric tracks and native deformation-cache reads.
+It tests chain-root translation with an unweighted control; offline fixtures
+do not establish licensed deformation, bending, blending or IK. These routes
+are external-copy operations; desktop admission remains unchanged.
+
 * `parameter_get` reports SDK filename values as `{"kind":"filename","value":"textures/sky.exr"}`. Filenames retain their type in data keys and nested containers. This is a read projection. No host file is opened and no path is granted write access.
 * `camera_focus` reads native focus. For `set_camera_focus`, `set_camera_zoom` or `set_camera_aperture`, supply the observed scalar and the new positive scalar. Animated cameras are excluded. Reopen checks projection, offset, focus, zoom and aperture. Native lights also retain type, color, brightness, shadow type, temperature and outer angle where present.
 * `MCOMMAND_CONVERTSELECTION` takes point mode, selected points or `current`, and empty settings. The offline policy pins the dialog indices to 0 and 2 and disables tolerant conversion. It requires exactly the fully selected polygons and preserves the point selection. A mismatch fails the operation. The independent comparison uses the four corners of the central quad. SDK dialog semantics still need a live comparison.

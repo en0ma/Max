@@ -69,8 +69,8 @@ Add `-IncludeRigging` to the live command to create a separate 2,052-point
 mesh and two joints, stage four map pages, verify map reads against individual
 weights, preserve bind and rest data, save, and compare again in a fresh
 Commandline process. The separate result is `rigging-acceptance.json` in the
-managed run directory. This scenario is implemented and tested with protocol
-fixtures; actual licensed execution remains pending.
+managed run directory. The combined operator-reported licensed run passed this
+weight authoring scenario; it does not prove deformation.
 
 For startup delays, use `-StartupTimeout 900` (maximum 1800 seconds).
 Add `-IncludeFields` to exercise a newly prepared Plain Effector: discover
@@ -86,8 +86,8 @@ outputs and their hierarchy, not rendered pixel files.
 Each optional scenario starts from its own copy of the managed suite's saved
 scene, saves its changes, and checks them again in a fresh Commandline
 process. Receipts are `fields-acceptance.json` and
-`render-acceptance.json` in the managed run directory. All three switches
-can be combined:
+`render-acceptance.json` in the managed run directory. The three authored-state
+switches can be combined:
 
 ```powershell
 .\scripts\test-cinema4d-bundle.ps1 -Cinema4D 'C:\Program Files\Maxon Cinema 4D 2027' -Bundle C:\omni-plugin -Python .\.venv\Scripts\python.exe -RunAcceptance -ConfirmAuthorizedHost -Workspace C:\omni-work -IncludeRigging -IncludeFields -IncludeRender
@@ -100,10 +100,31 @@ orchestration tests. The field fixture expects a fresh empty FieldList.
 The render fixture expects the source has no reflection/specular folders
 that would conflict with the unique-kind insertion contract.
 
+Add `-IncludeSkin` for the new deformation scenario. Download a newly compiled
+matching artifact first; the earlier passing plugin does not contain the bind
+operation. The scenario creates a six-point mesh, a Skin deformer, a two-joint
+chain and three root-translation keys. It binds through the native SDK, saves
+authored state, and evaluates frames 0, 1 and 2 in two fresh Commandline
+processes. Native deformation-cache points and faces must match; weighted
+points move while one unweighted control point, the mesh transform and the
+authored mesh stay unchanged. Reopened rest state, maps and keys must also match.
+It uses the installed Skin defaults and does not establish independent-joint
+bending, blended weights, scale compensation or IK. This new scenario has
+offline checks only; its licensed result is pending.
+
+```powershell
+.\scripts\test-cinema4d-bundle.ps1 -Cinema4D 'C:\Program Files\Maxon Cinema 4D 2027' -Bundle C:\omni-plugin -Python .\.venv\Scripts\python.exe -RunAcceptance -ConfirmAuthorizedHost -Workspace C:\omni-work -IncludeSkin
+```
+
+Alternatively, append `--skin-acceptance` to the existing Python
+`host.cinema4d.native_mcp --acceptance` command. It can be combined with all
+three existing optional flags. The result is `skin-acceptance.json` in the
+managed run directory. These Commandline checks do not change the opened UI.
+
 The managed report is labeled `acceptance_scope: managed`; its success does
 not mean the requested optional scenarios passed. Each optional scenario now
 runs independently from the saved managed scene, even if an earlier scenario
-fails. Results are written to the three scenario JSON files and a final
+fails. Results are written to the requested scenario JSON files and a final
 `optional-acceptance.json` in the managed run directory. The final report is
 verified only if every requested scenario passes; otherwise the command exits
 with code 1 after collecting the independent results. Failed native mesh

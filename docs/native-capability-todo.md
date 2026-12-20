@@ -12,9 +12,9 @@ The latest history audit covered all 328 commits from `6d900cf` through `c066ca1
 
 | Surface | Implemented scope | Evidence still needed |
 | --- | --- | --- |
-| Native external owner | 196 canonical routes; 60 modeling policies with 68 reference cases | Licensed comparisons for the full modeling inventory, additional types and larger scenes |
+| Native external owner | 197 canonical routes; 60 modeling policies with 68 reference cases | Licensed comparisons for the full modeling inventory, additional types and larger scenes |
 | Desktop owner | 76 canonical routes; all 60 reviewed modeling policies, including four source-preserving detached conversions | `conversion-smoke` plus modeling/animation/bell runs, native Undo/Redo, playback and session revocation |
-| Rigging | Joints, bind/rest values, individual/bulk weights and limited existing constraint links | A skinned mesh with observed deformation, evaluated constraints and reviewed IK/FK setup |
+| Rigging | Joints, native current-pose binding, individual/bulk weights and a Skin deformation scenario; limited existing constraint links | Licensed Skin cache results, independent joint bending/blending/scale, evaluated constraints and reviewed IK/FK setup |
 
 Counts describe implementation, not production admission or complete creative parity.
 The earlier 36/54-signature desktop milestones below remain historical subsets.
@@ -142,6 +142,8 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 - [x] Preserve the complete plugin module and resources in Actions caches and downloadable artifacts. Record and verify every module file, catalog hash, SDK fingerprint, executable version and checked-out source revision. Tests: `tests/cinema4d/test_plugin_bundle.py`.
 - [x] Add a Windows preflight and optional managed acceptance launcher for downloaded artifacts, including configurable startup timeout. Usage: [Windows live testing](windows-live-testing.md). PowerShell syntax is checked in the Windows build workflow.
 - [x] Add optional staged joint-map acceptance with a 2,052-point mesh, two joints, four upload pages, individual weight cross-checks and fresh-process reopen comparison. Enable with `-IncludeRigging`. Protocol fixture: `tests/cinema4d/test_native_rigging_acceptance.py`.
+- [x] Bind the current static scoped joint pose through canonical `CAWeightTag::SetBindPose(BaseDocument*,Bool)` with SDK Undo disabled. Require a matching mesh bind matrix and one weight tag; verify unchanged joint identities, weights and geometry, valid computed inverse pairs, joint object matrices against independent pre-call global matrices, and unchanged remaining scene state. Fixtures: `tests/native/weight_snapshot_test.cpp`, `tests/cinema4d/test_native_skin_acceptance.py`. SDK compilation and licensed invocation remain pending.
+- [x] Add opt-in `-IncludeSkin` / `--skin-acceptance`: author six points, a Skin deformer and a two-joint chain, bind and key the root's X translation at three frames, then save authored state. Two independent fresh processes compare persisted rest/maps/keys and native deformation-cache points/faces. Weighted points must move while one unweighted control, the mesh transform and authored points stay unchanged. Offline orchestration rejects absent/unchanged/stale caches, wrong topology, whole-object movement and reopen drift. Licensed execution is pending; bending, blended weights, scale compensation and IK are separate work. Desktop admission stays at 76 routes.
 - [x] Add optional field-tree and multipass acceptance with guarded edits, preservation checks, temporary subtree/pass removal and independent fresh-process reopen comparisons. Enable with `-IncludeFields -IncludeRender`. Offline orchestration tests: `tests/cinema4d/test_native_field_render_acceptance.py`.
 - [x] Record operator-reported managed, field-tree and render-resource edits/save/reopen passes with exact native build identity. See [live evidence](managed-live-acceptance.md).
 - [x] Record the complete licensed combined managed/rigging/fields/render acceptance report at merge `3ec089e`; includes staged weight maps on 2,052 points/two joints and fresh-process reopen for each optional scenario. Exact identities, digests and operator-evidence scope: [live evidence](managed-live-acceptance.md).
@@ -162,7 +164,7 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 
 1. Run the new desktop scenarios and close the visible playback/Undo/revocation evidence gap. The previous bell build compiled successfully, but its licensed bell run has not been reported.
 2. Validate desktop conversions on the licensed installation, including entire result-subtree Undo/Redo and cleanup of uninserted results. Their source-preserving implementation is complete; this live check remains open.
-3. Establish end-to-end skin deformation: create/bind a mesh, animate a joint chain, compare evaluated vertices at several poses and repeat after fresh-process reopen. Then add reviewed constraint/IK controls and target creation.
+3. Run the new `--skin-acceptance` with a matching artifact. Its first scope is chain-root translation plus an unweighted control. Extend to independent joint rotations, blended weights and scale behavior, then add reviewed constraint/IK controls and target creation.
 4. Extend remaining command contracts and attribute remaps, animation payload/budget coverage, asset resolution and rendered-output verification as listed below.
 
 ## Remaining native contracts
@@ -173,7 +175,7 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 4. [ ] **Camera and lighting**. Extend renderer-specific custom codecs as public contracts become available.
 5. [ ] **Modeling**. Verify the [remaining command families](public-sdk-parity.md#modeling-command-review) and topology-changing attribute remaps. Spline patches preserve array sizes.
 6. [ ] **Materials and nodes**. Resolve additional graph resource values and asset repositories beyond typed identifier defaults. Verify rollback and persistence for additional graph families.
-7. [ ] **Procedural scenes and rigging**. Handle field-layer types beyond folders, `FLfield` and `FLsolid`, constraint target slot allocation and evaluated behavior, computed bind/rest authoring, weight maps beyond the aggregate snapshot budget, automatic normalization if supported by a reviewed SDK contract, and joint remapping across topology changes.
+7. [ ] **Procedural scenes and rigging**. Handle field-layer types beyond folders, `FLfield` and `FLsolid`, constraint target slot allocation and evaluated behavior, bind/rest modes beyond current static-pose binding, weight maps beyond the aggregate snapshot budget, automatic normalization if supported by a reviewed SDK contract, and joint remapping across topology changes.
 8. [ ] **Simulation**. Extend public cache and time evaluation contracts beyond hierarchy/geometry inspection and the existing rigid-body path. Keep authored state separate from evaluated snapshots.
 9. [ ] **Rendering and delivery**. Extend output edits to groups beyond reflection/specular folders and to existing passes with ownership and dependency checks. Resolve asset references to scoped document resources and verify rendered output paths.
 10. [ ] **Persistence**. Extend reopen checks to newly supported custom types and verify interrupted native saves across processes.
