@@ -20,6 +20,34 @@ class RiggingAcceptanceTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as stopped:call('first_object',doc)
         self.assertEqual(stopped.exception.native_method,'first_object')
 
+    def test_weight_tag_search_handles_storage_tags_and_rejects_ambiguous_or_cyclic_chains(self):
+        for chain, expected in (([5600, 5604, rig.TWEIGHTS], 2),
+                                ([rig.TWEIGHTS, 5600, 5604], 0),
+                                ([rig.TWEIGHTS], 0),
+                                ([5600, 5604], None),
+                                ([rig.TWEIGHTS, rig.TWEIGHTS], None)):
+            def call(method, receiver, *args):
+                if method == 'first_tag':
+                    value = 'tag0'
+                elif method == 'get_type':
+                    value = chain[int(receiver[3:])]
+                elif method == 'next_tag':
+                    i = int(receiver[3:]) + 1
+                    value = 'tag' + str(i) if i < len(chain) else None
+                else:
+                    self.fail(method)
+                return {'value': value}
+            if expected is None:
+                with self.assertRaises(rig.AcceptanceFailure) as caught:
+                    rig.weight_tag(call, 'mesh')
+                self.assertEqual(caught.exception.acceptance_check, 'rig_tag_search')
+            else:
+                self.assertEqual(rig.weight_tag(call, 'mesh'), 'tag' + str(expected))
+        def cycle(method, receiver, *args):
+            return {'value': rig.TWEIGHTS if method == 'get_type' else 'cycle'}
+        with self.assertRaisesRegex(rig.AcceptanceFailure, 'cycle'):
+            rig.weight_tag(cycle, 'mesh')
+
     def states(self):
         before = dict(geometry=list(range(12)), rest=[list(range(49))] * 2,
                       joints=['joint 0', 'joint 1'], maps=[[0.] * rig.POINTS for _ in range(2)])
@@ -68,9 +96,11 @@ class RiggingAcceptanceTests(unittest.TestCase):
         mismatch = False
         def call(method, receiver, *args):
             if method == 'first_tag':
-                result = 'tag'
+                result = 'points'
             elif method == 'next_tag':
-                result = None
+                result = {'points': 'polygons', 'polygons': 'tag', 'tag': None}[receiver]
+            elif method == 'get_type':
+                result = {'points': 5600, 'polygons': 5604, 'tag': rig.TWEIGHTS}[receiver]
             elif method == 'joint_count':
                 result = 2
             elif method == 'weight_geometry_matrix':

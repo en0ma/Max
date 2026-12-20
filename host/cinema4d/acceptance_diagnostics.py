@@ -10,6 +10,9 @@ SCENARIO_CHECKS = frozenset((
     'render_nested_insertion', 'render_lifo_removal', 'render_persistent_hierarchy',
     'scenario_build_identity', 'scenario_save', 'scenario_reopen_identity',
     'fields_reopen_state', 'render_reopen_state',
+    'rig_tag_search', 'rig_joint_count', 'rig_map_dimensions', 'rig_weight_crosscheck',
+    'rig_joint_insertion', 'rig_upload_boundary', 'rig_preserved_state',
+    'rig_build_identity', 'rig_save', 'rig_reopen_identity', 'rig_reopen_state',
 ))
 
 class AcceptanceFailure(RuntimeError):

@@ -4,24 +4,36 @@ import secrets
 from types import SimpleNamespace
 
 from host.cinema4d.native_external_acceptance import bind, find_named, value
+from host.cinema4d.acceptance_diagnostics import AcceptanceFailure
 
 POINTS = 2052
 PAGE = 2048
+TWEIGHTS = 1019365
 
 
 def weight_tag(call, mesh):
     tag = value(call, 'first_tag', mesh)
-    # The fixture allocates a fresh polygon object with only its weight tag.
-    # The native joint reader subsequently checks the actual SDK tag type.
-    if tag is None or value(call, 'next_tag', tag) is not None:
-        raise RuntimeError('rig fixture requires exactly one attached tag')
-    return tag
+    # Polygon objects also own hidden point/polygon storage tags. Walk all
+    # attached tags and select the single CAWeightTag by its native SDK type.
+    found, seen = None, set()
+    while tag is not None:
+        if tag in seen or len(seen) >= 256:
+            raise AcceptanceFailure('rig_tag_search', 'rig fixture tag traversal bounds or cycle')
+        seen.add(tag)
+        if value(call, 'get_type', tag) == TWEIGHTS:
+            if found is not None:
+                raise AcceptanceFailure('rig_tag_search', 'rig fixture has duplicate weight tags')
+            found = tag
+        tag = value(call, 'next_tag', tag)
+    if found is None:
+        raise AcceptanceFailure('rig_tag_search', 'rig fixture weight tag missing')
+    return found
 
 
 def observe(call, mesh):
     tag = weight_tag(call, mesh)
     if value(call, 'joint_count', tag) != 2:
-        raise RuntimeError('rig fixture joint count differs')
+        raise AcceptanceFailure('rig_joint_count', 'rig fixture joint count differs')
     result = dict(geometry=value(call, 'weight_geometry_matrix', tag), joints=[], rest=[], maps=[])
     for joint in range(2):
         obj = value(call, 'weight_joint', tag, joint)
@@ -29,11 +41,11 @@ def observe(call, mesh):
         result['rest'].append(value(call, 'joint_rest_state', tag, joint))
         page = value(call, 'joint_weight_map', tag, joint, 0, POINTS)
         if page['count'] != POINTS or page['offset'] != 0 or len(page['weights']) != POINTS:
-            raise RuntimeError('rig fixture map dimensions differ')
+            raise AcceptanceFailure('rig_map_dimensions', 'rig fixture map dimensions differ')
         # Cross-check the map projection with separate individual-weight calls.
         for point in (0, PAGE - 1, POINTS - 1):
             if value(call, 'joint_weight', tag, joint, point) != page['weights'][point]:
-                raise RuntimeError('rig fixture independent weight differs')
+                raise AcceptanceFailure('rig_weight_crosscheck', 'rig fixture independent weight differs')
         result['maps'].append(page['weights'])
     return result
 
@@ -54,7 +66,7 @@ def exercise(call, doc, name):
     value(call, 'insert_tag', mesh, value(call, 'alloc_tag', doc, 'Tweights'), None)
     for i, joint in enumerate(joints):
         if value(call, 'add_joint', weight_tag(call, mesh), joint) != i:
-            raise RuntimeError('rig fixture joint insertion differs')
+            raise AcceptanceFailure('rig_joint_insertion', 'rig fixture joint insertion differs')
     before = observe(call, mesh)
     expected = [.25, .75]
     tag = weight_tag(call, mesh)
@@ -69,12 +81,12 @@ def exercise(call, doc, name):
             published = value(call, 'set_joint_weight_maps', tag, request)
             final = joint == 1 and offset + count == POINTS
             if published is not final:
-                raise RuntimeError('rig fixture upload publication boundary differs')
+                raise AcceptanceFailure('rig_upload_boundary', 'rig fixture upload publication boundary differs')
     after = observe(call, mesh)
     if (after['geometry'] != before['geometry'] or after['rest'] != before['rest']
             or after['joints'] != before['joints']
             or after['maps'] != [[w] * POINTS for w in expected]):
-        raise RuntimeError('rig fixture upload changed preserved state or wrong weights')
+        raise AcceptanceFailure('rig_preserved_state', 'rig fixture upload changed preserved state or wrong weights')
     return after
 
 
@@ -86,19 +98,19 @@ def run_rigging(args, source, expected_identity, *, start=None):
     name = 'OmniBridge rig ' + secrets.token_hex(6)
     with start(local) as (worker, manifest, identity):
         if identity != expected_identity:
-            raise RuntimeError('rig fixture native build mismatch')
+            raise AcceptanceFailure('rig_build_identity', 'rig fixture native build mismatch')
         call, doc = bind(worker, manifest, identity)
         expected = exercise(call, doc, name)
         receipt = call('save_copy', doc)
         if receipt['value'] is not True:
-            raise RuntimeError('rig fixture save failed')
+            raise AcceptanceFailure('rig_save', 'rig fixture save failed')
         artifact = receipt['artifact']
         local.input = Path(artifact['path'])
     with start(local) as (worker, manifest, identity):
         if identity != expected_identity:
-            raise RuntimeError('rig fixture reopened native build mismatch')
+            raise AcceptanceFailure('rig_reopen_identity', 'rig fixture reopened native build mismatch')
         call, doc = bind(worker, manifest, identity)
         if observe(call, find_named(call, doc, name)) != expected:
-            raise RuntimeError('rig fixture fresh-process persistence differs')
+            raise AcceptanceFailure('rig_reopen_state', 'rig fixture fresh-process persistence differs')
     return dict(staged_maps_verified=True, fresh_process_reopen_verified=True,
                 points=POINTS, joints=2, scene_sha256=artifact['sha256'])

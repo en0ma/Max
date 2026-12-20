@@ -43,6 +43,19 @@ class OptionalAcceptanceTests(unittest.TestCase):
             for name in ('rigging','fields','render'):
                 self.assertEqual(json.loads((directory/(name+'-acceptance.json')).read_text()),result['scenarios'][name])
 
+    def test_reviewed_assertion_labels_keep_runtime_error_category(self):
+        from host.cinema4d.acceptance_diagnostics import AcceptanceFailure
+        with tempfile.TemporaryDirectory() as tmp:
+            def fail(*_):
+                raise AcceptanceFailure('rig_tag_search', 'private fixture detail')
+            with redirect_stdout(StringIO()):
+                result=native.optional_acceptance(SimpleNamespace(rigging_acceptance=True),
+                    {'verified':True,'scene':{'path':'scene.c4d'}}, self.identity,Path(tmp),
+                    runners={'rigging':fail})
+            self.assertEqual(result['scenarios']['rigging'],
+                {'verified':False,'error_type':'RuntimeError','acceptance_check':'rig_tag_search'})
+            self.assertNotIn('private fixture detail',(Path(tmp)/'rigging-acceptance.json').read_text())
+
     def test_proofs_required_and_exception_text_is_not_published(self):
         with tempfile.TemporaryDirectory() as tmp:
             args=SimpleNamespace(rigging_acceptance=True,fields_acceptance=True,render_acceptance=False)

@@ -246,7 +246,8 @@ def optional_acceptance(args,managed,identity,directory,*,runners=None):
             result={**result,"verified":True}
         except Exception as exc:
             result={"verified":False,"error_type":rpc.error_type(exc)}
-            from host.cinema4d.acceptance_diagnostics import GEOMETRY_STAGES,SCENARIO_CHECKS
+            from host.cinema4d.acceptance_diagnostics import AcceptanceFailure,GEOMETRY_STAGES,SCENARIO_CHECKS
+            if isinstance(exc,AcceptanceFailure):result["error_type"]="RuntimeError"
             stage=getattr(exc,"native_stage",None)
             if type(stage) is str and stage in GEOMETRY_STAGES:result["native_stage"]=stage
             check=getattr(exc,"acceptance_check",None)
