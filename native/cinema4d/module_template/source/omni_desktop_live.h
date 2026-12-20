@@ -145,9 +145,9 @@ class LiveDialog final:public GeDialog {
                 for(double value:{v.x,v.y,v.z})copied[i++]=value;
             out=copied;return Status::ok;
         }
-        const bool change=policy->action==Action::change||policy->action==Action::parameter_change||policy->action==Action::texture_change||policy->action==Action::track_change||policy->action==Action::modeling||policy->action==Action::geometry_change;
+        const bool change=changes_document(*policy,request);
         const bool insert=policy->action==Action::insert;
-        if(!change&&!insert){if(policy->action==Action::save)StopAllThreads();return owner->invoke(request,out);}
+        if(!change&&!insert){if(policy->action==Action::save||policy->action==Action::modeling)StopAllThreads();return owner->invoke(request,out);}
         StopAllThreads();
         auto* target=change?owner->desktop_element(request.receiver,policy->action==Action::modeling||policy->action==Action::geometry_change,policy->action==Action::texture_change,policy->action==Action::track_change):nullptr;
         if(change&&!target)return Status::invalid_receiver;
@@ -159,6 +159,9 @@ class LiveDialog final:public GeDialog {
                 const auto* resource=std::get_if<native_call::ResourceValue>(&value);
                 target=resource?owner->desktop_element(resource->id,false,true,true):nullptr;
                 track=resource&&resource->id>0x34000000u&&resource->id<0x38000000u;
+                // One root Undo retains the already attached subtree. Creating
+                // extra NEWOBJ entries for its existing children would duplicate
+                // ownership; StructureOwner verified the whole hierarchy first.
                 return target&&doc->AddUndo(UNDOTYPE::NEWOBJ,target);
             }
             bool end(){return doc->EndUndo();}

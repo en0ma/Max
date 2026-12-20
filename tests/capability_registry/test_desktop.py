@@ -1,6 +1,6 @@
 import unittest
 from pathlib import Path
-from capability_registry.desktop import rows,generated_header,MODELING_COMMANDS
+from capability_registry.desktop import rows,generated_header,MODELING_COMMANDS,DETACHED_COMMANDS
 from capability_registry.external import rows as external_rows
 from capability_registry.scene_catalog import contracts
 
@@ -19,11 +19,12 @@ class DesktopPolicyTests(unittest.TestCase):
         self.assertTrue({'alloc_object','insert_object','get_mg','set_pos','description_at','parameter_get','parameter_set','alloc_material','insert_material','alloc_tag','insert_tag','set_texture_material'}<=methods)
         self.assertFalse({'remove_element','evaluate','graph_connect'}&methods)
 
-    def test_modeling_subset_excludes_detached_result_ownership(self):
+    def test_conversion_policies_reuse_canonical_detached_ownership(self):
         from capability_registry.modeling_commands import COMMANDS
-        self.assertEqual(len(MODELING_COMMANDS),56)
-        self.assertEqual(set(COMMANDS)-set(MODELING_COMMANDS),{'MCOMMAND_MAKEEDITABLE','MCOMMAND_CURRENTSTATETOOBJECT','MCOMMAND_JOIN','MCOMMAND_SPLIT'})
-        self.assertTrue(all(row['post']!='detached_polygon' for row in MODELING_COMMANDS.values()))
+        self.assertEqual(MODELING_COMMANDS,COMMANDS)
+        self.assertEqual(set(DETACHED_COMMANDS),{'MCOMMAND_MAKEEDITABLE','MCOMMAND_CURRENTSTATETOOBJECT','MCOMMAND_JOIN','MCOMMAND_SPLIT'})
+        self.assertTrue(all(COMMANDS[name]['post']=='detached_polygon' for name in DETACHED_COMMANDS))
+        self.assertEqual(len(MODELING_COMMANDS),60)
 
     def test_checked_in_native_policy_matches_registry(self):
         path=Path(__file__).resolve().parents[2]/'native/cinema4d/module_template/source/omni_generated_desktop.h'

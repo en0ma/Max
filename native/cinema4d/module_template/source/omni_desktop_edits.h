@@ -49,6 +49,15 @@ inline bool edit_arguments(const Policy& policy,const typed_wire::Request& reque
     }
     return true;
 }
+// Conversions author detached resources on scratch documents. The attached
+// source is independently verified unchanged; insertion owns the NEWOBJ Undo.
+inline bool changes_document(const Policy& policy,const typed_wire::Request& request){
+    if(policy.action==Action::modeling)
+        return !native_call::valid_arg<native_call::TextValue>(request.arguments[0])||
+            !detached_modeling_command(std::get<native_call::TextValue>(request.arguments[0]).value);
+    return policy.action==Action::change||policy.action==Action::parameter_change||
+        policy.action==Action::texture_change||policy.action==Action::track_change||policy.action==Action::geometry_change;
+}
 // NEWOBJ Undo entries must follow verified insertion; CHANGE must precede
 // invocation. Every successful StartUndo is paired, including failure paths.
 template<class Undo,class Invoke>

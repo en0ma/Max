@@ -3,8 +3,10 @@ from capability_registry.external import rows as external_rows
 from capability_registry.scene_catalog import contracts
 from capability_registry.modeling_commands import COMMANDS
 
-# The detached conversion family needs a separate multi-resource Undo policy.
-MODELING_COMMANDS={name:row for name,row in COMMANDS.items() if row["post"]!="detached_polygon"}
+# Conversion commands execute on scratch copies and return one owned root.
+# Only its verified insertion publishes a document Undo entry.
+MODELING_COMMANDS=dict(COMMANDS)
+DETACHED_COMMANDS=tuple(name for name,row in COMMANDS.items() if row["post"]=="detached_polygon")
 GEOMETRY_WRITES=frozenset({"mesh_point_write","mesh_uv_write","mesh_normal_write","mesh_weight_write",
     "mesh_project_uv","mesh_create_ngon","mesh_weld_points","spline_segment_write","spline_tangent_write"})
 
@@ -25,7 +27,7 @@ PARAMETERS={"description_at":"describe","parameter_get":"parameter_read","parame
             "track_set_key":"track_change","track_move_key":"track_change","track_delete_key":"track_change",
             "modeling_command":"modeling","first_track":"track_root","save_copy":"save",
             **{name:"geometry_change" for name in GEOMETRY_WRITES}}
-OBJECT_TYPES=("Onull","Ocube","Osphere","Ocamera","Olight","Ocylinder","Otorus")
+OBJECT_TYPES=("Onull","Ocube","Osphere","Ocamera","Olight","Ocylinder","Otorus","Osds")
 
 def rows():
     selected=[]
@@ -52,6 +54,8 @@ def generated_header():
     lines.extend('    {"'+row['id']+'",Action::'+row['desktop_action']+'},' for row in rows())
     lines.extend(['};','inline bool modeling_command(std::string_view name) {',
         '    return '+' || '.join('name=="'+name+'"' for name in MODELING_COMMANDS)+';','}',
+        'inline bool detached_modeling_command(std::string_view name) {',
+        '    return '+' || '.join('name=="'+name+'"' for name in DETACHED_COMMANDS)+';','}',
         'inline const Policy* find(std::string_view id) {',
         '    for(const auto& p:policies) {if(p.id==id)return &p;} return nullptr;','}',
         'inline bool object_type(std::string_view name) {',

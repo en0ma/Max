@@ -152,7 +152,7 @@ class DesktopBindings(ExternalSession):
                 item["input_schema"]={**item["input_schema"],"properties":{
                     **item["input_schema"]["properties"],"arguments":{"type":"array",
                     "prefixItems":[{"type":"string","enum":list(OBJECT_TYPES)}],"minItems":1,"maxItems":1,"items":False}}}
-                item["execution_constraint"]="Desktop allocation accepts reviewed Onull, Ocube, Osphere, Ocamera, Olight, Ocylinder and Otorus primitives; insert or free before another edit."
+                item["execution_constraint"]="Desktop allocation accepts reviewed Onull, Ocube, Osphere, Ocamera, Olight, Ocylinder/Otorus primitives and Osds generators; insert or free before another edit."
             if row["method"] in ("alloc_material","alloc_tag"):
                 symbol="Mmaterial" if row["method"]=="alloc_material" else "Ttexture"
                 item["input_schema"]={**item["input_schema"],"properties":{
@@ -174,7 +174,7 @@ class DesktopBindings(ExternalSession):
                 props["arguments"]={**arguments,"prefixItems":prefix}
                 item["input_schema"]={**item["input_schema"],"properties":props}
                 item["native_command_policies"]=MODELING_COMMANDS
-                item["execution_constraint"]=item.get("execution_constraint","")+" Desktop admits only in-place commands; detached conversions are excluded. Native Undo includes object substructures."
+                item["execution_constraint"]=item.get("execution_constraint","")+" Desktop conversions preserve the source and return an owned detached root. Insert or free it before another edit. Insertion records one native root/subtree Undo; in-place writes record full object/substructure Undo."
             if row["method"] in GEOMETRY_WRITES:
                 item["input_schema"]={**item["input_schema"],"properties":{**item["input_schema"]["properties"],
                     "receiver_id":{"type":"string","pattern":"^"+self.namespace+r":e[1-9][0-9]{0,3}$"}}}
@@ -211,7 +211,7 @@ class DesktopBindings(ExternalSession):
         if (method=="alloc_material" and values[0]!="Mmaterial") or (method=="alloc_tag" and values[0] not in ("Ttexture","Tphong")):
             raise ValueError("unsupported desktop allocation type")
         if method in ("modeling_command","modeling_description") and values[0] not in MODELING_COMMANDS:
-            raise ValueError("desktop modeling requires an in-place command")
+            raise ValueError("desktop modeling requires a reviewed command")
         if method in GEOMETRY_WRITES and not re.fullmatch(self.namespace+r":e[1-9][0-9]{0,3}",args["receiver_id"]):
             raise ValueError("desktop geometry write requires an attached object")
         if method in ("track_move_key","track_delete_key"):
@@ -294,10 +294,11 @@ async def smoke(args):
             description=await client.call_tool("describe_capability",{"capability_id":rows["first_object"]["id"]})
             if description.isError:raise RuntimeError("desktop MCP description")
             document=description.structuredContent["input_schema"]["properties"]["receiver_id"]["const"]
-            if getattr(args,"command",None) in ("bell-smoke","modeling-smoke","animation-smoke"):
+            if getattr(args,"command",None) in ("bell-smoke","modeling-smoke","animation-smoke","conversion-smoke"):
                 if args.command=="bell-smoke":from host.cinema4d.desktop_bell import exercise
                 elif args.command=="modeling-smoke":from host.cinema4d.desktop_modeling import exercise
-                else:from host.cinema4d.desktop_animation import exercise
+                elif args.command=="animation-smoke":from host.cinema4d.desktop_animation import exercise
+                else:from host.cinema4d.desktop_conversion import exercise
                 report=await exercise(call,document)
                 saved=await client.call_tool("invoke_capability",{"capability_id":rows["save_copy"]["id"],
                     "arguments":{"receiver_id":document,"arguments":[]}})
@@ -359,7 +360,7 @@ def main():
     lifecycle=commands.add_parser("lifecycle-check")
     lifecycle.add_argument("--session",type=Path,required=True)
     lifecycle.add_argument("--timeout",type=int,default=60)
-    for name in ("serve","smoke","authoring-smoke","bell-smoke","modeling-smoke","animation-smoke"):
+    for name in ("serve","smoke","authoring-smoke","bell-smoke","modeling-smoke","animation-smoke","conversion-smoke"):
         sub=commands.add_parser(name)
         sub.add_argument("--session",type=Path,required=True)
         sub.add_argument("--bundle",type=Path,required=True)
@@ -372,7 +373,7 @@ def main():
     elif args.command=="lifecycle-check":
         print(json.dumps({"stage":"waiting_for_session_close"}),flush=True)
         print(json.dumps(lifecycle_check(args.session,args.timeout)))
-    elif args.command in ("smoke","authoring-smoke","bell-smoke","modeling-smoke","animation-smoke"):print(json.dumps(asyncio.run(smoke(args))))
+    elif args.command in ("smoke","authoring-smoke","bell-smoke","modeling-smoke","animation-smoke","conversion-smoke"):print(json.dumps(asyncio.run(smoke(args))))
     else:
         from mcp.server.fastmcp import FastMCP
         from host.cinema4d.scene_mcp import register

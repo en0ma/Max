@@ -269,7 +269,7 @@ class Fixture:
 
     def run(self):
         try:
-            deadline=time.monotonic()+30;sequence=1;claimed=False
+            deadline=time.monotonic()+getattr(self,"owner_timeout",30);sequence=1;claimed=False
             while not self.stop.is_set() and time.monotonic()<deadline:
                 if (self.directory/'desktop.stop').exists():
                     assert (self.directory/'desktop.stop').read_bytes()==self.grant
@@ -344,16 +344,18 @@ class DesktopTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             worker=desktop.DesktopWorker(desktop.prepare(tmp));bindings=desktop.DesktopBindings(worker)
             methods={row['method']:row for row in bindings.rows.values()};doc=worker.namespace+':document';node=worker.namespace+':e1'
-            for command in ('MCOMMAND_JOIN','MCOMMAND_SPLIT','MCOMMAND_CURRENTSTATETOOBJECT','MCOMMAND_MAKEEDITABLE'):
+            for command in ('MCOMMAND_UNKNOWN',):
                 for method,args in (('modeling_description',[command]),('modeling_command',[command,'all',[],{}])):
                     with self.assertRaises(ValueError):bindings.prepare(methods[method]['id'],{'receiver_id':doc if method=='modeling_description' else node,'arguments':args})
+            for command,mode,args in (('MCOMMAND_JOIN','polygon',{}),('MCOMMAND_SPLIT','all',{'MDATA_SPLIT_KEEPPOLYGONS':True})):
+                with self.assertRaises(ValueError):bindings.prepare(methods['modeling_command']['id'],{'receiver_id':node,'arguments':[command,mode,[],args]})
             for receiver in (worker.namespace+':t536870913',doc):
                 with self.assertRaises(ValueError):bindings.prepare(methods['mesh_uv_write']['id'],{'receiver_id':receiver,'arguments':[0,[0.]*12]})
             key={'time':{'numerator':0,'denominator':1},'kind':'int32','value':1}
             with self.assertRaises(ValueError):bindings.prepare(methods['track_delete_key']['id'],{'receiver_id':worker.namespace+':a872415233','arguments':[key]})
             policies=methods['modeling_command']['native_command_policies']
             self.assertEqual(set(policies),set(desktop.MODELING_COMMANDS))
-            self.assertNotIn('MCOMMAND_JOIN',methods['modeling_command']['input_schema']['properties']['arguments']['prefixItems'][0]['enum'])
+            self.assertIn('MCOMMAND_JOIN',methods['modeling_command']['input_schema']['properties']['arguments']['prefixItems'][0]['enum'])
             self.assertFalse(list(worker.directory.glob('*.request')))
 
     def test_terminal_copy_requires_native_success_and_a_regular_artifact(self):
