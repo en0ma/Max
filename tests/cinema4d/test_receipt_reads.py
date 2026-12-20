@@ -58,12 +58,17 @@ class ReceiptReadTests(unittest.TestCase):
 
     def test_startup_and_desktop_read_waits_recover_after_a_sharing_error(self):
         with tempfile.TemporaryDirectory() as tmp:
-            directory=desktop_mcp.prepare(tmp)
+            # Reproduce distinct spellings of the same physical path on all
+            # platforms; Windows may similarly resolve an 8.3 temp path.
+            (Path(tmp)/'nested').mkdir()
+            directory=desktop_mcp.prepare(Path(tmp)/'nested'/'..')
             native=native_mcp.NativeProcess(directory,Process(),timeout=1)
             desktop=desktop_mcp.DesktopWorker(directory,timeout=1)
-            target=directory/'ready';target.write_bytes(('OBN1 '+native.nonce+' 2027101 0').encode())
+            payload=('OBN1 '+native.nonce+' 2027101 0').encode()
+            (directory/'ready').write_bytes(payload)
             original=Path.open
             for worker in (native,desktop):
+                target=worker.directory/'ready'
                 attempts=[]
                 def open_file(path,*args,**kwargs):
                     if path==target and args==('rb',):
@@ -71,7 +76,7 @@ class ReceiptReadTests(unittest.TestCase):
                         if len(attempts)==1:raise denied(32)
                     return original(path,*args,**kwargs)
                 with patch.object(receipt_reads,'WINDOWS',True),patch.object(Path,'open',new=open_file):
-                    self.assertEqual(worker.wait('ready',128),target.read_bytes())
+                    self.assertEqual(worker.wait('ready',128),payload)
                 self.assertEqual(len(attempts),2)
 
     def test_retry_still_checks_bounds_process_liveness_and_deadline(self):
