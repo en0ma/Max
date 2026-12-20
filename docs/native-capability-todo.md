@@ -132,8 +132,8 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 - [x] Add a Windows preflight and optional managed acceptance launcher for downloaded artifacts, including configurable startup timeout. Usage: [Windows live testing](windows-live-testing.md). PowerShell syntax is checked in the Windows build workflow.
 - [x] Add optional staged joint-map acceptance with a 2,052-point mesh, two joints, four upload pages, individual weight cross-checks and fresh-process reopen comparison. Enable with `-IncludeRigging`. Protocol fixture: `tests/cinema4d/test_native_rigging_acceptance.py`.
 - [x] Add optional field-tree and multipass acceptance with guarded edits, preservation checks, temporary subtree/pass removal and independent fresh-process reopen comparisons. Enable with `-IncludeFields -IncludeRender`. Offline orchestration tests: `tests/cinema4d/test_native_field_render_acceptance.py`.
-- [x] Record operator-reported managed and field-tree edits/save/reopen passes with exact native build identity. See [live evidence](managed-live-acceptance.md).
-- [ ] Complete licensed rigging and render-resource acceptance; the latest independent group reports both failures. Field sampling and rendered pixel/output-file verification still require additional scenarios; offline tooling checks do not establish live behavior.
+- [x] Record operator-reported managed, field-tree and render-resource edits/save/reopen passes with exact native build identity. See [live evidence](managed-live-acceptance.md).
+- [ ] Complete licensed rigging acceptance; the latest report reaches `set_joint_weight_maps` and returns status 4. Field sampling and rendered pixel/output-file verification still require additional scenarios; offline tooling checks do not establish live behavior.
 
 ## Open work in priority order
 

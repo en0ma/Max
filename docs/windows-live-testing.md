@@ -1,6 +1,6 @@
 # Live Cinema 4D tests with an Actions build
 
-The [recorded managed live baseline](managed-live-acceptance.md) completed all 182 requests on Cinema 4D 2027.1.1. The fields scenario also has operator-reported edit/save/reopen passes. Rigging and render-resource acceptance remain open; see the latest report in that evidence file.
+The [recorded managed live baseline](managed-live-acceptance.md) completed all 182 requests on Cinema 4D 2027.1.1. The fields and render-resource scenarios also have operator-reported edit/save/reopen passes. Rigging acceptance remains open; see the latest report in that evidence file.
 
 For changes in an already opened desktop window, use the separate
 [desktop live-session instructions](desktop-live-testing.md). The commands
@@ -94,7 +94,8 @@ can be combined:
 ```
 
 The fields scenario has operator-reported licensed edit/save/reopen passes.
-Render-resource acceptance remains pending. Both scenarios have offline
+The render-resource scenario now also has an operator-reported licensed pass.
+Both scenarios have offline
 orchestration tests. The field fixture expects a fresh empty FieldList.
 The render fixture expects the source has no reflection/specular folders
 that would conflict with the unique-kind insertion contract.
@@ -173,3 +174,13 @@ The rigging fixture finds its single native `Tweights` tag by type while
 walking a bounded attached-tag chain, including the internal geometry storage
 tags. Missing, duplicate or cyclic tags fail with `rig_tag_search`. All rigging
 fixture assertions now carry a fixed `acceptance_check` label.
+
+Bulk weight-map writes verify each authored value within one native UInt16
+weight bin (`1/65535`) plus Float32 projection epsilon. This allowance applies
+only to the authored map values: exact observed prior values, normalized
+inputs, joint identities, bind/rest state and geometry checks are retained.
+The rigging receipt includes `weight_precision`, `weight_quantum` and
+`max_weight_error`. Fresh-process reopen compares the actual published values
+exactly. A status-4 weight failure now includes a fixed `native_stage` label
+when available (for example, `weight_set_map` or `weight_map_readback`); no SDK
+write is retried automatically.

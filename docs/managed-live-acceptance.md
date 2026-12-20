@@ -53,8 +53,8 @@ Cinema 4D feature parity.
   `--rigging-acceptance`.
 - The fields scenario now has an operator-reported pass below; broader field
   types and evaluation scenarios retain separate evidence requirements.
-- Reflection/specular multipass resource authoring and persisted state:
-  `--render-acceptance`. This is separate from rendered-pixel verification.
+- Reflection/specular multipass authoring now has an operator-reported
+  edit/save/reopen pass below. Rendered-pixel verification remains separate.
 - The desktop attach smoke, viewport updates, manual Undo and document
   close/switch invalidation.
 - Other external-document, modeling, graph, simulation and discovery scenarios
@@ -157,3 +157,46 @@ References: [Maxon RenderData manual](https://developers.maxon.net/docs/cpp/2026
 and [Maxon tag types/icons](https://developers.maxon.net/docs/py/2024_0_0/modules/c4d.bitmaps/RESOURCEIMAGE.html).
 The terminal evidence remains operator-supplied; scenes/receipts have not been
 independently retrieved.
+
+## Managed, fields and render pass on merge 640f3e4
+
+The operator checked out `640f3e4eb0ee46f5e32e72e58972a3ad327a63cf`,
+the merge of head `b227cc39191e88a9f66c8e9e2cd214a0ab85689c`, and
+reported a complete combined command. Managed acceptance again passed all
+182 requests and closed its session. Both fields and render-resource scenarios
+passed edits and fresh-process reopen. The SDK, build `2027101` and managed
+contract hashes match the first report.
+
+| Evidence | Reported value |
+| --- | --- |
+| Loaded binary SHA-256 | `415a53b93482fd02e819fbe50efa4d71fdb486542961c841d9bc9e0179859ede` |
+| Managed scene SHA-256 | `1d08404f6db43f64ff7235952b5128ef8988850fd57209215af39ef72f2a2acb` |
+| Managed run | `omni-0dccac1d378a67e251877f1fa696b429` |
+| Fields scene SHA-256 | `ed97a3574452b030c1009ff726643a5f29efa8713a7cecfb42d42c69b4782c82` |
+| Render-resource scene SHA-256 | `970b23eb42ff6f7524d6d7f095670320f1823c30bf268b7ad1362e9feb34e117` |
+| Rigging | `set_joint_weight_maps`, native status 4 |
+| Combined optional group | `verified: false` |
+
+This establishes the render fixture's temporary reflection folder/layer
+insertion and removal, unrelated-output preservation, retained reflection and
+specular folder/layer pairs, and persisted native readback for this identity.
+It does not establish rendered-pixel correctness. The evidence is still the
+operator-supplied terminal report, not independently retrieved scene files.
+
+Rigging progressed beyond mesh setup, joint creation and initial weight reads
+to bulk-map publication. Status 4 does not distinguish a rejected SDK setter
+from failed native readback. Review found exact Float32 equality for authored
+weights despite the backend's documented UInt16 storage. The follow-up admits
+only one weight bin (`1/65535`) plus one Float32 epsilon for bulk authored-map
+readback; identities, geometry and bind/rest metadata remain exact. Exact
+observed priors and authored normalization checks remain intact. Save/reopen
+still compares the actual published native state exactly.
+
+The acceptance fixture independently cross-checks Float64 individual reads
+through the same Float32 projection as bulk maps, checks authored map errors
+within that bound, and reports maximum observed error. Fixed native failure
+labels distinguish setter, membership, point-count, snapshot, preserved-state
+and map-value checks. These are tested offline; licensed rigging verification
+remains pending a new matched build and rerun.
+
+[Maxon SDK specialist explanation of UInt16 weight storage](https://developers.maxon.net/forum/topic/16437/using-setweightmap-multiple-times-can-lead-to-inexplicable-changes-in-weight-values/7).
