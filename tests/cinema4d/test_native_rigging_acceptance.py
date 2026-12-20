@@ -9,6 +9,17 @@ from host.cinema4d import native_rigging_acceptance as rig
 
 
 class RiggingAcceptanceTests(unittest.TestCase):
+    def test_native_call_failure_preserves_only_its_reviewed_method_label(self):
+        from threading import RLock
+        from host.cinema4d.native_external_acceptance import bind
+        worker=SimpleNamespace(namespace='a'*32,nonce='a'*32,sequence=0,lock=RLock(),
+            execute=lambda *_:None,close=lambda:None)
+        def fail(*_):raise RuntimeError('native typed call rejected: 4')
+        worker.exchange_contextual=fail
+        call,doc=bind(worker,None,('a'*64,'fixture','b'*64))
+        with self.assertRaises(RuntimeError) as stopped:call('first_object',doc)
+        self.assertEqual(stopped.exception.native_method,'first_object')
+
     def states(self):
         before = dict(geometry=list(range(12)), rest=[list(range(49))] * 2,
                       joints=['joint 0', 'joint 1'], maps=[[0.] * rig.POINTS for _ in range(2)])

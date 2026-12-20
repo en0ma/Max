@@ -237,13 +237,16 @@ def optional_acceptance(args,managed,identity,directory,*,runners=None):
             result={**result,"verified":True}
         except Exception as exc:
             result={"verified":False,"error_type":rpc.error_type(exc)}
+            from capability_registry.external import rows as external_rows
+            method=getattr(exc,"native_method",None)
+            if type(method) is str and method in {r["method"] for r in external_rows()}:result["native_method"]=method
             # Export only the native wire's fixed rejection status, never an
             # arbitrary exception message or private SDK diagnostics.
             rejected=re.fullmatch(r"native typed call rejected: ([1-4])",str(exc))
             if rejected:result["native_status"]=int(rejected[1])
             detail=getattr(exc,"native_transfer",None)
             if (type(detail) is dict and set(detail)=={"method","page","pages","sequence"} and
-                    detail["method"] in ("alloc_polygon","resize_polygon") and
+                    type(detail["method"]) is str and detail["method"] in ("alloc_polygon","resize_polygon") and
                     all(type(detail[k]) is int for k in ("page","pages","sequence")) and
                     1<=detail["page"]<=detail["pages"]<rpc.SCENE_MAX and 1<=detail["sequence"]<rpc.SCENE_MAX):
                 result["native_transfer"]=detail

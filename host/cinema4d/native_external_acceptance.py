@@ -19,10 +19,14 @@ def bind(worker,manifest,identity):
              enabled_opcodes=[],discovery=discovery)
     ids={r["method"]:r["id"] for r in discovery.rows.values()}
     def call(method,receiver,*args):
-        result=tools.functions["invoke_capability"](ids[method],{"receiver_id":receiver,"arguments":list(args)})
-        if result.isError or result.structuredContent.get("capability_id")!=ids[method]:
-            raise RuntimeError("external licensed invocation failed")
-        return result.structuredContent["result"]
+        try:
+            result=tools.functions["invoke_capability"](ids[method],{"receiver_id":receiver,"arguments":list(args)})
+            if result.isError or result.structuredContent.get("capability_id")!=ids[method]:
+                raise RuntimeError("external licensed invocation failed")
+            return result.structuredContent["result"]
+        except Exception as exc:
+            if method in ids:exc.native_method=method
+            raise
     return call,worker.namespace+":document"
 
 def value(call,method,receiver,*args):
