@@ -6,6 +6,7 @@ GEOMETRY_STAGES = frozenset((
     'mesh_snapshot_geometry', 'mesh_snapshot_tags', 'mesh_snapshot_topology',
 ))
 WEIGHT_STAGES = frozenset((
+    'weight_bind_call', 'weight_bind_readback', 'weight_bind_scene',
     'weight_set_map', 'weight_scope_readback', 'weight_point_count',
     'weight_snapshot_readback', 'weight_preserved_state', 'weight_map_readback',
 ))
@@ -17,6 +18,7 @@ SCENARIO_CHECKS = frozenset((
     'fields_reopen_state', 'render_reopen_state',
     'rig_tag_search', 'rig_joint_count', 'rig_map_dimensions', 'rig_weight_crosscheck',
     'rig_joint_insertion', 'rig_upload_boundary', 'rig_preserved_state',
+    'skin_setup', 'skin_authored_state', 'skin_deformation', 'skin_reopen_state',
     'rig_build_identity', 'rig_save', 'rig_reopen_identity', 'rig_reopen_state',
 ))
 

@@ -9,6 +9,7 @@ param(
     [ValidateRange(1,1800)][int]$StartupTimeout = 600,
     [switch]$RunAcceptance,
     [switch]$IncludeRigging,
+    [switch]$IncludeSkin,
     [switch]$IncludeFields,
     [switch]$IncludeRender,
     [switch]$ConfirmAuthorizedHost
@@ -18,6 +19,7 @@ if ($RunAcceptance -and -not $ConfirmAuthorizedHost) {
     throw 'Use -ConfirmAuthorizedHost for an already authorized local Commandline installation.'
 }
 if ($RunAcceptance -and -not $Workspace) { throw 'Supply a dedicated -Workspace for acceptance outputs.' }
+if ($IncludeSkin -and -not $RunAcceptance) { throw '-IncludeSkin requires -RunAcceptance.' }
 if ($IncludeRigging -and -not $RunAcceptance) { throw '-IncludeRigging requires -RunAcceptance.' }
 if (($IncludeFields -or $IncludeRender) -and -not $RunAcceptance) { throw '-IncludeFields and -IncludeRender require -RunAcceptance.' }
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
@@ -51,6 +53,7 @@ try {
     if ($work -match '[^\x00-\x7F]') { throw 'Resolved workspace must use ASCII characters.' }
     $extra = @()
     if ($IncludeRigging) { $extra += '--rigging-acceptance' }
+    if ($IncludeSkin) { $extra += '--skin-acceptance' }
     if ($IncludeFields) { $extra += '--fields-acceptance' }
     if ($IncludeRender) { $extra += '--render-acceptance' }
     & $Python -m host.cinema4d.native_mcp --commandline $exe --module (Join-Path $bundleRoot 'module') --catalog (Join-Path $bundleRoot 'scene-catalog.json') --archive $archive --workspace $work --startup-timeout $StartupTimeout --confirm-authorized-host --acceptance @extra

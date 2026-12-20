@@ -90,6 +90,17 @@ class OptionalAcceptanceTests(unittest.TestCase):
             self.assertNotIn('private SDK',(Path(tmp)/'fields-acceptance.json').read_text())
             self.assertFalse((Path(tmp)/'render-acceptance.json').exists())
 
+    def test_skin_requires_deformation_and_reopen_proofs(self):
+        for complete,reopened in ((True,True),(False,True),(True,False)):
+            with tempfile.TemporaryDirectory() as tmp:
+                runner=lambda *_:dict(deformation_verified=complete,fresh_process_reopen_verified=reopened,scene_sha256='a'*64)
+                with redirect_stdout(StringIO()):
+                    result=native.optional_acceptance(SimpleNamespace(skin_acceptance=True),
+                        {'verified':True,'scene':{'path':'source.c4d'}},self.identity,Path(tmp),runners={'skin':runner})
+                self.assertEqual(result['verified'],complete and reopened)
+                self.assertEqual(result['requested'],['skin'])
+                self.assertEqual(json.loads((Path(tmp)/'skin-acceptance.json').read_text()),result['scenarios']['skin'])
+
     def test_no_requested_scenarios_and_unverified_managed_source(self):
         self.assertIsNone(native.optional_acceptance(SimpleNamespace(),{},self.identity,Path('.'),runners={}))
         with self.assertRaises(ValueError):

@@ -223,22 +223,23 @@ def launch(args):
             worker.close()
 
 def optional_acceptance(args,managed,identity,directory,*,runners=None):
-    requested=[name for name in ("rigging","fields","render") if getattr(args,name+"_acceptance",False)]
+    requested=[name for name in ("rigging","fields","render","skin") if getattr(args,name+"_acceptance",False)]
     if not requested:return None
     if not managed.get("verified") or not managed.get("scene"):raise ValueError("optional scenarios require a verified managed scene")
     if runners is None:
         from host.cinema4d.native_rigging_acceptance import run_rigging
+        from host.cinema4d.native_skin_acceptance import run_skin
         from host.cinema4d.native_field_render_acceptance import run_scenario
         runners={"rigging":run_rigging,
                  "fields":lambda a,s,i:run_scenario(a,s,i,"fields"),
-                 "render":lambda a,s,i:run_scenario(a,s,i,"render")}
+                 "render":lambda a,s,i:run_scenario(a,s,i,"render"),"skin":run_skin}
     source=Path(managed["scene"]["path"])
     results={}
     for name in requested:
         print(json.dumps({"scenario":name,"stage":"starting"}),flush=True)
         try:
             result=runners[name](args,source,identity)
-            proof="staged_maps_verified" if name=="rigging" else "edits_verified"
+            proof={"rigging":"staged_maps_verified","skin":"deformation_verified"}.get(name,"edits_verified")
             if (type(result) is not dict or result.get(proof) is not True or
                     result.get("fresh_process_reopen_verified") is not True or result.get("verified",True) is not True or
                     type(result.get("scene_sha256")) is not str or not re.fullmatch(r"[0-9a-f]{64}",result["scene_sha256"])):
@@ -294,7 +295,9 @@ def main():
     parser.add_argument("--rigging-acceptance",action="store_true",help="After managed acceptance, verify staged joint maps and fresh-process reopen")
     parser.add_argument("--fields-acceptance",action="store_true",help="Verify native field-tree edits and fresh-process reopen")
     parser.add_argument("--render-acceptance",action="store_true",help="Verify nested multipass edits and fresh-process reopen")
+    parser.add_argument("--skin-acceptance",action="store_true",help="Verify native bind pose and Skin cache deformation across fresh processes")
     args=parser.parse_args()
+    if args.skin_acceptance and not args.acceptance:parser.error("skin acceptance requires --acceptance")
     if args.rigging_acceptance and not args.acceptance:parser.error("rigging acceptance requires --acceptance")
     if (args.fields_acceptance or args.render_acceptance) and not args.acceptance:parser.error("field/render acceptance requires --acceptance")
     if args.acceptance and (args.resume or args.input):parser.error("fresh scene required for acceptance")
