@@ -26,16 +26,17 @@ struct VariableTag {
 using BaseTag=VariableTag;
 struct BaseObject {
     Int32 type=Opolygon;
+    BaseObject *child=nullptr,*next=nullptr,*up=nullptr,*pred=nullptr;
     VariableTag* tag=nullptr;
     BaseDocument* doc=nullptr;
     double geometry=1.;
     Int32 GetType()const{return type;}
     std::string GetName()const{return "mesh";}
     BaseDocument* GetDocument()const{return doc;}
-    BaseObject* GetDown()const{return nullptr;}
-    BaseObject* GetNext()const{return nullptr;}
-    BaseObject* GetUp()const{return nullptr;}
-    BaseObject* GetPred()const{return nullptr;}
+    BaseObject* GetDown()const{return child;}
+    BaseObject* GetNext()const{return next;}
+    BaseObject* GetUp()const{return up;}
+    BaseObject* GetPred()const{return pred;}
     VariableTag* GetFirstTag()const{return tag;}
     const void* GetFirstCTrack()const{return nullptr;}
     const void* GetFirstShader()const{return nullptr;}
@@ -95,5 +96,15 @@ int main(){
     spline.tag=&spline_points;spline_points.next=&segments;segments.next=&tangents;
     DetachedGeometry spline_proof;assert(spline_proof.capture(&spline));
     tangents.count=3;assert(!spline_proof.matches(&spline));
+
+    BaseObject root;root.type=Onull;PolygonObject first,last;
+    root.child=&first;first.up=&root;first.next=&last;last.up=&root;last.pred=&first;
+    DetachedGeometry hierarchy;assert(hierarchy.capture(&root)&&hierarchy.size()==3);
+    root.doc=first.doc=last.doc=&document;assert(hierarchy.matches(&root));
+    last.geometry+=1;assert(!hierarchy.matches(&root));last.geometry-=1;
+    last.pred=nullptr;assert(!hierarchy.matches(&root));last.pred=&first;
+    first.next=&first;assert(!hierarchy.matches(&root));first.next=&last;
+    last.up=nullptr;assert(!hierarchy.matches(&root));last.up=&root;
+    assert(hierarchy.matches(&root));
 
 }

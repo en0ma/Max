@@ -1,5 +1,6 @@
 #pragma once
 #include "omni_merge_attributes.h"
+#include "omni_conversion_source.h"
 #if __has_include("description/oinstance.h")
 #include "description/oinstance.h"
 #else
@@ -32,28 +33,6 @@ inline bool primitive_source(Int32 type){
         case Oplatonic:case Ooiltank:case Osinglepoly:return true;
         default:return false;
     }
-}
-inline bool convertible_tags(BaseObject* source,bool animation=false){
-    std::size_t seen=0;
-    for(auto* tag=source->GetFirstTag();tag;tag=tag->GetNext()){
-        if(++seen>16||(tag->GetType()!=Tphong&&!(source->GetType()==Opolygon&&(tag->GetType()==Tuvw||tag->GetType()==Tnormal||tag->GetType()==Tvertexmap)))||
-           tag->GetFirstCTrack()||tag->GetFirstShader())return false;
-    }
-    return (animation||!source->GetFirstCTrack())&&!source->GetFirstShader();
-}
-inline bool join_source(BaseObject* source,Int32& points,Int32& faces){
-    points=0;faces=0;
-    if(!source||source->GetType()!=Onull||source->GetFirstTag()||source->GetFirstCTrack()||source->GetFirstShader())return false;
-    std::size_t count=0;
-    for(auto* child=source->GetDown();child;child=child->GetNext()){
-        if(++count>16||child->GetType()!=Opolygon||!convertible_tags(child)||child->GetDown())return false;
-        auto* mesh=static_cast<PolygonObject*>(child);
-        const auto p=mesh->GetPointCount();
-        const auto f=mesh->GetPolygonCount();
-        if(mesh->GetNgonCount()||p<3||f<1||!mesh_topology::fits(p,f)||!mesh_topology::fits(points+p,faces+f))return false;
-        points+=p;faces+=f;
-    }
-    return count>=2;
 }
 // Verify Split against the selected source faces by their actual ordered
 // corner positions, independent of native point numbering and face order.
