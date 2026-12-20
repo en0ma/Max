@@ -27,8 +27,8 @@ contains this desktop implementation as well. Keep that bundle and its matching
 `3ec089e` source checkout. If it is already extracted at `C:\omni-plugin`, add
 `C:\omni-plugin\module` in Preferences and use `--bundle C:\omni-plugin`
 in the commands below. No new download or headless rerun is needed for these
-documentation updates. Desktop viewport, Undo and lifetime behavior still need
-their own live verification.
+documentation updates. The [desktop smoke now has a successful report and inspected native receipts](desktop-live-acceptance.md).
+Viewport painting, Undo and lifetime interactions still need their own live verification.
 
 ## Prepare and select a desktop session
 
@@ -112,6 +112,13 @@ the inactivity deadline is the fallback.
 
 The native transport has compiled fixture coverage, and the desktop Python
 bridge is tested with actual MCP stdio processes and a synthetic native owner.
-Those tests do not establish viewport updates, real-host Undo behavior or SDK
-compatibility. The live smoke above and manual Undo/document-close checks are
-required on the licensed Windows installation.
+Those offline tests do not establish live behavior. The desktop smoke above now
+has an [operator-reported pass with inspected native receipts](desktop-live-acceptance.md).
+Manual viewport, Undo and document-close/switch checks remain outstanding on
+the licensed Windows installation.
+
+After a successful smoke, the client closes that session. You may test manual
+Undo/Redo after it has stopped. For the next client, `prepare` creates fresh
+paths in `$live`; select `$live.select_in_cinema4d` in the panel again. It does
+not automatically replace the previous bound session. If `$live` has printed
+no paths yet, preparation has not provided a usable session result.

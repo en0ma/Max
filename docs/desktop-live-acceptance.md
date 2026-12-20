@@ -1,0 +1,60 @@
+# Desktop live acceptance evidence
+
+## Successful desktop MCP smoke
+
+The operator supplied a successful `host.cinema4d.desktop_mcp smoke` terminal
+report from the Windows Cinema 4D desktop application using `C:\omni-plugin`.
+The reported backend is `native_cpp_desktop`, with `verified: true` and
+`document_remains_open: true`.
+
+| Observation | Verified value |
+| --- | --- |
+| Host build from the native ready receipt | `2027101` |
+| Loaded module basename from the ready receipt | `omnibridge_probe.xdl64` |
+| Session namespace | `440f959796d075a21e6f742924fdc6bf` |
+| Cube resource | `440f959796d075a21e6f742924fdc6bf:e20` |
+| Local position (`GetRelPos`) | `[-272, 100, 0]` |
+| Absolute position (`GetAbsPos`) | `[-272, 100, 0]` |
+| World matrix offset (`GetMg`) | `[-232, 100, 0]` |
+| Cube name | `OmniBridge Live Cube` |
+| Successful native request/response pairs | 12, sequences 1 through 12 |
+| Accepted and closed receipts | Correlated to the same session namespace |
+
+The attached `omni-live.zip` was inspected directly without extracting or
+publishing session grant, claim or stop credentials. Its SHA-256 is
+`0563191d39e55b8d5bdb49a10e88cc7ae8150b372afc274e0b6803f2c12b352f`.
+Every response was decoded against its original request, checking signature,
+sequence, receiver and success status. The final position, matrix and name
+values were independently checked against the smoke assertions. The archive
+contains the native accepted/ready/closed receipts and all twelve call pairs.
+Raw session files and the archive are not committed.
+
+The calls comprise two allocations, two object insertions, two renames, two
+position writes, and four native reads. The smoke client also exercises the
+four generic MCP tools: capability search and description, single invocation,
+and batch invocation. These MCP-level operations are established by the
+operator's successful smoke report and the reviewed smoke implementation;
+the ZIP contains native mailbox receipts rather than a complete MCP transcript.
+
+The ready receipt provides the host build and module location, but the archive
+contains no plugin binary, source revision or plugin metadata. It therefore
+cannot independently establish the complete bundle identity. The terminal
+report and inspected receipts establish the bounded desktop smoke result;
+viewport painting and manual interactions were not observed here.
+
+## Remaining desktop checks
+
+- Confirm the demo null and child cube are visibly present and move as expected.
+- With the old session stopped/closed, use native Undo/Redo and verify the
+  individual edit entries preserve Cinema 4D and the document.
+- Prepare and select a fresh session, switch or close its bound document, and
+  verify the plugin stops the session and rejects further calls for its old IDs.
+- Check invalidation after manual scene edits/Undo during an active session,
+  and panel close/reconnection behavior.
+
+Preparing a new session does not bind it automatically. Select the new
+`desktop.session` file in **OmniBridge Live Session** before starting its client.
+The previous session in this archive is closed and cannot be reused.
+
+See [desktop setup and client connection](desktop-live-testing.md) and the
+separate [complete headless acceptance evidence](managed-live-acceptance.md).
