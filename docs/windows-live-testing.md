@@ -151,3 +151,10 @@ request and sequence are never resubmitted. The same handling applies to
 desktop receipt polling. A startup failure while reading `ready` occurs before
 feature requests; a fresh acceptance run is safe after that startup failure.
 
+
+Optional failures now include `acceptance_check` for reviewed field/render
+assertions and `native_stage` when the native mesh owner publishes a diagnostic.
+Mesh diagnostics are fixed phase labels in `<sequence>.diagnostic`, correlated
+to the session nonce and request sequence and published before the response.
+They do not alter the wire status or replay any SDK operation. Missing, stale
+or unrecognized diagnostic receipts leave the original failure intact.

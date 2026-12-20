@@ -51,7 +51,8 @@ Cinema 4D feature parity.
 
 - Staged joint/weight maps, bind/rest preservation and fresh-process reopen:
   `--rigging-acceptance`.
-- Nested field layers and their persisted state: `--fields-acceptance`.
+- The fields scenario now has an operator-reported pass below; broader field
+  types and evaluation scenarios retain separate evidence requirements.
 - Reflection/specular multipass resource authoring and persisted state:
   `--render-acceptance`. This is separate from rendered-pixel verification.
 - The desktop attach smoke, viewport updates, manual Undo and document
@@ -82,3 +83,39 @@ covers the same two-page geometry and both notification Boolean values; it
 does not establish the cause or resolution on the licensed host. Optional
 scenario reporting now collects independent outcomes and a final summary.
 A fresh native build and operator rerun are required for those changes.
+
+## Independent optional scenarios on merge 31ff6a4
+
+The operator checked out artifact source
+`31ff6a48b82f8f8ba76946c56bc0735ec52493f6` (PR head `68d8437`) and
+reported a complete combined command on Cinema 4D 2027.1.1/build `2027101`.
+SDK and managed contract hashes match the first report. The loaded binary was
+`d1a9e09b51f4e1a653a1bfbc802caf6f94cac08a8cd147e3398c037d871befa5`.
+
+| Scenario | Operator-reported outcome |
+| --- | --- |
+| Managed | All 182 requests passed and the session closed |
+| Fields | Edits and fresh-process reopen passed |
+| Rigging | Failed in `alloc_polygon`, page 2 of 2, sequence 2, native status 4 |
+| Render resources | Failed with `RuntimeError`; the original report has no assertion label |
+| Combined optional group | Failed; independent fields pass retained |
+
+Managed scene SHA-256:
+`8473848db94870e554296f89b528e3b6ffa264af37df1bd308a3f04fd8854e0d`,
+under `omni-be55c27659ebbe4e128bf357b543f400`.
+Fields scene SHA-256:
+`b55a06ad23ec57304382782675443909794edf6861b2506808a2fed0d1e633e2`.
+This remains operator-supplied terminal evidence; receipt files and scenes have
+not been independently retrieved. The fields scenario covers the specific
+folder/solid-layer edits, preservation and persisted readback in its fixture.
+It does not certify arbitrary field evaluation.
+
+The `MSG_UPDATE` correction did not resolve the rigging failure. Review found
+that the detached polygon validator rejects native `Tpoint`/`Tpolygon` storage
+tags. The follow-up accepts only these storage tags with correct counts and no
+duplicates, retaining tag metadata and independent native geometry snapshots.
+A compiled regression now includes those tags. This is a supported code defect,
+not yet a licensed confirmation of the reported failure's cause or resolution.
+The new diagnostic receipt identifies the failed mesh validation phase, while
+render assertion labels distinguish missing descriptions from hierarchy or
+persistence mismatches. Neither scenario is marked verified pending rerun.
