@@ -95,3 +95,26 @@ been reported yet. The successful twelve-call desktop smoke above remains the
 licensed desktop baseline. Follow the [bell procedure](desktop-live-testing.md#bell-modeling-and-animation-batch)
 with a newly compiled matching artifact; the report deliberately leaves
 `timeline_playback_verified` false until separate operator evidence is supplied.
+
+
+## SDK build and subsequent desktop expansion
+
+[Actions run 50656598418](https://github.com/en0ma/Max/actions/runs/50656598418)
+completed the actual SDK compile/link and published a portable plugin artifact
+for the bell batch at PR head `c066ca1` (artifact merge source `0a9baebe`).
+This closes that build check, not the licensed bell playback or Undo checks.
+The source revision in the artifact metadata remains the required checkout.
+
+The subsequent modeling/animation source batch expands desktop admission to
+76 canonical signatures and 56 in-place command policies. `modeling-smoke`
+checks selection, a point edit, extrusion, triangulation, UV projection/editing
+and spline reversal. `animation-smoke` checks exact-prior numeric key replacement,
+movement and deletion while preserving neighboring keys. Both request the
+existing terminal native clone-save/load proof and an artifact receipt.
+
+Compiled fixtures cover geometry/selection observation without dirty changes,
+hidden geometry-storage tag count/uniqueness checks, and notification/readback
+semantics. Real MCP stdio tests use a synthetic owner and reject corrupt UV/key
+receipts. Neither new scenario has an operator-reported licensed result yet;
+full viewport, playback, native Undo/Redo and manual reopen remain pending.
+See the [current procedure](desktop-live-testing.md#modeling-and-animation-editing-batch).

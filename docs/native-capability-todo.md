@@ -1,12 +1,23 @@
 # Native agent capability checklist
 
-The [managed C++ live acceptance](managed-live-acceptance.md) now has an operator-reported pass: 182 requests across all 50 managed capabilities on Cinema 4D 2027.1.1, including two previews and save/reopen. The separate rigging, fields, multipass, desktop and other scenario checks remain outstanding; offline checkboxes do not imply those live checks passed.
+The operator-reported [combined native acceptance](managed-live-acceptance.md#complete-combined-acceptance-on-merge-3ec089e) passed 182 managed requests plus rigging-weight, field-tree and render-resource edits with fresh-process reopen. The [original desktop smoke](desktop-live-acceptance.md) also passed. These establish their bounded authored-state assertions; actual skin deformation, field sampling, rendered pixels and the newer desktop authoring scenarios remain separate live checks.
 
 The agent chooses the scene and composes public SDK operations. Keep one Application Genome, the four generic MCP tools, canonical signatures, typed transport, scoped ownership and the dedicated C++ owner. A checked box means the specified implementation and offline checks exist. SDK compilation, execution evidence and production admission are separate. This list tracks work that can proceed without a Cinema 4D license.
 
 ## Decisions from PR 11
 
-Reviewed the 263 commits from `6d900cf` through `57b1471`. The persistent session and compositional work established identity, undo and readback. The earlier Python implementations of features such as rendering and rigging are historical. The native migration at `b723a22` and `1da6b61` changed what counts as current support. Reverts `398f372` and `d235a8a` rule out adding a separate runtime route per creative task. The generated receiver work at `0663806` and [public native parity decision](public-sdk-parity.md) at `890d32c` guide new work. The 38 modeling command policies are one family within this architecture.
+The latest history audit covered all 328 commits from `6d900cf` through `c066ca1`, including the native migration, reverts and later desktop work. GitHub’s PR commit endpoint returned only 250; repository history was checked back to the PR base to cover the remaining commits. The persistent session and compositional work established identity, undo and readback. The earlier Python implementations of features such as rendering and rigging are historical. The native migration at `b723a22` and `1da6b61` changed what counts as current support. Reverts `398f372` and `d235a8a` rule out adding a separate runtime route per creative task. The generated receiver work at `0663806` and [public native parity decision](public-sdk-parity.md) at `890d32c` guide new work. The 60 modeling command policies are one family within this architecture.
+
+## Current implementation and evidence
+
+| Surface | Implemented scope | Evidence still needed |
+| --- | --- | --- |
+| Native external owner | 196 canonical routes; 60 modeling policies with 68 reference cases | Licensed comparisons for the full modeling inventory, additional types and larger scenes |
+| Desktop owner | 76 canonical routes; 56 in-place modeling policies, spline/attribute access and numeric key edits | New `modeling-smoke` and `animation-smoke`, viewport playback, native Undo/Redo and session revocation |
+| Rigging | Joints, bind/rest values, individual/bulk weights and limited existing constraint links | A skinned mesh with observed deformation, evaluated constraints and reviewed IK/FK setup |
+
+Counts describe implementation, not production admission or complete creative parity.
+The earlier 36/54-signature desktop milestones below remain historical subsets.
 
 ## Implemented and checked offline
 
@@ -137,11 +148,21 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 - [x] Record the successful licensed desktop attach smoke with 12 inspected native call/response pairs and a clean close. Local/world transforms and cube name match the fixture. Evidence and identity limits: [desktop acceptance](desktop-live-acceptance.md).
 - [x] Implement the expanded desktop authoring subset (36 canonical signatures): visible object/material metadata, typed property edits, standard materials and texture-tag assignment with native Undo and independent readback. Add `authoring-smoke` and a correlated close/write-blocking `lifecycle-check`. Fixtures: `tests/native/desktop_edits_test.cpp`, `tests/native/desktop_tag_watch_test.cpp`, `tests/cinema4d/test_desktop_mcp.py`. Licensed verification of this new batch remains pending.
 - [x] Implement the bell desktop batch (54 canonical signatures total): bounded polygon meshes, cylinder/torus primitives, Phong tags, numeric tracks and linear key insertion with native Undo, intermediate curve reads, and terminal clone-save/load verification. Add `bell-smoke` with complete 768-point/quad readback, 18 keys, material checks and a desktop artifact receipt. Fixtures: `tests/cinema4d/test_desktop_bell.py`, `tests/cinema4d/test_desktop_mcp.py`, `tests/native/desktop_track_watch_test.cpp`, `tests/native/desktop_edits_test.cpp`.
+- [x] Extend desktop admission to 76 canonical signatures and 56 in-place modeling policies. Add component/attribute reads, point/UV/normal/weight writes, spline allocation/array edits, numeric key replacement/movement/deletion, native Undo and exact geometry/selection snapshots. Reject detached conversions and nonnumeric key payloads. Fixtures: `tests/cinema4d/test_desktop_mcp.py`, `tests/native/desktop_geometry_watch_test.cpp`, `tests/native/geometry_storage_test.cpp`.
+- [x] Add `modeling-smoke` and `animation-smoke` through real MCP stdio, including native clone-save/load receipts. Synthetic-owner success and corrupt UV/key rejection are offline evidence only.
+- [ ] Run `modeling-smoke` and `animation-smoke` on the licensed desktop with the new matching artifact; inspect results, save copies and native Undo/Redo. Verify manual selection, UV, point and curve edits revoke an active session.
 - [ ] Build and run `bell-smoke` on the licensed Windows desktop. Verify visible playback, key/track/mesh Undo/Redo, manual scene-copy reopen, and session revocation after time/curve edits. Offline curve evaluation does not establish document playback. See [bell testing](desktop-live-testing.md#bell-modeling-and-animation-batch).
 - [ ] Verify visible viewport updates, manual Undo/Redo and document close/switch invalidation on the licensed installation. See [desktop testing](desktop-live-testing.md).
 - [ ] Verify actual skin deformation, field sampling and rendered pixels/output files with additional scenarios; the combined authored-state acceptance does not establish these behaviors.
 
-## Open work in priority order
+## Next implementation batches
+
+1. Run the new desktop scenarios and close the visible playback/Undo/revocation evidence gap. The previous bell build compiled successfully, but its licensed bell run has not been reported.
+2. Add reviewed desktop detached conversions (Make Editable, Current State to Object, Join and Split), with ownership transfer and per-resource Undo checks.
+3. Establish end-to-end skin deformation: create/bind a mesh, animate a joint chain, compare evaluated vertices at several poses and repeat after fresh-process reopen. Then add reviewed constraint/IK controls and target creation.
+4. Extend remaining command contracts and attribute remaps, animation payload/budget coverage, asset resolution and rendered-output verification as listed below.
+
+## Remaining native contracts
 
 1. [ ] **Property metadata**. Additional plugin cycle payloads need evidence for their meaning. Unknown payloads remain opaque.
 2. [ ] **Shared bindings**. Run the ranked report against the private SDK archive and corresponding object and link receipts. Review remaining receiver, argument, compound result and array families individually. Synthetic fixture coverage cannot establish installed SDK linkage.

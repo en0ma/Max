@@ -241,8 +241,9 @@ files have not been independently retrieved. `runtime_enabled: false` remains
 unchanged. Actual skin deformation, field evaluation, rendered-pixel/output-file
 verification, other external contracts and production admission remain separate.
 
-The next live milestone is the [desktop attach smoke](desktop-live-testing.md),
-visible viewport changes, manual Undo and document close/switch invalidation.
-The same tested bundle and matching source checkout can be used; these
-documentation updates do not require a replacement plugin or another headless
-acceptance run.
+The original [desktop attach smoke](desktop-live-acceptance.md) has since passed.
+The current live milestones are the newer authoring/bell/modeling/animation
+scenarios, visible viewport behavior, manual Undo and document close/switch invalidation.
+The original smoke can use this tested bundle and matching source checkout.
+The newer desktop scenarios require a fresh matching artifact; this historical
+headless pass does not establish their SDK or licensed GUI behavior.

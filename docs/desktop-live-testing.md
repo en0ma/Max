@@ -92,8 +92,8 @@ traversal, names and types, FPS, local/absolute position, local rotation and sca
 global matrix, and detached object allocation/insertion/free. Allocation accepts
 only `Onull`, `Ocube`, `Osphere`, `Ocamera` and `Olight`; insert or free a detached
 allocation before another edit. Rotation uses radians; scale uses plain factors.
-The current catalog has 54 canonical signatures, including the parameter/material
-and bell batches below. It adds bounded mesh allocation, numeric tracks/keys,
+The current catalog has 76 canonical signatures, including the parameter/material,
+bell and modeling/animation batches below. It adds bounded mesh allocation, numeric tracks/keys,
 read-only curve evaluation and a terminal workspace scene copy. Deletion,
 simulation and graph edits remain outside this desktop mode. Batch edits are
 serialized and have individual Undo entries;
@@ -130,7 +130,7 @@ no paths yet, preparation has not provided a usable session result.
 ## Parameter and material authoring batch
 
 The parameter/material batch expanded the desktop catalog to 36 signatures;
-the bell batch below brings the current total to 54. The earlier batch adds
+the bell batch brought it to 54. The current modeling/animation batch brings it to 76. The earlier batch adds
 visible object/material description discovery and typed property reads/writes,
 standard material allocation/insertion, channel state, attached-tag traversal,
 and texture-tag material assignment. Writable property kinds are Boolean,
@@ -277,3 +277,90 @@ paths. The watcher bounds the document to 4,096 tracks and 32,768 keys and
 rejects unsupported keyed payloads. Render settings, arbitrary scene save
 paths and timeline evaluation writes are not part of this desktop subset.
 Offline recipe/MCP/guard fixtures do not replace the licensed checks above.
+
+
+## Modeling and animation editing batch
+
+This batch adds 22 canonical routes for a total of **76**. The one existing
+`SendModelingCommand` binding now admits **56 in-place policies**, selected from
+the 60-policy shared native registry. Selection commands, extrusion, bevel,
+cuts, subdivision, triangulation, UV operations and spline operations retain
+the headless owner's exact input, static-object, tag-layout and remap checks.
+Read each capability's current schema and `native_command_policies` before use.
+Make Editable, Current State to Object, Join and Split remain excluded from the
+desktop binding because they return detached results requiring another ownership
+and Undo policy. No arbitrary command ID or UI command replay is introduced.
+
+Other additions are spline allocation and fixed-size segment/tangent writes;
+point, polygon-group, component-selection, UV, normal and vertex-weight reads;
+and point/UV/normal/weight edits plus UV projection, explicit N-gons and target
+welding on supported objects. Attribute writes require the attached **object**
+receiver and the native owner must resolve an unambiguous supported tag. Numeric
+key replacement, movement and deletion require a complete prior numeric key and
+a current object/material track lease. Nonnumeric/PLA edits remain outside this
+desktop subset. Reacquire leases after each mutation and component indices after
+topology changes. These are reviewed contracts, not universal tag support.
+
+All attached writes use individual native Undo entries. Modeling/attribute writes
+record full object/substructure Undo before the SDK operation. Geometry snapshots
+also compare points, faces, N-gons, selections, visibility and supported tag
+values on each poll, so manual edits can revoke the session without depending
+only on a parent's DATA counter. The aggregate numeric snapshot budget is 16 MiB;
+large or unsupported scenes may refuse binding. Hidden SDK point/polygon and
+spline storage tags are count-checked rather than treated as authored plugins.
+
+Install a **new successful artifact containing this batch**, check out its
+metadata source SHA, and restart Cinema 4D with exactly one matching module.
+The earlier successful bell build cannot execute the new routes. For each test,
+create a new empty document, stop playback, move to frame zero, and prepare and
+select a **fresh** session using the procedure above. Do not interact with the
+scene while a smoke client is running.
+
+For modeling, after selecting the new session in the panel, run:
+
+```powershell
+.\.venv\Scripts\python.exe -m host.cinema4d.desktop_mcp modeling-smoke `
+  --session $live.session `
+  --bundle C:\omni-plugin `
+  --archive 'C:\Program Files\Maxon Cinema 4D 2027\sdk.zip'
+```
+
+The scenario creates a 3-by-3 quad panel, verifies selection through an
+independent page, edits a point, extrudes the central face and triangulates.
+It verifies triangle connectivity, generates planar UVs, edits/reads a UV corner,
+and creates/reverses a four-point spline with complete point-order readback.
+Success includes `selection_verified`, `point_edit_verified`,
+`extrusion_verified`, `triangulation_verified`, `uv_edit_verified` and
+`spline_order_verified`. The native owner performs its stronger independent
+geometry and preservation checks before each successful receipt.
+
+For animation, create another empty document with at least 24 frames at its
+current FPS, then prepare and select **another** session. Run:
+
+```powershell
+.\.venv\Scripts\python.exe -m host.cinema4d.desktop_mcp animation-smoke `
+  --session $live.session `
+  --bundle C:\omni-plugin `
+  --archive 'C:\Program Files\Maxon Cinema 4D 2027\sdk.zip'
+```
+
+The scenario creates a null and three linear rotation keys. It replaces the
+middle value using an exact prior key, moves it from frame 12 to frame 15 and
+then deletes that key. Every stage checks the complete curve, including the
+unchanged neighbors and the returned before/after key pair. It evaluates the
+remaining two-key zero-valued curve. Success includes `replacement_verified`,
+`move_verified`, `deletion_verified` and `curve_evaluation_verified`. This is a
+key-editing test; the bell scenario is the separate visible-motion example.
+
+Both scenarios end with a cloned scene save, native load/readback and a hashed
+`external-result.c4d` receipt. They leave Cinema 4D and the original document
+open. After closure, inspect the geometry/UVs or key tracks, open the scene copy,
+and test Undo/Redo through the edits. `viewport_verified` or
+`timeline_playback_verified`, and `undo_redo_verified`, remain false in the
+programmatic reports; record those manual observations separately.
+
+For revocation checks, use a fresh session and `lifecycle-check` for each manual
+point, component selection, UV or key edit. A close receipt proves revocation,
+while the operator's recorded action identifies its trigger. The new scenarios
+have real MCP stdio/mailbox tests with a synthetic owner, including rejected
+corrupt UV/key receipts. Those tests do not establish licensed SDK behavior.

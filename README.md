@@ -31,7 +31,7 @@ The offline research plane can discover more signatures than can currently be ex
 - [Native dispatcher](native/cinema4d/module_template/source/omni_persistent_scene.h): typed OB01/OB02/OB03 calls, scoped resource identities, context checks, ownership transfers, undo and readback.
 - [Native artifacts](native/cinema4d/module_template/source/omni_native_artifacts.h): bounded managed state observations, rollback checks, native save/reopen and PNG preview rendering.
 - [External transport](host/cinema4d/native_mcp.py): ordinary Python starts the dedicated licensed host, verifies response correlation and artifact bytes, and serves the existing MCP interface. No scene objects or raw pointers cross into the client.
-- [Desktop attach](docs/desktop-live-testing.md): an explicit Live Session panel binds the visible document to the same four tools through a private typed mailbox. Native main-thread edits have Undo entries. This Windows subset has offline transport/MCP coverage; licensed viewport and Undo verification remain pending. The 54-signature desktop subset includes a hollow bell modeling/keyframe recipe and native clone-save/load checks; run `bell-smoke` with a fresh matching build.
+- [Desktop attach](docs/desktop-live-testing.md): an explicit Live Session panel binds the visible document to the same four tools through a private typed mailbox. Native main-thread edits have Undo entries. This Windows subset has offline transport/MCP coverage; licensed viewport and Undo verification remain pending. The 76-signature subset includes 56 in-place modeling command policies, spline/attribute access, numeric key edits, a bell recipe and native clone-save/load checks. Use the matching build for `bell-smoke`, `modeling-smoke` or `animation-smoke`.
 
 ## Current scope
 
@@ -178,7 +178,7 @@ Modern command observations now join the installed public CommandClasses registr
 
 Use the existing four MCP tools on an external document copy. Search for `SendModelingCommand` or a public SDK symbol such as `MDATA_BEVEL_MITERING_PATCH`. Describe the returned capability to see supported modes, typed settings, enum choices and defaults. Its arguments are `[symbol, mode, selection, settings]`. The native owner validates the request, runs Cinema 4D on its owner thread, observes the result and blocks publication if an edit cannot be verified.
 
-The registry contains 36 command policies. These routes are **acceptance-only**. The official SDK build checks compilation and linking. The manual licensed workflow separately checks behavior in Cinema 4D, including save and fresh-process reopen.
+The registry contains 60 command policies, with 68 implemented reference cases. These routes are **acceptance-only**. The official SDK build checks compilation and linking. The manual licensed workflow separately checks behavior in Cinema 4D, including save and fresh-process reopen.
 
 ### Advanced mesh modeling
 
