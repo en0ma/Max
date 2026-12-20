@@ -1,4 +1,8 @@
 #pragma once
+// windows.h defines GetObject as a GDI alias; Cinema SDK uses this name.
+#ifdef GetObject
+#undef GetObject
+#endif
 namespace omni::desktop {
 // Observe every attached tag, including hidden geometry storage. Resolve a
 // weak link against current membership before touching any saved tag identity.

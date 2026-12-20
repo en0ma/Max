@@ -24,6 +24,7 @@ struct BaseLink {
 };
 }
 namespace omni::desktop {using namespace cinema;}
+#define GetObject GetObjectW // reproduce the Windows SDK include order
 #include "omni_desktop_tag_watch.h"
 int main(){
     using namespace cinema;
