@@ -98,6 +98,15 @@ execution remains pending. The field fixture expects a fresh empty FieldList.
 The render fixture expects the source has no reflection/specular folders
 that would conflict with the unique-kind insertion contract.
 
+The managed report is labeled `acceptance_scope: managed`; its success does
+not mean the requested optional scenarios passed. Each optional scenario now
+runs independently from the saved managed scene, even if an earlier scenario
+fails. Results are written to the three scenario JSON files and a final
+`optional-acceptance.json` in the managed run directory. The final report is
+verified only if every requested scenario passes; otherwise the command exits
+with code 1 after collecting the independent results. Failed native mesh
+uploads include the method, page and sequence, without replaying the request.
+
 Version, source or hash failures must be resolved before launching; use a
 matching artifact and checkout. SDK compilation and these local checks do not
 substitute for a successful live receipt.

@@ -705,7 +705,11 @@ class ExternalSession:
             values=[points,faces,RealBufferArgument(tuple(map(float,xyz))),IndexBufferArgument(tuple(ids))]
             if frames>1:values.extend((po,fo))
             expected=self.seq+1
-            status,result=self.worker.exchange_contextual(ident,receiver,values)
+            try:status,result=self.worker.exchange_contextual(ident,receiver,values)
+            except RuntimeError as exc:
+                exc.native_transfer={"method":self.rows[ident]["method"],"page":page+1,
+                                     "pages":frames,"sequence":expected}
+                raise
             if status!="verified":return status,result
             if self.seq!=expected:raise RuntimeError("native mesh sequence mismatch")
             if page+1<frames and (len(result)!=1 or type(result[0]) is not int or result[0]!=expected):

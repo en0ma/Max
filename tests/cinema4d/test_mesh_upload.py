@@ -46,6 +46,19 @@ def arguments(points,faces,receiver="e1"):
 
 
 class UploadTests(unittest.TestCase):
+    def test_uncertain_page_reports_context_and_never_replays(self):
+        worker,_,ids=setup()
+        calls=[]
+        def fail(ident,receiver,args):
+            worker.sequence+=1;calls.append(args)
+            if len(calls)==2:raise RuntimeError('native typed call rejected: 4')
+            return 'verified',[worker.sequence]
+        worker.exchange_contextual=fail
+        with self.assertRaises(RuntimeError) as stopped:
+            ExternalSession(worker).invoke(ids['alloc_polygon'],arguments(2052,684,'document'))
+        self.assertEqual(stopped.exception.native_transfer,{'method':'alloc_polygon','page':2,'pages':2,'sequence':2})
+        self.assertEqual(len(calls),2)
+
     def test_full_mesh_attribution_and_batch_sequence(self):
         worker,tools,ids=setup()
         a=arguments(3000,1100)

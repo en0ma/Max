@@ -62,3 +62,23 @@ Cinema 4D feature parity.
 The three optional headless scenario flags can be combined with
 `--acceptance`; see [Windows live testing](windows-live-testing.md).
 Use the [desktop guide](desktop-live-testing.md) for the separate UI session.
+
+## Subsequent combined-run report
+
+The next operator-supplied combined run repeated the 182-request managed pass
+with the same SDK, binary and contract identity. Its scene digest was
+`b7bbf6374fc600b851ab484efe8e44ea2995d5e7cc2a580bae67c402009f7c37`
+under `omni-3f6e7d1263f99799990a86663687135d`.
+
+The optional rigging scenario then received native status 4 during
+`alloc_polygon` for the 2,052-point fixture. It did not reach joint/weight
+verification. In that runner version, the exception also prevented the fields
+and render-resource scenarios from running. This is a managed baseline pass
+and an optional rigging setup failure, not a pass of the combined command.
+
+The follow-up mesh-writer correction treats `MSG_UPDATE` as a notification and
+retains independent full point/face readback. A compiled synthetic regression
+covers the same two-page geometry and both notification Boolean values; it
+does not establish the cause or resolution on the licensed host. Optional
+scenario reporting now collects independent outcomes and a final summary.
+A fresh native build and operator rerun are required for those changes.

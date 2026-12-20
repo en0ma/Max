@@ -213,6 +213,49 @@ def launch(args):
         finally:
             worker.close()
 
+def optional_acceptance(args,managed,identity,directory,*,runners=None):
+    requested=[name for name in ("rigging","fields","render") if getattr(args,name+"_acceptance",False)]
+    if not requested:return None
+    if not managed.get("verified") or not managed.get("scene"):raise ValueError("optional scenarios require a verified managed scene")
+    if runners is None:
+        from host.cinema4d.native_rigging_acceptance import run_rigging
+        from host.cinema4d.native_field_render_acceptance import run_scenario
+        runners={"rigging":run_rigging,
+                 "fields":lambda a,s,i:run_scenario(a,s,i,"fields"),
+                 "render":lambda a,s,i:run_scenario(a,s,i,"render")}
+    source=Path(managed["scene"]["path"])
+    results={}
+    for name in requested:
+        print(json.dumps({"scenario":name,"stage":"starting"}),flush=True)
+        try:
+            result=runners[name](args,source,identity)
+            proof="staged_maps_verified" if name=="rigging" else "edits_verified"
+            if (type(result) is not dict or result.get(proof) is not True or
+                    result.get("fresh_process_reopen_verified") is not True or result.get("verified",True) is not True or
+                    type(result.get("scene_sha256")) is not str or not re.fullmatch(r"[0-9a-f]{64}",result["scene_sha256"])):
+                raise RuntimeError("optional scenario receipt incomplete")
+            result={**result,"verified":True}
+        except Exception as exc:
+            result={"verified":False,"error_type":rpc.error_type(exc)}
+            # Export only the native wire's fixed rejection status, never an
+            # arbitrary exception message or private SDK diagnostics.
+            rejected=re.fullmatch(r"native typed call rejected: ([1-4])",str(exc))
+            if rejected:result["native_status"]=int(rejected[1])
+            detail=getattr(exc,"native_transfer",None)
+            if (type(detail) is dict and set(detail)=={"method","page","pages","sequence"} and
+                    detail["method"] in ("alloc_polygon","resize_polygon") and
+                    all(type(detail[k]) is int for k in ("page","pages","sequence")) and
+                    1<=detail["page"]<=detail["pages"]<rpc.SCENE_MAX and 1<=detail["sequence"]<rpc.SCENE_MAX):
+                result["native_transfer"]=detail
+        results[name]=result
+        publish(Path(directory)/(name+"-acceptance.json"),json.dumps(result,indent=2).encode("utf-8"))
+        print(json.dumps({name:result}),flush=True)
+    summary={"verified":all(r["verified"] for r in results.values()),"managed_verified":True,
+             "requested":requested,"scenarios":results,"execution_backend":"native_cpp"}
+    publish(Path(directory)/"optional-acceptance.json",json.dumps(summary,indent=2).encode("utf-8"))
+    print(json.dumps({"optional_acceptance":summary}),flush=True)
+    return summary
+
 def main():
     parser=argparse.ArgumentParser(description="Native-only isolated OmniBridge MCP lab")
     parser.add_argument("--commandline",type=Path,required=True)
@@ -247,6 +290,7 @@ def main():
                 mcp_info={"host":"Cinema 4D","version":identity[1],"pid":worker.process.pid},
                 scene=True,scene_catalog=manifest,scene_identity=identity,preview_bytes=lambda:worker.preview)
             report["execution_backend"]="native_cpp"
+            report["acceptance_scope"]="managed"
             report["scene"]=worker.scene
             report["verified"]=bool(report.get("verified") and worker.scene)
             (worker.directory/"acceptance.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
@@ -281,15 +325,7 @@ def main():
                 session.discovery=discovery
             register(server,session,manifest,start_sequence=worker.sequence,namespace=worker.namespace,enabled_opcodes=[] if args.input else enabled_opcodes(manifest),discovery=discovery,runtime_inventory=worker.runtime_inventory)
             server.run(transport="stdio")
-    if args.rigging_acceptance:
-        from host.cinema4d.native_rigging_acceptance import run_rigging
-        rigging = run_rigging(args,Path(report["scene"]["path"]),identity)
-        (worker.directory/"rigging-acceptance.json").write_text(json.dumps(rigging,indent=2),encoding="utf-8")
-        print(json.dumps({"rigging":rigging}))
-    for scenario, requested in (("fields",args.fields_acceptance),("render",args.render_acceptance)):
-        if requested:
-            from host.cinema4d.native_field_render_acceptance import run_scenario
-            result = run_scenario(args,Path(report["scene"]["path"]),identity,scenario)
-            (worker.directory/(scenario+"-acceptance.json")).write_text(json.dumps(result,indent=2),encoding="utf-8")
-            print(json.dumps({scenario:result}))
+    if args.acceptance:
+        optional=optional_acceptance(args,report,identity,worker.directory)
+        if optional is not None and not optional["verified"]:raise SystemExit(1)
 if __name__=="__main__":main()
