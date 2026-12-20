@@ -128,6 +128,13 @@ public:
         parents.push_back(std::move(parent));
         return true;
     }
+    CTrack* desktop_track(const Scope& scope,std::uint32_t id)const{
+        std::uint32_t owner=0;
+        auto* value=tracks.resolve(scope,id,owner);
+        const auto* root=scope.get(owner);
+        return value&&root&&value->GetObject()==root->node&&
+            value->GetTrackCategory()==CTRACK_CATEGORY_VALUE?value:nullptr;
+    }
     bool pending()const{return static_cast<bool>(shader)||static_cast<bool>(track);}
     static bool is_nested(std::uint32_t id){return Shaders::contains(id)||Tracks::contains(id);}
     static bool factory_method(Method m){
@@ -136,7 +143,7 @@ public:
     }
     static bool read_method(Method m){
         return m==Method::first_shader||m==Method::next_shader||m==Method::first_track||
-               m==Method::next_track||m==Method::pla_slice||m==Method::track_curve||m==Method::track_description||m==Method::shader_down;
+               m==Method::next_track||m==Method::pla_slice||m==Method::track_curve||m==Method::curve_value||m==Method::track_description||m==Method::shader_down;
     }
     Status factory(const Scope& scope,Method m,const typed_wire::Request& r,Result& out,GraphOwner& graphs){
         if(m==Method::alloc_shader){
@@ -413,6 +420,18 @@ public:
                 std::get<Int32>(r.arguments[0]),std::get<Int32>(r.arguments[1]),buffer))return Status::invalid_arguments;
             out=std::move(buffer);
             return Status::ok;
+        }
+        if(m==Method::curve_value){
+            if(!t||t->GetTrackCategory()!=CTRACK_CATEGORY_VALUE||r.count!=1||!valid_arg<double>(r.arguments[0]))return Status::invalid_arguments;
+            const auto seconds=std::get<double>(r.arguments[0]);
+            const auto fps=scope.document->GetFps();
+            const auto* curve=t->GetCurve(CCURVE::CURVE,false);
+            if(!curve||seconds<0||seconds>3600||fps<1||fps>240)return Status::invalid_arguments;
+            const auto frame=std::round(seconds*fps);
+            const BaseTime time=near(seconds,frame/fps)?BaseTime(frame,fps):BaseTime(seconds);
+            const double value=curve->GetValue(time);
+            if(!std::isfinite(value))return Status::failed;
+            out=std::array<double,1>{value};return Status::ok;
         }
         if(m==Method::track_description){
             if(!t)return Status::invalid_receiver;

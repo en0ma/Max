@@ -43,4 +43,19 @@ int main(){
     request.arguments[1]=ResourceValue{2};assert(!edit_arguments(parameter,request));
     request.arguments[1]=1.;request.receiver=0x20000001;assert(!edit_arguments(parameter,request));
     request.receiver=1;request.arguments[2]=std::int32_t{1};assert(!edit_arguments(parameter,request));
+    const Policy mesh{"",Action::mesh},track{"",Action::allocate_track},key{"",Action::track_change};
+    request.count=4;request.receiver=1;
+    request.arguments[0]=std::int32_t{768};request.arguments[1]=std::int32_t{768};
+    assert(edit_arguments(mesh,request));
+    request.arguments[0]=std::int32_t{4097};assert(!edit_arguments(mesh,request));
+    request.arguments[0]=std::int32_t{2};assert(!edit_arguments(mesh,request));
+    request.count=2;request.arguments[0]=TextValue{"903:23:0"};request.arguments[1]=std::int32_t{2};
+    assert(edit_arguments(track,request));
+    request.arguments[1]=std::int32_t{3};assert(!edit_arguments(track,request));
+    request.arguments[1]=std::int32_t{0};request.receiver=0x20000001;assert(!edit_arguments(track,request));
+    request.receiver=0x34000001;assert(edit_arguments(key,request));
+    request.receiver=0x34000000;assert(!edit_arguments(key,request));
+    request.receiver=0x38000000;assert(!edit_arguments(key,request));
+    request.count=1;request.arguments[0]=TextValue{"Tphong"};assert(edit_arguments(tag,request));
+
 }

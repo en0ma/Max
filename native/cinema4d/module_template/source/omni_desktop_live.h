@@ -16,6 +16,7 @@ namespace omni::desktop {
 using namespace cinema;
 }
 #include "omni_desktop_tag_watch.h"
+#include "omni_desktop_track_watch.h"
 namespace omni::desktop {
 inline std::string loaded_module() {
 #if defined(_WIN32)
@@ -53,10 +54,11 @@ class Watch {
         BaseObject* object;BaseObject* parent;
         native_call::VectorValue position,rotation,scale;
         std::unique_ptr<TagWatch> tags;
+        std::unique_ptr<TrackWatch> tracks;
     };
     BaseLink* document=nullptr;
     std::vector<Item> items;
-    UInt32 dirty=0;
+    UInt32 dirty=0;double seconds=0;Int32 fps=0;
 public:
     ~Watch(){clear();}
     void clear() {
@@ -68,7 +70,8 @@ public:
         if(!doc||!scope.collect(doc))return false;
         document=BaseLink::Alloc();if(!document)return false;
         document->SetLink(doc);dirty=doc->GetDirty(DIRTYFLAGS::DATA);
-        std::size_t tag_budget=4096;
+        seconds=doc->GetTime().Get();fps=doc->GetFps();
+        std::size_t tag_budget=4096,track_budget=4096,key_budget=32768;
         for(const auto& entry:scope.entries) {
             auto* link=BaseLink::Alloc();if(!link){clear();return false;}
             link->SetLink(entry.node);
@@ -78,7 +81,8 @@ public:
                 object?external::copied(object->GetRelPos()):native_call::VectorValue{},
                 object?external::copied(object->GetRelRot()):native_call::VectorValue{},
                 object?external::copied(object->GetRelScale()):native_call::VectorValue{},
-                object?std::make_unique<TagWatch>():nullptr});
+                object?std::make_unique<TagWatch>():nullptr,std::make_unique<TrackWatch>()});
+            if(!items.back().tracks->capture(entry.node,track_budget,key_budget)){clear();return false;}
             if(object&&!items.back().tags->capture(object,tag_budget)){clear();return false;}
         }
         return true;
@@ -87,14 +91,14 @@ public:
         if(!document||document->ForceGetLinkAtom()!=doc||GetActiveDocument()!=doc)return false;
         bool present=false;
         for(auto* p=GetFirstDocument();p;p=p->GetNext())if(p==doc){present=true;break;}
-        if(!present||doc->GetDirty(DIRTYFLAGS::DATA)!=dirty)return false;
+        if(!present||doc->GetDirty(DIRTYFLAGS::DATA)!=dirty||doc->GetTime().Get()!=seconds||doc->GetFps()!=fps)return false;
         external::Scope current;
         if(!current.collect(doc)||current.entries.size()!=items.size())return false;
-        std::size_t index=0;
+        std::size_t index=0,key_budget=32768;
         for(const auto& item:items) {
             // Resolve weak links before dereferencing any old pointer.
             if(item.link->GetLink(doc)!=item.expected||current.entries[index++].node!=item.expected||
-               item.expected->GetDirty(DIRTYFLAGS::DATA)!=item.dirty)return false;
+               item.expected->GetDirty(DIRTYFLAGS::DATA)!=item.dirty||!item.tracks->unchanged(item.expected,doc,key_budget))return false;
             if(item.object&&(!item.tags->unchanged(item.object,doc)||item.object->GetUp()!=item.parent||external::copied(item.object->GetRelPos())!=item.position||
                 external::copied(item.object->GetRelRot())!=item.rotation||external::copied(item.object->GetRelScale())!=item.scale))return false;
         }
@@ -124,19 +128,20 @@ class LiveDialog final:public GeDialog {
                 for(double value:{v.x,v.y,v.z})copied[i++]=value;
             out=copied;return Status::ok;
         }
-        const bool change=policy->action==Action::change||policy->action==Action::parameter_change||policy->action==Action::texture_change;
+        const bool change=policy->action==Action::change||policy->action==Action::parameter_change||policy->action==Action::texture_change||policy->action==Action::track_change;
         const bool insert=policy->action==Action::insert;
-        if(!change&&!insert)return owner->invoke(request,out);
+        if(!change&&!insert){if(policy->action==Action::save)StopAllThreads();return owner->invoke(request,out);}
         StopAllThreads();
-        auto* target=change?owner->desktop_element(request.receiver,false,policy->action==Action::texture_change):nullptr;
+        auto* target=change?owner->desktop_element(request.receiver,false,policy->action==Action::texture_change,policy->action==Action::track_change):nullptr;
         if(change&&!target)return Status::invalid_receiver;
         struct Undo {
-            BaseDocument* doc;external::Owner* owner;BaseList2D* target;
+            BaseDocument* doc;external::Owner* owner;BaseList2D* target;bool track;
             bool begin(){return doc->StartUndo();}
             bool before(){return doc->AddUndo(UNDOTYPE::CHANGE,target);}
             bool after(const native_call::Result& value){
                 const auto* resource=std::get_if<native_call::ResourceValue>(&value);
-                target=resource?owner->desktop_element(resource->id,false,true):nullptr;
+                target=resource?owner->desktop_element(resource->id,false,true,true):nullptr;
+                track=resource&&resource->id>0x34000000u&&resource->id<0x38000000u;
                 return target&&doc->AddUndo(UNDOTYPE::NEWOBJ,target);
             }
             bool end(){return doc->EndUndo();}
@@ -144,12 +149,12 @@ class LiveDialog final:public GeDialog {
                 // Notify only after the owner's independent membership/value
                 // proof and Undo publication. Message is a notification.
                 if(target){
-                    if(target->GetType()==Ttexture)target->SetDirty(DIRTYFLAGS::DATA);
+                    if(track||target->GetType()==Ttexture||target->GetType()==Tphong)target->SetDirty(DIRTYFLAGS::DATA);
                     else target->Message(MSG_UPDATE);
                 }
                 doc->SetChanged();EventAdd();
             }
-        } undo{document,owner.get(),target};
+        } undo{document,owner.get(),target,policy->action==Action::track_change};
         return undo_edit(undo,change,[&]{return owner->invoke(request,out);},out);
     }
 
@@ -178,7 +183,7 @@ public:
             const auto path=selected_path(selected),binary=loaded_module();
             document=GetActiveDocument();
             if(path.empty()||binary.empty()||!document||!watch.capture(document)){stop();status("Could not bind this Windows document or session path.");return true;}
-            owner=std::make_unique<external::Owner>(document,fs::path(path).parent_path());
+            owner=std::make_unique<external::Owner>(document,fs::path(path).parent_path(),true);
             if(!owner->valid()){stop();status("Document exceeds the reviewed desktop scope.");return true;}
             if(!transport.start(fs::path(path),std::to_string(GetC4DVersion())+"\n"+binary)){
                 stop();status("Invalid or already used session. Prepare a fresh session.");return true;

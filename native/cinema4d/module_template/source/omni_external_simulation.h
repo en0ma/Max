@@ -109,6 +109,7 @@ public:
             else if(valid_arg<native_call::TextValue>(r.arguments[0])){
                 const auto& name=std::get<native_call::TextValue>(r.arguments[0]).value;
                 if(name=="Tweights")type=Tweights;
+                else if(name=="Tphong")type=Tphong;
                 else if(name=="Trigidbody")type=Trigidbody;
                 else if(name=="Ttexture")type=Ttexture;
                 else if(name=="Tcaconstraint")type=Tcaconstraint;

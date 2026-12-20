@@ -626,6 +626,7 @@ class Owner {
     bool cache_changed=false;
     bool ready=false;
     bool saved=false;
+    bool clone_on_save=false;
     Int32 evaluated_frame=-1;
     Int32 evaluation_fps=0;
     bool evaluated()const{return evaluated_frame>=0;}
@@ -722,7 +723,12 @@ class Owner {
         const auto target=directory/"external-result.c4d";
         if(fs::exists(temp)||fs::is_symlink(temp)||fs::exists(target)||fs::is_symlink(target))return false;
         const Filename path(temp.string().c_str());
-        if(!SaveDocument(doc,path,SAVEDOCUMENTFLAGS::DONTADDTORECENTLIST,FORMAT_C4DEXPORT)||
+        struct CloneGuard{BaseDocument* value=nullptr;~CloneGuard(){if(value)BaseDocument::Free(value);}} clone;
+        if(clone_on_save){
+            clone.value=static_cast<BaseDocument*>(doc->GetClone(COPYFLAGS::NONE,nullptr));
+            if(!clone.value||clone.value==doc){clone.value=nullptr;return false;}
+        }
+        if(!SaveDocument(clone.value?clone.value:doc,path,SAVEDOCUMENTFLAGS::DONTADDTORECENTLIST,FORMAT_C4DEXPORT)||
            !fs::is_regular_file(temp)||fs::is_symlink(temp)||!fs::file_size(temp)||fs::file_size(temp)>512ull*1024*1024)return false;
         auto* loaded=LoadDocument(path,SCENEFILTER::OBJECTS|SCENEFILTER::MATERIALS,nullptr);
         if(!loaded)return false;
@@ -734,7 +740,7 @@ class Owner {
         fs::rename(temp,target);saved=true;return true;
     }
 public:
-    Owner(BaseDocument* document,const fs::path& workspace):doc(document),directory(workspace){ready=initial.collect(doc);
+    Owner(BaseDocument* document,const fs::path& workspace,bool copy_before_save=false):doc(document),directory(workspace),clone_on_save(copy_before_save){ready=initial.collect(doc);
         comparison.enabled=fs::exists(directory/"compare.request");
         if(ready&&fs::exists(directory/"reference.request"))ready=reference::run(directory);
     }
@@ -742,12 +748,13 @@ public:
     bool complete()const{return saved;}
     const char* diagnostic()const{return weight_diagnostic?weight_diagnostic:structure.diagnostic();}
     // Trusted desktop Undo adapter only; pointers never leave the owner.
-    BaseList2D* desktop_element(std::uint32_t id,bool object_only=false,bool texture_tag=false) {
+    BaseList2D* desktop_element(std::uint32_t id,bool object_only=false,bool texture_tag=false,bool numeric_track=false) {
         Scope current;
         if(!GeIsMainThread()||!ready||!current.collect(doc,&initial)||!initial.same_members(current))return nullptr;
+        if(numeric_track&&id>0x34000000u&&id<0x38000000u)return nested.desktop_track(current,id);
         if(texture_tag&&TagOwner::is_tag(id)){
             auto* tag=tags.attached(current,id);
-            return tag&&tag->GetType()==Ttexture?tag:nullptr;
+            return tag&&(tag->GetType()==Ttexture||tag->GetType()==Tphong)?tag:nullptr;
         }
         const auto* entry=current.get(id);
         return entry?(object_only?entry->object:entry->node):nullptr;

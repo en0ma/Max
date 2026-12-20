@@ -41,6 +41,7 @@ class Fixture:
         self.ready()
         self.stop=threading.Event();self.error=None;self.calls=[];self.objects={};self.detached={};self.materials={};self.tags={};self.leases={};self.lease=0x20000000
         self.corrupt_property=False;self.corrupt_assignment=False
+        self.tracks={};self.track_leases={};self.track_lease=0x34000000
 
     def ready(self,version='2027101',binary=None):
         (self.directory/'desktop.ready').write_bytes(('OBD1 '+self.nonce+' '+version+'\n'+str(binary or self.binary)).encode('utf-8'))
@@ -57,6 +58,10 @@ class Fixture:
             elif tag==7:
                 size=struct.unpack_from('<H',raw,offset)[0];offset+=2
                 value=raw[offset:offset+size].decode('ascii');offset+=size
+            elif tag in (14,15):
+                size=struct.unpack_from('<I',raw,offset)[0];offset+=4
+                value=list(struct.unpack_from('<'+str(size)+('d' if tag==14 else 'I'),raw,offset))
+                offset+=size*(8 if tag==14 else 4)
             elif tag==8:value=None
             else:raise AssertionError('unexpected fixture argument tag')
             values.append(value)
@@ -75,6 +80,7 @@ class Fixture:
             ident=len(self.objects)+1
             self.objects[ident]={'type':self.detached.pop(values[0]),'parent':values[1],
                                  'name':'Object','pos':[0.,0.,0.]}
+            if isinstance(self.objects[ident]['type'],dict):self.objects[ident]['mesh']=self.objects[ident]['type']
             tag=6;payload=struct.pack('<I',ident)
         elif method=='alloc_material':
             ident=0x40000000+len(self.calls);self.detached[ident]=values[0]
@@ -89,8 +95,16 @@ class Fixture:
                          'Osphere':('PRIM_SPHERE_RAD','1001:19:0',100.),
                          'Olight':('LIGHT_BRIGHTNESS','1002:19:0',1.),
                          'Ocamera':('CAMERA_FOCUS','1003:19:0',36.),
-                         'Mmaterial':('MATERIAL_COLOR_COLOR','1004:23:0',[1.,1.,1.])}
-            identifier,path,default=definitions[node['type']]
+                         'Mmaterial':('MATERIAL_COLOR_COLOR','1004:23:0',[1.,1.,1.]),
+                         'Onull':('ID_BASEOBJECT_REL_ROTATION','903:23:0',[0.,0.,0.]),
+                         'Otorus':('PRIM_TORUS_OUTERRAD','1005:19:0',18.),
+                         'Ocylinder':('PRIM_CYLINDER_RADIUS','1007:19:0',3.)}
+            if method=='description_at' and values[0]=='ident:PRIM_TORUS_INNERRAD':definition=('PRIM_TORUS_INNERRAD','1006:19:0',3.)
+            elif method=='description_at' and values[0]=='ident:PRIM_CYLINDER_HEIGHT':definition=('PRIM_CYLINDER_HEIGHT','1008:19:0',72.)
+            elif method!='description_at' and values[0] in node.get('definitions',{}):definition=node['definitions'][values[0]]
+            else:definition=definitions[node['type']]
+            node.setdefault('definitions',{})[definition[1]]=definition
+            identifier,path,default=definition
             if method=='description_at':
                 assert values==['ident:'+identifier,0]
                 raw=(path+'|'+identifier).encode();tag=7;payload=struct.pack('<H',len(raw))+raw
@@ -109,8 +123,8 @@ class Fixture:
             ident=0x50000000+len(self.calls);self.detached[ident]=values[0]
             tag=6;payload=struct.pack('<I',ident)
         elif method=='insert_tag':
-            self.detached.pop(values[0]);ident=len(self.tags)+1
-            self.tags[ident]={'owner':receiver,'material':None};self.leases.clear();self.lease+=1;self.leases[self.lease]=ident
+            kind=self.detached.pop(values[0]);ident=len(self.tags)+1
+            self.tags[ident]={'owner':receiver,'material':None,'kind':kind};self.leases.clear();self.lease+=1;self.leases[self.lease]=ident
             tag=6;payload=struct.pack('<I',self.lease)
         elif method in ('first_tag','next_tag'):
             members=[key for key,value in self.tags.items() if value['owner']==(receiver if method=='first_tag' else self.tags[self.leases[receiver]]['owner'])]
@@ -119,7 +133,7 @@ class Fixture:
             if index<len(members):
                 self.lease+=1;ident=self.lease;self.leases[ident]=members[index]
             tag=6;payload=struct.pack('<I',ident)
-        elif method=='get_type':tag=1;payload=struct.pack('<i',5616)
+        elif method=='get_type':tag=1;payload=struct.pack('<i',5616 if self.tags[self.leases[receiver]]['kind']=='Ttexture' else 5612)
         elif method=='texture_material':
             if receiver not in self.leases:return RESULT_HEADER.pack(b'OR03',sequence,signature,receiver,2,0)
             tag=6;payload=struct.pack('<I',self.tags[self.leases[receiver]]['material'] or 0)
@@ -127,6 +141,57 @@ class Fixture:
             record=self.tags[self.leases[receiver]];assert record['material']==values[0]
             record['material']=None if self.corrupt_assignment else values[1];self.leases.clear()
 
+        elif method=='alloc_polygon':
+            assert len(values)==4 and len(values[2])==3*values[0] and len(values[3])==4*values[1]
+            ident=0x40000000+len(self.calls);self.detached[ident]={'points':values[2],'faces':values[3]}
+            tag=6;payload=struct.pack('<I',ident)
+        elif method in ('mesh_point_count','mesh_face_count'):
+            field='points' if method=='mesh_point_count' else 'faces';width=3 if field=='points' else 4
+            tag=1;payload=struct.pack('<i',len(self.objects[receiver]['mesh'][field])//width)
+        elif method in ('mesh_point_slice','mesh_face_slice'):
+            field='points' if method=='mesh_point_slice' else 'faces';width=3 if field=='points' else 4
+            array=self.objects[receiver]['mesh'][field][values[0]*width:(values[0]+values[1])*width]
+            tag=14 if field=='points' else 15
+            payload=struct.pack('<I',len(array))+struct.pack('<'+str(len(array))+('d' if tag==14 else 'I'),*array)
+        elif method=='get_fps':tag=1;payload=struct.pack('<i',30)
+        elif method in ('get_min_time','get_max_time','get_time'):
+            tag=2;payload=struct.pack('<d',3. if method=='get_max_time' else 0.)
+        elif method=='set_rot':self.objects[receiver]['rot']=values[0]
+        elif method=='alloc_track':
+            ident=0x70000000+len(self.calls);self.detached[ident]={'path':values[0]+':'+str(values[1]),'keys':{}}
+            tag=6;payload=struct.pack('<I',ident)
+        elif method=='insert_track':
+            record=self.detached.pop(values[0]);record['owner']=receiver
+            ident=len(self.tracks)+1;self.tracks[ident]=record
+            self.track_leases.clear();self.track_lease+=1;self.track_leases[self.track_lease]=ident
+            tag=6;payload=struct.pack('<I',self.track_lease)
+        elif method in ('first_track','next_track'):
+            owner=receiver if method=='first_track' else self.tracks[self.track_leases[receiver]]['owner']
+            members=[k for k,v in self.tracks.items() if v['owner']==owner]
+            index=0 if method=='first_track' else members.index(self.track_leases[receiver])+1
+            ident=0
+            if index<len(members):
+                self.track_lease+=1;ident=self.track_lease;self.track_leases[ident]=members[index]
+            tag=6;payload=struct.pack('<I',ident)
+        elif method in ('track_description','track_add_key','track_curve','curve_value'):
+            record=self.tracks[self.track_leases[receiver]]
+            if method=='track_description':
+                data=record['path'].encode();tag=7;payload=struct.pack('<H',len(data))+data
+            elif method=='track_add_key':
+                assert values[2]=='LINEAR';record['keys'][values[0]]=values[1];self.track_leases.clear()
+                tag=2;payload=struct.pack('<d',values[1])
+            elif method=='track_curve':
+                keys=sorted(record['keys'].items());data=[len(keys),values[0],1,0,0,0]
+                for frame,value in keys[values[0]:values[0]+values[1]]:data.extend([frame,30,value,1,0,1,0,0,1,0])
+                tag=14;payload=struct.pack('<I',len(data))+struct.pack('<'+str(len(data))+'d',*data)
+            else:
+                frame=values[0]*30;keys=sorted(record['keys'].items())
+                left,right=next((a,b) for a,b in zip(keys,keys[1:]) if a[0]<=frame<=b[0])
+                value=left[1]+(right[1]-left[1])*(frame-left[0])/(right[0]-left[0])
+                tag=2;payload=struct.pack('<d',value)
+        elif method=='save_copy':
+            (self.directory/'external-result.c4d').write_bytes(b'synthetic cloned scene')
+            tag=5;payload=b'\x01'
         elif method=='set_pos':self.objects[receiver]['pos']=values[0]
         elif method in ('get_pos','abs_pos'):
             tag=3;payload=struct.pack('<3d',*self.objects[receiver]['pos'])
@@ -194,7 +259,7 @@ class DesktopTests(unittest.TestCase):
             for value in ('Omgplain',5159,True):
                 with self.assertRaises(ValueError):bindings.prepare(allocate['id'],{
                     'receiver_id':worker.namespace+':document','arguments':[value]})
-            save=next(r for r in external_rows() if r['method']=='save_copy')
+            save=next(r for r in external_rows() if r['method']=='evaluate')
             with self.assertRaises(ValueError):bindings.prepare(save['id'],{'receiver_id':worker.namespace+':document','arguments':[]})
             self.assertFalse(list(worker.directory.glob('*.request')))
 
@@ -212,6 +277,38 @@ class DesktopTests(unittest.TestCase):
                 with self.assertRaises(ValueError):bindings.prepare(methods[method]['id'],{'receiver_id':receiver,'arguments':args})
             bindings.prepare(methods['parameter_set']['id'],{'receiver_id':element,'arguments':['1000:23:0',{'kind':'vector','value':[1.,.5,0.]},0]})
             self.assertFalse(list(worker.directory.glob('*.request')))
+
+    def test_terminal_copy_requires_native_success_and_a_regular_artifact(self):
+        for fault in (None,'false','missing','symlink','hardlink','status'):
+            with self.subTest(fault=fault),tempfile.TemporaryDirectory() as tmp:
+                worker=desktop.DesktopWorker(desktop.prepare(tmp))
+                worker.identity=('a'*64,'2027101','b'*64)
+                bindings=desktop.DesktopBindings(worker)
+                row=next(r for r in bindings.rows.values() if r['method']=='save_copy')
+                args={'receiver_id':worker.namespace+':document','arguments':[]}
+                def exchange(ident,receiver,values):
+                    self.assertEqual(values,[]);self.assertEqual(receiver,0x7fffffff)
+                    worker.sequence+=1
+                    path=worker.directory/'external-result.c4d'
+                    if fault=='symlink':path.symlink_to(worker.directory/'desktop.session')
+                    elif fault=='hardlink':desktop.os.link(worker.directory/'desktop.session',path)
+                    elif fault!='missing':path.write_bytes(b'synthetic scene')
+                    return ('rejected' if fault=='status' else 'verified'),[fault!='false']
+                worker.exchange_contextual=exchange
+                if fault is None:
+                    report=bindings.invoke(row['id'],args)
+                    self.assertTrue(report['result']['value'])
+                    receipt=json.loads((worker.directory/'desktop-artifact.json').read_text())
+                    self.assertEqual(receipt['mode'],'desktop_native_clone_copy')
+                    self.assertEqual(receipt['identity'],list(worker.identity))
+                    self.assertFalse((worker.directory/'external-input.c4d').exists())
+                else:
+                    with self.assertRaises((RuntimeError,ValueError)):bindings.invoke(row['id'],args)
+                    self.assertTrue(worker.failed)
+                    self.assertFalse((worker.directory/'desktop-artifact.json').exists())
+                self.assertTrue(bindings.closed)
+                with self.assertRaises(ValueError):bindings.invoke(row['id'],args)
+                self.assertEqual(worker.sequence,1)
 
     def test_closed_ui_session_cannot_issue_or_retry_writes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -236,7 +333,7 @@ class DesktopTests(unittest.TestCase):
             with self.assertRaises(ValueError):desktop.lifecycle_check(other,1)
             self.assertFalse(list(other.glob('*.request')))
 
-    def check_stdio(self,corrupt=False,authoring=False,bad_property=False,bad_assignment=False):
+    def check_stdio(self,corrupt=False,authoring=False,bad_property=False,bad_assignment=False,bell=False):
         import mcp
         actual=mcp.StdioServerParameters
         with tempfile.TemporaryDirectory() as tmp:
@@ -246,14 +343,22 @@ class DesktopTests(unittest.TestCase):
                 script='from host.cinema4d import desktop_mcp as d; d.checkout_revision=lambda:"'+('1'*40)+'"; d.main()'
                 kwargs['args']=['-c',script,*kwargs['args'][2:]]
                 return actual(**kwargs)
-            args=SimpleNamespace(session=fixture.directory,bundle=fixture.bundle,archive=fixture.archive,startup_timeout=5,command="authoring-smoke" if authoring else "smoke")
+            args=SimpleNamespace(session=fixture.directory,bundle=fixture.bundle,archive=fixture.archive,startup_timeout=5,command="bell-smoke" if bell else "authoring-smoke" if authoring else "smoke")
             try:
                 with patch.object(mcp,'StdioServerParameters',parameters):
                     if corrupt or bad_property or bad_assignment:
                         with self.assertRaises(ExceptionGroup):asyncio.run(desktop.smoke(args))
                     else:
                         result=asyncio.run(desktop.smoke(args))
-                        self.assertTrue(result['verified']);self.assertEqual(result['world_position'],[-232.,100.,0.])
+                        self.assertTrue(result['verified'])
+                        if bell:
+                            self.assertEqual(result['keys'],18);self.assertEqual(len(fixture.tracks),2)
+                            self.assertTrue(result['native_save_reload_verified'])
+                            self.assertFalse(result['timeline_playback_verified'])
+                            self.assertEqual(result['artifact']['sha256'],digest(Path(result['artifact']['path'])))
+                            self.assertTrue((fixture.directory/'desktop-artifact.json').is_file())
+                            self.assertFalse((fixture.directory/'external-input.c4d').exists())
+                        else:self.assertEqual(result['world_position'],[-232.,100.,0.])
                         if authoring:
                             self.assertTrue(result['authoring']['assignment_verified'])
                             self.assertEqual(len(result['authoring']['parameters']),5)
@@ -261,9 +366,11 @@ class DesktopTests(unittest.TestCase):
                 thread.join(timeout=5)
                 self.assertFalse(thread.is_alive());self.assertIsNone(fixture.error)
                 self.assertTrue((fixture.directory/'desktop.closed').is_file())
-                self.assertEqual(len(fixture.objects),5 if authoring and not bad_property else 2)
-                self.assertIn('get_mg',fixture.calls)
+                self.assertEqual(len(fixture.objects),7 if bell else 5 if authoring and not bad_property else 2)
+                self.assertIn('save_copy' if bell else 'get_mg',fixture.calls)
             finally:fixture.stop.set();thread.join(timeout=5)
+
+    def test_real_mcp_bell_mesh_keys_curves_and_terminal_copy(self):self.check_stdio(bell=True)
 
     def test_authoring_mcp_edits_properties_creates_material_and_reacquires_tag(self):self.check_stdio(authoring=True)
     def test_authoring_rejects_wrong_native_parameter_readback(self):self.check_stdio(authoring=True,bad_property=True)

@@ -13,8 +13,22 @@ inline bool edit_arguments(const Policy& policy,const typed_wire::Request& reque
     if(policy.action==Action::allocate)
         return request.count==1&&valid_arg<TextValue>(request.arguments[0])&&object_type(std::get<TextValue>(request.arguments[0]).value);
     if(policy.action==Action::allocate_material)return symbol("Mmaterial");
-    if(policy.action==Action::allocate_tag)return symbol("Ttexture");
-    if(policy.action==Action::describe||policy.action==Action::parameter_read||policy.action==Action::parameter_change){
+    if(policy.action==Action::allocate_tag)return symbol("Ttexture")||symbol("Tphong");
+    if(policy.action==Action::mesh){
+        if((request.count!=4&&request.count!=6)||!valid_arg<std::int32_t>(request.arguments[0])||
+           !valid_arg<std::int32_t>(request.arguments[1]))return false;
+        const auto points=std::get<std::int32_t>(request.arguments[0]),faces=std::get<std::int32_t>(request.arguments[1]);
+        return points>=3&&points<=4096&&faces>=1&&faces<=4096;
+    }
+    if(policy.action==Action::allocate_track){
+        if((request.count!=1&&request.count!=2)||!valid_arg<TextValue>(request.arguments[0]))return false;
+        if(request.count==2&&(!valid_arg<std::int32_t>(request.arguments[1])||std::get<std::int32_t>(request.arguments[1])<0||
+           std::get<std::int32_t>(request.arguments[1])>2))return false;
+    }
+    if(policy.action==Action::track_change){
+        if(request.receiver<=0x34000000u||request.receiver>=0x38000000u)return false;
+    }
+    if(policy.action==Action::track_root||policy.action==Action::allocate_track||policy.action==Action::describe||policy.action==Action::parameter_read||policy.action==Action::parameter_change){
         if(!request.receiver||request.receiver>9999)return false; // document-scoped objects/materials only
     }
     if(policy.action==Action::parameter_change){

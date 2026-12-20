@@ -140,7 +140,7 @@ MOTION_WIDTH["mo_real"]=1
 ARG["mo_long"]={"type":"string","enum":["MODATA_FLAGS", "MODATA_ALT_INDEX"]}
 MOTION_WIDTH["mo_long"]=1
 ARG["material_type"]={"oneOf":[ARG["positive_int32"],{"const":"Mmaterial"}]}
-ARG["tag_type"]={"oneOf":[ARG["positive_int32"],{"enum":["Tweights","Trigidbody","Ttexture","Tcaconstraint"]}]}
+ARG["tag_type"]={"oneOf":[ARG["positive_int32"],{"enum":["Tweights","Trigidbody","Ttexture","Tcaconstraint","Tphong"]}]}
 ARG["node_asset_index"]={"oneOf":[ARG["asset_index"],curve_values.record(version=ARG["asset_index"])]}
 ARG["pass_layer_type"]={"type":"string","enum":["VPBUFFER_REFLECTION_LAYER","VPBUFFER_SPECULAR_LAYER"]}
 ARG["pass_type"]={"type":"string","enum":["VPBUFFER_RGBA","VPBUFFER_ALPHA","VPBUFFER_DEPTH","VPBUFFER_DIFFUSE","VPBUFFER_SPECULAR","VPBUFFER_SHADOW","VPBUFFER_REFLECTION_FOLDER","VPBUFFER_SPECULAR_FOLDER"]}
@@ -569,7 +569,7 @@ class ExternalSession:
             elif k=="instance_index":valid=type(v) is int and 0<=v<174762
             elif k=="channel":valid=v in ARG["channel"]["enum"]
             elif k=="material_type":valid=(type(v) is int and 1<=v<2**31) or v=="Mmaterial"
-            elif k=="tag_type":valid=(type(v) is int and 1<=v<2**31) or v in ("Tweights","Trigidbody","Ttexture","Tcaconstraint")
+            elif k=="tag_type":valid=(type(v) is int and 1<=v<2**31) or v in ("Tweights","Trigidbody","Ttexture","Tcaconstraint","Tphong")
             elif k=="positive_int32":valid=type(v) is int and 1<=v<2**31
             elif k=="detached_ref":self.detached(v);valid=True
             elif k=="take_target":

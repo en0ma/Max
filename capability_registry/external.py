@@ -254,6 +254,7 @@ SPECS = [
 {"method":"track_delete_key","signature":"CCurve::DelKey(Int32,Bool,Bool) -> Bool","receiver":"track","effect":"write","args":["timeline_key"],"result":"bool"},
 {"method":"track_set_key","signature":"CKey::SetValue(CCurve*,Float) -> void","receiver":"track","effect":"write","args":["numeric_key","numeric_key"],"result":"key_change"},
 {"method":"track_add_key","signature":"CCurve::AddKey(const BaseTime&,Int32*,Bool,Bool) -> CKey*","receiver":"track","effect":"write","args":["key_frame","key_value"],"result":"real"},
+{"method":"curve_value","signature":"CCurve::GetValue(const BaseTime&) const -> Float","receiver":"track","effect":"read","args":["seconds"],"result":"real"},
 {"method":"track_description","signature":"CTrack::GetDescriptionID() const -> const DescID&","receiver":"track","effect":"read","args":[],"result":"text"},
 {"method":"shader_down","signature":"BaseShader::GetDown() -> BaseShader*","receiver":"shader","effect":"read","args":[],"result":"resource"},
 {"method":"insert_under","signature":"GeListNode::InsertUnder(GeListNode*) -> void","receiver":"detached_shader","effect":"write","args":["shader_ref"],"result":"resource"},

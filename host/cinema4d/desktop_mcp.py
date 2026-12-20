@@ -152,12 +152,23 @@ class DesktopBindings(ExternalSession):
                 item["input_schema"]={**item["input_schema"],"properties":{
                     **item["input_schema"]["properties"],"arguments":{"type":"array",
                     "prefixItems":[{"type":"string","enum":list(OBJECT_TYPES)}],"minItems":1,"maxItems":1,"items":False}}}
-                item["execution_constraint"]="Desktop allocation accepts only Onull, Ocube, Osphere, Ocamera and Olight; insert or free before another edit."
+                item["execution_constraint"]="Desktop allocation accepts reviewed Onull, Ocube, Osphere, Ocamera, Olight, Ocylinder and Otorus primitives; insert or free before another edit."
             if row["method"] in ("alloc_material","alloc_tag"):
                 symbol="Mmaterial" if row["method"]=="alloc_material" else "Ttexture"
                 item["input_schema"]={**item["input_schema"],"properties":{
                     **item["input_schema"]["properties"],"arguments":{"type":"array",
-                    "prefixItems":[{"type":"string","const":symbol}],"minItems":1,"maxItems":1,"items":False}}}
+                    "prefixItems":[{"type":"string","const":symbol} if row["method"]=="alloc_material" else {"type":"string","enum":["Ttexture","Tphong"]}],"minItems":1,"maxItems":1,"items":False}}}
+            if row["method"]=="alloc_polygon":
+                arguments={**item["input_schema"]["properties"]["arguments"]}
+                prefix=list(arguments["prefixItems"])
+                prefix[:2]=[{"type":"integer","minimum":3,"maximum":4096},{"type":"integer","minimum":1,"maximum":4096}]
+                item["input_schema"]={**item["input_schema"],"properties":{**item["input_schema"]["properties"],
+                    "arguments":{**arguments,"prefixItems":prefix}}}
+            if row["method"] in ("first_track","alloc_track","insert_track"):
+                item["input_schema"]={**item["input_schema"],"properties":{**item["input_schema"]["properties"],
+                    "receiver_id":{"type":"string","pattern":"^"+self.namespace+r":e[1-9][0-9]{0,3}$"}}}
+            if row["method"]=="save_copy":
+                item["execution_constraint"]="Terminal workspace copy from a native clone, with independent load/readback. Does not rename or save the selected original document. Reconnect after saving."
             if row["method"] in ("description_at","parameter_get","parameter_set"):
                 properties={**item["input_schema"]["properties"]}
                 properties["receiver_id"]={"type":"string","pattern":"^"+self.namespace+r":e[1-9][0-9]{0,3}$"}
@@ -180,8 +191,13 @@ class DesktopBindings(ExternalSession):
             raise ValueError("unsupported desktop object type")
         method=self.rows[ident]["method"]
         values=args["arguments"]
-        if method in ("alloc_material","alloc_tag") and values[0]!=("Mmaterial" if method=="alloc_material" else "Ttexture"):
+        if (method=="alloc_material" and values[0]!="Mmaterial") or (method=="alloc_tag" and values[0] not in ("Ttexture","Tphong")):
             raise ValueError("unsupported desktop allocation type")
+        if method=="alloc_polygon" and (values[0]>4096 or values[1]>4096):raise ValueError("desktop mesh budget")
+        if method in ("first_track","alloc_track","insert_track") and not re.fullmatch(self.namespace+r":e[1-9][0-9]{0,3}",args["receiver_id"]):
+            raise ValueError("desktop track requires an object/material")
+        if method=="alloc_track" and type(values[0]) is dict and values[0]["component"] not in ("x","y","z"):
+            raise ValueError("desktop track component")
         if method in ("description_at","parameter_get","parameter_set"):
             if not re.fullmatch(self.namespace+r":e[1-9][0-9]{0,3}",args["receiver_id"]):
                 raise ValueError("desktop property receiver requires an object/material")
@@ -189,6 +205,33 @@ class DesktopBindings(ExternalSession):
             if method=="parameter_set" and values[1]["kind"] not in ("bool","int32","real","vector","text"):
                 raise ValueError("unsupported desktop property value")
         return ident,args
+
+    def invoke(self,ident,args):
+        row=self.rows.get(ident)
+        if row is None or row["method"]!="save_copy":return super().invoke(ident,args)
+        # Desktop scenes have no external-input file. Publish a desktop copy
+        # receipt rather than inventing a headless input/checkpoint identity.
+        ident,args=self.prepare(ident,args)
+        receiver=self.receiver(row,args["receiver_id"])
+        with self.worker.lock:
+            try:
+                status,result=self.worker.exchange_contextual(ident,receiver,[])
+                if status!="verified" or len(result)!=1 or type(result[0]) is not bool or result[0] is not True:
+                    raise RuntimeError("desktop native copy rejected")
+                from host.cinema4d.native_checkpoints import digest,LIMIT
+                path=self.worker.directory/"external-result.c4d"
+                if path.is_symlink() or not path.is_file() or path.stat().st_nlink!=1:
+                    raise ValueError("desktop copy receipt path")
+                checksum=digest(path,LIMIT)
+                artifact={"path":str(path),"sha256":checksum}
+                receipt={"schema":1,"mode":"desktop_native_clone_copy","namespace":self.namespace,
+                    "sequence":self.worker.sequence,"identity":list(self.worker.identity),
+                    "scene_sha256":checksum,"native_save_reload_verified":True}
+                publish(self.worker.directory/"desktop-artifact.json",json.dumps(receipt,sort_keys=True).encode())
+                self.worker.scene=artifact;self.closed=True
+                return {"status":"verified","result":{"value":True,"artifact":artifact}}
+            except Exception:
+                self.closed=True;self.worker.failed=True;raise
 
 class DesktopSession:
     def __init__(self,worker):
@@ -227,6 +270,16 @@ async def smoke(args):
             description=await client.call_tool("describe_capability",{"capability_id":rows["first_object"]["id"]})
             if description.isError:raise RuntimeError("desktop MCP description")
             document=description.structuredContent["input_schema"]["properties"]["receiver_id"]["const"]
+            if getattr(args,"command",None)=="bell-smoke":
+                from host.cinema4d.desktop_bell import exercise
+                report=await exercise(call,document)
+                saved=await client.call_tool("invoke_capability",{"capability_id":rows["save_copy"]["id"],
+                    "arguments":{"receiver_id":document,"arguments":[]}})
+                if saved.isError or saved.structuredContent["result"]["value"] is not True:
+                    raise RuntimeError("bell native save/reload failed")
+                report.update(artifact=saved.structuredContent["result"]["artifact"],
+                    native_save_reload_verified=True,execution_backend="native_cpp_desktop",document_remains_open=True)
+                return report
             group=await call("alloc_object",document,"Onull")
             group=await call("insert_object",document,group,None,None,False,True)
             await call("set_name",group,"OmniBridge Live Demo",True)
@@ -280,7 +333,7 @@ def main():
     lifecycle=commands.add_parser("lifecycle-check")
     lifecycle.add_argument("--session",type=Path,required=True)
     lifecycle.add_argument("--timeout",type=int,default=60)
-    for name in ("serve","smoke","authoring-smoke"):
+    for name in ("serve","smoke","authoring-smoke","bell-smoke"):
         sub=commands.add_parser(name)
         sub.add_argument("--session",type=Path,required=True)
         sub.add_argument("--bundle",type=Path,required=True)
@@ -293,7 +346,7 @@ def main():
     elif args.command=="lifecycle-check":
         print(json.dumps({"stage":"waiting_for_session_close"}),flush=True)
         print(json.dumps(lifecycle_check(args.session,args.timeout)))
-    elif args.command in ("smoke","authoring-smoke"):print(json.dumps(asyncio.run(smoke(args))))
+    elif args.command in ("smoke","authoring-smoke","bell-smoke"):print(json.dumps(asyncio.run(smoke(args))))
     else:
         from mcp.server.fastmcp import FastMCP
         from host.cinema4d.scene_mcp import register
