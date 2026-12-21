@@ -139,3 +139,29 @@ These fixtures do not prove native Undo/Redo or licensed conversion execution.
 No operator-reported conversion run has been recorded yet. Follow the
 [new procedure](desktop-live-testing.md#source-preserving-desktop-conversions)
 with the newly built matching artifact.
+
+
+## Desktop rig and timeline batch: implementation only
+
+Desktop admission now contains 78 canonical signatures. Joint creation,
+Constraint/IK tag allocation and guarded settings/links/target actions reuse the
+existing native owner with tag Undo. Rig watchers additionally copy bounded
+public description/value/link state so changes can revoke the session even
+without a dirty-counter increment.
+
+`rigging-smoke` checks PSR and three-joint IK authoring, temporary PSR target
+Add/Remove, nine linear keys, control/link/curve readback and native clone-save/
+load. `timeline-smoke` checks three discrete native evaluation frames for PSR
+following and IK root/end/segment invariants. Preview permits only reads and
+further seeks until reconnecting, and does not publish an authored save.
+Synthetic stdio and compiled policy/watcher/timeline fixtures cover these paths.
+No licensed run has been reported for this increment. The original twelve-call
+smoke remains the licensed desktop baseline. Skin, weight maps and continuous
+playback are separate gaps; manual tag Undo/Redo and visible behavior remain
+operator checks.
+
+Desktop authoring refreshes use public `EVENT::NOEXPRESSION`, so a queued GUI
+refresh does not run rig expressions outside the verified call. Discrete
+preview runs `ExecutePasses` explicitly, then uses the same non-expression
+refresh to avoid an unobserved second pass. This policy still needs licensed
+viewport confirmation.

@@ -417,7 +417,7 @@ state where present. Licensed solver evidence remains pending.
 
 ### Current desktop modeling and animation projection
 
-The selected-document bridge admits 76 canonical signatures and all 60 reviewed
+The selected-document bridge admits 78 canonical signatures and all 60 reviewed
 policies from the shared command registry. Make Editable, Current State to Object,
 Join and Split execute on scratch copies and return one owned detached root/tree.
 The existing insertion verifies ownership of the whole hierarchy and records one
@@ -436,3 +436,46 @@ changes. Hidden SDK geometry-storage tags must have unique types and counts
 matching the separately observed arrays. Update notifications do not substitute
 for independent geometry/attribute readback. SDK compilation and licensed
 scenario results remain separate evidence.
+
+
+### Desktop rig authoring and discrete timeline preview
+
+The desktop increment adds two existing canonical signatures, `C4DAtom::Message`
+and `BaseDocument::SetTime`, bringing desktop admission to 78. `Ojoint` is now a
+reviewed desktop object factory, and Constraint/IK tags can be allocated and
+inserted with NEWOBJ Undo. Only these two rig-tag types may use the guarded
+`tag_parameter_edit`, `constraint_link_edit` and `constraint_reorder` property
+payloads. They reuse native description, type, exact-prior, dependency and
+readback checks and record tag CHANGE Undo. Explicit PSR add/owned-remove/
+assigned-delete messages reuse the headless policies. Generic rigid-body
+messages, other tag types and unguarded tag writes remain excluded.
+
+The desktop watcher compares the rig's visible supported description identities,
+primitive values and scoped stored links, as well as tag membership and dirty
+counters. Adding tag animation or changing an observed rig parameter/link
+invalidates the session. Opaque custom data still depends on native dirty
+notification and is outside the primitive rig projection.
+
+`set_time` seeks a paused selected document to integral frames 0–240, within its
+current range and FPS 1–240. It runs native animation/expression/cache passes,
+checks membership and time after SDK callbacks, then refreshes the viewport.
+The initial projection accepts reviewed desktop object types plus editable
+polygon/spline geometry and supported static/PSR/IK tags. Simulation tags,
+Skin, arbitrary plugin objects and other expression families are excluded.
+This is a discrete native preview, not play/stop or general simulation seeking.
+The first SDK seek enters a preview phase: subsequent reads and seeks are
+allowed, but authoring and verified clone-save are blocked natively and in the
+host until a fresh session, even after seeking back to zero. The playhead does
+not create a scene Undo entry. Failed SDK evaluation stops the session.
+
+`rigging-smoke` authors PSR and IK controls and saves an independently reopened
+native clone before evaluation. `timeline-smoke` authors the same rigs and
+verifies native poses at frames 0, 12 and 24 without saving evaluated state.
+Neither synthetic fixtures nor compilation establish licensed viewport, solver,
+continuous playback or manual Undo behavior. See the desktop testing guide.
+
+Desktop authoring refreshes use public `EVENT::NOEXPRESSION`, so a queued GUI
+refresh does not run rig expressions outside the verified call. Discrete
+preview runs `ExecutePasses` explicitly, then uses the same non-expression
+refresh to avoid an unobserved second pass. This policy still needs licensed
+viewport confirmation.

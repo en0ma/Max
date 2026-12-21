@@ -13,7 +13,7 @@ The latest history audit covered all 328 commits from `6d900cf` through `c066ca1
 | Surface | Implemented scope | Evidence still needed |
 | --- | --- | --- |
 | Native external owner | 198 canonical routes; 60 modeling policies with 68 reference cases | Licensed comparisons for the full modeling inventory, additional types and larger scenes |
-| Desktop owner | 76 canonical routes; all 60 reviewed modeling policies, including four source-preserving detached conversions | `conversion-smoke` plus modeling/animation/bell runs, native Undo/Redo, playback and session revocation |
+| Desktop owner | 78 canonical routes; 60 modeling policies, joint/PSR/IK authoring and bounded discrete timeline preview | Licensed rigging/timeline plus prior desktop scenarios; Skin/bind/maps, continuous playback, native Undo/Redo and session revocation |
 | Rigging | Native bind/maps; Skin pose scenarios; guarded PSR append/owned removal and assigned-target deletion, grouped weights and logical row permutation; 2D/3D IK with bounded joint side trees; eleven rig-control scenarios; Skin scaling selectors | Licensed advanced scenarios, empty/duplicate target deletion and custom row data, broader rig references, exact blend-ratio and numerical length/volume compensation proofs |
 
 Counts describe implementation, not production admission or complete creative parity.
@@ -25,6 +25,10 @@ fixtures, 46 binding-codegen tests, 54 registry tests and generated-header drift
 checks. These are offline results. The preceding `DescID::PushId` construction
 repair and grouped-target/branch batch compiled in the [installed-SDK workflow](https://github.com/en0ma/Max/actions/runs/50743264700). The new assigned-target deletion
 batch needs its own matching SDK build and licensed acceptance receipts.
+
+The desktop rig/preview batch passed 289 host tests (one platform skip), 66
+native fixtures, 46 codegen tests, 54 registry tests and generated-header checks.
+Its matching SDK build and licensed desktop runs remain separate checks.
 
 ## Implemented and checked offline
 
@@ -174,6 +178,10 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 - [x] Add `modeling-smoke` and `animation-smoke` through real MCP stdio, including native clone-save/load receipts. Synthetic-owner success and corrupt UV/key rejection are offline evidence only.
 - [x] Admit Make Editable, Current State to Object, Join and Split through the existing desktop modeling signature (76 routes, 60 command policies total). Convert scratch copies, preserve sources and transfer one detached root/tree through existing insertion/free. Only insertion records root/subtree NEWOBJ Undo; conversion does not add a source CHANGE entry. Add `Osds` allocation for the generator scenario. Fixtures: `tests/native/conversion_source_test.cpp`, `tests/native/detached_geometry_test.cpp`, `tests/native/desktop_edits_test.cpp`.
 - [x] Add `conversion-smoke` with full source hierarchy/transform/mesh preservation checks, cube dimensions, subdivided generator output, joined counts, selected Split corners, detached disposal and terminal clone-save/load. Real MCP stdio fixtures reject source mutation, wrong-parent output and corrupt Split geometry. These are offline checks, not licensed Undo evidence.
+- [x] Expand desktop admission to 78 existing canonical signatures: add `Ojoint`, `Tcaconstraint`/`Tcaik`, guarded tag settings/target links/row reordering, explicit PSR target actions, and native tag CHANGE Undo. Tag property receivers are revalidated by native type; numeric tag animation, Skin/weight factories, render receivers and rigid-body messages remain excluded. The watcher now compares bounded copied rig description/value/link projections in addition to dirty counters. Fixtures: `tests/native/desktop_edits_test.cpp`, `tests/native/desktop_tag_watch_test.cpp`, `tests/cinema4d/test_desktop_rig_policy.py`, `tests/cinema4d/test_desktop_rigging.py`.
+- [x] Admit desktop `SetTime` as paused discrete preview: integral frames 0–240 inside document range, FPS 1–240, reviewed desktop object/geometry and PSR/IK tag families only. Invoke native animation/expression/cache passes and validate active-document membership/time after each callback. First attempted SDK sampling enters preview mode; only reads/further seeks remain available, including after seeking back to zero. Native and host guards reject authored edits/verified saves until a fresh session. Playhead movement has no scene Undo entry. Fixtures: `tests/native/desktop_timeline_test.cpp`, `tests/cinema4d/test_desktop_rigging.py`.
+- [x] Add `rigging-smoke` (PSR and three-joint IK authoring, public temporary target Add/Remove, nine keys, exact readback and native clone-save/load) and `timeline-smoke` (three discrete frames with PSR follower, IK goal/root/end/length checks; no authored save or continuous playback claim). Synthetic MCP stdio tests reject corrupt controls, survivor damage, missing solvers and stretched chains. Licensed desktop invocation remains pending.
+- [ ] Run `rigging-smoke` and `timeline-smoke` with a new matching bundle on fresh empty documents. Verify visible results, tag Undo/Redo, seeking and revocation after manual rig changes. Port desktop Skin/bind/maps/rest and broader timeline contracts separately.
 - [ ] Run `conversion-smoke` with the newly compiled matching artifact. Verify copied results, source retention, root/subtree Undo/Redo, manual scene-copy reopen and detached-result cleanup after session stop.
 - [ ] Run `modeling-smoke` and `animation-smoke` on the licensed desktop with the new matching artifact; inspect results, save copies and native Undo/Redo. Verify manual selection, UV, point and curve edits revoke an active session.
 - [ ] Build and run `bell-smoke` on the licensed Windows desktop. Verify visible playback, key/track/mesh Undo/Redo, manual scene-copy reopen, and session revocation after time/curve edits. Offline curve evaluation does not establish document playback. See [bell testing](desktop-live-testing.md#bell-modeling-and-animation-batch).
@@ -182,7 +190,7 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 
 ## Next implementation batches
 
-1. Run the new desktop scenarios and close the visible playback/Undo/revocation evidence gap. The previous bell build compiled successfully, but its licensed bell run has not been reported.
+1. Run the new desktop rigging/timeline scenarios and prior scenarios to close the visible preview/Undo/revocation evidence gap. The previous bell build compiled successfully, but its licensed bell run has not been reported.
 2. Validate desktop conversions on the licensed installation, including entire result-subtree Undo/Redo and cleanup of uninserted results. Their source-preserving implementation is complete; this live check remains open.
 3. Run `--skin-acceptance --rig-controls-acceptance` with a matching new artifact. Collect licensed results for the eleven rig-control cases and three Skin cases. Next extend empty/duplicate-target and custom-row contracts and broader rig references, then add exact blend-ratio and numerical Skin length/volume compensation evidence.
 4. Extend remaining command contracts and attribute remaps, animation payload/budget coverage, asset resolution and rendered-output verification as listed below.

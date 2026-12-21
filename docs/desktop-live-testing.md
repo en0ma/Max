@@ -441,3 +441,61 @@ and insertion (including every child), confirm the originals remain, and open
 the saved scene copy in another document. Record those manual results separately.
 Also test stopping a fresh session while it owns an uninserted conversion result;
 Cinema 4D and the original source must remain usable.
+
+
+## Desktop PSR/IK and timeline preview batch
+
+Download a newly compiled matching bundle and use its metadata source revision.
+Run each scenario on a **fresh empty Cinema 4D document**, with playback stopped
+at frame 0 and at least frames 0–24 in range. Each scenario requires a new
+prepared session, selected in OmniBridge Live Session as in the setup above.
+
+```powershell
+.\.venv\Scripts\python.exe -m host.cinema4d.desktop_mcp rigging-smoke `
+  --session $live.session `
+  --bundle C:\omni-plugin `
+  --archive 'C:\Program Files\Maxon Cinema 4D 2027\sdk.zip'
+```
+
+This authors a PSR controller/goal and visible follower cube, and a three-joint
+2D IK chain with goal and pole. It checks guarded settings/links, the public PSR
+Add/Remove buttons, and nine linear keys, then saves a verified native clone.
+The selected original remains open. `solver_evaluation_verified: false` is
+intentional: this command checks authored state and copy persistence.
+After the session closes, inspect tags/keys and manual Undo/Redo and reopen the
+reported scene copy. Native Undo publication is implemented; visual/manual
+results still need operator evidence.
+
+For evaluated poses, open another fresh empty document, prepare/select a fresh
+session, and run:
+
+```powershell
+.\.venv\Scripts\python.exe -m host.cinema4d.desktop_mcp timeline-smoke `
+  --session $live.session `
+  --bundle C:\omni-plugin `
+  --archive 'C:\Program Files\Maxon Cinema 4D 2027\sdk.zip'
+```
+
+This authors the rigs, seeks frames 0, 12 and 24, and checks native PSR follower
+positions plus IK goal/end agreement, fixed root and both segment lengths.
+It leaves the document open at the final sampled frame. It does not save an
+evaluated authored artifact or prove continuous playback. Inspect the viewport
+and test playback separately after the session has ended.
+
+The generic `set_time` binding accepts seconds aligned to an integral frame
+0–240, within the document range, with FPS 1–240. Native animation/expression/
+cache passes update the supported desktop object families and PSR/IK rigs.
+Playback must be stopped. Other plugin objects, simulation tags and Skin are
+outside this initial preview projection. After the first successful seek, only
+reads/further seeks are allowed; even seeking back to zero does not re-enable
+writes or verified save. Prepare/select a fresh session before authoring again.
+Playhead changes have no scene Undo entry. Manual changes to rig values/targets,
+tag animation, time, geometry or document membership revoke an active session.
+Desktop Skin binding/maps/rest, other constraint families, unrestricted seeking
+and play/stop remain separate work.
+
+Desktop authoring refreshes use public `EVENT::NOEXPRESSION`, so a queued GUI
+refresh does not run rig expressions outside the verified call. Discrete
+preview runs `ExecutePasses` explicitly, then uses the same non-expression
+refresh to avoid an unobserved second pass. This policy still needs licensed
+viewport confirmation.
