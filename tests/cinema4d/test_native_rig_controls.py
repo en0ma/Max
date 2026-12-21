@@ -24,6 +24,7 @@ class RigFixture(SkinFixture):
         special=('insert_tag','description_at','parameter_set','parameter_get','insert_track','first_track','next_track','track_description','get_mg','get_rot','get_scale','cache_message')
         if method=='get_pos' and self.fault=='branch_local' and self.state['nodes'][receiver]['name'].endswith(' side'):return dict(value=[61.,0.,0.])
         if method=='get_pos' and self.fault=='branch_child_local' and self.state['nodes'][receiver]['name'].endswith(' side child'):return dict(value=[0.,31.,0.])
+        if method=='get_pos' and self.fault=='deep_local' and self.state['nodes'][receiver]['name'].endswith(' side grandchild'):return dict(value=[0.,21.,5.])
         if method not in special:return super().call(method,receiver,*args)
         self.binding.prepare(self.ids[method],dict(receiver_id=receiver,arguments=list(args)))
         self.worker.sequence+=1;self.calls.append((method,receiver,args))
@@ -37,6 +38,7 @@ class RigFixture(SkinFixture):
                 elif item['kind']=='vector':item['value']=[5.,0.,0.]
                 elif item['kind']=='enum_symbol':item.update(kind='int32',value=1)
             if self.case in rig.PSR_CASES:values['target']=dict(kind='link',value=None)
+
             else:
                 values.update({key:dict(kind='link',value=None) for key in self.links})
                 values['ID_CA_IK_TAG_IKFK']=dict(kind='real',value=.5)
@@ -63,6 +65,18 @@ class RigFixture(SkinFixture):
                 parameters[str(7777+count)+':133:0']=dict(kind='link',value=None)
                 parameters[str(8000+count)+':19:0']=dict(kind='real',value=1.)
                 parameters[str(90000+count)+':400006:0']=dict(kind='bool',value=True)
+            elif args[1]['action']=='constraint_delete_target':
+                fields=[p for p in parameters if ':133:' in p]
+                prior=[deepcopy([parameters[p],parameters[str(8000+i)+':19:0'],parameters[str(90000+i)+':400006:0']]) for i,p in enumerate(fields)]
+                assert [dict(target=r[0]['value'],weight=r[1]['value'],flags=[r[2]['value']]) for r in prior]==args[1]['before']
+                selected=args[1]['index'];survivors=[row for i,row in enumerate(prior) if i!=selected]
+                if self.fault=='delete_ignored':return dict(value=True)
+                if self.fault=='delete_wrong_row':survivors=prior[:-1]
+                for i,row in enumerate(survivors):
+                    parameters[fields[i]],parameters[str(8000+i)+':19:0'],parameters[str(90000+i)+':400006:0']=row
+                for p in (fields[-1],str(7999+count)+':19:0',str(89999+count)+':400006:0'):parameters.pop(p)
+                if self.fault=='delete_bad_weight':parameters['8000:19:0']['value']=.5
+                if self.fault=='delete_bad_flag':parameters['90000:400006:0']['value']=False
             else:
                 assert parameters[str(7776+count)+':133:0']['value'] is None
                 for p in (str(7776+count)+':133:0',str(7999+count)+':19:0',str(89999+count)+':400006:0'):parameters.pop(p)
@@ -103,16 +117,33 @@ class RigFixture(SkinFixture):
         else:
             name=nodes[receiver]['name'];position=nodes[receiver]['pos'][:]
             if name.endswith(' second goal'):position=[100.,50.,0.]
+            elif name.endswith(' third goal'):position=[-100.,50.,0.]
             elif name.endswith(' goal'):
                 position=[rig.GOAL_X[frame],50. if self.case in rig.PSR_CASES else rig.GOAL_Y[frame],rig.GOAL_Z[frame] if self.case in rig.SPATIAL_CASES else 0.]
                 if self.fault=='wrong_goal':position[0]+=10.
             elif self.state['frame']>=0:
-                if self.case in rig.PSR_CASES:
+                branch=next((b for b in sorted(rig.branch_spec(self.case),key=lambda b:len(b[0]),reverse=True) if name.endswith(b[0])),None)
+                if branch:
+                    parent=nodes[receiver]['parent'];position=[a+b for a,b in zip(self.call('get_mg',parent)['value'][:3],nodes[receiver]['pos'])]
+                    if self.fault=='branch_world' and branch[0]==' side':position[0]+=1.
+                    if self.fault=='branch_child_world' and branch[0]==' side child':position[1]+=1.
+                    if self.fault=='deep_world' and branch[0]==' side grandchild':position[2]+=1.
+                    if self.fault=='elbow_world' and branch[0]==' elbow side':position[0]+=1.
+                elif self.case in rig.PSR_CASES:
                     if self.fault!='no_solver':
                         x=rig.GOAL_X[frame]
                         if self.case=='target_editing':x=(x+100.)/2 if self.fault=='ignore_weights' else .25*x+75.
+                        elif self.case=='target_delete':x=.25*x-75.
                         elif self.case=='multi_constraint' and self.fault!='single_target':x=(x+100.)/2
                         position=[x,50.,0.]
+                elif self.case=='ik_long' and any(name.endswith(s) for s,_ in rig.chain_spec(self.case)):
+                    index=next(i for i,(s,_) in enumerate(rig.chain_spec(self.case),1) if name.endswith(s))
+                    end=self.endpoint(frame);length=math.sqrt(sum(v*v for v in end));axis=[v/length for v in end]
+                    norm=math.hypot(end[1],end[2]);perpendicular=[0.,-end[2]/norm,end[1]/norm]
+                    step=(length-40.)/4.;height=math.sqrt(2500.-step*step)
+                    position=end if index==5 else [a*step*index+(height*p if index%2 else 0.) for a,p in zip(axis,perpendicular)]
+                    if self.fault=='long_stretch' and index==3:position[1]+=10.
+                    if self.fault=='no_solver':position=[sum(v[j] for _,v in rig.chain_spec(self.case)[:index]) for j in range(3)]
                 elif name.endswith(' middle'):
                     if self.case in ('ik',*rig.SPATIAL_CASES,'blend'):
                         end=self.endpoint(frame)
@@ -127,8 +158,6 @@ class RigFixture(SkinFixture):
                     elif self.case=='fk':
                         angle=rig.FK_ANGLES[frame];position=[180.*math.sin(angle),180.*math.cos(angle),0.]
                     else:position=[0.,180.,0.]
-                elif name.endswith(' side'):position=[61. if self.fault=='branch_world' else 60.,0.,0.]
-                elif name.endswith(' side child'):position=[60.,31. if self.fault=='branch_child_world' else 30.,0.]
                 elif not name.endswith(' pole'):
                     position=[100.,0.,0.] if self.fault=='root_motion' else [0.,0.,0.]
             result=position+[1.,0.,0.,0.,1.,0.,0.,0.,1.]
@@ -165,18 +194,34 @@ class RigControlTests(unittest.TestCase):
         for case in rig.CASES:
             with self.subTest(case=case):
                 result,sessions=self.run_case(case)
-                self.assertTrue(result['evaluation_verified']);self.assertEqual(len(sessions),3)
+                self.assertTrue(result['evaluation_verified']);self.assertEqual(len(sessions),4 if case=='target_delete' else 3)
+                self.assertEqual(result['evaluation_processes'],2)
+                if case=='ik_long':self.assertEqual(result['chain_joints'],6)
+                if case=='ik_deep_branch':self.assertEqual(result['side_joints'],6)
                 self.assertEqual(sum(m=='evaluate' for s in sessions for m,_,_ in s.calls),6)
-                self.assertFalse(any(m in ('parameter_set','set_pos','track_add_key','save_copy') for s in sessions[1:] for m,_,_ in s.calls))
+                self.assertFalse(any(m in ('parameter_set','set_pos','track_add_key','save_copy','cache_message') for s in sessions[-2:] for m,_,_ in s.calls))
+                if case=='target_delete':
+                    self.assertTrue(result['deletion_after_reopen']);self.assertEqual(result['targets_remaining'],2)
+                    self.assertTrue(any(m=='cache_message' and a[1]['action']=='constraint_delete_target' for m,_,a in sessions[1].calls))
 
     def test_absent_solver_stretch_goal_drift_fk_leak_and_reopen_corruption_fail(self):
         cases=(('constraint','no_solver'),('ik','no_solver'),('ik','stretch'),('ik','root_motion'),
                ('ik','wrong_goal'),('fk','ik_in_fk'),('ik','reopen_value'),('multi_constraint','single_target'),
                ('blend','blend_is_fk'),('blend','blend_is_ik'),('ik3d','no_solver'),('ik_branch','branch_local'),('ik_branch','branch_world'),
                ('ik_branch','branch_child_local'),('ik_branch','branch_child_world'),('target_editing','ignore_weights'),
-               ('target_editing','remove_changes_survivor'),('target_editing','reorder_links_only'),('target_editing','reorder_bad_flag'))
+               ('target_editing','remove_changes_survivor'),('target_editing','reorder_links_only'),('target_editing','reorder_bad_flag'),
+               ('target_delete','delete_ignored'),('target_delete','delete_wrong_row'),('target_delete','delete_bad_weight'),('target_delete','delete_bad_flag'),
+               ('ik_long','no_solver'),('ik_long','long_stretch'),('ik_deep_branch','deep_local'),('ik_deep_branch','deep_world'),('ik_deep_branch','elbow_world'))
         for case,fault in cases:
             with self.subTest(case=case,fault=fault),self.assertRaises(AcceptanceFailure):self.run_case(case,fault)
+
+    def test_deleting_first_or_last_row_preserves_survivor_payload_order(self):
+        for index in (0,2):
+            fixture=RigFixture('target_delete');name='boundary target deletion'
+            rig.author(fixture.call,fixture.doc,name,'target_delete')
+            owner=rig.find_named(fixture.call,fixture.doc,name);before=rig.target_rows(fixture.call,owner)
+            rig.delete_target(fixture.call,owner,index)
+            self.assertEqual(rig.target_prior(rig.target_rows(fixture.call,owner)),rig.target_prior([row for i,row in enumerate(before) if i!=index]))
 
     def test_guarded_tag_scalar_wire_and_input_rejections(self):
         calls=[];worker=SimpleNamespace(namespace='b'*32,sequence=0)
@@ -226,3 +271,4 @@ class RigControlTests(unittest.TestCase):
                              ([prior[0],{**prior[1],'target':'a'*32+':e2'}],[1,0]),([prior[0],{**prior[1],'weight':float('nan')}],[1,0]),
                              ([prior[0],{**prior[1],'flags':[1]}],[1,0])):
             with self.assertRaises(ValueError):session.prepare(ident,request(before,order))
+

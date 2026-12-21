@@ -26,4 +26,14 @@ int main(){
     assert(!rig_target_hierarchy(nodes,1,3,false,joint));
     nodes.clear();for(unsigned i=1;i<=67;++i)nodes.push_back({i,i-1,true});
     assert(!rig_target_hierarchy(nodes,1,67,true,joint));
+    nodes.clear();for(unsigned i=1;i<=6;++i)nodes.push_back({i,i-1,true});
+    assert(rig_target_hierarchy(nodes,1,6,true,joint,true));
+    nodes.insert(nodes.end(),{{7,1,true},{8,7,true},{9,8,true},{10,9,true},{11,2,true},{12,11,true}});
+    assert(rig_target_hierarchy(nodes,1,6,true,joint,true));
+    assert(!rig_target_hierarchy(nodes,1,6,true,joint));
+    nodes.push_back({13,10,true});assert(!rig_target_hierarchy(nodes,1,6,true,joint,true));
+    // Independently bound the total node budget of a sibling subtree.
+    nodes={{1,0,true}};for(unsigned i=2;i<=64;++i)nodes.push_back({i,1,true});
+    assert(rig_side_tree(nodes,1,joint));
+    nodes.push_back({65,1,true});assert(!rig_side_tree(nodes,1,joint));
 }

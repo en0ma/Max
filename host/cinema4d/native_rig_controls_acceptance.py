@@ -6,12 +6,13 @@ import secrets
 from types import SimpleNamespace
 from host.cinema4d.native_external_acceptance import bind,value
 from host.cinema4d.native_skin_acceptance import find_named
-from host.cinema4d.native_skin_poses import close
+from host.cinema4d.native_skin_poses import close,point
 from host.cinema4d.acceptance_diagnostics import AcceptanceFailure
 
-CASES=('constraint','multi_constraint','target_editing','ik','fk','blend','ik3d','ik_branch')
-PSR_CASES=('constraint','multi_constraint','target_editing')
-SPATIAL_CASES=('ik3d','ik_branch')
+CASES=('constraint','multi_constraint','target_editing','target_delete','ik','fk','blend','ik3d','ik_branch','ik_deep_branch','ik_long')
+PSR_CASES=('constraint','multi_constraint','target_editing','target_delete')
+MULTI_CASES=('multi_constraint','target_editing','target_delete')
+SPATIAL_CASES=('ik3d','ik_branch','ik_deep_branch','ik_long')
 GOAL_X=(0.,40.,-40.)
 GOAL_Y=(180.,160.,150.)
 GOAL_Z=(0.,20.,-15.)
@@ -112,6 +113,30 @@ def target_rows(call,owner):
     return result
 
 
+def target_prior(rows):
+    return [dict(target=r['target'],weight=r['weight'],flags=[f['value'] for f in r['flags']]) for r in rows]
+
+
+def weighted_targets(call,owner,weights):
+    before=target_rows(call,owner);check(len(before)==len(weights))
+    for row,weight in zip(before,weights):
+        prior=dict(kind='real',value=row['weight']);desired=dict(kind='real',value=weight)
+        if prior!=desired:
+            check(value(call,'parameter_set',only_tag(call,owner),row['weight_path'],dict(kind='tag_parameter_edit',value=dict(before=prior,after=desired)),0) is True)
+
+
+def delete_target(call,owner,index):
+    before=target_rows(call,owner);check(len(before)==3,'rig_controls_target_delete')
+    button=path(call,only_tag(call,owner),'ID_CA_CONSTRAINT_TAG_PSR_REMOVE')
+    check(value(call,'cache_message',only_tag(call,owner),'MSG_DESCRIPTION_COMMAND',
+                dict(action='constraint_delete_target',path=button,before=target_prior(before),index=index)) is True,'rig_controls_target_delete')
+    after=target_rows(call,owner);survivors=[row for i,row in enumerate(before) if i!=index]
+    check(len(after)==len(survivors),'rig_controls_target_delete')
+    for actual,expected in zip(after,survivors):
+        check((actual['target'],actual['weight'],[f['value'] for f in actual['flags']])==
+              (expected['target'],expected['weight'],[f['value'] for f in expected['flags']]),'rig_controls_target_delete')
+
+
 def edit_targets(call,doc,owner):
     # Only this newly appended, empty and unedited final row may be removed.
     before=target_rows(call,owner)
@@ -121,12 +146,10 @@ def edit_targets(call,doc,owner):
     remove=path(call,only_tag(call,owner),'ID_CA_CONSTRAINT_TAG_PSR_REMOVE')
     check(value(call,'cache_message',only_tag(call,owner),'MSG_DESCRIPTION_COMMAND',dict(action='constraint_remove_target',path=remove)) is True)
     check(target_rows(call,owner)==before)
-    for row,weight in zip(before,(.25,.75)):
-        prior=dict(kind='real',value=row['weight']);desired=dict(kind='real',value=weight)
-        check(value(call,'parameter_set',only_tag(call,owner),row['weight_path'],dict(kind='tag_parameter_edit',value=dict(before=prior,after=desired)),0) is True)
+    weighted_targets(call,owner,(.25,.75))
     before=target_rows(call,owner)
     check(value(call,'parameter_set',only_tag(call,owner),before[0]['path'],dict(kind='constraint_reorder',
-        value=dict(before=[dict(target=r['target'],weight=r['weight'],flags=[f['value'] for f in r['flags']]) for r in before],order=[1,0])),0) is True)
+        value=dict(before=target_prior(before),order=[1,0])),0) is True)
     after=target_rows(call,owner)
     check([r['target'] for r in after]==[r['target'] for r in reversed(before)] and [r['weight'] for r in after]==[.75,.25] and
           [[f['value'] for f in r['flags']] for r in after]==[[f['value'] for f in r['flags']] for r in reversed(before)])
@@ -159,6 +182,18 @@ def animate(call,node,parameter,axis,motion):
         check(value(call,'track_add_key',current[description],frame,dict(value=number,interpolation='LINEAR'))==number)
 
 
+def chain_spec(case):
+    if case=='ik_long':return [(' middle',[30.,40.,0.]),(' chain 2',[-30.,40.,0.]),(' chain 3',[30.,40.,0.]),(' chain 4',[-30.,40.,0.]),(' tip',[0.,40.,0.])]
+    return [(' middle',[30.,90.,0.]),(' tip',[-30.,90.,0.])]
+
+
+def branch_spec(case):
+    branches=[(' side','',[60.,0.,0.]),(' side child',' side',[0.,30.,0.])] if case in ('ik_branch','ik_deep_branch') else []
+    if case=='ik_deep_branch':branches.extend([(' side grandchild',' side child',[0.,20.,5.]),(' side end',' side grandchild',[10.,10.,0.]),
+                                             (' elbow side',' middle',[-30.,0.,20.]),(' elbow child',' elbow side',[0.,15.,0.])])
+    return branches
+
+
 def author(call,doc,name,case):
     call('set_time',doc,0.)
     if case in PSR_CASES:
@@ -168,7 +203,7 @@ def author(call,doc,name,case):
         for identifier,desired in PSR_PARAMETERS.items():scalar(call,owner,identifier,desired)
         link(call,owner,sole_visible_link(call,owner),goal)
         animate(call,goal,'ID_BASEOBJECT_REL_POSITION','x',GOAL_X)
-        if case in ('multi_constraint','target_editing'):
+        if case in MULTI_CASES:
             second=object_(call,doc,name+' second goal',position=[100.,50.,0.])
             before=visible_links(call,owner)
             button=path(call,only_tag(call,owner),'ID_CA_CONSTRAINT_TAG_PSR_ADD')
@@ -178,13 +213,16 @@ def author(call,doc,name,case):
             check(len(after)==len(before)+1 and len(added)==1)
             link(call,owner,added[0],second)
             if case=='target_editing':edit_targets(call,doc,owner)
+            if case=='target_delete':
+                third=object_(call,doc,name+' third goal',position=[-100.,50.,0.])
+                check(value(call,'cache_message',only_tag(call,owner),'MSG_DESCRIPTION_COMMAND',dict(action='constraint_add_target',path=button)) is True)
+                fields=visible_links(call,owner);check(len(fields)==3)
+                link(call,owner,fields[-1],third);weighted_targets(call,owner,(.25,.5,.75))
     else:
         owner=object_(call,doc,name,'Ojoint',position=[0.,0.,0.])
-        middle=object_(call,doc,name+' middle','Ojoint',owner,[30.,90.,0.])
-        tip=object_(call,doc,name+' tip','Ojoint',middle,[-30.,90.,0.])
-        if case=='ik_branch':
-            side=object_(call,doc,name+' side','Ojoint',owner,[60.,0.,0.])
-            object_(call,doc,name+' side child','Ojoint',side,[0.,30.,0.])
+        tip=owner;nodes={'':owner}
+        for suffix,position in chain_spec(case):tip=nodes[suffix]=object_(call,doc,name+suffix,'Ojoint',tip,position)
+        for suffix,parent,position in branch_spec(case):nodes[suffix]=object_(call,doc,name+suffix,'Ojoint',nodes[parent],position)
         goal=object_(call,doc,name+' goal',position=[0.,180.,0.])
         pole=object_(call,doc,name+' pole',position=[0.,0.,200.])
         value(call,'insert_tag',owner,value(call,'alloc_tag',doc,'Tcaik'),None)
@@ -201,10 +239,11 @@ def author(call,doc,name,case):
         if case in ('fk','blend'):animate(call,owner,'ID_BASEOBJECT_REL_ROTATION','z',FK_ANGLES)
 
 
-def observe(call,doc,name,case):
-    names=[name,name+' goal'] if case in PSR_CASES else [name,name+' middle',name+' tip',name+' goal',name+' pole']
-    if case in ('multi_constraint','target_editing'):names.append(name+' second goal')
-    if case=='ik_branch':names.extend([name+' side',name+' side child'])
+def observe(call,doc,name,case,*,before_delete=False):
+    names=[name,name+' goal'] if case in PSR_CASES else [name,*(name+s for s,_ in chain_spec(case)),name+' goal',name+' pole']
+    if case in MULTI_CASES:names.append(name+' second goal')
+    if case=='target_delete':names.append(name+' third goal')
+    names.extend(name+s for s,_,_ in branch_spec(case))
     nodes=[find_named(call,doc,n) for n in names]
     state=dict(fps=value(call,'get_fps',doc),nodes=[],parameters={},links={},curves={})
     check(type(state['fps']) is int and 1<=state['fps']<=240,'rig_controls_reopen')
@@ -226,14 +265,15 @@ def observe(call,doc,name,case):
         tag=only_tag(call,owner);field=path(call,tag,identifier)
         state['parameters'][identifier]=value(call,'parameter_get',tag,field,0)
     fields=visible_links(call,owner) if case in PSR_CASES else [path(call,only_tag(call,owner),i) for i in (('ID_CA_IK_TAG_TIP','ID_CA_IK_TAG_TARGET') if case in SPATIAL_CASES else ('ID_CA_IK_TAG_TIP','ID_CA_IK_TAG_TARGET','ID_CA_IK_TAG_POLE'))]
-    if case in PSR_CASES:check(len(fields)==(2 if case in ('multi_constraint','target_editing') else 1),'rig_controls_reopen')
+    if case in PSR_CASES:check(len(fields)==(3 if before_delete and case=='target_delete' else 2 if case in MULTI_CASES else 1),'rig_controls_reopen')
     for field in fields:
         target=value(call,'parameter_get',only_tag(call,owner),field,0)
         check(target['kind']=='link' and target['value'] is not None,'rig_controls_reopen')
         state['links'][field]=value(call,'get_name',target['value'])
-    if case=='target_editing':
+    if case in ('target_editing','target_delete'):
         state['targets']=[dict(path=r['path'],target=value(call,'get_name',r['target']),weight_path=r['weight_path'],weight=r['weight'],flags=r['flags']) for r in target_rows(call,owner)]
-        check([r['weight'] for r in state['targets']]==[.75,.25],'rig_controls_reopen')
+        weights=[.75,.25] if case=='target_editing' else [.25,.5,.75] if before_delete else [.25,.75]
+        check([r['weight'] for r in state['targets']]==weights,'rig_controls_reopen')
     return state
 
 
@@ -247,17 +287,21 @@ def evaluate(call,doc,name,case,state):
         expected=[GOAL_X[frame],50.,0.] if case in PSR_CASES else [GOAL_X[frame],GOAL_Y[frame],GOAL_Z[frame] if case in SPATIAL_CASES else 0.]
         check(close(target[:3],expected),'rig_controls_evaluation')
         if case in PSR_CASES:
-            if case in ('multi_constraint','target_editing'):
+            if case in MULTI_CASES:
                 second=value(call,'get_mg',find_named(call,doc,name+' second goal'))
                 check(close(second[:3],[100.,50.,0.]),'rig_controls_evaluation')
-                expected=[(.25*a+.75*b) if case=='target_editing' else (a+b)/2 for a,b in zip(expected,second[:3])]
+                if case=='target_delete':
+                    third=value(call,'get_mg',find_named(call,doc,name+' third goal'))
+                    check(close(third[:3],[-100.,50.,0.]),'rig_controls_evaluation')
+                    expected=[.25*a+.75*b for a,b in zip(expected,third[:3])]
+                else:expected=[(.25*a+.75*b) if case=='target_editing' else (a+b)/2 for a,b in zip(expected,second[:3])]
             check(close(actual[:3],expected),'rig_controls_evaluation')
         else:
-            middle=value(call,'get_mg',find_named(call,doc,name+' middle'))
-            tip=value(call,'get_mg',find_named(call,doc,name+' tip'))
+            chain=[value(call,'get_mg',find_named(call,doc,name+suffix)) for suffix,_ in chain_spec(case)]
+            middle=chain[0];tip=chain[-1]
             check(close(actual[:3],[0.,0.,0.]),'rig_controls_evaluation')
-            for a,b in ((actual,middle),(middle,tip)):
-                check(abs(math.dist(a[:3],b[:3])-math.sqrt(9000.))<=1e-3,'rig_controls_evaluation')
+            for a,b,(_,position) in zip([actual,*chain[:-1]],chain,chain_spec(case)):
+                check(abs(math.dist(a[:3],b[:3])-math.sqrt(sum(v*v for v in position)))<=1e-3,'rig_controls_evaluation')
             if case in ('ik',*SPATIAL_CASES):check(close(tip[:3],expected,1e-3),'rig_controls_evaluation')
             else:
                 angle=FK_ANGLES[frame]
@@ -270,15 +314,13 @@ def evaluate(call,doc,name,case,state):
                     blend=value(call,'parameter_get',only_tag(call,owner),path(call,only_tag(call,owner),'ID_CA_IK_TAG_IKFK'),0)
                     check(blend==dict(kind='real',value=.5),'rig_controls_blend')
                 if frame:check(not close(tip[:3],expected,1e-3),'rig_controls_evaluation')
-            if case=='ik_branch':
-                side=find_named(call,doc,name+' side')
-                from host.cinema4d.native_skin_poses import point
-                check(close(value(call,'get_pos',side),[60.,0.,0.]) and close(value(call,'get_rot',side),[0.,0.,0.]) and
-                      close(value(call,'get_scale',side),[1.,1.,1.]) and close(value(call,'get_mg',side)[:3],point(actual,[60.,0.,0.])),'rig_controls_branch')
-                child=find_named(call,doc,name+' side child');side_matrix=value(call,'get_mg',side)
-                check(close(value(call,'get_pos',child),[0.,30.,0.]) and close(value(call,'get_rot',child),[0.,0.,0.]) and
-                      close(value(call,'get_scale',child),[1.,1.,1.]) and close(value(call,'get_mg',child)[:3],point(side_matrix,[0.,30.,0.])),'rig_controls_branch')
-            actual=actual+middle+tip
+            branch_matrices=[]
+            for suffix,parent,position in branch_spec(case):
+                node=find_named(call,doc,name+suffix);parent_matrix=value(call,'get_mg',find_named(call,doc,name+parent));matrix=value(call,'get_mg',node)
+                check(close(value(call,'get_pos',node),position) and close(value(call,'get_rot',node),[0.,0.,0.]) and
+                      close(value(call,'get_scale',node),[1.,1.,1.]) and close(matrix[:3],point(parent_matrix,position)),'rig_controls_branch')
+                branch_matrices+=matrix
+            actual=actual+[v for matrix in chain for v in matrix]+branch_matrices
         samples.append(actual+target)
     check(not close(samples[0],samples[1]),'rig_controls_evaluation')
     return samples
@@ -291,9 +333,18 @@ def run_case(args,source,identity,case,*,start=None):
     name='OmniBridge '+case+' '+secrets.token_hex(6)
     with start(local) as (worker,manifest,current):
         check(current==identity,'scenario_build_identity');call,doc=bind(worker,manifest,current)
-        author(call,doc,name,case);expected=observe(call,doc,name,case)
+        author(call,doc,name,case);expected=observe(call,doc,name,case,before_delete=case=='target_delete')
         receipt=call('save_copy',doc);check(receipt['value'] is True,'scenario_save')
         artifact=receipt['artifact'];local.input=Path(artifact['path'])
+    if case=='target_delete':
+        # Reopened targets carry no creation receipts. Delete an assigned
+        # middle row, save authored state, then independently reopen twice.
+        with start(local) as (worker,manifest,current):
+            check(current==identity,'scenario_reopen_identity');call,doc=bind(worker,manifest,current)
+            check(observe(call,doc,name,case,before_delete=True)==expected,'rig_controls_reopen')
+            delete_target(call,find_named(call,doc,name),1);expected=observe(call,doc,name,case)
+            receipt=call('save_copy',doc);check(receipt['value'] is True,'scenario_save')
+            artifact=receipt['artifact'];local.input=Path(artifact['path'])
     samples=None
     for _ in range(2):
         with start(local) as (worker,manifest,current):
@@ -303,6 +354,9 @@ def run_case(args,source,identity,case,*,start=None):
             check(samples is None or all(close(a,b,1e-6) for a,b in zip(actual,samples)),'rig_controls_reopen')
             samples=actual
     return dict(evaluation_verified=True,fresh_process_reopen_verified=True,scene_sha256=artifact['sha256'],frames=[0,1,2],scope=case,
+                authored_processes=2 if case=='target_delete' else 1,evaluation_processes=2,
+                **({'deleted_index':1,'deletion_after_reopen':True,'targets_remaining':2} if case=='target_delete' else {}),
+                **({'chain_joints':1+len(chain_spec(case)),'side_joints':len(branch_spec(case))} if case not in PSR_CASES else {}),
                 **({'blend_check':'interior_pose_not_endpoint_and_reachable','blend':.5} if case=='blend' else {}))
 
 
