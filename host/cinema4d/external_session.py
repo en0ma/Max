@@ -204,13 +204,17 @@ ARG["parameter_value"]={"oneOf":[PARAMETER_VALUE,curve_values.record(kind={"cons
     after={"oneOf":[curve_values.record(kind={"const":k},value=PARAMETER_TYPES[k]) for k in PATCH_TYPES]}))]}
 ARG["parameter_value"]["oneOf"].append(curve_values.record(kind={"const":"constraint_link_edit"},
     value=curve_values.record(before=ARG["element_or_null"],after=ARG["element_or_null"])))
+ARG['parameter_value']['oneOf'].append(curve_values.record(kind={'const':'constraint_reorder'},value=curve_values.record(
+    before={'type':'array','minItems':2,'maxItems':16,'items':curve_values.record(target={'type':'string'},weight={'type':'number','minimum':0,'maximum':1},
+        flags={'type':'array','items':{'type':'boolean'},'maxItems':16})},
+    order={'type':'array','minItems':2,'maxItems':16,'items':{'type':'integer','minimum':0,'maximum':15},'uniqueItems':True})))
 ARG["parameter_value"]["oneOf"].append(curve_values.record(kind={"const":"enum_symbol"},value={"enum":list(OBJECT_SYMBOLS)}))
 TAG_SCALAR_TYPES=("bool","real","vector","int32")
 TAG_SCALAR={"oneOf":[curve_values.record(kind={"const":kind},value=PARAMETER_TYPES[kind]) for kind in TAG_SCALAR_TYPES]}
 ARG["parameter_value"]["oneOf"].append(curve_values.record(kind={"const":"tag_parameter_edit"},
     value=curve_values.record(before=TAG_SCALAR,after={"oneOf":[*TAG_SCALAR['oneOf'],curve_values.record(kind={"const":"enum_symbol"},value={"enum":list(TAG_SYMBOLS)})]})))
 EDITOR_CAMERA=0x1fffffff
-ARG['description_button']={'oneOf':[ARG['desc_path'],curve_values.record(action={'const':'constraint_add_target'},path=ARG['desc_path'])]}
+ARG['description_button']={'oneOf':[ARG['desc_path'],curve_values.record(action={'enum':['constraint_add_target','constraint_remove_target']},path=ARG['desc_path'])]}
 ARG["take_target"]=ARG["element_or_null"]
 RESULT["take_info"]={"oneOf":[{"type":"null"},curve_values.record(index=ARG["take_index"],
     parent={"type":["integer","null"],"minimum":0,"maximum":1023},name={"type":["string","null"]},current={"type":"boolean"})]}
@@ -256,7 +260,7 @@ class ExternalSession:
             if row["method"]=="polygonize":
                 row["verification_scope"]="static polygonized copy: polygon points/indices, hierarchy, transforms and names; not live solver state"
                 row["result_projection"]="artifact receipt for a native-owned polygonized document, not a pointer"
-            if row["method"]=="cache_message":row["verification_scope"]="A string path invokes the reviewed rigid-body bake/clear policy. {action: constraint_add_target, path: <visible PSR Add button>} invokes public Message on a PSR-only Constraint tag: preserve existing projected values and scene membership, discover exactly one new empty target, journal its visible primitive description shape on save/reopen. This does not enter simulation cache mode. No arbitrary buttons, target removal or native solver-state serialization."
+            if row["method"]=="cache_message":row["verification_scope"]="A string path invokes the reviewed rigid-body bake/clear policy. Explicit constraint_add_target/constraint_remove_target actions invoke the matching enabled visible public PSR button on a PSR-only Constraint tag. Add discovers one new empty target and journals its primitive shape. Remove requires the last session-created target to remain empty and unedited. Preserve retained projected values, links and scene membership; compare shape on save/reopen. These actions keep authored mode. No arbitrary buttons or native solver-state serialization."
             if row["method"]=="evaluate":row["execution_constraint"]="start at frame 0, advance sequentially; at most frame 240; authored save disabled after evaluation"
             if row["method"]=="plugin_name":row["result_projection"]="Installed name by positive plugin ID and family (0 objects, 1 materials, 2 tags, 3 shaders). Use the numeric ID for allocation."
             if row["method"]=="plugin_at":row["result_projection"]="native registered plugin ID by index; 0=objects, 1=materials, 2=tags, 3=shaders; null at end"
@@ -289,9 +293,9 @@ class ExternalSession:
             if row["method"]=="track_add_key":
                 row["execution_constraint"]="Insert at an integer frame or rational seconds on a real object, material, tag or shader track or verified component. Optional tangent offsets are relative to the key. Existing keys are protected. Reacquire the track after each write."
                 row["result_projection"]="Native key value read back at the exact document frame"
-            if row["method"]=="description_at":row["result_projection"]="Visible supported path and label by index or ident:RESOURCE_NAME. Use {identifier_at: index} for the SDK identifier instead of the label. Use {metadata: path} for live dtype, unit and animation IDs, enabled/editable flags, exclusive bounds, slider limits, numeric defaults, step and cycle IDs. Use {offset,count} for visible rows or add choices: path and optional group indices for cycle labels, SDK help symbols, native type IDs and typed integer, real, vector, matrix, filename or time payloads. Follow next_offset until null before editing. Null for absent properties."
+            if row["method"]=="description_at":row["result_projection"]="Visible supported path and label by index or ident:RESOURCE_NAME. Use {identifier_at: index} for the SDK identifier instead of the label. Use {metadata: path} for live dtype, unit and animation IDs, enabled/editable flags, exclusive bounds, slider limits, numeric defaults, step and cycle IDs. Use {offset,count} for visible rows; add groups:true (count <= 8) for full parent-group paths. Add choices: path and optional group indices for cycle labels, SDK help symbols, native type IDs and typed integer, real, vector, matrix, filename or time payloads. Follow next_offset until null before editing. Null for absent properties."
             if row["method"]=="parameter_get":row["result_projection"]="copied typed GeData value from a visible path or the reviewed read-only MULTIPASSOBJECT_TYPE selector on a render lease; includes ordered container entries with duplicate IDs"
-            if row["method"]=="parameter_set":row["verification_scope"]="Native enabling, declared/runtime type, readback and reopen checks. container_edit requires the full prior container. enum_symbol selects a reviewed compiled SDK constant for the exact owner/property and live cycle. On Constraint/IK tags, tag_parameter_edit requires typed before/after values for reviewed settings; constraint_link_edit requires prior/replacement scoped IDs or null on a visible link. A fresh native null slot can be initialized. IK tip must end a single unbranched scoped joint chain; goal/pole/constraint targets cannot be descendants of the driven owner. Reacquire tag leases after writes."
+            if row["method"]=="parameter_set":row["verification_scope"]="Native enabling, declared/runtime type, readback and reopen checks. container_edit requires the full prior container. enum_symbol selects a reviewed compiled SDK constant for the exact owner/property and live cycle. On Constraint/IK tags, tag_parameter_edit requires typed priors/replacements for reviewed settings or an unambiguous grouped PSR weight. constraint_link_edit requires prior/replacement scoped IDs or null on a visible link. constraint_reorder requires complete target/weight/Boolean snapshots and a nonidentity permutation of 2-16 assigned distinct target rows; logical payloads move while slot IDs stay fixed. A fresh native null slot can be initialized. IK tips end a scoped joint chain; only 3D admits joint-only side subtrees bounded to depth four and 64 nodes. Goal/pole/constraint targets cannot descend from the driven owner. Reacquire tag leases after writes."
             if row["method"]=="graph_node_asset_at":row["result_projection"]="Pass an ordinal for the asset ID or {version: ordinal} for its version. Null at end."
             if row["method"] in ("set_instance_matrices","set_instance_colors"):
                 row["execution_constraint"]="Pass the complete current and replacement flat arrays. Resize only uncolored instances. RGB in [0,1]. Max 170 matrices or 682 colors."
@@ -603,13 +607,26 @@ class ExternalSession:
             elif k=="none_flags":valid=type(v) is int and v==0
             elif k=="description_button":
                 valid=(type(v) is str and len(v)<=94 and re.fullmatch(PATH,v) is not None or
-                       type(v) is dict and v.keys()=={'action','path'} and v['action']=='constraint_add_target' and
+                       type(v) is dict and v.keys()=={'action','path'} and v['action'] in ('constraint_add_target','constraint_remove_target') and
                        type(v['path']) is str and len(v['path'])<=94 and re.fullmatch(PATH,v['path']) is not None)
             elif k in ("desc_path","read_desc_path"):
                 valid=type(v) is str and len(v)<=94 and re.fullmatch(PATH,v) is not None
                 if k=="read_desc_path" and v=="MULTIPASSOBJECT_TYPE":
                     valid=type(args.get("receiver_id")) is str and args["receiver_id"].startswith(self.namespace+":r")
             elif k=="parameter_value":
+                if type(v) is dict and v.get('kind')=='constraint_reorder':
+                    edit=v.get('value')
+                    if (row['method']!='parameter_set' or not args['receiver_id'].startswith(self.namespace+':t') or v.keys()!={'kind','value'} or
+                        type(edit) is not dict or edit.keys()!={'before','order'} or type(edit['before']) is not list or not 2<=len(edit['before'])<=16 or
+                        any(type(x) is not dict or x.keys()!={'target','weight','flags'} or type(x['target']) is not str or
+                            type(x['weight']) not in (int,float) or not 0<=x['weight']<=1 or not math.isfinite(x['weight']) or
+                            type(x['flags']) is not list or len(x['flags'])>16 or any(type(f) is not bool for f in x['flags']) for x in edit['before']) or
+                        len(set(x['target'] for x in edit['before']))!=len(edit['before']) or
+                        type(edit['order']) is not list or any(type(x) is not int for x in edit['order']) or sorted(edit['order'])!=list(range(len(edit['before']))) or
+                        edit['order']==list(range(len(edit['before'])))):
+                        raise ValueError('complete assigned target prior and nonidentity permutation required')
+                    for target in edit['before']:self.receiver({'receiver':'object'},target['target'])
+                    continue
                 if type(v) is dict and v.get("kind")=="tag_parameter_edit":
                     if row["method"]!="parameter_set" or not args["receiver_id"].startswith(self.namespace+":t") or v.keys()!={"kind","value"}:
                         raise ValueError("tag parameter edit requires a current tag lease")
@@ -799,7 +816,7 @@ class ExternalSession:
 
     def encode_scoped_parameter(self,item):
         k,v=item["kind"],item["value"]
-        if k in ("container_edit","constraint_link_edit","tag_parameter_edit"):return item
+        if k in ("container_edit","constraint_link_edit","tag_parameter_edit","constraint_reorder"):return item
         if k=="flagged_links":
             return FlaggedLinksArgument(v["flag_count"],v["default_flags"],
                 tuple((self.receiver({"receiver":"object"},x["receiver_id"]),x["flags"]) for x in v["items"]))
@@ -897,6 +914,9 @@ class ExternalSession:
         if row["method"]=="parameter_set" and args["arguments"][1]["kind"]=="tag_parameter_edit":
             edit=values[1]["value"]
             values=[values[0],self.encode_parameter(edit["before"]),values[2],self.encode_parameter(edit["after"])]
+        if row['method']=='parameter_set' and args['arguments'][1]['kind']=='constraint_reorder':
+            edit=values[1]['value'];values=[values[0],ResourceArrayArgument(tuple(self.receiver({'receiver':'object'},x['target']) for x in edit['before'])),0,
+                IndexBufferArgument(tuple(edit['order'])),RealBufferArgument(tuple(float(v) for x in edit['before'] for v in [x['weight'],*x['flags']]))]
         if row["method"]=="parameter_set" and args["arguments"][1]["kind"]=="container_edit":
             item=values[1]
             values[1]=self.encode_parameter(item["value"]["after"])
@@ -926,7 +946,7 @@ class ExternalSession:
             values[0]=1+PAGE_MODES.index(values[0])
         receiver=self.receiver(row,args["receiver_id"])
         if row['method']=='cache_message' and type(values[1]) is dict:
-            values=[values[0],values[1]['path'],1]
+            values=[values[0],values[1]['path'],1 if values[1]['action']=='constraint_add_target' else 2]
         if row["method"] in ("track_delete_key","track_move_key") and len(values[0].values)>4090:
             status,result=self.pla_exchange(ident,receiver,values)
         elif row["method"] in ("alloc_polygon","resize_polygon"):

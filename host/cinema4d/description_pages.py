@@ -11,6 +11,7 @@ INDEX={"type":"integer","minimum":0,"maximum":LIMIT-1}
 def schema(path):
     fields={"offset":INDEX,"count":{"type":"integer","minimum":1,"maximum":PAGE_SIZE}}
     return [{"type":"object","properties":fields,"required":["offset","count"],"additionalProperties":False},
+            {"type":"object","properties":{**fields,"count":{"type":"integer","minimum":1,"maximum":8},"groups":{"const":True}},"required":["offset","count","groups"],"additionalProperties":False},
             {"type":"object","properties":{**fields,"choices":path,
                 "group":{"type":"array","maxItems":8,"items":INDEX}},
              "required":["offset","count","choices"],"additionalProperties":False}]
@@ -21,6 +22,7 @@ def valid(selector,path_pattern):
     if not index(selector.get("offset")) or type(selector.get("count")) is not int or not 1<=selector["count"]<=PAGE_SIZE:
         return False
     if selector.keys()=={"offset","count"}:return True
+    if selector.keys()=={"offset","count","groups"}:return selector['groups'] is True and selector['count']<=8
     path=selector.get("choices")
     group=selector.get("group",[])
     return (not selector.keys()-{"offset","count","choices","group"} and type(path) is str
@@ -28,7 +30,7 @@ def valid(selector,path_pattern):
             and type(group) is list and len(group)<=8 and all(map(index,group)))
 
 def encode(selector):
-    values=[IndexBufferArgument((selector["offset"],selector["count"],*selector.get("group",[]))),0]
+    values=[IndexBufferArgument((selector["offset"],selector["count"],*( [1] if selector.get('groups') else selector.get("group",[])))),0]
     if "choices" in selector:values.append(selector["choices"])
     return values
 
@@ -40,7 +42,7 @@ def decode(selector,result,path_pattern):
     if not 5<=len(data)<=BULK_LIMIT or any(type(x) is not int or not -2**31<=x<2**31 for x in data):
         raise RuntimeError("description page dimensions")
     version,kind,offset,cursor,count=data[:5]
-    if (version not in ((1,2,3) if cycle else (1,)) or kind!=int(cycle) or offset!=selector["offset"] or not 0<=count<=selector["count"]
+    if (version not in ((1,2,3) if cycle else (2,) if selector.get('groups') else (1,)) or kind!=int(cycle) or offset!=selector["offset"] or not 0<=count<=selector["count"]
             or offset+count>LIMIT or cursor!=-1 and (count!=selector["count"] or cursor!=offset+count or cursor>=LIMIT)):
         raise RuntimeError("description page identity")
     i=5
@@ -90,6 +92,10 @@ def decode(selector,result,path_pattern):
             if not path or not re.fullmatch(path_pattern,path) or ident is not None and not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]{0,87}",ident):
                 raise RuntimeError("description page path or identifier")
             row={"index":index,"path":path,"identifier":ident,"label":label}
+            if version==2:
+                group=text()
+                if group is not None and re.fullmatch(path_pattern,group) is None:raise RuntimeError('description group path')
+                row['group']=group
         rows.append(row)
     if i!=len(data):raise RuntimeError("unexpected description page tail")
     return {"rows":rows,"next_offset":None if cursor==-1 else cursor}
@@ -107,6 +113,7 @@ def output_schema(path):
                   cycle_ids={"type":["array","null"],"items":{"type":"integer"},"uniqueItems":True,"maxItems":BULK_LIMIT})
     detail["properties"].update(slider_minimum=limit,slider_maximum=limit,default=limit)
     entry=record(index=INDEX,path=path,identifier=label,label=label)
+    grouped=record(index=INDEX,path=path,identifier=label,label=label,group={"oneOf":[path,{"type":"null"}]})
     choice=record(index=INDEX,id={"type":"integer"},kind={"enum":["unknown","option","separator","group"]},label=label)
     extended=record(index=INDEX,id={"type":"integer"},kind={"enum":["unknown","option","separator","group","integer"]},
                     label=label,symbol=label,data_type={"type":"integer"},integer={"type":["integer","null"]})
@@ -116,7 +123,7 @@ def output_schema(path):
                   ("vector",{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3}),
                   ("matrix",{"type":"array","items":{"type":"number"},"minItems":12,"maxItems":12}),
                   ("time",record(numerator={"type":"integer"},denominator={"type":"integer","minimum":1})))]
-    page=record(rows={"type":"array","items":{"oneOf":[entry,choice,extended,*payloads]},"maxItems":PAGE_SIZE},
+    page=record(rows={"type":"array","items":{"oneOf":[entry,grouped,choice,extended,*payloads]},"maxItems":PAGE_SIZE},
                 next_offset={"oneOf":[INDEX,{"type":"null"}]})
     return {"oneOf":[{"type":"null"},record(path=path,label={"type":"string"}),
                      record(path=path,identifier=label),detail,page]}

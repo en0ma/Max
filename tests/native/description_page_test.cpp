@@ -18,4 +18,8 @@ int main(){
     assert(page.choice(12,Page::group,"",false));
     assert(page.choice(14,Page::option,"\xc3\xa9",true));
     assert(page.buffer.values==std::vector<std::int32_t>({1,1,1,-1,3,-1,2,0,12,3,-1,14,1,2,195,169}));
+    assert(!page.begin({{0,9,1}},false));
+    assert(page.begin({{0,8,1}},false)&&page.buffer.values[0]==2);
+    for(int i=0;i<8;++i)assert(page.append(std::string(94,'1'),std::string(88,'a'),std::string(94,'b'),true,std::string(94,'2')));
+    assert(page.full()&&page.buffer.values.size()<4096);
 }

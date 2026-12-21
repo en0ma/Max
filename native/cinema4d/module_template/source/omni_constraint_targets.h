@@ -3,6 +3,31 @@
 #include <vector>
 #include <utility>
 namespace omni::external {
+template<class Rows,class Link,class Weight,class Control>
+bool rig_groups(const Rows& rows,Link link,Weight weight,Control control,std::vector<std::vector<std::size_t>>& groups){
+    groups.clear();
+    for(std::size_t i=0;i<rows.size();++i)if(link(rows[i])){
+        if(rows[i].group.empty()||groups.size()>=32)return false;
+        std::vector<std::size_t> group;std::size_t links=0,weights=0;
+        for(std::size_t j=0;j<rows.size();++j)if(rows[j].group==rows[i].group){
+            if(!(link(rows[j])||weight(rows[j])||control(rows[j])))return false;
+            links+=link(rows[j]);weights+=weight(rows[j]);group.push_back(j);
+        }
+        if(links!=1||weights!=1)return false;
+        groups.push_back(std::move(group));
+    }
+    return !groups.empty();
+}
+template<class Order>
+bool rig_permutation(const Order& order,std::size_t count){
+    if(count<2||count>16||order.size()!=count)return false;
+    std::vector<bool> seen(count,false);bool changed=false;
+    for(std::size_t i=0;i<count;++i){
+        if(order[i]<0||static_cast<std::size_t>(order[i])>=count||seen[order[i]])return false;
+        seen[order[i]]=true;changed|=static_cast<std::size_t>(order[i])!=i;
+    }
+    return changed;
+}
 template<class Rows,class IsLink,class Same,class NewValue>
 bool appended_rig_target(const Rows& before,const Rows& after,IsLink link,Same same,NewValue valid_new){
     if(before.empty()||before.size()>512||after.size()<=before.size()||after.size()>512||after.size()-before.size()>16)return false;
@@ -40,6 +65,19 @@ bool initialize_constraint_target(std::vector<std::pair<Key,ID>>& rows,Key key,I
     rows.emplace_back(key,replacement);return true;
 }
 template<class Entries,class IsJoint>
+bool rig_side_tree(const Entries& entries,unsigned root,IsJoint joint){
+    std::vector<std::pair<unsigned,int>> pending{{root,1}};std::vector<unsigned> seen;
+    while(!pending.empty()){
+        const auto [id,depth]=pending.back();pending.pop_back();
+        if(depth>4||seen.size()>=64||std::find(seen.begin(),seen.end(),id)!=seen.end())return false;
+        seen.push_back(id);
+        const auto row=std::find_if(entries.begin(),entries.end(),[&](const auto& e){return e.id==id;});
+        if(row==entries.end()||!joint(*row))return false;
+        for(const auto& child:entries)if(child.parent==id){if(pending.size()>=64)return false;pending.emplace_back(child.id,depth+1);}
+    }
+    return true;
+}
+template<class Entries,class IsJoint>
 bool rig_target_hierarchy(const Entries& entries,unsigned owner,unsigned target,bool tip,IsJoint joint,bool leaf_branches=false){
     if(!target)return true;
     if(!owner||owner==target)return false;
@@ -59,7 +97,7 @@ bool rig_target_hierarchy(const Entries& entries,unsigned owner,unsigned target,
             std::size_t siblings=0;
             for(const auto& entry:entries)if(entry.parent==parent){
                 if(++siblings>16)return false;
-                if(entry.id!=current->id&&(!leaf_branches||!joint(entry)||std::any_of(entries.begin(),entries.end(),[&](const auto& e){return e.parent==entry.id;})))return false;
+                if(entry.id!=current->id&&(!leaf_branches||!rig_side_tree(entries,entry.id,joint)))return false;
             }
         }
         if(parent==owner)return tip;

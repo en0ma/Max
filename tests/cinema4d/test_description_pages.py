@@ -31,6 +31,15 @@ class Pages(unittest.TestCase):
         self.assertEqual(result,{"rows":[{"path":self.path,"index":5000,"identifier":"LIGHT_COLOR","label":"Lumière"}],"next_offset":5001})
         self.assertEqual(self.read({"offset":5001,"count":12},[1,0,5001,-1,0]),{"rows":[],"next_offset":None})
 
+    def test_opt_in_live_parent_groups_and_strict_version_bounds(self):
+        selector=dict(offset=0,count=1,groups=True)
+        result=self.read(selector,[2,0,0,-1,1,*text(self.path),-1,*text('Weight'),*text('2000:5:0')])
+        self.assertEqual(result['rows'][0]['group'],'2000:5:0');self.assertEqual(self.last,[IndexBufferArgument((0,1,1)),0])
+        with self.assertRaises(ValueError):self.read(dict(offset=0,count=9,groups=True))
+        with self.assertRaises(ValueError):self.read(dict(offset=0,count=1,groups=False))
+        with self.assertRaises(RuntimeError):self.read(selector,[1,0,0,-1,0])
+        with self.assertRaises(RuntimeError):self.read(selector,[2,0,0,-1,1,*text(self.path),-1,-1,*text('invalid')])
+
     def test_choice_order_and_groups(self):
         selector={"choices":self.path,"offset":2,"count":4,"group":[1,0]}
         result=self.read(selector,[1,1,2,-1,4,4,1,*text("描画"),-1,2,0,4,3,-1,0,0,-1])
@@ -60,6 +69,7 @@ class Pages(unittest.TestCase):
                 "enabled":True,"minimum":None,"maximum":[1,2,3],"minimum_exclusive":None,
                 "maximum_exclusive":False,"step":1,"cycle_ids":[1,2]}),
             ({"offset":0,"count":1},{"rows":[{"index":0,"path":self.path,"identifier":"FIELD","label":"名前"}],"next_offset":1}),
+            ({"offset":0,"count":1,"groups":True},{"rows":[{"index":0,"path":self.path,"identifier":None,"label":"Weight","group":"2000:5:0"}],"next_offset":None}),
             ({"offset":0,"count":1,"choices":self.path},{"rows":[{"index":0,"id":2,"kind":"option","label":"日本語"}],"next_offset":None})]:
             inputs.validate({"receiver_id":self.namespace+":e1","arguments":[selector,0]})
             outputs.validate({"value":value})

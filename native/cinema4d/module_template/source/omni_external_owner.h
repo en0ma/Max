@@ -917,7 +917,7 @@ public:
             if(r.count==3){
                 if(cache_changed)return Status::invalid_arguments;
                 auto* tag=tags.attached(scope,r.receiver);
-                const auto status=parameters.append_constraint_target(scope,tag,r,out,[&]{ready=false;graphs.invalidate();});
+                const auto status=parameters.constraint_target_action(scope,tag,r,out,[&]{ready=false;graphs.invalidate();});
                 if(status==Status::ok){tags.invalidate();ready=true;}
                 return status;
             }
@@ -1163,7 +1163,9 @@ public:
             auto* tag=tags.attached(scope,r.receiver);
             if(!tag||(tag->GetType()!=Tcaconstraint&&tag->GetType()!=Tcaik))return Status::invalid_receiver;
             const bool link=r.count==4&&(valid_arg<ResourceValue>(r.arguments[1])||valid_arg<native_call::NullValue>(r.arguments[1]));
-            const auto status=link?parameters.set_constraint_target(scope,tag,r,out,[&]{ready=false;graphs.invalidate();nested.invalidate();}):
+            const bool reorder=r.count==5&&valid_arg<native_call::ResourceArray>(r.arguments[1]);
+            const auto status=reorder?parameters.reorder_constraint_targets(scope,tag,r,out,[&]{ready=false;graphs.invalidate();nested.invalidate();}):
+                link?parameters.set_constraint_target(scope,tag,r,out,[&]{ready=false;graphs.invalidate();nested.invalidate();}):
                 parameters.set_tag_parameter(scope,tag,r,out,[&]{ready=false;graphs.invalidate();nested.invalidate();});
             if(status==Status::ok){tags.invalidate();ready=true;}
             return status;
