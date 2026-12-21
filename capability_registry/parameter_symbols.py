@@ -2,9 +2,10 @@
 CHOICES = {
     ('Oskin', 'ID_CA_SKIN_OBJECT_TYPE'): ('ID_CA_SKIN_OBJECT_TYPE_LINEAR',),
     ('Oskin', 'ID_CA_SKIN_OBJECT_COORD'): ('ID_CA_SKIN_OBJECT_COORD_MESH',),
-    ('Oskin', 'ID_CA_SKIN_OBJECT_TRANSFORM'): ('ID_CA_SKIN_OBJECT_TRANSFORM_OBJECT',),
-    ('Oskin', 'ID_CA_SKIN_OBJECT_SCALING'): ('ID_CA_SKIN_OBJECT_SCALING_NONE',),
-    ('Tcaik', 'ID_CA_IK_TAG_SOLVER'): ('ID_CA_IK_TAG_SOLVER_2D',),
+    ('Oskin', 'ID_CA_SKIN_OBJECT_TRANSFORM'): ('ID_CA_SKIN_OBJECT_TRANSFORM_OBJECT','ID_CA_SKIN_OBJECT_TRANSFORM_BONES'),
+    ('Oskin', 'ID_CA_SKIN_OBJECT_SCALING'): ('ID_CA_SKIN_OBJECT_SCALING_NONE','ID_CA_SKIN_OBJECT_SCALING_UNIFORM',
+                                         'ID_CA_SKIN_OBJECT_SCALING_BONE_AXIS','ID_CA_SKIN_OBJECT_SCALING_BONE_VOLUME'),
+    ('Tcaik', 'ID_CA_IK_TAG_SOLVER'): ('ID_CA_IK_TAG_SOLVER_2D','ID_CA_IK_TAG_SOLVER_3D'),
 }
 SYMBOLS = tuple(symbol for choices in CHOICES.values() for symbol in choices)
 OBJECT_SYMBOLS = tuple(symbol for (owner,_),choices in CHOICES.items() if owner.startswith('O') for symbol in choices)

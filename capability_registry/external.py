@@ -236,7 +236,7 @@ SPECS = [
 {"method":"free_material","signature":"BaseMaterial::Free(BaseMaterial*&) static -> void","receiver":"document","effect":"write","args":["detached_ref"],"result":"void"},
 {"method":"first_tag","signature":"BaseObject::GetFirstTag() const -> const BaseTag*","receiver":"object","effect":"read","args":[],"result":"resource"},
 {"method":"next_tag","signature":"BaseTag::GetNext() const -> const BaseTag*","receiver":"tag","effect":"read","args":[],"result":"resource"},
-{"method":"cache_message","signature":"C4DAtom::Message(Int32,void*) -> Bool","receiver":"tag","effect":"write","args":["description_message","desc_path"],"result":"bool"},
+{"method":"cache_message","signature":"C4DAtom::Message(Int32,void*) -> Bool","receiver":"tag","effect":"write","args":["description_message","description_button"],"result":"bool"},
 {"method":"alloc_tag","signature":"BaseTag::Alloc(Int32) static -> BaseTag*","receiver":"document","effect":"write","args":["tag_type"],"result":"resource"},
 {"method":"insert_tag","signature":"BaseObject::InsertTag(BaseTag*,BaseTag*) -> void","receiver":"object","effect":"write","args":["detached_ref","tag_or_null"],"result":"resource"},
 {"method":"free_tag","signature":"BaseTag::Free(BaseTag*&) static -> void","receiver":"document","effect":"write","args":["detached_ref"],"result":"void"},

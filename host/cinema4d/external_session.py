@@ -210,6 +210,7 @@ TAG_SCALAR={"oneOf":[curve_values.record(kind={"const":kind},value=PARAMETER_TYP
 ARG["parameter_value"]["oneOf"].append(curve_values.record(kind={"const":"tag_parameter_edit"},
     value=curve_values.record(before=TAG_SCALAR,after={"oneOf":[*TAG_SCALAR['oneOf'],curve_values.record(kind={"const":"enum_symbol"},value={"enum":list(TAG_SYMBOLS)})]})))
 EDITOR_CAMERA=0x1fffffff
+ARG['description_button']={'oneOf':[ARG['desc_path'],curve_values.record(action={'const':'constraint_add_target'},path=ARG['desc_path'])]}
 ARG["take_target"]=ARG["element_or_null"]
 RESULT["take_info"]={"oneOf":[{"type":"null"},curve_values.record(index=ARG["take_index"],
     parent={"type":["integer","null"],"minimum":0,"maximum":1023},name={"type":["string","null"]},current={"type":"boolean"})]}
@@ -255,7 +256,7 @@ class ExternalSession:
             if row["method"]=="polygonize":
                 row["verification_scope"]="static polygonized copy: polygon points/indices, hierarchy, transforms and names; not live solver state"
                 row["result_projection"]="artifact receipt for a native-owned polygonized document, not a pointer"
-            if row["method"]=="cache_message":row["verification_scope"]="rigid-body internal cache object bake/clear; native cache-mode readback only; no persisted solver-state claim"
+            if row["method"]=="cache_message":row["verification_scope"]="A string path invokes the reviewed rigid-body bake/clear policy. {action: constraint_add_target, path: <visible PSR Add button>} invokes public Message on a PSR-only Constraint tag: preserve existing projected values and scene membership, discover exactly one new empty target, journal its visible primitive description shape on save/reopen. This does not enter simulation cache mode. No arbitrary buttons, target removal or native solver-state serialization."
             if row["method"]=="evaluate":row["execution_constraint"]="start at frame 0, advance sequentially; at most frame 240; authored save disabled after evaluation"
             if row["method"]=="plugin_name":row["result_projection"]="Installed name by positive plugin ID and family (0 objects, 1 materials, 2 tags, 3 shaders). Use the numeric ID for allocation."
             if row["method"]=="plugin_at":row["result_projection"]="native registered plugin ID by index; 0=objects, 1=materials, 2=tags, 3=shaders; null at end"
@@ -600,6 +601,10 @@ class ExternalSession:
                 valid=(type(path) is str and len(path)<=94 and re.fullmatch(PATH,path) and
                        (type(v) is str or v.keys()=={"path","component"} and v["component"] in ("x","y","z","r","g","b")))
             elif k=="none_flags":valid=type(v) is int and v==0
+            elif k=="description_button":
+                valid=(type(v) is str and len(v)<=94 and re.fullmatch(PATH,v) is not None or
+                       type(v) is dict and v.keys()=={'action','path'} and v['action']=='constraint_add_target' and
+                       type(v['path']) is str and len(v['path'])<=94 and re.fullmatch(PATH,v['path']) is not None)
             elif k in ("desc_path","read_desc_path"):
                 valid=type(v) is str and len(v)<=94 and re.fullmatch(PATH,v) is not None
                 if k=="read_desc_path" and v=="MULTIPASSOBJECT_TYPE":
@@ -920,6 +925,8 @@ class ExternalSession:
         if row["method"]=="mesh_selection_slice":
             values[0]=1+PAGE_MODES.index(values[0])
         receiver=self.receiver(row,args["receiver_id"])
+        if row['method']=='cache_message' and type(values[1]) is dict:
+            values=[values[0],values[1]['path'],1]
         if row["method"] in ("track_delete_key","track_move_key") and len(values[0].values)>4090:
             status,result=self.pla_exchange(ident,receiver,values)
         elif row["method"] in ("alloc_polygon","resize_polygon"):
@@ -1100,7 +1107,7 @@ class ExternalSession:
             elif type(value) is not {"text":str,"optional_text":str,"plugin_type":int,"int32":int,"seconds":float,"real":float,"bool":bool}[codec]:raise RuntimeError("external result codec")
         else:raise RuntimeError("external result arity")
         out={"value":value}
-        if row["method"]=="cache_message":
+        if row["method"]=="cache_message" and type(args['arguments'][1]) is str:
             if value is not True:raise RuntimeError("native cache-mode receipt")
             self.cache_changed=True
         if row["method"]=="evaluate":

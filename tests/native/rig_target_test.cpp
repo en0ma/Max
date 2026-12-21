@@ -14,7 +14,10 @@ int main(){
     assert(!rig_target_hierarchy(nodes,1,99,false,joint));
     assert(!rig_target_hierarchy(nodes,99,4,false,joint));
     assert(!rig_target_hierarchy(nodes,1,2,true,joint));
-    nodes.push_back({5,2,true});assert(!rig_target_hierarchy(nodes,1,3,true,joint));nodes.pop_back();
+    nodes.push_back({5,2,true});assert(!rig_target_hierarchy(nodes,1,3,true,joint));
+    assert(rig_target_hierarchy(nodes,1,3,true,joint,true));
+    nodes.push_back({6,5,true});assert(!rig_target_hierarchy(nodes,1,3,true,joint,true));nodes.pop_back();
+    nodes.back().joint=false;assert(!rig_target_hierarchy(nodes,1,3,true,joint,true));nodes.pop_back();
     nodes[1].joint=false;assert(!rig_target_hierarchy(nodes,1,3,true,joint));nodes[1].joint=true;
     nodes[1].parent=3;assert(!rig_target_hierarchy(nodes,1,3,true,joint));
     assert(!rig_target_hierarchy(nodes,1,3,false,joint));

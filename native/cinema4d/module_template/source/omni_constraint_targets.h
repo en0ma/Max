@@ -3,6 +3,25 @@
 #include <vector>
 #include <utility>
 namespace omni::external {
+template<class Rows,class IsLink,class Same,class NewValue>
+bool appended_rig_target(const Rows& before,const Rows& after,IsLink link,Same same,NewValue valid_new){
+    if(before.empty()||before.size()>512||after.size()<=before.size()||after.size()>512||after.size()-before.size()>16)return false;
+    for(const auto* rows:{&before,&after})for(std::size_t i=0;i<rows->size();++i)
+        for(std::size_t j=0;j<i;++j)if((*rows)[i].path==(*rows)[j].path)return false;
+    std::size_t old_links=0,new_links=0,matched=0;
+    for(const auto& row:before)old_links+=link(row);
+    if(old_links<1||old_links>=32)return false;
+    for(const auto& row:after){
+        auto old=std::find_if(before.begin(),before.end(),[&](const auto& r){return r.path==row.path;});
+        if(old!=before.end()){
+            if(static_cast<std::size_t>(old-before.begin())!=matched++||!same(*old,row))return false;
+        }else{
+            if(!valid_new(row))return false;
+            new_links+=link(row);
+        }
+    }
+    return matched==before.size()&&new_links==1;
+}
 // A visible description slot may have an authored target only when
 // the exact current ID occurs once in the stored native alias-link set.
 template<class Key,class ID>
@@ -21,7 +40,7 @@ bool initialize_constraint_target(std::vector<std::pair<Key,ID>>& rows,Key key,I
     rows.emplace_back(key,replacement);return true;
 }
 template<class Entries,class IsJoint>
-bool rig_target_hierarchy(const Entries& entries,unsigned owner,unsigned target,bool tip,IsJoint joint){
+bool rig_target_hierarchy(const Entries& entries,unsigned owner,unsigned target,bool tip,IsJoint joint,bool leaf_branches=false){
     if(!target)return true;
     if(!owner||owner==target)return false;
     auto find=[&](unsigned id){return std::find_if(entries.begin(),entries.end(),[&](const auto& e){return e.id==id;});};
@@ -35,7 +54,14 @@ bool rig_target_hierarchy(const Entries& entries,unsigned owner,unsigned target,
         seen.push_back(current->id);
         const auto parent=current->parent;
         if(!parent)return !tip;
-        if(tip&&(!joint(*current)||std::count_if(entries.begin(),entries.end(),[&](const auto& e){return e.parent==parent;})!=1))return false;
+        if(tip){
+            if(!joint(*current))return false;
+            std::size_t siblings=0;
+            for(const auto& entry:entries)if(entry.parent==parent){
+                if(++siblings>16)return false;
+                if(entry.id!=current->id&&(!leaf_branches||!joint(entry)||std::any_of(entries.begin(),entries.end(),[&](const auto& e){return e.parent==entry.id;})))return false;
+            }
+        }
         if(parent==owner)return tip;
         current=find(parent);
         if(current==entries.end())return false;

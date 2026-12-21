@@ -914,6 +914,13 @@ public:
         if(method==Method::cache_message){
             if(evaluated()||structure.pending())return Status::invalid_arguments;
             nested.invalidate();
+            if(r.count==3){
+                if(cache_changed)return Status::invalid_arguments;
+                auto* tag=tags.attached(scope,r.receiver);
+                const auto status=parameters.append_constraint_target(scope,tag,r,out,[&]{ready=false;graphs.invalidate();});
+                if(status==Status::ok){tags.invalidate();ready=true;}
+                return status;
+            }
             return tags.message(doc,scope,r,out,graphs,cache_changed);
         }
         if(method==Method::texture_material||method==Method::set_texture_material){
