@@ -255,7 +255,7 @@ def optional_acceptance(args,managed,identity,directory,*,runners=None):
             check=getattr(exc,"acceptance_check",None)
             if type(check) is str and check in SCENARIO_CHECKS:result["acceptance_check"]=check
             case=getattr(exc,"acceptance_case",None)
-            if case in ("translation","rotation_blend","scale_blend","constraint","ik","fk"):result["acceptance_case"]=case
+            if case in ("translation","rotation_blend","scale_blend","constraint","multi_constraint","ik","fk","blend","ik3d","ik_branch"):result["acceptance_case"]=case
             from capability_registry.external import rows as external_rows
             method=getattr(exc,"native_method",None)
             if type(method) is str and method in {r["method"] for r in external_rows()}:result["native_method"]=method

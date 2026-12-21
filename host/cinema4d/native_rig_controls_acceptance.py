@@ -9,9 +9,12 @@ from host.cinema4d.native_skin_acceptance import find_named
 from host.cinema4d.native_skin_poses import close
 from host.cinema4d.acceptance_diagnostics import AcceptanceFailure
 
-CASES=('constraint','ik','fk')
+CASES=('constraint','multi_constraint','ik','fk','blend','ik3d','ik_branch')
+PSR_CASES=('constraint','multi_constraint')
+SPATIAL_CASES=('ik3d','ik_branch')
 GOAL_X=(0.,40.,-40.)
 GOAL_Y=(180.,160.,150.)
+GOAL_Z=(0.,20.,-15.)
 FK_ANGLES=(0.,.2,-.2)
 PSR_PARAMETERS={
     'ID_CA_CONSTRAINT_TAG_PSR':dict(kind='bool',value=True),
@@ -60,7 +63,7 @@ def link(call, owner, field, target):
     check(value(call,'parameter_get',only_tag(call,owner),field,0)==dict(kind='link',value=target))
 
 
-def sole_visible_link(call, owner):
+def visible_links(call, owner):
     # Discover the dynamic target slot; never guess its numeric ID or label.
     # DTYPE_BASELISTLINK (133) is the public declared type in the DescID codec.
     tag=only_tag(call,owner);offset=0;candidates=[]
@@ -73,7 +76,12 @@ def sole_visible_link(call, owner):
         offset=page['next_offset']
         if offset is None:break
     else:check(False)
-    check(len(candidates)==1)
+    check(len(candidates)==len(set(candidates)))
+    return candidates
+
+
+def sole_visible_link(call,owner):
+    candidates=visible_links(call,owner);check(len(candidates)==1)
     return candidates[0]
 
 
@@ -106,31 +114,47 @@ def animate(call,node,parameter,axis,motion):
 
 def author(call,doc,name,case):
     call('set_time',doc,0.)
-    if case=='constraint':
+    if case in PSR_CASES:
         owner=object_(call,doc,name,position=[7.,11.,13.])
         goal=object_(call,doc,name+' goal',position=[0.,50.,0.])
         value(call,'insert_tag',owner,value(call,'alloc_tag',doc,'Tcaconstraint'),None)
         for identifier,desired in PSR_PARAMETERS.items():scalar(call,owner,identifier,desired)
         link(call,owner,sole_visible_link(call,owner),goal)
         animate(call,goal,'ID_BASEOBJECT_REL_POSITION','x',GOAL_X)
+        if case=='multi_constraint':
+            second=object_(call,doc,name+' second goal',position=[100.,50.,0.])
+            before=visible_links(call,owner)
+            button=path(call,only_tag(call,owner),'ID_CA_CONSTRAINT_TAG_PSR_ADD')
+            check(value(call,'cache_message',only_tag(call,owner),'MSG_DESCRIPTION_COMMAND',dict(action='constraint_add_target',path=button)) is True)
+            after=visible_links(call,owner)
+            added=[field for field in after if field not in before]
+            check(len(after)==len(before)+1 and len(added)==1)
+            link(call,owner,added[0],second)
     else:
         owner=object_(call,doc,name,'Ojoint',position=[0.,0.,0.])
         middle=object_(call,doc,name+' middle','Ojoint',owner,[30.,90.,0.])
         tip=object_(call,doc,name+' tip','Ojoint',middle,[-30.,90.,0.])
+        if case=='ik_branch':object_(call,doc,name+' side','Ojoint',owner,[60.,0.,0.])
         goal=object_(call,doc,name+' goal',position=[0.,180.,0.])
         pole=object_(call,doc,name+' pole',position=[0.,0.,200.])
         value(call,'insert_tag',owner,value(call,'alloc_tag',doc,'Tcaik'),None)
-        for identifier,desired in IK_PARAMETERS.items():scalar(call,owner,identifier,desired)
+        for identifier,desired in IK_PARAMETERS.items():
+            if identifier=='ID_CA_IK_TAG_SOLVER' and case in SPATIAL_CASES:desired=dict(kind='enum_symbol',value='ID_CA_IK_TAG_SOLVER_3D')
+            scalar(call,owner,identifier,desired)
         for identifier,target in (('ID_CA_IK_TAG_TIP',tip),('ID_CA_IK_TAG_TARGET',goal),('ID_CA_IK_TAG_POLE',pole)):
+            if identifier=='ID_CA_IK_TAG_POLE' and case in SPATIAL_CASES:continue
             link(call,owner,path(call,only_tag(call,owner),identifier),target)
-        scalar(call,owner,'ID_CA_IK_TAG_IKFK',dict(kind='real',value=1. if case=='ik' else 0.))
+        scalar(call,owner,'ID_CA_IK_TAG_IKFK',dict(kind='real',value=0. if case=='fk' else .5 if case=='blend' else 1.))
         animate(call,goal,'ID_BASEOBJECT_REL_POSITION','x',GOAL_X)
         animate(call,goal,'ID_BASEOBJECT_REL_POSITION','y',GOAL_Y)
-        if case=='fk':animate(call,owner,'ID_BASEOBJECT_REL_ROTATION','z',FK_ANGLES)
+        if case in SPATIAL_CASES:animate(call,goal,'ID_BASEOBJECT_REL_POSITION','z',GOAL_Z)
+        if case in ('fk','blend'):animate(call,owner,'ID_BASEOBJECT_REL_ROTATION','z',FK_ANGLES)
 
 
 def observe(call,doc,name,case):
-    names=[name,name+' goal'] if case=='constraint' else [name,name+' middle',name+' tip',name+' goal',name+' pole']
+    names=[name,name+' goal'] if case in PSR_CASES else [name,name+' middle',name+' tip',name+' goal',name+' pole']
+    if case=='multi_constraint':names.append(name+' second goal')
+    if case=='ik_branch':names.append(name+' side')
     nodes=[find_named(call,doc,n) for n in names]
     state=dict(fps=value(call,'get_fps',doc),nodes=[],parameters={},links={},curves={})
     check(type(state['fps']) is int and 1<=state['fps']<=240,'rig_controls_reopen')
@@ -147,11 +171,12 @@ def observe(call,doc,name,case):
             curves.append((description,page['keys']))
         state['curves'][n]=curves
     owner=nodes[0]
-    identifiers=PSR_PARAMETERS if case=='constraint' else (*IK_PARAMETERS,'ID_CA_IK_TAG_IKFK')
+    identifiers=PSR_PARAMETERS if case in PSR_CASES else (*IK_PARAMETERS,'ID_CA_IK_TAG_IKFK')
     for identifier in identifiers:
         tag=only_tag(call,owner);field=path(call,tag,identifier)
         state['parameters'][identifier]=value(call,'parameter_get',tag,field,0)
-    fields=[sole_visible_link(call,owner)] if case=='constraint' else [path(call,only_tag(call,owner),i) for i in ('ID_CA_IK_TAG_TIP','ID_CA_IK_TAG_TARGET','ID_CA_IK_TAG_POLE')]
+    fields=visible_links(call,owner) if case in PSR_CASES else [path(call,only_tag(call,owner),i) for i in (('ID_CA_IK_TAG_TIP','ID_CA_IK_TAG_TARGET') if case in SPATIAL_CASES else ('ID_CA_IK_TAG_TIP','ID_CA_IK_TAG_TARGET','ID_CA_IK_TAG_POLE'))]
+    if case in PSR_CASES:check(len(fields)==(2 if case=='multi_constraint' else 1),'rig_controls_reopen')
     for field in fields:
         target=value(call,'parameter_get',only_tag(call,owner),field,0)
         check(target['kind']=='link' and target['value'] is not None,'rig_controls_reopen')
@@ -166,20 +191,37 @@ def evaluate(call,doc,name,case,state):
         check(value(call,'evaluate',doc,None,True,True,True,0) is True,'rig_controls_evaluation')
         actual=value(call,'get_mg',owner)
         target=value(call,'get_mg',goal)
-        expected=[GOAL_X[frame],50.,0.] if case=='constraint' else [GOAL_X[frame],GOAL_Y[frame],0.]
+        expected=[GOAL_X[frame],50.,0.] if case in PSR_CASES else [GOAL_X[frame],GOAL_Y[frame],GOAL_Z[frame] if case in SPATIAL_CASES else 0.]
         check(close(target[:3],expected),'rig_controls_evaluation')
-        if case=='constraint':check(close(actual[:3],expected),'rig_controls_evaluation')
+        if case in PSR_CASES:
+            if case=='multi_constraint':
+                second=value(call,'get_mg',find_named(call,doc,name+' second goal'))
+                check(close(second[:3],[100.,50.,0.]),'rig_controls_evaluation')
+                expected=[(a+b)/2 for a,b in zip(expected,second[:3])]
+            check(close(actual[:3],expected),'rig_controls_evaluation')
         else:
             middle=value(call,'get_mg',find_named(call,doc,name+' middle'))
             tip=value(call,'get_mg',find_named(call,doc,name+' tip'))
             check(close(actual[:3],[0.,0.,0.]),'rig_controls_evaluation')
             for a,b in ((actual,middle),(middle,tip)):
                 check(abs(math.dist(a[:3],b[:3])-math.sqrt(9000.))<=1e-3,'rig_controls_evaluation')
-            if case=='ik':check(close(tip[:3],expected,1e-3),'rig_controls_evaluation')
+            if case in ('ik',*SPATIAL_CASES):check(close(tip[:3],expected,1e-3),'rig_controls_evaluation')
             else:
                 angle=FK_ANGLES[frame]
-                check(close(tip[:3],[180.*math.sin(angle),180.*math.cos(angle),0.],1e-4),'rig_controls_evaluation')
+                fk=[180.*math.sin(angle),180.*math.cos(angle),0.]
+                if case=='fk':check(close(tip[:3],fk,1e-4),'rig_controls_evaluation')
+                elif frame:
+                    # No invented linear IK/FK formula: require a genuine
+                    # interior pose, in reach, distinct from both endpoints.
+                    check(not close(tip[:3],fk,1e-3) and math.dist(tip[:3],[0.,0.,0.])<=2*math.sqrt(9000.)+1e-3,'rig_controls_blend')
+                    blend=value(call,'parameter_get',only_tag(call,owner),path(call,only_tag(call,owner),'ID_CA_IK_TAG_IKFK'),0)
+                    check(blend==dict(kind='real',value=.5),'rig_controls_blend')
                 if frame:check(not close(tip[:3],expected,1e-3),'rig_controls_evaluation')
+            if case=='ik_branch':
+                side=find_named(call,doc,name+' side')
+                from host.cinema4d.native_skin_poses import point
+                check(close(value(call,'get_pos',side),[60.,0.,0.]) and close(value(call,'get_rot',side),[0.,0.,0.]) and
+                      close(value(call,'get_scale',side),[1.,1.,1.]) and close(value(call,'get_mg',side)[:3],point(actual,[60.,0.,0.])),'rig_controls_branch')
             actual=actual+middle+tip
         samples.append(actual+target)
     check(not close(samples[0],samples[1]),'rig_controls_evaluation')
@@ -204,7 +246,8 @@ def run_case(args,source,identity,case,*,start=None):
             actual=evaluate(call,doc,name,case,observed)
             check(samples is None or all(close(a,b,1e-6) for a,b in zip(actual,samples)),'rig_controls_reopen')
             samples=actual
-    return dict(evaluation_verified=True,fresh_process_reopen_verified=True,scene_sha256=artifact['sha256'],frames=[0,1,2],scope=case)
+    return dict(evaluation_verified=True,fresh_process_reopen_verified=True,scene_sha256=artifact['sha256'],frames=[0,1,2],scope=case,
+                **({'blend_check':'interior_pose_not_endpoint_and_reachable','blend':.5} if case=='blend' else {}))
 
 
 def run_rig_controls(args,source,identity,*,start=None):
