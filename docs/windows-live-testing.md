@@ -127,10 +127,11 @@ Alternatively, append `--skin-acceptance` to the existing Python
 three existing optional flags. The result is `skin-acceptance.json` in the
 managed run directory. These Commandline checks do not change the opened UI.
 
-Add `-IncludeRigControls` (or Python `--rig-controls-acceptance`) for seven
-cases: PSR following of an animated target; a three-joint 2D IK chain with a
-goal and pole; and a pure FK control that must follow authored root rotations
-instead of the animated IK goal. Target discovery uses the live description,
+Add `-IncludeRigControls` (or Python `--rig-controls-acceptance`) for eight
+cases: single-target PSR, two-target PSR, grouped target editing, 2D IK, pure FK,
+50% IK/FK blending, 3D IK and 3D IK with a nested side branch. The pure FK
+control must follow authored root rotations instead of the animated IK goal.
+Target discovery uses the live description,
 including the initial dynamic PSR slot. No guessed target IDs or arbitrary
 buttons are invoked. Checks cover endpoint/goal agreement, preserved segment
 lengths, a fixed root, persisted controls/links/curves and fresh-process repeat.
@@ -149,16 +150,22 @@ suite has offline checks only; licensed PSR/IK/FK execution remains pending.
 The expanded rig suite also appends one target using the public PSR Add button
 and checks the mean of two fresh equal-default-weight targets. It tests a 50%
 IK/FK pose distinct from both endpoints, 3D goals with nonzero Z motion and a
-3D chain with one leaf sibling. The sibling must preserve local transforms
-and follow only its parent's world transform. The blend check covers interior
+3D chain with a joint side branch. Its joints must preserve local transforms
+and follow only their parents' world transforms. The blend check covers interior
 pose/reach/length/readback/repeatability, not an invented linear mixing formula.
 
-Rig controls now use seven authored cases and two independent evaluation
-reopens per case: **21 processes**, in addition to the three Skin cases' nine
+Rig controls now use eight authored cases and two independent evaluation
+reopens per case: **24 processes**, in addition to the three Skin cases' nine
 processes when both switches are selected. Download a newly compiled matching
 artifact for these additions. Case failures identify `multi_constraint`,
-`blend`, `ik3d` or `ik_branch` as appropriate. Target removal/reordering,
-per-target weight authoring, deeper side branches, general blend-ratio accuracy
+`blend`, `ik3d`, `ik_branch` or `target_editing` as appropriate. The target-editing
+case appends and removes one temporary empty target, authors 25/75 weights,
+swaps complete target rows and verifies the weighted native result on reopen.
+Weight and flag association uses public description groups, with no guessed
+dynamic ID stride. Removal is limited to an unedited session-created final row;
+reordering moves logical payloads while retaining native slot IDs. The branch
+case now includes a side child and checks both joints' local and world poses.
+General deletion/custom row data, larger side trees, exact blend-ratio accuracy
 and solver snap/reset remain open. Bone/uniform/bone-axis/bone-volume Skin
 choices can be authored through reviewed symbols; their numerical compensation
 scenarios remain separate pending work.

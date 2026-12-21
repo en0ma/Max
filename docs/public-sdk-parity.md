@@ -320,18 +320,18 @@ licensed verification steps.
 
 On an attached Constraint or IK tag, `parameter_set` accepts
 `{kind: "tag_parameter_edit", value: {before: <typed value>, after: <typed value>}}`.
-Both values must have the same reviewed scalar type, except that the 2D IK
+Both values must have the same reviewed scalar type, except that the IK
 solver choice uses an integer prior and a reviewed `enum_symbol` replacement.
 Native policies admit PSR enable/maintain/strength, position-axis/local flags,
-offset vectors, and IK enable/point mode/strength/IK-FK/2D-solver settings.
+offset vectors, and IK enable/point mode/strength/IK-FK/2D-or-3D-solver settings.
 They reject tag animation, stale priors, disabled or unreviewed parameters,
 and out-of-range strengths. Tag edits are journaled by scoped owner, ordinal,
 type, name and complete path; save independently verifies reopened values.
 
 `constraint_link_edit` also supports documented IK tip, goal and pole paths
 and initialization of an existing visible native null link. It does not
-invent dynamic slot IDs or add new target rows. An IK tip must end a single
-unbranched scoped joint chain; goal, pole and PSR targets must not descend from
+invent dynamic slot IDs. Target-row actions are described below. A 2D IK tip
+must end an unbranched scoped joint chain; goal, pole and PSR targets must not descend from
 the driven owner. Dependency and deletion protection include IK links.
 See public [Constraint](https://developers.maxon.net/docs/cpp/2027_0_0/page_resource_tcaconstraint.html)
 and [IK](https://developers.maxon.net/docs/cpp/2027_0_0/page_resource_tcaik.html)
@@ -347,11 +347,11 @@ values and stored links, requires exactly one new empty link, preserves scene
 membership/transforms and journals the resulting visible primitive path/type
 shape for reopen. Unsupported visible containers are rejected; opaque custom
 data is outside the value projection. Reacquire leases and discover the new
-link path after the action. Dynamic IDs, arbitrary buttons, remove/reorder and
-per-target weight authoring are not admitted by this policy.
+link path after the action. Dynamic IDs and arbitrary buttons are not admitted.
+The guarded remove and grouped-edit policies are described below.
 
-The 3D solver can also select a joint chain with joint-leaf siblings beside
-its path; nested/non-joint side branches remain excluded. Switching such a
+The 3D solver can also select a joint chain with bounded joint side trees beside
+its path, as specified below. Non-joint side branches remain excluded. Switching such a
 tip to the unbranched 2D policy is rejected. The new opt-in fixture checks
 spatial goal tracking and the sibling's preserved local pose and inherited
 world position. A separate 50% IK/FK fixture checks a repeatable reachable
@@ -359,6 +359,35 @@ interior pose and rejects either endpoint; exact mixing-ratio accuracy remains
 unverified. Skin enum symbols now also include Bone transforms and uniform,
 bone-axis and bone-volume length scaling. Their selection uses compiled public
 constants and live cycles; numerical compensation oracles remain pending.
+
+Use `description_at` with `{offset: 0, count: 8, groups: true}` for an opt-in
+version-2 visible-row projection containing each complete public parent-group
+path (`group`, or null). Legacy pages are unchanged. PSR target controls accept
+only unambiguous groups with one link, one real weight and Boolean influence
+fields. Unknown or incompatible group layouts are rejected.
+
+`cache_message` also accepts `constraint_remove_target` with the visible public
+`ID_CA_CONSTRAINT_TAG_PSR_REMOVE` path. It removes only the most recently
+created, empty, unedited target in the current owner. Its creation receipt and
+complete retained projection must match. It cannot remove reopened targets or
+targets that have been edited and restored.
+
+`parameter_set` accepts
+`{kind: "constraint_reorder", value: {before: [{target: "<object ID>", weight: 0.25, flags: [true, true, true]}, ...], order: [1, 0]}}`
+on the first visible target-link path. Supply the complete current ordered
+target/weight/Boolean snapshots and a nonidentity permutation of 2–16 assigned
+distinct targets. Native slots stay fixed; corresponding link, weight and
+Boolean values move as one row. Types and public role identifiers must match.
+Each setter revalidates membership, and final projection/link/journal checks
+must pass before publication. Grouped weights also use the existing exact-prior
+`tag_parameter_edit` codec, with values restricted to [0,1].
+
+The 3D hierarchy policy now accepts joint-only side trees of depth at most four
+and at most 64 nodes per sibling subtree, with existing cycle/fanout limits.
+The opt-in reference fixture covers a two-level side branch; larger allowed
+layouts still require their own licensed evidence. General deletion, opaque
+target-group payloads, exact blend-ratio accuracy and numerical compensation
+references remain outside the verified scope.
 
 * `parameter_get` reports SDK filename values as `{"kind":"filename","value":"textures/sky.exr"}`. Filenames retain their type in data keys and nested containers. This is a read projection. No host file is opened and no path is granted write access.
 * `camera_focus` reads native focus. For `set_camera_focus`, `set_camera_zoom` or `set_camera_aperture`, supply the observed scalar and the new positive scalar. Animated cameras are excluded. Reopen checks projection, offset, focus, zoom and aperture. Native lights also retain type, color, brightness, shadow type, temperature and outer angle where present.
