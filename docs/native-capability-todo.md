@@ -14,16 +14,17 @@ The latest history audit covered all 328 commits from `6d900cf` through `c066ca1
 | --- | --- | --- |
 | Native external owner | 198 canonical routes; 60 modeling policies with 68 reference cases | Licensed comparisons for the full modeling inventory, additional types and larger scenes |
 | Desktop owner | 76 canonical routes; all 60 reviewed modeling policies, including four source-preserving detached conversions | `conversion-smoke` plus modeling/animation/bell runs, native Undo/Redo, playback and session revocation |
-| Rigging | Native bind/maps; Skin pose scenarios; guarded PSR append/LIFO removal, grouped weights and logical row permutation; 2D/3D IK with bounded joint side trees; eight rig-control scenarios; Skin scaling selectors | Licensed advanced scenarios, general target deletion/custom row data, longer/deeper rigs, exact blend-ratio and numerical length/volume compensation proofs |
+| Rigging | Native bind/maps; Skin pose scenarios; guarded PSR append/owned removal and assigned-target deletion, grouped weights and logical row permutation; 2D/3D IK with bounded joint side trees; eleven rig-control scenarios; Skin scaling selectors | Licensed advanced scenarios, empty/duplicate target deletion and custom row data, broader rig references, exact blend-ratio and numerical length/volume compensation proofs |
 
 Counts describe implementation, not production admission or complete creative parity.
 The earlier 36/54-signature desktop milestones below remain historical subsets.
 
-The grouped-target batch passed 282 host tests (one platform skip), 65 native
+The assigned-target deletion/rig-reference batch passed 284 host tests (one
+platform skip), 65 native
 fixtures, 46 binding-codegen tests, 54 registry tests and generated-header drift
 checks. These are offline results. The preceding `DescID::PushId` construction
-repair compiled in the installed-SDK workflow; the new target/branch batch needs
-its own matching SDK artifact and licensed acceptance receipts.
+repair and grouped-target/branch batch compiled in the [installed-SDK workflow](https://github.com/en0ma/Max/actions/runs/50743264700). The new assigned-target deletion
+batch needs its own matching SDK build and licensed acceptance receipts.
 
 ## Implemented and checked offline
 
@@ -161,6 +162,8 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 - [x] Remove only the last session-created, empty, unedited PSR target through the public Remove button. Keep a creation receipt; require exact retained projections and stored-link preservation after removal. Reopened or edited targets cannot be removed by this ownership policy.
 - [x] Edit grouped per-target PSR weights with exact typed priors, finite [0,1] values, enabling/type checks and full projected preservation/readback. Logically reorder 2–16 assigned distinct target rows through the canonical parameter binding. Require complete prior target/weight/flag snapshots and a nonidentity permutation; move links, weights and Boolean influence fields together while keeping native slot IDs fixed. Reject incompatible group shapes/roles, stale state and disabled fields. Recheck scope/tag membership after every setter and verify journaled links/scalars on fresh reopen. The `target_editing` case exercises temporary-row removal, 25/75 weighting and a whole-row swap.
 - [x] Admit joint-only 3D side subtrees bounded to depth four and 64 nodes per sibling subtree. The branch fixture now includes a side child and verifies both joints' local state and inherited world positions. Non-joint, cyclic, oversized and deeper subtrees remain excluded. Fixture: `tests/native/rig_target_test.cpp`.
+- [x] Delete an assigned PSR target, including from a reopened document, through the existing public Message binding. Require a complete ordered prior of 2–16 distinct assigned targets, weights and Boolean flags plus a zero-based row index. Compact whole logical rows in survivor order, then invoke the enabled public Remove button and verify native aliases, all retained projected fields, scene membership and remaining scene state. Drop removed value-journal paths and rebind retained links/scalars/shape for independent save/reopen. The last native target is retained. Opaque or unprojected visible fields inside target groups block grouped edits. Fixtures: `tests/native/rig_groups_test.cpp`, `tests/cinema4d/test_native_rig_controls.py`.
+- [x] Expand rig-control acceptance to eleven cases with `target_delete`, `ik_deep_branch` and `ik_long`. Delete an assigned middle target after reopening, save, then compare in two fresh evaluation processes. Add a six-joint chain and a four-deep side tree plus a separate side branch on an intermediate joint. Check every segment length, root/goal/end agreement, branch local state and inherited world positions. First/last deletion and oversized-subtree guards have offline fixtures. Licensed execution remains pending.
 - [x] Add optional field-tree and multipass acceptance with guarded edits, preservation checks, temporary subtree/pass removal and independent fresh-process reopen comparisons. Enable with `-IncludeFields -IncludeRender`. Offline orchestration tests: `tests/cinema4d/test_native_field_render_acceptance.py`.
 - [x] Record operator-reported managed, field-tree and render-resource edits/save/reopen passes with exact native build identity. See [live evidence](managed-live-acceptance.md).
 - [x] Record the complete licensed combined managed/rigging/fields/render acceptance report at merge `3ec089e`; includes staged weight maps on 2,052 points/two joints and fresh-process reopen for each optional scenario. Exact identities, digests and operator-evidence scope: [live evidence](managed-live-acceptance.md).
@@ -181,7 +184,7 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 
 1. Run the new desktop scenarios and close the visible playback/Undo/revocation evidence gap. The previous bell build compiled successfully, but its licensed bell run has not been reported.
 2. Validate desktop conversions on the licensed installation, including entire result-subtree Undo/Redo and cleanup of uninserted results. Their source-preserving implementation is complete; this live check remains open.
-3. Run `--skin-acceptance --rig-controls-acceptance` with a matching new artifact. Collect licensed results for the eight rig-control cases and three Skin cases. Next extend general target deletion/custom row payloads and longer/deeper rig references, then add exact blend-ratio and numerical Skin length/volume compensation evidence.
+3. Run `--skin-acceptance --rig-controls-acceptance` with a matching new artifact. Collect licensed results for the eleven rig-control cases and three Skin cases. Next extend empty/duplicate-target and custom-row contracts and broader rig references, then add exact blend-ratio and numerical Skin length/volume compensation evidence.
 4. Extend remaining command contracts and attribute remaps, animation payload/budget coverage, asset resolution and rendered-output verification as listed below.
 
 ## Remaining native contracts
@@ -192,7 +195,7 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 4. [ ] **Camera and lighting**. Extend renderer-specific custom codecs as public contracts become available.
 5. [ ] **Modeling**. Verify the [remaining command families](public-sdk-parity.md#modeling-command-review) and topology-changing attribute remaps. Spline patches preserve array sizes.
 6. [ ] **Materials and nodes**. Resolve additional graph resource values and asset repositories beyond typed identifier defaults. Verify rollback and persistence for additional graph families.
-7. [ ] **Procedural scenes and rigging**. Handle further field-layer types, general target deletion beyond unedited owned LIFO rows and custom target-group payloads, licensed PSR/IK/blend/branch evaluation, richer blend and chain reference cases, numerical scale-compensation verification and further bind/rest modes, larger aggregate maps, reviewed automatic normalization and topology remapping.
+7. [ ] **Procedural scenes and rigging**. Handle further field-layer types, deletion of empty/duplicate assigned targets and custom target-group payloads, licensed PSR/IK/blend/branch evaluation, richer blend and chain reference cases, numerical scale-compensation verification and further bind/rest modes, larger aggregate maps, reviewed automatic normalization and topology remapping.
 8. [ ] **Simulation**. Extend public cache and time evaluation contracts beyond hierarchy/geometry inspection and the existing rigid-body path. Keep authored state separate from evaluated snapshots.
 9. [ ] **Rendering and delivery**. Extend output edits to groups beyond reflection/specular folders and to existing passes with ownership and dependency checks. Resolve asset references to scoped document resources and verify rendered output paths.
 10. [ ] **Persistence**. Extend reopen checks to newly supported custom types and verify interrupted native saves across processes.

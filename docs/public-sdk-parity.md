@@ -364,7 +364,8 @@ Use `description_at` with `{offset: 0, count: 8, groups: true}` for an opt-in
 version-2 visible-row projection containing each complete public parent-group
 path (`group`, or null). Legacy pages are unchanged. PSR target controls accept
 only unambiguous groups with one link, one real weight and Boolean influence
-fields. Unknown or incompatible group layouts are rejected.
+fields. Unknown or incompatible group layouts are rejected, including visible
+custom fields omitted from the primitive projection.
 
 `cache_message` also accepts `constraint_remove_target` with the visible public
 `ID_CA_CONSTRAINT_TAG_PSR_REMOVE` path. It removes only the most recently
@@ -382,12 +383,27 @@ Each setter revalidates membership, and final projection/link/journal checks
 must pass before publication. Grouped weights also use the existing exact-prior
 `tag_parameter_edit` codec, with values restricted to [0,1].
 
+For an assigned target, use the existing `cache_message` binding with
+`["MSG_DESCRIPTION_COMMAND", {action: "constraint_delete_target", path: "<visible PSR Remove button>", before: [{target: "<object ID>", weight: 0.25, flags: [true, true, true]}, ...], index: 1}]`.
+The prior uses the same complete ordered row snapshots as reordering. The index
+is zero-based. Between 2 and 16 distinct assigned targets are required; one
+native target must remain. Unlike the owned-empty removal policy, this action
+also works on reopened targets. It compacts complete logical rows in survivor
+order, invokes the enabled public Remove button and verifies retained fields,
+stored aliases, membership and remaining scene state. Removed journal paths are
+discarded; retained links/scalars and the new primitive shape are checked on
+save/reopen. Group shapes and public roles must match for compaction. Opaque
+row fields, empty/duplicate assigned targets and deleting the last native row
+remain excluded. A failed native mutation invalidates the copy; no SDK write
+is replayed automatically. The `target_delete` acceptance case deletes a middle
+row after a fresh load, saves, then independently reopens twice for evaluation.
+
 The 3D hierarchy policy now accepts joint-only side trees of depth at most four
 and at most 64 nodes per sibling subtree, with existing cycle/fanout limits.
-The opt-in reference fixture covers a two-level side branch; larger allowed
-layouts still require their own licensed evidence. General deletion, opaque
-target-group payloads, exact blend-ratio accuracy and numerical compensation
-references remain outside the verified scope.
+The opt-in reference fixtures cover a two-level branch, a four-deep side tree
+with a separate branch off the middle joint, and a six-joint main chain. Each
+checks segment lengths, root and endpoint positions, and branch local/world
+state where present. Licensed solver evidence remains pending.
 
 * `parameter_get` reports SDK filename values as `{"kind":"filename","value":"textures/sky.exr"}`. Filenames retain their type in data keys and nested containers. This is a read projection. No host file is opened and no path is granted write access.
 * `camera_focus` reads native focus. For `set_camera_focus`, `set_camera_zoom` or `set_camera_aperture`, supply the observed scalar and the new positive scalar. Animated cameras are excluded. Reopen checks projection, offset, focus, zoom and aperture. Native lights also retain type, color, brightness, shadow type, temperature and outer angle where present.

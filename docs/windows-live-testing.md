@@ -127,9 +127,10 @@ Alternatively, append `--skin-acceptance` to the existing Python
 three existing optional flags. The result is `skin-acceptance.json` in the
 managed run directory. These Commandline checks do not change the opened UI.
 
-Add `-IncludeRigControls` (or Python `--rig-controls-acceptance`) for eight
-cases: single-target PSR, two-target PSR, grouped target editing, 2D IK, pure FK,
-50% IK/FK blending, 3D IK and 3D IK with a nested side branch. The pure FK
+Add `-IncludeRigControls` (or Python `--rig-controls-acceptance`) for eleven
+cases: single-target PSR, two-target PSR, grouped target editing, reopened-target
+deletion, 2D IK, pure FK, 50% IK/FK blending, 3D IK, a nested side branch, a
+four-deep side tree with an intermediate-joint branch, and a six-joint chain. The pure FK
 control must follow authored root rotations instead of the animated IK goal.
 Target discovery uses the live description,
 including the initial dynamic PSR slot. No guessed target IDs or arbitrary
@@ -154,19 +155,25 @@ IK/FK pose distinct from both endpoints, 3D goals with nonzero Z motion and a
 and follow only their parents' world transforms. The blend check covers interior
 pose/reach/length/readback/repeatability, not an invented linear mixing formula.
 
-Rig controls now use eight authored cases and two independent evaluation
-reopens per case: **24 processes**, in addition to the three Skin cases' nine
+Rig controls now use eleven authored cases and two independent evaluation
+reopens per case. The deletion case uses one additional authored reopen/save:
+**34 processes**, in addition to the three Skin cases' nine
 processes when both switches are selected. Download a newly compiled matching
 artifact for these additions. Case failures identify `multi_constraint`,
-`blend`, `ik3d`, `ik_branch` or `target_editing` as appropriate. The target-editing
+`blend`, `ik3d`, `ik_branch`, `target_editing`, `target_delete`, `ik_deep_branch`
+or `ik_long` as appropriate. The target-editing
 case appends and removes one temporary empty target, authors 25/75 weights,
 swaps complete target rows and verifies the weighted native result on reopen.
 Weight and flag association uses public description groups, with no guessed
 dynamic ID stride. Removal is limited to an unedited session-created final row;
 reordering moves logical payloads while retaining native slot IDs. The branch
 case now includes a side child and checks both joints' local and world poses.
-General deletion/custom row data, larger side trees, exact blend-ratio accuracy
-and solver snap/reset remain open. Bone/uniform/bone-axis/bone-volume Skin
+The separate deletion case authors three assigned targets, reopens the scene,
+deletes the middle target, then saves and verifies the 25/75 survivors in two
+fresh processes. `ik_deep_branch` reaches the four-joint side-depth bound and
+adds a branch to the middle joint. `ik_long` checks all five segments of a
+six-joint chain. Custom row data, empty/duplicate-target deletion, broader rig
+references, exact blend-ratio accuracy and solver snap/reset remain open. Bone/uniform/bone-axis/bone-volume Skin
 choices can be authored through reviewed symbols; their numerical compensation
 scenarios remain separate pending work.
 
