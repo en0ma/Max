@@ -23,6 +23,7 @@ class RigFixture(SkinFixture):
     def call(self,method,receiver,*args):
         special=('insert_tag','description_at','parameter_set','parameter_get','insert_track','first_track','next_track','track_description','get_mg','get_rot','get_scale','cache_message')
         if method=='get_pos' and self.fault=='branch_local' and self.state['nodes'][receiver]['name'].endswith(' side'):return dict(value=[61.,0.,0.])
+        if method=='get_pos' and self.fault=='branch_child_local' and self.state['nodes'][receiver]['name'].endswith(' side child'):return dict(value=[0.,31.,0.])
         if method not in special:return super().call(method,receiver,*args)
         self.binding.prepare(self.ids[method],dict(receiver_id=receiver,arguments=list(args)))
         self.worker.sequence+=1;self.calls.append((method,receiver,args))
@@ -40,20 +41,49 @@ class RigFixture(SkinFixture):
                 values.update({key:dict(kind='link',value=None) for key in self.links})
                 values['ID_CA_IK_TAG_IKFK']=dict(kind='real',value=.5)
             parameters={('7777:133:0' if key=='target' else self.fields[key]):item for key,item in values.items()}
+            if self.case in rig.PSR_CASES:parameters.update({'8000:19:0':dict(kind='real',value=1.),'90000:400006:0':dict(kind='bool',value=True)})
             tags[result]=dict(owner=receiver,parameters=parameters,factory=factory[0])
         elif method=='description_at':
             if type(args[0]) is dict:
-                fields=[p for p in tags[receiver]['parameters'] if ':133:' in p]
-                result=dict(rows=[dict(index=i,path=p,identifier=None,label=None) for i,p in enumerate(fields)],next_offset=None)
+                parameters=tags[receiver]['parameters'];fields=[p for p in parameters if ':133:' in p]
+                if args[0].get('groups'):
+                    rows=[]
+                    for i,field in enumerate(fields):
+                        for p in (field,str(8000+i)+':19:0',str(90000+i)+':400006:0'):
+                            rows.append(dict(index=len(rows),path=p,identifier=None,label=None,group=str(30000+i)+':5:0'))
+                    rows=rows[args[0]['offset']:args[0]['offset']+args[0]['count']]
+                    result=dict(rows=rows,next_offset=args[0]['offset']+len(rows) if args[0]['offset']+len(rows)<3*len(fields) else None)
+                else:result=dict(rows=[dict(index=i,path=p,identifier=None,label=None) for i,p in enumerate(fields)],next_offset=None)
             elif args[0][6:] in self.fields:result=dict(path=self.fields[args[0][6:]])
             else:result=dict(path='9000:23:0' if args[0].endswith('POSITION') else '9001:23:0')
         elif method=='parameter_get':result=tags[receiver]['parameters'][args[0]]
         elif method=='cache_message':
-            assert args[1]['action']=='constraint_add_target'
-            tags[receiver]['parameters']['7778:133:0']=dict(kind='link',value=None);result=True
+            parameters=tags[receiver]['parameters'];count=sum(':133:' in p for p in parameters)
+            if args[1]['action']=='constraint_add_target':
+                parameters[str(7777+count)+':133:0']=dict(kind='link',value=None)
+                parameters[str(8000+count)+':19:0']=dict(kind='real',value=1.)
+                parameters[str(90000+count)+':400006:0']=dict(kind='bool',value=True)
+            else:
+                assert parameters[str(7776+count)+':133:0']['value'] is None
+                for p in (str(7776+count)+':133:0',str(7999+count)+':19:0',str(89999+count)+':400006:0'):parameters.pop(p)
+                if self.fault=='remove_changes_survivor':parameters['8000:19:0']['value']=.5
+            result=True
         elif method=='parameter_set':
             edit=args[1]['value'];current=tags[receiver]['parameters'][args[0]]
-            if args[1]['kind']=='constraint_link_edit':
+            if args[1]['kind']=='constraint_reorder':
+                parameters=tags[receiver]['parameters'];fields=[p for p in parameters if ':133:' in p]
+                assert [parameters[p]['value'] for p in fields]==[r['target'] for r in edit['before']]
+                for i,row in enumerate(edit['before']):
+                    assert row['weight']==parameters[str(8000+i)+':19:0']['value']
+                    assert row['flags']==[parameters[str(90000+i)+':400006:0']['value']]
+                prior=[deepcopy([parameters[p],parameters[str(8000+i)+':19:0'],parameters[str(90000+i)+':400006:0']]) for i,p in enumerate(fields)]
+                for i,j in enumerate(edit['order']):
+                    parameters[fields[i]]=prior[j][0]
+                    if self.fault!='reorder_links_only':
+                        parameters[str(8000+i)+':19:0']=prior[j][1];parameters[str(90000+i)+':400006:0']=prior[j][2]
+                if self.fault=='reorder_bad_flag':parameters['90000:400006:0']['value']=False
+                return dict(value=True)
+            elif args[1]['kind']=='constraint_link_edit':
                 assert current['value']==edit['before'];result=dict(kind='link',value=edit['after'])
             else:
                 assert current==edit['before'];result=deepcopy(edit['after'])
@@ -78,7 +108,11 @@ class RigFixture(SkinFixture):
                 if self.fault=='wrong_goal':position[0]+=10.
             elif self.state['frame']>=0:
                 if self.case in rig.PSR_CASES:
-                    if self.fault!='no_solver':position=[(rig.GOAL_X[frame]+100.)/2 if self.case=='multi_constraint' and self.fault!='single_target' else rig.GOAL_X[frame],50.,0.]
+                    if self.fault!='no_solver':
+                        x=rig.GOAL_X[frame]
+                        if self.case=='target_editing':x=(x+100.)/2 if self.fault=='ignore_weights' else .25*x+75.
+                        elif self.case=='multi_constraint' and self.fault!='single_target':x=(x+100.)/2
+                        position=[x,50.,0.]
                 elif name.endswith(' middle'):
                     if self.case in ('ik',*rig.SPATIAL_CASES,'blend'):
                         end=self.endpoint(frame)
@@ -94,6 +128,7 @@ class RigFixture(SkinFixture):
                         angle=rig.FK_ANGLES[frame];position=[180.*math.sin(angle),180.*math.cos(angle),0.]
                     else:position=[0.,180.,0.]
                 elif name.endswith(' side'):position=[61. if self.fault=='branch_world' else 60.,0.,0.]
+                elif name.endswith(' side child'):position=[60.,31. if self.fault=='branch_child_world' else 30.,0.]
                 elif not name.endswith(' pole'):
                     position=[100.,0.,0.] if self.fault=='root_motion' else [0.,0.,0.]
             result=position+[1.,0.,0.,0.,1.,0.,0.,0.,1.]
@@ -116,7 +151,8 @@ class RigControlTests(unittest.TestCase):
         @contextmanager
         def start(_):
             nonlocal saved
-            fixture=RigFixture(case,saved,fault if sessions else None);sessions.append(fixture)
+            author_fault=fault in ('remove_changes_survivor','reorder_links_only','reorder_bad_flag')
+            fixture=RigFixture(case,saved,fault if sessions or author_fault else None);sessions.append(fixture)
             if fault=='reopen_value' and len(sessions)==2:
                 next(iter(fixture.state['tags'].values()))['parameters'][fixture.fields['ID_CA_IK_TAG_STRENGTH']]=dict(kind='real',value=.25)
             yield fixture,None,self.identity
@@ -136,7 +172,9 @@ class RigControlTests(unittest.TestCase):
     def test_absent_solver_stretch_goal_drift_fk_leak_and_reopen_corruption_fail(self):
         cases=(('constraint','no_solver'),('ik','no_solver'),('ik','stretch'),('ik','root_motion'),
                ('ik','wrong_goal'),('fk','ik_in_fk'),('ik','reopen_value'),('multi_constraint','single_target'),
-               ('blend','blend_is_fk'),('blend','blend_is_ik'),('ik3d','no_solver'),('ik_branch','branch_local'),('ik_branch','branch_world'))
+               ('blend','blend_is_fk'),('blend','blend_is_ik'),('ik3d','no_solver'),('ik_branch','branch_local'),('ik_branch','branch_world'),
+               ('ik_branch','branch_child_local'),('ik_branch','branch_child_world'),('target_editing','ignore_weights'),
+               ('target_editing','remove_changes_survivor'),('target_editing','reorder_links_only'),('target_editing','reorder_bad_flag'))
         for case,fault in cases:
             with self.subTest(case=case,fault=fault),self.assertRaises(AcceptanceFailure):self.run_case(case,fault)
 
@@ -166,6 +204,25 @@ class RigControlTests(unittest.TestCase):
         result=session.invoke(ident,request)
         self.assertTrue(result['result']['value']);self.assertFalse(session.cache_changed)
         self.assertEqual(calls[-1],['MSG_DESCRIPTION_COMMAND','123:8:0',1])
-        for action in ('arbitrary_button','constraint_remove_target'):
+        request['arguments'][1]['action']='constraint_remove_target'
+        session.invoke(ident,request);self.assertFalse(session.cache_changed)
+        self.assertEqual(calls[-1],['MSG_DESCRIPTION_COMMAND','123:8:0',2])
+        for action in ('arbitrary_button','delete_any_target'):
             request['arguments'][1]['action']=action
             with self.assertRaises(ValueError):session.prepare(ident,request)
+
+    def test_reordering_requires_complete_scoped_distinct_prior_and_a_permutation(self):
+        from host.cinema4d.native_wire import ResourceArrayArgument,IndexBufferArgument,RealBufferArgument
+        calls=[];worker=SimpleNamespace(namespace='b'*32,sequence=0)
+        def exchange(ident,receiver,args):
+            encode_request(1,ident,receiver,args);calls.append(args);return 'verified',[True]
+        worker.exchange_contextual=exchange;session=ExternalSession(worker)
+        ident=next(i for i,r in session.rows.items() if r['method']=='parameter_set')
+        prior=[dict(target=worker.namespace+':e1',weight=.25,flags=[True]),dict(target=worker.namespace+':e2',weight=.75,flags=[False])]
+        def request(before,order):return dict(receiver_id=worker.namespace+':t536870913',arguments=['7777:133:0',dict(kind='constraint_reorder',value=dict(before=before,order=order)),0])
+        session.invoke(ident,request(prior,[1,0]))
+        self.assertEqual(calls[-1],['7777:133:0',ResourceArrayArgument((1,2)),0,IndexBufferArgument((1,0)),RealBufferArgument((.25,1.,.75,0.))])
+        for before,order in ((prior,[0,1]),(prior,[1,1]),(prior,[True,0]),(prior,[2,0]),([prior[0],None],[1,0]),([prior[0]]*2,[1,0]),
+                             ([prior[0],{**prior[1],'target':'a'*32+':e2'}],[1,0]),([prior[0],{**prior[1],'weight':float('nan')}],[1,0]),
+                             ([prior[0],{**prior[1],'flags':[1]}],[1,0])):
+            with self.assertRaises(ValueError):session.prepare(ident,request(before,order))

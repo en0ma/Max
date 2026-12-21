@@ -9,8 +9,8 @@ from host.cinema4d.native_skin_acceptance import find_named
 from host.cinema4d.native_skin_poses import close
 from host.cinema4d.acceptance_diagnostics import AcceptanceFailure
 
-CASES=('constraint','multi_constraint','ik','fk','blend','ik3d','ik_branch')
-PSR_CASES=('constraint','multi_constraint')
+CASES=('constraint','multi_constraint','target_editing','ik','fk','blend','ik3d','ik_branch')
+PSR_CASES=('constraint','multi_constraint','target_editing')
 SPATIAL_CASES=('ik3d','ik_branch')
 GOAL_X=(0.,40.,-40.)
 GOAL_Y=(180.,160.,150.)
@@ -85,6 +85,53 @@ def sole_visible_link(call,owner):
     return candidates[0]
 
 
+def target_rows(call,owner):
+    tag=only_tag(call,owner);rows=[];offset=0
+    for _ in range(128):
+        page=value(call,'description_at',tag,dict(offset=offset,count=8,groups=True),0)
+        rows.extend(page['rows']);offset=page['next_offset']
+        if offset is None:break
+    else:check(False)
+    result=[]
+    for row in rows:
+        if row['path'].split(':')[1]!='133':continue
+        group=row.get('group');check(group is not None)
+        members=[r for r in rows if r.get('group')==group]
+        links=[r for r in members if r['path'].split(':')[1]=='133']
+        weights=[r for r in members if r['path'].split(':')[1]=='19']
+        check(len(links)==1 and len(weights)==1)
+        target=value(call,'parameter_get',tag,row['path'],0)
+        weight=value(call,'parameter_get',tag,weights[0]['path'],0)
+        check(target['kind']=='link' and weight['kind']=='real')
+        flags=[]
+        for member in members:
+            if member['path'] in (row['path'],weights[0]['path']):continue
+            flag=value(call,'parameter_get',tag,member['path'],0);check(flag['kind']=='bool')
+            flags.append(dict(path=member['path'],value=flag['value']))
+        result.append(dict(path=row['path'],target=target['value'],weight_path=weights[0]['path'],weight=weight['value'],flags=flags))
+    return result
+
+
+def edit_targets(call,doc,owner):
+    # Only this newly appended, empty and unedited final row may be removed.
+    before=target_rows(call,owner)
+    add=path(call,only_tag(call,owner),'ID_CA_CONSTRAINT_TAG_PSR_ADD')
+    check(value(call,'cache_message',only_tag(call,owner),'MSG_DESCRIPTION_COMMAND',dict(action='constraint_add_target',path=add)) is True)
+    check(len(target_rows(call,owner))==3)
+    remove=path(call,only_tag(call,owner),'ID_CA_CONSTRAINT_TAG_PSR_REMOVE')
+    check(value(call,'cache_message',only_tag(call,owner),'MSG_DESCRIPTION_COMMAND',dict(action='constraint_remove_target',path=remove)) is True)
+    check(target_rows(call,owner)==before)
+    for row,weight in zip(before,(.25,.75)):
+        prior=dict(kind='real',value=row['weight']);desired=dict(kind='real',value=weight)
+        check(value(call,'parameter_set',only_tag(call,owner),row['weight_path'],dict(kind='tag_parameter_edit',value=dict(before=prior,after=desired)),0) is True)
+    before=target_rows(call,owner)
+    check(value(call,'parameter_set',only_tag(call,owner),before[0]['path'],dict(kind='constraint_reorder',
+        value=dict(before=[dict(target=r['target'],weight=r['weight'],flags=[f['value'] for f in r['flags']]) for r in before],order=[1,0])),0) is True)
+    after=target_rows(call,owner)
+    check([r['target'] for r in after]==[r['target'] for r in reversed(before)] and [r['weight'] for r in after]==[.75,.25] and
+          [[f['value'] for f in r['flags']] for r in after]==[[f['value'] for f in r['flags']] for r in reversed(before)])
+
+
 def object_(call,doc,name,kind='Onull',parent=None,position=None):
     node=value(call,'insert_object',doc,value(call,'alloc_object',doc,kind),parent,None,False,True)
     call('set_name',node,name,True)
@@ -121,7 +168,7 @@ def author(call,doc,name,case):
         for identifier,desired in PSR_PARAMETERS.items():scalar(call,owner,identifier,desired)
         link(call,owner,sole_visible_link(call,owner),goal)
         animate(call,goal,'ID_BASEOBJECT_REL_POSITION','x',GOAL_X)
-        if case=='multi_constraint':
+        if case in ('multi_constraint','target_editing'):
             second=object_(call,doc,name+' second goal',position=[100.,50.,0.])
             before=visible_links(call,owner)
             button=path(call,only_tag(call,owner),'ID_CA_CONSTRAINT_TAG_PSR_ADD')
@@ -130,11 +177,14 @@ def author(call,doc,name,case):
             added=[field for field in after if field not in before]
             check(len(after)==len(before)+1 and len(added)==1)
             link(call,owner,added[0],second)
+            if case=='target_editing':edit_targets(call,doc,owner)
     else:
         owner=object_(call,doc,name,'Ojoint',position=[0.,0.,0.])
         middle=object_(call,doc,name+' middle','Ojoint',owner,[30.,90.,0.])
         tip=object_(call,doc,name+' tip','Ojoint',middle,[-30.,90.,0.])
-        if case=='ik_branch':object_(call,doc,name+' side','Ojoint',owner,[60.,0.,0.])
+        if case=='ik_branch':
+            side=object_(call,doc,name+' side','Ojoint',owner,[60.,0.,0.])
+            object_(call,doc,name+' side child','Ojoint',side,[0.,30.,0.])
         goal=object_(call,doc,name+' goal',position=[0.,180.,0.])
         pole=object_(call,doc,name+' pole',position=[0.,0.,200.])
         value(call,'insert_tag',owner,value(call,'alloc_tag',doc,'Tcaik'),None)
@@ -153,8 +203,8 @@ def author(call,doc,name,case):
 
 def observe(call,doc,name,case):
     names=[name,name+' goal'] if case in PSR_CASES else [name,name+' middle',name+' tip',name+' goal',name+' pole']
-    if case=='multi_constraint':names.append(name+' second goal')
-    if case=='ik_branch':names.append(name+' side')
+    if case in ('multi_constraint','target_editing'):names.append(name+' second goal')
+    if case=='ik_branch':names.extend([name+' side',name+' side child'])
     nodes=[find_named(call,doc,n) for n in names]
     state=dict(fps=value(call,'get_fps',doc),nodes=[],parameters={},links={},curves={})
     check(type(state['fps']) is int and 1<=state['fps']<=240,'rig_controls_reopen')
@@ -176,11 +226,14 @@ def observe(call,doc,name,case):
         tag=only_tag(call,owner);field=path(call,tag,identifier)
         state['parameters'][identifier]=value(call,'parameter_get',tag,field,0)
     fields=visible_links(call,owner) if case in PSR_CASES else [path(call,only_tag(call,owner),i) for i in (('ID_CA_IK_TAG_TIP','ID_CA_IK_TAG_TARGET') if case in SPATIAL_CASES else ('ID_CA_IK_TAG_TIP','ID_CA_IK_TAG_TARGET','ID_CA_IK_TAG_POLE'))]
-    if case in PSR_CASES:check(len(fields)==(2 if case=='multi_constraint' else 1),'rig_controls_reopen')
+    if case in PSR_CASES:check(len(fields)==(2 if case in ('multi_constraint','target_editing') else 1),'rig_controls_reopen')
     for field in fields:
         target=value(call,'parameter_get',only_tag(call,owner),field,0)
         check(target['kind']=='link' and target['value'] is not None,'rig_controls_reopen')
         state['links'][field]=value(call,'get_name',target['value'])
+    if case=='target_editing':
+        state['targets']=[dict(path=r['path'],target=value(call,'get_name',r['target']),weight_path=r['weight_path'],weight=r['weight'],flags=r['flags']) for r in target_rows(call,owner)]
+        check([r['weight'] for r in state['targets']]==[.75,.25],'rig_controls_reopen')
     return state
 
 
@@ -194,10 +247,10 @@ def evaluate(call,doc,name,case,state):
         expected=[GOAL_X[frame],50.,0.] if case in PSR_CASES else [GOAL_X[frame],GOAL_Y[frame],GOAL_Z[frame] if case in SPATIAL_CASES else 0.]
         check(close(target[:3],expected),'rig_controls_evaluation')
         if case in PSR_CASES:
-            if case=='multi_constraint':
+            if case in ('multi_constraint','target_editing'):
                 second=value(call,'get_mg',find_named(call,doc,name+' second goal'))
                 check(close(second[:3],[100.,50.,0.]),'rig_controls_evaluation')
-                expected=[(a+b)/2 for a,b in zip(expected,second[:3])]
+                expected=[(.25*a+.75*b) if case=='target_editing' else (a+b)/2 for a,b in zip(expected,second[:3])]
             check(close(actual[:3],expected),'rig_controls_evaluation')
         else:
             middle=value(call,'get_mg',find_named(call,doc,name+' middle'))
@@ -222,6 +275,9 @@ def evaluate(call,doc,name,case,state):
                 from host.cinema4d.native_skin_poses import point
                 check(close(value(call,'get_pos',side),[60.,0.,0.]) and close(value(call,'get_rot',side),[0.,0.,0.]) and
                       close(value(call,'get_scale',side),[1.,1.,1.]) and close(value(call,'get_mg',side)[:3],point(actual,[60.,0.,0.])),'rig_controls_branch')
+                child=find_named(call,doc,name+' side child');side_matrix=value(call,'get_mg',side)
+                check(close(value(call,'get_pos',child),[0.,30.,0.]) and close(value(call,'get_rot',child),[0.,0.,0.]) and
+                      close(value(call,'get_scale',child),[1.,1.,1.]) and close(value(call,'get_mg',child)[:3],point(side_matrix,[0.,30.,0.])),'rig_controls_branch')
             actual=actual+middle+tip
         samples.append(actual+target)
     check(not close(samples[0],samples[1]),'rig_controls_evaluation')
