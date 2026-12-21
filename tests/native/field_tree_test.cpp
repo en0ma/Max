@@ -163,6 +163,10 @@ int main(){
     assert(patch_constraint_target(links,101,2u,4u)&&links[1].second==3);
     assert(!patch_constraint_target(links,101,4u,4u));
     links.emplace_back(101,4);assert(!patch_constraint_target(links,101,4u,0u));
+    assert(!initialize_constraint_target(links,101,5u));
+    assert(!initialize_constraint_target(links,103,0u));
+    assert(initialize_constraint_target(links,103,5u)&&links.back()==std::make_pair(103,5u));
+    assert(patch_constraint_target(links,103,5u,0u)&&links.back().second==0);
     Layer source;
     omni::native_call::IndexBuffer page;
     auto observe=[](const Layer*,int& kind,int& points,int& faces){kind=1;points=3;faces=1;return true;};

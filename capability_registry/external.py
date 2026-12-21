@@ -15,6 +15,7 @@ OBJECT_TYPES=(
 )
 
 SPECS = [
+{"method":"get_mg","signature":"BaseObject::GetMg() const -> Matrix","receiver":"object","effect":"read","args":[],"result":"matrix"},
 {"method":"effective_take_camera","signature":"BaseTake::GetEffectiveCamera(TakeData*,BaseTake*&) -> BaseObject*","receiver":"document","effect":"read","args":["take_index"],"result":"effective_camera"},
 {"method":"take_at","signature":"TakeData::GetMainTake() -> BaseTake*","receiver":"document","effect":"read","args":["take_index"],"result":"take_info"},
 {"method":"take_render_data","signature":"BaseTake::GetRenderData(TakeData*) -> RenderData*","receiver":"document","effect":"read","args":["take_index"],"result":"resource"},

@@ -113,6 +113,7 @@ public:
                 else if(name=="Trigidbody")type=Trigidbody;
                 else if(name=="Ttexture")type=Ttexture;
                 else if(name=="Tcaconstraint")type=Tcaconstraint;
+                else if(name=="Tcaik")type=Tcaik;
             }
             if(type<=0||!FindPlugin(type,PLUGINTYPE::TAG))return Status::invalid_arguments;
             graphs.invalidate();invalidate();

@@ -7,6 +7,7 @@
 #include "omni_key_data.h"
 #include "omni_render_resources.h"
 #include "omni_multipass_parameter.h"
+#include "omni_generated_parameter_symbols.h"
 #if __has_include("description/oremesh.h")
 #include "description/oremesh.h"
 #include "description/obend.h"
@@ -43,6 +44,19 @@ class ParameterOwner {
         std::vector<std::uint32_t> link_references;
     };
     std::vector<Edit> edits;
+    struct TagEdit {
+        unsigned owner=0;std::size_t ordinal=0;Int32 type=0;maxon::String name;
+        std::string path;Int32 dtype=0;GeData value;
+    };
+    std::vector<TagEdit> tag_edits;
+    static BaseTag* locate_tag(const Scope& scope,const TagEdit& edit){
+        const auto* owner=scope.get(edit.owner);
+        if(!owner||!owner->object)return nullptr;
+        std::size_t ordinal=0;
+        for(auto* tag=owner->object->GetFirstTag();tag&&ordinal<1024;tag=tag->GetNext(),++ordinal)
+            if(ordinal==edit.ordinal)return tag->GetType()==edit.type&&tag->GetName()==edit.name?tag:nullptr;
+        return nullptr;
+    }
     static std::string path_for(const DescID& id){
         const auto count=id.GetDepth();
         if(count<1||count>16)return {};
@@ -451,6 +465,60 @@ class ParameterOwner {
 public:
     PassOrder outputs;
     RenderResources render;
+    template<class Invalidate>
+    Status set_tag_parameter(const Scope& scope,BaseTag* tag,const typed_wire::Request& r,Result& out,Invalidate invalidate){
+        if(!tag||!tag->GetObject()||tag->GetFirstCTrack()||r.count!=4||!valid_arg<TextValue>(r.arguments[0])||
+           !valid_arg<Int32>(r.arguments[2])||std::get<Int32>(r.arguments[2])!=0||tag_edits.size()>=256)return Status::invalid_arguments;
+        DescID id;BaseContainer metadata;Int32 dtype=0;
+        if(resolve(tag,std::get<TextValue>(r.arguments[0]).value,id,metadata,dtype)!=Lookup::found||id.GetDepth()!=1)return Status::invalid_arguments;
+        const auto key=id[0].id;
+        const bool constraint=tag->GetType()==Tcaconstraint;
+        const bool ik=tag->GetType()==Tcaik;
+        const bool boolean=constraint?(key==ID_CA_CONSTRAINT_TAG_PSR||key==ID_CA_CONSTRAINT_TAG_PSR_MAINTAIN||
+            key==ID_CA_CONSTRAINT_TAG_LOCAL_P||key==ID_CA_CONSTRAINT_TAG_LOCAL_R||key==ID_CA_CONSTRAINT_TAG_LOCAL_S||
+            key==ID_CA_CONSTRAINT_TAG_PSR_CONSTRAIN_P_X||key==ID_CA_CONSTRAINT_TAG_PSR_CONSTRAIN_P_Y||key==ID_CA_CONSTRAINT_TAG_PSR_CONSTRAIN_P_Z):
+            ik&&(key==ID_CA_IK_TAG_ENABLE||key==ID_CA_IK_TAG_SPLINE);
+        const bool real=constraint?key==ID_CA_CONSTRAINT_TAG_PSR_TWEIGHT:
+            ik&&(key==ID_CA_IK_TAG_IKFK||key==ID_CA_IK_TAG_STRENGTH);
+        const bool vector=constraint&&(key==ID_CA_CONSTRAINT_TAG_PSR_P_OFFSET||key==ID_CA_CONSTRAINT_TAG_PSR_R_OFFSET||key==ID_CA_CONSTRAINT_TAG_PSR_S_OFFSET);
+        const bool solver=ik&&key==ID_CA_IK_TAG_SOLVER&&dtype==DTYPE_LONG;
+        if(!((boolean&&dtype==DTYPE_BOOL)||(real&&dtype==DTYPE_REAL)||(vector&&dtype==DTYPE_VECTOR)||solver))return Status::invalid_arguments;
+        GeData before,prior,desired;
+        bool symbolic=false;
+        if(solver&&valid_arg<TextValue>(r.arguments[3])){
+            const auto& text=std::get<TextValue>(r.arguments[3]).value;
+            const auto* cycle=metadata.GetContainerInstance(DESC_CYCLE);int selected=0;
+            if(!text.starts_with("enum:")||!enum_choice(text.substr(5),tag->GetType(),key,parameter_symbols,
+               [&](int value){return cycle&&cycle->GetDataPointer(value);},selected))return Status::invalid_arguments;
+            desired=GeData(static_cast<Int32>(selected));symbolic=true;
+        }
+        const auto* editable=metadata.GetDataPointer(DESC_EDITABLE);
+        if(!tag->GetParameter(id,before,DESCFLAGS_GET::NONE)||!to_data(dtype,r.arguments[1],prior,scope)||
+           !(symbolic||(!solver&&to_data(dtype,r.arguments[3],desired,scope)))||!same(dtype,before,prior)||(!symbolic&&same(dtype,before,desired))||
+           (real&&(desired.GetFloat()<0||desired.GetFloat()>1))||
+           (editable&&(editable->GetType()!=DA_LONG||!editable->GetInt32()))||
+           !tag->GetEnabling(id,before,DESCFLAGS_ENABLE::NONE,&metadata))return Status::invalid_arguments;
+        TagEdit record;record.owner=scope.identity(tag->GetObject());record.type=tag->GetType();record.name=tag->GetName();
+        record.path=path_for(id);record.dtype=dtype;record.value=desired;
+        if(!record.owner||tag->GetDocument()!=scope.document)return Status::invalid_receiver;
+        bool found=false;
+        for(auto* p=tag->GetObject()->GetFirstTag();p&&record.ordinal<1024;p=p->GetNext(),++record.ordinal)
+            if(p==tag){found=true;break;}
+        if(!found||!verify(scope))return Status::invalid_arguments;
+        Observation before_scene,after_scene;
+        if(!before_scene.collect(scope.document,scope))return Status::invalid_arguments;
+        invalidate();
+        if(!tag->SetParameter(id,desired,DESCFLAGS_SET::NONE))return Status::failed;
+        Scope live;
+        if(!live.collect(scope.document,&scope)||!scope.same_members(live)||locate_tag(live,record)!=tag)return Status::failed;
+        GeData actual;
+        if(!tag->GetParameter(id,actual,DESCFLAGS_GET::NONE)||!same(dtype,actual,desired)||
+           !after_scene.collect(scope.document,live)||!before_scene.equal(after_scene))return Status::failed;
+        for(auto& edit:tag_edits)if(edit.owner==record.owner&&edit.ordinal==record.ordinal&&edit.path==record.path){
+            edit=record;out=true;return Status::ok;
+        }
+        tag_edits.push_back(record);out=true;return Status::ok;
+    }
     static Status read_fields(const Scope& scope,const typed_wire::Request& r,Result& out){
         const auto* e=scope.get(r.receiver);
         if(!e||!e->object)return Status::invalid_receiver;
@@ -608,7 +676,7 @@ public:
     }
     template<class Invalidate>
     static Status set_constraint_target(const Scope& scope,BaseTag* tag,const typed_wire::Request& r,Result& out,Invalidate invalidate){
-        if(!tag||tag->GetType()!=Tcaconstraint||!tag->GetObject()||tag->GetFirstCTrack()||r.count!=4||
+        if(!tag||(tag->GetType()!=Tcaconstraint&&tag->GetType()!=Tcaik)||!tag->GetObject()||tag->GetFirstCTrack()||r.count!=4||
            !valid_arg<TextValue>(r.arguments[0])||!valid_arg<Int32>(r.arguments[2])||std::get<Int32>(r.arguments[2])!=0)return Status::invalid_arguments;
         const auto owner=scope.identity(tag->GetObject());
         if(!owner||tag->GetDocument()!=scope.document)return Status::invalid_receiver;
@@ -625,6 +693,9 @@ public:
         DescID id;BaseContainer metadata;Int32 dtype=0;
         if(resolve(tag,std::get<TextValue>(r.arguments[0]).value,id,metadata,dtype)!=Lookup::found||
            dtype!=DTYPE_BASELISTLINK||id.GetDepth()!=1)return Status::invalid_arguments;
+        if(tag->GetType()==Tcaik&&id[0].id!=ID_CA_IK_TAG_TIP&&id[0].id!=ID_CA_IK_TAG_TARGET&&id[0].id!=ID_CA_IK_TAG_POLE)return Status::invalid_arguments;
+        if(!rig_target_hierarchy(scope.entries,owner,next,tag->GetType()==Tcaik&&id[0].id==ID_CA_IK_TAG_TIP,
+           [](const auto& e){return e.object&&e.object->GetType()==Ojoint;}))return Status::invalid_arguments;
         GeData before;
         const auto* editable=metadata.GetDataPointer(DESC_EDITABLE);
         if(!tag->GetParameter(id,before,DESCFLAGS_GET::NONE)||before.GetType()!=DA_ALIASLINK||
@@ -635,7 +706,10 @@ public:
         std::vector<std::pair<Int32,unsigned>> expected,actual;
         auto snapshot=[&](auto& rows){return constraint_links(tag,scope.document,[&](const BaseList2D* p){return scope.identity(p);},rows);};
         if(!snapshot(expected))return Status::invalid_arguments;
-        if(!patch_constraint_target(expected,id[0].id,prior,next))return Status::invalid_arguments;
+        const auto stored=std::find_if(expected.begin(),expected.end(),[&](auto row){return row.first==id[0].id;});
+        if(stored==expected.end()){
+            if(prior||old||!initialize_constraint_target(expected,id[0].id,next))return Status::invalid_arguments;
+        }else if(!patch_constraint_target(expected,id[0].id,prior,next))return Status::invalid_arguments;
         GeData desired;desired.SetBaseList2D(next?scope.get(next)->object:nullptr);
         invalidate();
         if(!tag->SetParameter(id,desired,DESCFLAGS_SET::NONE))return Status::failed;
@@ -688,6 +762,7 @@ public:
         return false;
     }
     bool references(std::uint32_t id)const{
+        for(const auto& edit:tag_edits)if(edit.owner==id)return true;
         for(const auto& e:edits){
             if(e.receiver==id||(id&&e.link_target==id))return true;
             for(std::size_t i=0;i<e.links.count;++i)if(id&&e.links.ids[i]==id)return true;
@@ -697,6 +772,11 @@ public:
     }
     bool verify(const Scope& scope)const{
         if(!outputs.verify(scope.document->GetActiveRenderData()))return false;
+        for(const auto& edit:tag_edits){
+            auto* tag=locate_tag(scope,edit);DescID id;BaseContainer metadata;Int32 dtype=0;GeData actual;
+            if(!tag||resolve(tag,edit.path,id,metadata,dtype)!=Lookup::found||dtype!=edit.dtype||
+               !tag->GetParameter(id,actual,DESCFLAGS_GET::NONE)||!same(dtype,edit.value,actual))return false;
+        }
         for(const auto& edit:edits){
             Element transient;
             const auto* e=property_owner(scope,edit.receiver,transient,true);
@@ -771,6 +851,16 @@ public:
             if(!position||dtype!=DTYPE_BASELISTLINK)return Status::invalid_arguments;
             desired.SetBaseList2D(resolved_shader);
         }
+        bool symbolic=false;
+        if(valid_arg<TextValue>(r.arguments[1])&&std::get<TextValue>(r.arguments[1]).value.starts_with("enum:")){
+            if(dtype!=DTYPE_LONG||id.GetDepth()!=1||!e->object)return Status::invalid_arguments;
+            const auto* cycle=metadata.GetContainerInstance(DESC_CYCLE);
+            int selected=0;
+            const auto symbol=std::get<TextValue>(r.arguments[1]).value.substr(5);
+            if(!enum_choice(symbol,e->node->GetType(),id[0].id,parameter_symbols,
+               [&](int value){return cycle&&cycle->GetDataPointer(value);},selected))return Status::invalid_arguments;
+            desired=GeData(static_cast<Int32>(selected));symbolic=true;
+        }
         if(patch){
             if(dtype!=DTYPE_SUBCONTAINER||!valid_arg<native_call::IndexBuffer>(r.arguments[3])||
                !valid_arg<native_call::RealBuffer>(r.arguments[4])||
@@ -782,7 +872,7 @@ public:
         const auto* editable=metadata.GetDataPointer(DESC_EDITABLE);
         if((editable&&(editable->GetType()!=DA_LONG||!editable->GetInt32()))||
            !e->node->GetEnabling(id,before,DESCFLAGS_ENABLE::NONE,&metadata)||
-           !(patch||shader|| (dtype==CUSTOMDATATYPE_INEXCLUDE_LIST?prepare_links(before,r.arguments[1],scope,document,desired,empty_data):to_data(dtype,r.arguments[1],desired,scope)))||
+           !(patch||shader||symbolic|| (dtype==CUSTOMDATATYPE_INEXCLUDE_LIST?prepare_links(before,r.arguments[1],scope,document,desired,empty_data):to_data(dtype,r.arguments[1],desired,scope)))||
            desired.GetType()!=before.GetType()||edits.size()>=256)return Status::invalid_arguments;
         if(e->object&&e->object->GetType()!=Olight&&dtype==CUSTOMDATATYPE_INEXCLUDE_LIST){
             native_call::FlaggedLinks links;

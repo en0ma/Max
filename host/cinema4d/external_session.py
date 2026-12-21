@@ -2,6 +2,7 @@
 import math
 import re
 from capability_registry.external import OBJECT_TYPES, rows
+from capability_registry.parameter_symbols import OBJECT_SYMBOLS,TAG_SYMBOLS
 from capability_registry.modeling_commands import (
     COMMANDS, COMPONENT_MODES, ENUM_VALUES, MAX_INDEX, SELECTION_POSTS, request as modeling_request,
 )
@@ -140,7 +141,7 @@ MOTION_WIDTH["mo_real"]=1
 ARG["mo_long"]={"type":"string","enum":["MODATA_FLAGS", "MODATA_ALT_INDEX"]}
 MOTION_WIDTH["mo_long"]=1
 ARG["material_type"]={"oneOf":[ARG["positive_int32"],{"const":"Mmaterial"}]}
-ARG["tag_type"]={"oneOf":[ARG["positive_int32"],{"enum":["Tweights","Trigidbody","Ttexture","Tcaconstraint","Tphong"]}]}
+ARG["tag_type"]={"oneOf":[ARG["positive_int32"],{"enum":["Tweights","Trigidbody","Ttexture","Tcaconstraint","Tcaik","Tphong"]}]}
 ARG["node_asset_index"]={"oneOf":[ARG["asset_index"],curve_values.record(version=ARG["asset_index"])]}
 ARG["pass_layer_type"]={"type":"string","enum":["VPBUFFER_REFLECTION_LAYER","VPBUFFER_SPECULAR_LAYER"]}
 ARG["pass_type"]={"type":"string","enum":["VPBUFFER_RGBA","VPBUFFER_ALPHA","VPBUFFER_DEPTH","VPBUFFER_DIFFUSE","VPBUFFER_SPECULAR","VPBUFFER_SHADOW","VPBUFFER_REFLECTION_FOLDER","VPBUFFER_SPECULAR_FOLDER"]}
@@ -203,6 +204,11 @@ ARG["parameter_value"]={"oneOf":[PARAMETER_VALUE,curve_values.record(kind={"cons
     after={"oneOf":[curve_values.record(kind={"const":k},value=PARAMETER_TYPES[k]) for k in PATCH_TYPES]}))]}
 ARG["parameter_value"]["oneOf"].append(curve_values.record(kind={"const":"constraint_link_edit"},
     value=curve_values.record(before=ARG["element_or_null"],after=ARG["element_or_null"])))
+ARG["parameter_value"]["oneOf"].append(curve_values.record(kind={"const":"enum_symbol"},value={"enum":list(OBJECT_SYMBOLS)}))
+TAG_SCALAR_TYPES=("bool","real","vector","int32")
+TAG_SCALAR={"oneOf":[curve_values.record(kind={"const":kind},value=PARAMETER_TYPES[kind]) for kind in TAG_SCALAR_TYPES]}
+ARG["parameter_value"]["oneOf"].append(curve_values.record(kind={"const":"tag_parameter_edit"},
+    value=curve_values.record(before=TAG_SCALAR,after={"oneOf":[*TAG_SCALAR['oneOf'],curve_values.record(kind={"const":"enum_symbol"},value={"enum":list(TAG_SYMBOLS)})]})))
 EDITOR_CAMERA=0x1fffffff
 ARG["take_target"]=ARG["element_or_null"]
 RESULT["take_info"]={"oneOf":[{"type":"null"},curve_values.record(index=ARG["take_index"],
@@ -284,7 +290,7 @@ class ExternalSession:
                 row["result_projection"]="Native key value read back at the exact document frame"
             if row["method"]=="description_at":row["result_projection"]="Visible supported path and label by index or ident:RESOURCE_NAME. Use {identifier_at: index} for the SDK identifier instead of the label. Use {metadata: path} for live dtype, unit and animation IDs, enabled/editable flags, exclusive bounds, slider limits, numeric defaults, step and cycle IDs. Use {offset,count} for visible rows or add choices: path and optional group indices for cycle labels, SDK help symbols, native type IDs and typed integer, real, vector, matrix, filename or time payloads. Follow next_offset until null before editing. Null for absent properties."
             if row["method"]=="parameter_get":row["result_projection"]="copied typed GeData value from a visible path or the reviewed read-only MULTIPASSOBJECT_TYPE selector on a render lease; includes ordered container entries with duplicate IDs"
-            if row["method"]=="parameter_set":row["verification_scope"]="native enabling check, exact declared/runtime type, post-write readback and reopened value. For container_edit supply before (the complete container value), indices (zero-based entry path) and after (same-type scalar). On an attached constraint tag, use constraint_link_edit with exact before/after scoped object IDs or null."
+            if row["method"]=="parameter_set":row["verification_scope"]="Native enabling, declared/runtime type, readback and reopen checks. container_edit requires the full prior container. enum_symbol selects a reviewed compiled SDK constant for the exact owner/property and live cycle. On Constraint/IK tags, tag_parameter_edit requires typed before/after values for reviewed settings; constraint_link_edit requires prior/replacement scoped IDs or null on a visible link. A fresh native null slot can be initialized. IK tip must end a single unbranched scoped joint chain; goal/pole/constraint targets cannot be descendants of the driven owner. Reacquire tag leases after writes."
             if row["method"]=="graph_node_asset_at":row["result_projection"]="Pass an ordinal for the asset ID or {version: ordinal} for its version. Null at end."
             if row["method"] in ("set_instance_matrices","set_instance_colors"):
                 row["execution_constraint"]="Pass the complete current and replacement flat arrays. Resize only uncolored instances. RGB in [0,1]. Max 170 matrices or 682 colors."
@@ -572,7 +578,7 @@ class ExternalSession:
             elif k=="instance_index":valid=type(v) is int and 0<=v<174762
             elif k=="channel":valid=v in ARG["channel"]["enum"]
             elif k=="material_type":valid=(type(v) is int and 1<=v<2**31) or v=="Mmaterial"
-            elif k=="tag_type":valid=(type(v) is int and 1<=v<2**31) or v in ("Tweights","Trigidbody","Ttexture","Tcaconstraint","Tphong")
+            elif k=="tag_type":valid=(type(v) is int and 1<=v<2**31) or v in ("Tweights","Trigidbody","Ttexture","Tcaconstraint","Tcaik","Tphong")
             elif k=="positive_int32":valid=type(v) is int and 1<=v<2**31
             elif k=="detached_ref":self.detached(v);valid=True
             elif k=="take_target":
@@ -599,6 +605,23 @@ class ExternalSession:
                 if k=="read_desc_path" and v=="MULTIPASSOBJECT_TYPE":
                     valid=type(args.get("receiver_id")) is str and args["receiver_id"].startswith(self.namespace+":r")
             elif k=="parameter_value":
+                if type(v) is dict and v.get("kind")=="tag_parameter_edit":
+                    if row["method"]!="parameter_set" or not args["receiver_id"].startswith(self.namespace+":t") or v.keys()!={"kind","value"}:
+                        raise ValueError("tag parameter edit requires a current tag lease")
+                    edit=v["value"]
+                    symbolic=(type(edit) is dict and type(edit.get('after')) is dict and edit['after'].keys()=={'kind','value'}
+                              and edit['after']['kind']=='enum_symbol' and edit['after']['value'] in TAG_SYMBOLS)
+                    if (type(edit) is not dict or edit.keys()!={"before","after"} or edit["before"]==edit["after"] or
+                            not self.valid_parameter(edit['before']) or edit['before']['kind'] not in TAG_SCALAR_TYPES or
+                            (edit['before']['kind']!='int32' if symbolic else
+                             not self.valid_parameter(edit['after']) or edit['after']['kind']!=edit['before']['kind'])):
+                        raise ValueError("tag parameter prior and replacement must have the same reviewed scalar type")
+                    continue
+                if type(v) is dict and v.get("kind")=="enum_symbol":
+                    if (row["method"]!="parameter_set" or v.keys()!={"kind","value"} or v["value"] not in OBJECT_SYMBOLS
+                            or not args["receiver_id"].startswith(self.namespace+":e")):
+                        raise ValueError("reviewed enum symbol requires an object lease")
+                    continue
                 if type(v) is dict and v.get("kind")=="constraint_link_edit":
                     if row["method"]!="parameter_set" or not args["receiver_id"].startswith(self.namespace+":t") or v.keys()!={"kind","value"}:
                         raise ValueError("constraint target edit requires a tag lease")
@@ -609,7 +632,7 @@ class ExternalSession:
                         if link is not None:self.receiver({"receiver":"object"},link)
                     continue
                 if row["method"]=="parameter_set" and args["receiver_id"].startswith(self.namespace+":t"):
-                    raise ValueError("tag writes require a guarded constraint target edit")
+                    raise ValueError("tag writes require a guarded target or parameter edit")
                 if type(v) is dict and v.get("kind")=="container_edit":
                     self.container_patch(v)
                     continue
@@ -748,6 +771,7 @@ class ExternalSession:
     @staticmethod
     def encode_parameter(item):
         k,v=item["kind"],item["value"]
+        if k=="enum_symbol":return "enum:"+v
         if k=="real":return float(v)
         if k=="text":return Utf8Argument(v)
         if k=="int64":return Int64Argument(int(v))
@@ -770,7 +794,7 @@ class ExternalSession:
 
     def encode_scoped_parameter(self,item):
         k,v=item["kind"],item["value"]
-        if k in ("container_edit","constraint_link_edit"):return item
+        if k in ("container_edit","constraint_link_edit","tag_parameter_edit"):return item
         if k=="flagged_links":
             return FlaggedLinksArgument(v["flag_count"],v["default_flags"],
                 tuple((self.receiver({"receiver":"object"},x["receiver_id"]),x["flags"]) for x in v["items"]))
@@ -865,6 +889,9 @@ class ExternalSession:
             edit=values[1]["value"]
             link=lambda x:None if x is None else ResourceArgument(self.receiver({"receiver":"object"},x))
             values=[values[0],link(edit["before"]),values[2],link(edit["after"])]
+        if row["method"]=="parameter_set" and args["arguments"][1]["kind"]=="tag_parameter_edit":
+            edit=values[1]["value"]
+            values=[values[0],self.encode_parameter(edit["before"]),values[2],self.encode_parameter(edit["after"])]
         if row["method"]=="parameter_set" and args["arguments"][1]["kind"]=="container_edit":
             item=values[1]
             values[1]=self.encode_parameter(item["value"]["after"])

@@ -29,6 +29,13 @@
 #include "c4d_fielddata.h"
 #include "omni_field_tree.h"
 #include "omni_constraint_targets.h"
+#if __has_include("description/tcaconstraint.h")
+#include "description/tcaconstraint.h"
+#include "description/tcaik.h"
+#else
+#include "ca/description/tcaconstraint.h"
+#include "ca/description/tcaik.h"
+#endif
 #include "c4d_baseeffectordata.h"
 #include "omni_motion_page.h"
 #include "lib_instanceobject.h"
@@ -90,7 +97,7 @@ inline bool field_values(const GeData& data,const BaseDocument* doc,auto resolve
 template<class Resolve>
 bool constraint_links(const BaseTag* tag,const BaseDocument* doc,Resolve resolve,std::vector<std::pair<Int32,unsigned>>& out){
     out.clear();
-    if(!tag||tag->GetType()!=Tcaconstraint||!doc)return false;
+    if(!tag||(tag->GetType()!=Tcaconstraint&&tag->GetType()!=Tcaik)||!doc)return false;
     const auto& data=tag->GetDataInstanceRef();
     for(Int32 i=0;i<=4096;++i){
         const auto key=data.GetIndexId(i);
@@ -149,7 +156,7 @@ struct Scope {
             int tags=0;
             for(auto* tag=entry.object->GetFirstTag();tag;tag=tag->GetNext()){
                 if(++tags>1024)return false;
-                if(tag->GetType()==Tcaconstraint){
+                if(tag->GetType()==Tcaconstraint||tag->GetType()==Tcaik){
                     std::vector<std::pair<Int32,unsigned>> links;
                     if(!constraint_links(tag,document,[&](const BaseList2D* p){return identity(p);},links))return false;
                     for(const auto& link:links)if(link.second&&!push(link.second))return false;
@@ -190,7 +197,7 @@ struct Scope {
             int n=0;
             for(auto* tag=entry.object->GetFirstTag();tag;tag=tag->GetNext()){
                 if(++n>1024)return false;
-                if(tag->GetType()!=Tcaconstraint)continue;
+                if(tag->GetType()!=Tcaconstraint&&tag->GetType()!=Tcaik)continue;
                 std::vector<std::pair<Int32,unsigned>> links;
                 if(!constraint_links(tag,document,[&](const BaseList2D* p){return identity(p);},links))return false;
                 for(const auto& link:links)if(gone(link.second))return false;
@@ -503,7 +510,7 @@ struct Observation {
                         if(material&&!id)return false;
                         row.assignments.push_back(id);
                     }
-                    if(tag->GetType()==Tcaconstraint){
+                    if(tag->GetType()==Tcaconstraint||tag->GetType()==Tcaik){
                         std::vector<std::pair<Int32,unsigned>> links;
                         if(!constraint_links(tag,doc,resolve,links)||2+2*links.size()>budget)return false;
                         budget-=2+2*links.size();
@@ -1147,10 +1154,20 @@ public:
         if(method==Method::parameter_set&&TagOwner::is_tag(r.receiver)){
             if(evaluated()||cache_changed||structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
             auto* tag=tags.attached(scope,r.receiver);
-            if(!tag||tag->GetType()!=Tcaconstraint)return Status::invalid_receiver;
-            const auto status=parameters.set_constraint_target(scope,tag,r,out,[&]{ready=false;graphs.invalidate();nested.invalidate();});
+            if(!tag||(tag->GetType()!=Tcaconstraint&&tag->GetType()!=Tcaik))return Status::invalid_receiver;
+            const bool link=r.count==4&&(valid_arg<ResourceValue>(r.arguments[1])||valid_arg<native_call::NullValue>(r.arguments[1]));
+            const auto status=link?parameters.set_constraint_target(scope,tag,r,out,[&]{ready=false;graphs.invalidate();nested.invalidate();}):
+                parameters.set_tag_parameter(scope,tag,r,out,[&]{ready=false;graphs.invalidate();nested.invalidate();});
             if(status==Status::ok){tags.invalidate();ready=true;}
             return status;
+        }
+        if(method==Method::get_mg){
+            const auto* entry=scope.get(r.receiver);
+            if(!entry||!entry->object)return Status::invalid_receiver;
+            if(r.count||structure.pending()||tags.pending()||nested.pending())return Status::invalid_arguments;
+            const auto matrix=WeightSnapshot::matrix(entry->object->GetMg());
+            if(!WeightSnapshot::finite(matrix))return Status::failed;
+            out=matrix;return Status::ok;
         }
         if(method==Method::first_tag||method==Method::next_tag||TagOwner::is_tag(r.receiver)){
             if(structure.pending())return Status::invalid_arguments;
