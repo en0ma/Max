@@ -518,7 +518,8 @@ public:
         for(Int32 mode:{ID_CA_CONSTRAINT_TAG_PSR,ID_CA_CONSTRAINT_TAG_PARENT,ID_CA_CONSTRAINT_TAG_UP,ID_CA_CONSTRAINT_TAG_AIM,
                         ID_CA_CONSTRAINT_TAG_CLAMP,ID_CA_CONSTRAINT_TAG_SPRING,ID_CA_CONSTRAINT_TAG_MIRROR,ID_CA_CONSTRAINT_TAG_COLLISION}){
             GeData enabled;
-            if(!tag->GetParameter(DescID(DescLevel(mode,DTYPE_BOOL,0)),enabled,DESCFLAGS_GET::NONE)||
+            DescID mode_id;mode_id.PushId(DescLevel(mode,DTYPE_BOOL,0));
+            if(!tag->GetParameter(mode_id,enabled,DESCFLAGS_GET::NONE)||
                enabled.GetType()!=DA_LONG||enabled.GetInt32()!=(mode==ID_CA_CONSTRAINT_TAG_PSR?1:0))return Status::invalid_arguments;
         }
         DescID button;omni::DescriptionGuard guard;
@@ -591,7 +592,8 @@ public:
             desired=GeData(static_cast<Int32>(selected));symbolic=true;
             if(selected==ID_CA_IK_TAG_SOLVER_2D){
                 GeData tip;
-                if(!tag->GetParameter(DescID(DescLevel(ID_CA_IK_TAG_TIP,DTYPE_BASELISTLINK,0)),tip,DESCFLAGS_GET::NONE)||tip.GetType()!=DA_ALIASLINK)return Status::invalid_arguments;
+                DescID tip_id;tip_id.PushId(DescLevel(ID_CA_IK_TAG_TIP,DTYPE_BASELISTLINK,0));
+                if(!tag->GetParameter(tip_id,tip,DESCFLAGS_GET::NONE)||tip.GetType()!=DA_ALIASLINK)return Status::invalid_arguments;
                 const auto* end=tip.GetLink(scope.document);
                 if(end&&!rig_target_hierarchy(scope.entries,scope.identity(tag->GetObject()),scope.identity(end),true,
                    [](const auto& e){return e.object&&e.object->GetType()==Ojoint;}))return Status::invalid_arguments;
@@ -811,7 +813,8 @@ public:
         bool branches=false;
         if(tag->GetType()==Tcaik&&id[0].id==ID_CA_IK_TAG_TIP){
             GeData solver;
-            if(!tag->GetParameter(DescID(DescLevel(ID_CA_IK_TAG_SOLVER,DTYPE_LONG,0)),solver,DESCFLAGS_GET::NONE)||solver.GetType()!=DA_LONG)return Status::invalid_arguments;
+            DescID solver_id;solver_id.PushId(DescLevel(ID_CA_IK_TAG_SOLVER,DTYPE_LONG,0));
+            if(!tag->GetParameter(solver_id,solver,DESCFLAGS_GET::NONE)||solver.GetType()!=DA_LONG)return Status::invalid_arguments;
             branches=solver.GetInt32()==ID_CA_IK_TAG_SOLVER_3D;
         }
         if(!rig_target_hierarchy(scope.entries,owner,next,tag->GetType()==Tcaik&&id[0].id==ID_CA_IK_TAG_TIP,
