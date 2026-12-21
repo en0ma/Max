@@ -2,6 +2,8 @@
 // External document owner: no synthetic names, root or managed-kind requirement.
 // IDs are session-local monotonic element identities, never pointers or persisted claims.
 #include "omni_generated_external.h"
+#include "omni_desktop_timeline.h"
+#include "omni_generated_desktop.h"
 #include "customgui_pla.h"
 #if __has_include("description/ckpla.h")
 #include "description/ckpla.h"
@@ -634,6 +636,7 @@ class Owner {
     bool ready=false;
     bool saved=false;
     bool clone_on_save=false;
+    desktop::Preview desktop_preview;
     Int32 evaluated_frame=-1;
     Int32 evaluation_fps=0;
     bool evaluated()const{return evaluated_frame>=0;}
@@ -755,21 +758,55 @@ public:
     bool complete()const{return saved;}
     const char* diagnostic()const{return weight_diagnostic?weight_diagnostic:structure.diagnostic();}
     // Trusted desktop Undo adapter only; pointers never leave the owner.
-    BaseList2D* desktop_element(std::uint32_t id,bool object_only=false,bool texture_tag=false,bool numeric_track=false) {
+    BaseList2D* desktop_element(std::uint32_t id,bool object_only=false,bool texture_tag=false,bool numeric_track=false,bool rig_tag=false) {
         Scope current;
         if(!GeIsMainThread()||!ready||!current.collect(doc,&initial)||!initial.same_members(current))return nullptr;
         if(numeric_track&&id>0x34000000u&&id<0x38000000u)return nested.desktop_track(current,id);
-        if(texture_tag&&TagOwner::is_tag(id)){
+        if((texture_tag||rig_tag)&&TagOwner::is_tag(id)){
             auto* tag=tags.attached(current,id);
-            return tag&&(tag->GetType()==Ttexture||tag->GetType()==Tphong)?tag:nullptr;
+            return tag&&((texture_tag&&(tag->GetType()==Ttexture||tag->GetType()==Tphong))||
+                        (rig_tag&&(tag->GetType()==Tcaconstraint||tag->GetType()==Tcaik)))?tag:nullptr;
         }
         const auto* entry=current.get(id);
         return entry?(object_only?entry->object:entry->node):nullptr;
+    }
+    bool desktop_permits(const desktop::Policy& policy)const{return ready&&desktop_preview.permits(!desktop::read_action(policy.action),policy.action==desktop::Action::timeline);}
+    Status desktop_seek(const typed_wire::Request& r,Result& out){
+        if(!clone_on_save||!ready||saved||!GeIsMainThread()||GetActiveDocument()!=doc||r.receiver!=document_receiver||r.count!=1||
+           !valid_arg<double>(r.arguments[0])||structure.pending()||tags.pending()||nested.pending()||cache_changed||evaluated())return Status::invalid_arguments;
+        Scope scope;
+        if(!scope.collect(doc,&initial)||!initial.same_members(scope))return Status::failed;
+        // This initial desktop preview projection excludes simulations,
+        // arbitrary plugin objects and expression types outside PSR/IK.
+        for(const auto& entry:scope.entries)if(entry.object){
+            const auto type=entry.object->GetType();
+            if(type!=Onull&&type!=Ocube&&type!=Osphere&&type!=Ocamera&&type!=Olight&&type!=Ocylinder&&type!=Otorus&&
+               type!=Osds&&type!=Ojoint&&type!=Opolygon&&type!=Ospline)return Status::invalid_arguments;
+            for(auto* tag=entry.object->GetFirstTag();tag;tag=tag->GetNext()){
+                const auto kind=tag->GetType();
+                if(kind!=Ttexture&&kind!=Tphong&&kind!=Tpoint&&kind!=Tpolygon&&kind!=Tuvw&&kind!=Tnormal&&kind!=Tvertexmap&&
+                   kind!=Tcaconstraint&&kind!=Tcaik)return Status::invalid_arguments;
+                if(!ParameterOwner::desktop_preview_tag(tag))return Status::invalid_arguments;
+            }
+        }
+        const auto seconds=std::get<double>(r.arguments[0]);const auto fps=doc->GetFps();
+        const auto status=desktop::seek_preview(desktop_preview,seconds,fps,doc->GetMinTime().Get(),doc->GetMaxTime().Get(),
+            CheckIsRunning(CHECKISRUNNING::ANIMATIONRUNNING),[&]{ready=false;graphs.invalidate();nested.invalidate();tags.invalidate();},
+            [&]{doc->SetTime(BaseTime(static_cast<Int32>(std::llround(seconds*fps)),fps));return true;},
+            [&]{return doc->ExecutePasses(nullptr,true,true,true,BUILDFLAGS::NONE);},
+            [&]{Scope live;return GetActiveDocument()==doc&&live.collect(doc,&scope)&&scope.same_members(live)&&
+                doc->GetFps()==fps&&near(doc->GetTime().Get(),seconds);},[&]{EventAdd(EVENT::NOEXPRESSION);});
+        if(status==Status::ok){ready=true;out=VoidValue{};}
+        return status;
     }
     Status invoke(const typed_wire::Request& r,Result& out){
         structure.reset_diagnostic();weight_diagnostic=nullptr;
         if(!GeIsMainThread()||!ready||saved||!modeling_owner.valid())return Status::failed;
         const auto* policy=find(r.identity());
+        if(clone_on_save&&desktop_preview.sampled){
+            const auto* selected=desktop::find(r.identity());
+            if(!selected||!desktop::read_action(selected->action))return Status::invalid_arguments;
+        }
         if(pla_upload.pending()&&(!policy||(policy->method!=Method::track_move_key&&policy->method!=Method::track_delete_key)||
            r.count<3)){pla_upload.reset();return Status::invalid_arguments;}
         if(upload.pending()&&(!policy||(policy->method!=Method::alloc_polygon&&policy->method!=Method::resize_polygon))){

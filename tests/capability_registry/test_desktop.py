@@ -7,7 +7,7 @@ from capability_registry.scene_catalog import contracts
 class DesktopPolicyTests(unittest.TestCase):
     def test_only_reviewed_canonical_signatures_are_admitted(self):
         selected=rows();external={r['id']:r for r in external_rows()}
-        self.assertEqual(len(selected),76)
+        self.assertEqual(len(selected),78)
         self.assertEqual(len({r['id'] for r in selected}),len(selected))
         for row in selected:
             self.assertFalse(row['runtime_enabled'])
@@ -18,6 +18,7 @@ class DesktopPolicyTests(unittest.TestCase):
         methods={r['method'] for r in selected}
         self.assertTrue({'alloc_object','insert_object','get_mg','set_pos','description_at','parameter_get','parameter_set','alloc_material','insert_material','alloc_tag','insert_tag','set_texture_material'}<=methods)
         self.assertFalse({'remove_element','evaluate','graph_connect'}&methods)
+        self.assertTrue({'set_time','cache_message'}<=methods)
 
     def test_conversion_policies_reuse_canonical_detached_ownership(self):
         from capability_registry.modeling_commands import COMMANDS

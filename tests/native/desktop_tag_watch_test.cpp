@@ -8,7 +8,7 @@ namespace DIRTYFLAGS {enum Type {DATA};}
 struct BaseDocument{};
 struct BaseObject;
 struct BaseTag {
-    BaseTag* next=nullptr;BaseObject* owner=nullptr;unsigned dirty=0;
+    BaseTag* next=nullptr;BaseObject* owner=nullptr;unsigned dirty=0;double parameter=0.;
     BaseTag* GetNext(){return next;}
     BaseObject* GetObject(){return owner;}
     unsigned GetDirty(DIRTYFLAGS::Type){return dirty;}
@@ -40,4 +40,11 @@ int main(){
     b.next=&a;budget=4;assert(!watch.capture(&object,budget)&&BaseLink::live==0);b.next=nullptr;
     BaseLink::fail=true;budget=4;assert(!watch.capture(&object,budget));BaseLink::fail=false;
     budget=4;assert(watch.capture(&object,budget));watch.clear();assert(BaseLink::live==0);
+    auto observe=[](BaseTag* tag,auto& out){out.push_back(tag->parameter);return true;};
+    budget=4;assert(watch.capture(&object,budget,observe)&&watch.unchanged(&object,&doc,observe));
+    b.parameter=1.;assert(!watch.unchanged(&object,&doc,observe));b.parameter=0.;
+    assert(watch.unchanged(&object,&doc,observe));
+    assert(!watch.unchanged(&object,&doc,[](BaseTag*,auto&){return false;}));
+    assert(!watch.unchanged(&object,&doc,[](BaseTag* tag,auto& out){out.push_back(tag->parameter);++tag->dirty;return true;}));
+    budget=4;assert(!watch.capture(&object,budget,[](BaseTag*,auto&){return false;})&&BaseLink::live==0);
 }

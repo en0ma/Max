@@ -16,7 +16,7 @@ import subprocess
 import sys
 import time
 
-from capability_registry.desktop import rows as desktop_rows, OBJECT_TYPES, MODELING_COMMANDS, GEOMETRY_WRITES
+from capability_registry.desktop import rows as desktop_rows, OBJECT_TYPES, TAG_TYPES, MODELING_COMMANDS, GEOMETRY_WRITES
 from host.cinema4d.external_session import ExternalSession, RESULT, ARG, PARAMETER_TYPES
 from host.cinema4d.native_mcp import NativeProcess, publish
 from host.cinema4d.plugin_bundle import verify
@@ -141,6 +141,7 @@ class DesktopWorker(NativeProcess):
 class DesktopBindings(ExternalSession):
     def __init__(self,worker):
         super().__init__(worker)
+        self.previewed=False
         existing=self.rows;self.rows={}
         for row in desktop_rows():
             if row["method"]=="get_mg":
@@ -152,12 +153,12 @@ class DesktopBindings(ExternalSession):
                 item["input_schema"]={**item["input_schema"],"properties":{
                     **item["input_schema"]["properties"],"arguments":{"type":"array",
                     "prefixItems":[{"type":"string","enum":list(OBJECT_TYPES)}],"minItems":1,"maxItems":1,"items":False}}}
-                item["execution_constraint"]="Desktop allocation accepts reviewed Onull, Ocube, Osphere, Ocamera, Olight, Ocylinder/Otorus primitives and Osds generators; insert or free before another edit."
+                item["execution_constraint"]="Desktop allocation accepts reviewed nulls, cube/sphere/cylinder/torus primitives, cameras/lights, Osds generators and Ojoint; insert or free before another edit."
             if row["method"] in ("alloc_material","alloc_tag"):
                 symbol="Mmaterial" if row["method"]=="alloc_material" else "Ttexture"
                 item["input_schema"]={**item["input_schema"],"properties":{
                     **item["input_schema"]["properties"],"arguments":{"type":"array",
-                    "prefixItems":[{"type":"string","const":symbol} if row["method"]=="alloc_material" else {"type":"string","enum":["Ttexture","Tphong"]}],"minItems":1,"maxItems":1,"items":False}}}
+                    "prefixItems":[{"type":"string","const":symbol} if row["method"]=="alloc_material" else {"type":"string","enum":list(TAG_TYPES)}],"minItems":1,"maxItems":1,"items":False}}}
             if row["method"]=="alloc_polygon":
                 arguments={**item["input_schema"]["properties"]["arguments"]}
                 prefix=list(arguments["prefixItems"])
@@ -186,19 +187,31 @@ class DesktopBindings(ExternalSession):
                 item["execution_constraint"]=item.get("execution_constraint","")+" Desktop key edits require complete numeric snapshots on object/material tracks."
             if row["method"]=="save_copy":
                 item["execution_constraint"]="Terminal workspace copy from a native clone, with independent load/readback. Does not rename or save the selected original document. Reconnect after saving."
+            if row["method"]=="set_time":
+                props={**item['input_schema']['properties']};arguments={**props['arguments']}
+                props['arguments']={**arguments,'prefixItems':[{'type':'number','minimum':0,'maximum':240}]}
+                item['input_schema']={**item['input_schema'],'properties':props}
+                item["execution_constraint"]="Paused desktop preview only: integral frames 0-240 within the document range, FPS 1-240. Native SetTime and ExecutePasses update supported desktop objects/geometry and PSR/IK rigs; simulations and other object/tag types are rejected. After the first successful seek, only reads and further seeks are allowed. Reconnect before authored writes or verified save. Playhead changes have no scene Undo entry."
+            if row["method"]=="cache_message":
+                buttons=[s for s in ARG['description_button']['oneOf'] if s.get('type')=='object']
+                properties={**item['input_schema']['properties']};arguments={**properties['arguments']};prefix=list(arguments['prefixItems']);prefix[1]={'oneOf':buttons}
+                properties['arguments']={**arguments,'prefixItems':prefix};item['input_schema']={**item['input_schema'],'properties':properties}
+                item['execution_constraint']="Only explicit PSR add/owned-remove/assigned-delete actions on a revalidated Constraint tag, with native tag CHANGE Undo and retained-state checks. No rigid-body bake/clear actions."
             if row["method"] in ("description_at","parameter_get","parameter_set"):
                 properties={**item["input_schema"]["properties"]}
-                properties["receiver_id"]={"type":"string","pattern":"^"+self.namespace+r":e[1-9][0-9]{0,3}$"}
+                properties["receiver_id"]={"type":"string","pattern":"^"+self.namespace+r":(e[1-9][0-9]{0,3}|t[0-9]{9})$"}
                 arguments={**properties["arguments"]}
                 prefix=list(arguments["prefixItems"])
                 if row["method"]=="parameter_get":prefix[0]=ARG["desc_path"]
                 if row["method"]=="parameter_set":
                     prefix[1]={"oneOf":[{"type":"object","properties":{"kind":{"const":kind},"value":PARAMETER_TYPES[kind]},
                         "required":["kind","value"],"additionalProperties":False}
-                        for kind in ("bool","int32","real","vector","text")]}
+                        for kind in ("bool","int32","real","vector","text")]+[
+                        s for s in ARG['parameter_value']['oneOf'] if s.get('properties',{}).get('kind',{}).get('const') in
+                        ('tag_parameter_edit','constraint_link_edit','constraint_reorder')]}
                 properties["arguments"]={**arguments,"prefixItems":prefix}
                 item["input_schema"]={**item["input_schema"],"properties":properties}
-                item["execution_constraint"]="Visible supported object/material properties only. Scalar, vector/color and text writes use native metadata, enabling and readback checks and individual Undo entries. No link/container writes or render/tag property receivers."
+                item["execution_constraint"]="Visible supported object/material properties use scalar/vector/text writes. Constraint/IK tag properties require exact-prior tag_parameter_edit, constraint_link_edit or complete-row constraint_reorder. Native tag identity, types, enabling, dependency checks, readback and tag CHANGE Undo apply. No unguarded tag writes, other tag families, object link/container writes or render property receivers."
             item["desktop_lifecycle"]="Bound document only. Stop on document switch/close, manual scene edits or Undo. Attached writes have native Undo entries."
             self.rows[item["id"]]=item
 
@@ -208,8 +221,12 @@ class DesktopBindings(ExternalSession):
             raise ValueError("unsupported desktop object type")
         method=self.rows[ident]["method"]
         values=args["arguments"]
-        if (method=="alloc_material" and values[0]!="Mmaterial") or (method=="alloc_tag" and values[0] not in ("Ttexture","Tphong")):
+        if self.previewed and self.rows[ident]['effect']=='write' and method!='set_time':raise ValueError('desktop preview requires a fresh session before authoring or save')
+        if method=='set_time' and values[0]>240:raise ValueError('desktop preview time budget')
+        if (method=="alloc_material" and values[0]!="Mmaterial") or (method=="alloc_tag" and values[0] not in TAG_TYPES):
             raise ValueError("unsupported desktop allocation type")
+        if method=='cache_message' and (type(values[1]) is not dict or values[1].get('action') not in ('constraint_add_target','constraint_remove_target','constraint_delete_target')):
+            raise ValueError('desktop messages require an explicit reviewed PSR action')
         if method in ("modeling_command","modeling_description") and values[0] not in MODELING_COMMANDS:
             raise ValueError("desktop modeling requires a reviewed command")
         if method in GEOMETRY_WRITES and not re.fullmatch(self.namespace+r":e[1-9][0-9]{0,3}",args["receiver_id"]):
@@ -223,16 +240,21 @@ class DesktopBindings(ExternalSession):
         if method=="alloc_track" and type(values[0]) is dict and values[0]["component"] not in ("x","y","z"):
             raise ValueError("desktop track component")
         if method in ("description_at","parameter_get","parameter_set"):
-            if not re.fullmatch(self.namespace+r":e[1-9][0-9]{0,3}",args["receiver_id"]):
-                raise ValueError("desktop property receiver requires an object/material")
+            tag=re.fullmatch(self.namespace+r":t[0-9]{9}",args['receiver_id']) is not None
+            if not tag and not re.fullmatch(self.namespace+r":e[1-9][0-9]{0,3}",args["receiver_id"]):
+                raise ValueError("desktop property receiver requires an object/material or reviewed rig tag")
             if method=="parameter_get" and values[0]=="MULTIPASSOBJECT_TYPE":raise ValueError("desktop property path")
-            if method=="parameter_set" and values[1]["kind"] not in ("bool","int32","real","vector","text"):
+            allowed=('tag_parameter_edit','constraint_link_edit','constraint_reorder') if tag else ('bool','int32','real','vector','text')
+            if method=="parameter_set" and values[1]["kind"] not in allowed:
                 raise ValueError("unsupported desktop property value")
         return ident,args
 
     def invoke(self,ident,args):
         row=self.rows.get(ident)
-        if row is None or row["method"]!="save_copy":return super().invoke(ident,args)
+        if row is None or row["method"]!="save_copy":
+            result=super().invoke(ident,args)
+            if row is not None and row['method']=='set_time' and result.get('status')=='verified':self.previewed=True
+            return result
         # Desktop scenes have no external-input file. Publish a desktop copy
         # receipt rather than inventing a headless input/checkpoint identity.
         ident,args=self.prepare(ident,args)

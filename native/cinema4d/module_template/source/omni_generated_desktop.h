@@ -2,7 +2,7 @@
 // Generated from capability_registry/desktop.py.
 #include <string_view>
 namespace omni::desktop {
-enum class Action { read, change, allocate, allocate_material, allocate_tag, insert, release, world, describe, parameter_read, parameter_change, texture_change, mesh, allocate_track, track_change, track_root, save, allocate_spline, modeling, geometry_change };
+enum class Action { read, change, allocate, allocate_material, allocate_tag, insert, release, world, describe, parameter_read, parameter_change, texture_change, mesh, allocate_track, track_change, track_root, save, allocate_spline, modeling, geometry_change, rig_message, timeline };
 struct Policy { std::string_view id; Action action; };
 inline constexpr Policy policies[]={
     {"ob:5b9a6f2df8545144839665e645f79965",Action::read},
@@ -22,6 +22,7 @@ inline constexpr Policy policies[]={
     {"ob:f0eaee08e679263a08531546b00fffa7",Action::change},
     {"ob:d3bf811966a6fd59d0deeac5b9ce097d",Action::save},
     {"ob:a729757b4a098b3bd0142bead8309f03",Action::read},
+    {"ob:44abee99e0e37668f81cbb9b649423a0",Action::timeline},
     {"ob:4505ae4369b80b7ebc009ca3a27ff199",Action::read},
     {"ob:035c43ee7fbe15df7bd1aaf7b11ebea9",Action::read},
     {"ob:828a36afeb651019511e85eb06eab880",Action::describe},
@@ -35,6 +36,7 @@ inline constexpr Policy policies[]={
     {"ob:314deec9cc61c6f082e8821ea2ab5ba5",Action::release},
     {"ob:64fedcb882824d2277c940abc562279b",Action::read},
     {"ob:a25b63f795dc79a55828ee7d82be6f09",Action::read},
+    {"ob:d0688242bda395f100c5d9c552fd4c05",Action::rig_message},
     {"ob:11f0f6fd4cabf06301f2e8623aaad9ca",Action::allocate_tag},
     {"ob:03b891f1fa0a10387d53c13aa17d7399",Action::insert},
     {"ob:ce5c9fc6929f2485a0e4d53c3b2438a8",Action::release},
@@ -92,6 +94,12 @@ inline const Policy* find(std::string_view id) {
     for(const auto& p:policies) {if(p.id==id)return &p;} return nullptr;
 }
 inline bool object_type(std::string_view name) {
-    return name=="Onull" || name=="Ocube" || name=="Osphere" || name=="Ocamera" || name=="Olight" || name=="Ocylinder" || name=="Otorus" || name=="Osds";
+    return name=="Onull" || name=="Ocube" || name=="Osphere" || name=="Ocamera" || name=="Olight" || name=="Ocylinder" || name=="Otorus" || name=="Osds" || name=="Ojoint";
+}
+inline bool read_action(Action action) {
+    return action==Action::read || action==Action::world || action==Action::describe || action==Action::parameter_read || action==Action::track_root;
+}
+inline bool tag_type(std::string_view name) {
+    return name=="Ttexture" || name=="Tphong" || name=="Tcaconstraint" || name=="Tcaik";
 }
 }

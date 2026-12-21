@@ -577,6 +577,35 @@ class ParameterOwner {
         return &transient;
     }
 public:
+    // Desktop observers retain copied primitives, full description identities
+    // and scoped links. No SDK pointer or lease is retained in this snapshot.
+    static bool desktop_rig_state(const Scope& scope,BaseTag* tag,std::vector<double>& out,std::size_t& budget){
+        out.clear();
+        if(tag->GetType()!=Tcaconstraint&&tag->GetType()!=Tcaik)return true;
+        if(tag->GetFirstCTrack())return false;
+        std::vector<ShapeValue> rows;std::vector<std::pair<Int32,unsigned>> links;
+        if(!tag_values(scope,tag,rows)||!constraint_links(tag,scope.document,[&](const BaseList2D* p){return scope.identity(p);},links))return false;
+        auto add=[&](double value){if(!budget||!std::isfinite(value))return false;--budget;out.push_back(value);return true;};
+        auto text=[&](const std::string& value){if(!add(value.size()))return false;for(unsigned char c:value)if(!add(c))return false;return true;};
+        if(!add(tag->GetType())||!add(rows.size()))return false;
+        for(const auto& row:rows){
+            if(!text(row.path)||!text(row.group)||!text(row.ident)||!add(row.dtype)||!add(row.values.size()))return false;
+            for(double value:row.values)if(!add(value))return false;
+        }
+        if(!add(links.size()))return false;
+        for(auto link:links)if(!add(link.first)||!add(link.second))return false;
+        return true;
+    }
+    static bool desktop_preview_tag(BaseTag* tag){
+        if(tag->GetType()==Tcaconstraint)return psr_only(tag)&&!tag->GetFirstCTrack();
+        if(tag->GetType()!=Tcaik)return true;
+        if(tag->GetFirstCTrack()||!tag->GetObject()||tag->GetObject()->GetType()!=Ojoint)return false;
+        DescID spline,solver;spline.PushId(DescLevel(ID_CA_IK_TAG_SPLINE,DTYPE_BOOL,0));solver.PushId(DescLevel(ID_CA_IK_TAG_SOLVER,DTYPE_LONG,0));
+        GeData a,b;
+        return tag->GetParameter(spline,a,DESCFLAGS_GET::NONE)&&a.GetType()==DA_LONG&&!a.GetInt32()&&
+            tag->GetParameter(solver,b,DESCFLAGS_GET::NONE)&&b.GetType()==DA_LONG&&
+            (b.GetInt32()==ID_CA_IK_TAG_SOLVER_2D||b.GetInt32()==ID_CA_IK_TAG_SOLVER_3D);
+    }
     PassOrder outputs;
     RenderResources render;
     template<class Invalidate>

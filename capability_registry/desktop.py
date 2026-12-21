@@ -23,11 +23,13 @@ FACTORIES={"alloc_object":"allocate","insert_object":"insert","free_object":"rel
            "alloc_tag":"allocate_tag","insert_tag":"insert","free_tag":"release",
            "alloc_spline":"allocate_spline","alloc_polygon":"mesh","alloc_track":"allocate_track","insert_track":"insert","free_track":"release"}
 PARAMETERS={"description_at":"describe","parameter_get":"parameter_read","parameter_set":"parameter_change",
+            "cache_message":"rig_message","set_time":"timeline",
             "set_texture_material":"texture_change","track_add_key":"track_change",
             "track_set_key":"track_change","track_move_key":"track_change","track_delete_key":"track_change",
             "modeling_command":"modeling","first_track":"track_root","save_copy":"save",
             **{name:"geometry_change" for name in GEOMETRY_WRITES}}
-OBJECT_TYPES=("Onull","Ocube","Osphere","Ocamera","Olight","Ocylinder","Otorus","Osds")
+OBJECT_TYPES=("Onull","Ocube","Osphere","Ocamera","Olight","Ocylinder","Otorus","Osds","Ojoint")
+TAG_TYPES=("Ttexture","Tphong","Tcaconstraint","Tcaik")
 
 def rows():
     selected=[]
@@ -48,7 +50,7 @@ def rows():
 def generated_header():
     lines=['#pragma once','// Generated from capability_registry/desktop.py.',
         '#include <string_view>','namespace omni::desktop {',
-        'enum class Action { read, change, allocate, allocate_material, allocate_tag, insert, release, world, describe, parameter_read, parameter_change, texture_change, mesh, allocate_track, track_change, track_root, save, allocate_spline, modeling, geometry_change };',
+        'enum class Action { read, change, allocate, allocate_material, allocate_tag, insert, release, world, describe, parameter_read, parameter_change, texture_change, mesh, allocate_track, track_change, track_root, save, allocate_spline, modeling, geometry_change, rig_message, timeline };',
         'struct Policy { std::string_view id; Action action; };',
         'inline constexpr Policy policies[]={']
     lines.extend('    {"'+row['id']+'",Action::'+row['desktop_action']+'},' for row in rows())
@@ -60,5 +62,9 @@ def generated_header():
         '    for(const auto& p:policies) {if(p.id==id)return &p;} return nullptr;','}',
         'inline bool object_type(std::string_view name) {',
         '    return '+ ' || '.join('name=="'+name+'"' for name in OBJECT_TYPES)+';',
+        '}','inline bool read_action(Action action) {',
+        '    return action==Action::read || action==Action::world || action==Action::describe || action==Action::parameter_read || action==Action::track_root;',
+        '}','inline bool tag_type(std::string_view name) {',
+        '    return '+ ' || '.join('name=="'+name+'"' for name in TAG_TYPES)+';',
         '}','}',''])
     return '\n'.join(lines)

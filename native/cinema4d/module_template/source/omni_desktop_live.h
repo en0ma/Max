@@ -86,7 +86,7 @@ public:
         document=BaseLink::Alloc();if(!document)return false;
         document->SetLink(doc);dirty=doc->GetDirty(DIRTYFLAGS::DATA);
         seconds=doc->GetTime().Get();fps=doc->GetFps();
-        std::size_t tag_budget=4096,track_budget=4096,key_budget=32768,geometry_budget=external::mesh_topology::observation_limit;
+        std::size_t tag_budget=4096,track_budget=4096,key_budget=32768,geometry_budget=external::mesh_topology::observation_limit,rig_budget=external::mesh_topology::observation_limit;
         for(const auto& entry:scope.entries) {
             auto* link=BaseLink::Alloc();if(!link){clear();return false;}
             link->SetLink(entry.node);
@@ -99,7 +99,7 @@ public:
                 object?std::make_unique<TagWatch>():nullptr,std::make_unique<TrackWatch>(),{}});
             if(!items.back().geometry.capture([&](auto& data,auto& remaining){return geometry(object,data,remaining);},geometry_budget)){clear();return false;}
             if(!items.back().tracks->capture(entry.node,track_budget,key_budget)){clear();return false;}
-            if(object&&!items.back().tags->capture(object,tag_budget)){clear();return false;}
+            if(object&&!items.back().tags->capture(object,tag_budget,[&](BaseTag* tag,auto& values){return external::ParameterOwner::desktop_rig_state(scope,tag,values,rig_budget);})){clear();return false;}
         }
         return true;
     }
@@ -110,13 +110,13 @@ public:
         if(!present||doc->GetDirty(DIRTYFLAGS::DATA)!=dirty||doc->GetTime().Get()!=seconds||doc->GetFps()!=fps)return false;
         external::Scope current;
         if(!current.collect(doc)||current.entries.size()!=items.size())return false;
-        std::size_t index=0,key_budget=32768,geometry_budget=external::mesh_topology::observation_limit;
+        std::size_t index=0,key_budget=32768,geometry_budget=external::mesh_topology::observation_limit,rig_budget=external::mesh_topology::observation_limit;
         for(const auto& item:items) {
             // Resolve weak links before dereferencing any old pointer.
             if(item.link->GetLink(doc)!=item.expected||current.entries[index++].node!=item.expected||
                item.expected->GetDirty(DIRTYFLAGS::DATA)!=item.dirty||!item.tracks->unchanged(item.expected,doc,key_budget))return false;
             if(!item.geometry.unchanged([&](auto& data,auto& remaining){return geometry(item.object,data,remaining);},geometry_budget))return false;
-            if(item.object&&(!item.tags->unchanged(item.object,doc)||item.object->GetUp()!=item.parent||external::copied(item.object->GetRelPos())!=item.position||
+            if(item.object&&(!item.tags->unchanged(item.object,doc,[&](BaseTag* tag,auto& values){return external::ParameterOwner::desktop_rig_state(current,tag,values,rig_budget);})||item.object->GetUp()!=item.parent||external::copied(item.object->GetRelPos())!=item.position||
                 external::copied(item.object->GetRelRot())!=item.rotation||external::copied(item.object->GetRelScale())!=item.scale))return false;
         }
         return true;
@@ -136,6 +136,13 @@ class LiveDialog final:public GeDialog {
         const auto* policy=find(request.identity());
         if(!policy)return Status::unknown_signature;
         if(!edit_arguments(*policy,request))return Status::invalid_arguments;
+        if(!owner->desktop_permits(*policy))return Status::invalid_arguments;
+        if(policy->action==Action::timeline){
+            if(CheckIsRunning(CHECKISRUNNING::ANIMATIONRUNNING))return Status::invalid_arguments;
+            StopAllThreads();return owner->desktop_seek(request,out);
+        }
+        const bool rig_property=(policy->action==Action::describe||policy->action==Action::parameter_read||policy->action==Action::parameter_change)&&external::TagOwner::is_tag(request.receiver);
+        if((rig_property||policy->action==Action::rig_message)&&!owner->desktop_element(request.receiver,false,false,false,true))return Status::invalid_receiver;
         if(policy->action==Action::world) {
             auto* element=owner->desktop_element(request.receiver,true);
             if(request.count||!element)return Status::invalid_receiver;
@@ -149,7 +156,7 @@ class LiveDialog final:public GeDialog {
         const bool insert=policy->action==Action::insert;
         if(!change&&!insert){if(policy->action==Action::save||policy->action==Action::modeling)StopAllThreads();return owner->invoke(request,out);}
         StopAllThreads();
-        auto* target=change?owner->desktop_element(request.receiver,policy->action==Action::modeling||policy->action==Action::geometry_change,policy->action==Action::texture_change,policy->action==Action::track_change):nullptr;
+        auto* target=change?owner->desktop_element(request.receiver,policy->action==Action::modeling||policy->action==Action::geometry_change,policy->action==Action::texture_change,policy->action==Action::track_change,rig_property||policy->action==Action::rig_message):nullptr;
         if(change&&!target)return Status::invalid_receiver;
         struct Undo {
             BaseDocument* doc;external::Owner* owner;BaseList2D* target;bool track;
@@ -157,7 +164,7 @@ class LiveDialog final:public GeDialog {
             bool before(){return doc->AddUndo(UNDOTYPE::CHANGE,target);}
             bool after(const native_call::Result& value){
                 const auto* resource=std::get_if<native_call::ResourceValue>(&value);
-                target=resource?owner->desktop_element(resource->id,false,true,true):nullptr;
+                target=resource?owner->desktop_element(resource->id,false,true,true,true):nullptr;
                 track=resource&&resource->id>0x34000000u&&resource->id<0x38000000u;
                 // One root Undo retains the already attached subtree. Creating
                 // extra NEWOBJ entries for its existing children would duplicate
@@ -169,10 +176,13 @@ class LiveDialog final:public GeDialog {
                 // Notify only after the owner's independent membership/value
                 // proof and Undo publication. Message is a notification.
                 if(target){
-                    if(track||target->GetType()==Ttexture||target->GetType()==Tphong)target->SetDirty(DIRTYFLAGS::DATA);
+                    if(track||target->GetType()==Ttexture||target->GetType()==Tphong||target->GetType()==Tcaconstraint||target->GetType()==Tcaik)target->SetDirty(DIRTYFLAGS::DATA);
                     else target->Message(MSG_UPDATE);
                 }
-                doc->SetChanged();EventAdd();
+                // Keep queued UI refresh from evaluating expressions after
+                // the verified authoring boundary. Preview executes them
+                // explicitly before recapturing the desktop baseline.
+                doc->SetChanged();EventAdd(EVENT::NOEXPRESSION);
             }
         } undo{document,owner.get(),target,policy->action==Action::track_change};
         return undo_edit(undo,change,[&]{return owner->invoke(request,out);},out);
