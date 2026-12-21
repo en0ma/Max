@@ -108,9 +108,15 @@ authored state, and evaluates frames 0, 1 and 2 in two fresh Commandline
 processes. Native deformation-cache points and faces must match; weighted
 points move while one unweighted control point, the mesh transform and the
 authored mesh stay unchanged. Reopened rest state, maps and keys must also match.
-It uses the installed Skin defaults and does not establish independent-joint
-bending, blended weights, scale compensation or IK. This new scenario has
-offline checks only; its licensed result is pending.
+The translation case uses installed Skin defaults. Two additional cases set
+explicit public linear weighting, mesh coordinates, object transforms and no
+length scaling: independent parent/child bank rotations with mixed weights,
+then nonuniform object-scale animation. Each compares observed joint matrices,
+channels, deformation points and topology; the mesh and unweighted control
+must remain fixed. Mixed weights are checked at the native map resolution.
+These cases have offline checks only; licensed results remain pending. They
+do not establish spherical/dual-quaternion Skin, length/volume compensation or
+all possible rigs.
 
 ```powershell
 .\scripts\test-cinema4d-bundle.ps1 -Cinema4D 'C:\Program Files\Maxon Cinema 4D 2027' -Bundle C:\omni-plugin -Python .\.venv\Scripts\python.exe -RunAcceptance -ConfirmAuthorizedHost -Workspace C:\omni-work -IncludeSkin
@@ -120,6 +126,28 @@ Alternatively, append `--skin-acceptance` to the existing Python
 `host.cinema4d.native_mcp --acceptance` command. It can be combined with all
 three existing optional flags. The result is `skin-acceptance.json` in the
 managed run directory. These Commandline checks do not change the opened UI.
+
+Add `-IncludeRigControls` (or Python `--rig-controls-acceptance`) for three more
+cases: PSR following of an animated target; a three-joint 2D IK chain with a
+goal and pole; and a pure FK control that must follow authored root rotations
+instead of the animated IK goal. Target discovery uses the live description,
+including the initial dynamic PSR slot. No guessed target IDs or arbitrary
+buttons are invoked. Checks cover endpoint/goal agreement, preserved segment
+lengths, a fixed root, persisted controls/links/curves and fresh-process repeat.
+
+```powershell
+.\scripts\test-cinema4d-bundle.ps1 -Cinema4D 'C:\Program Files\Maxon Cinema 4D 2027' -Bundle C:\omni-plugin -Python .\.venv\Scripts\python.exe -RunAcceptance -ConfirmAuthorizedHost -Workspace C:\omni-work -IncludeSkin -IncludeRigControls
+```
+
+Each of these two optional suites contains three cases. Every case starts
+from the managed saved source, saves authored state, then uses two fresh
+evaluation processes: nine processes per suite. No evaluated state is saved
+as authored state. `skin-acceptance.json` and `rig_controls-acceptance.json`
+contain nested case proofs and digests. Failures include a fixed
+`acceptance_case` and check or native rejection when available. The rig-control
+suite has offline checks only; licensed PSR/IK/FK execution remains pending.
+Additional target rows, branching/3D IK, fractional IK/FK blending and solver
+snap/reset commands are outside this first scope.
 
 The managed report is labeled `acceptance_scope: managed`; its success does
 not mean the requested optional scenarios passed. Each optional scenario now

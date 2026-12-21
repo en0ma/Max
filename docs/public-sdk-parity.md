@@ -307,6 +307,36 @@ It tests chain-root translation with an unweighted control; offline fixtures
 do not establish licensed deformation, bending, blending or IK. These routes
 are external-copy operations; desktop admission remains unchanged.
 
+The expanded Skin fixtures now also test independent joint bank rotations
+with mixed weights and nonuniform object-scale animation. `enum_symbol`
+values in `parameter_set` resolve reviewed public constants against the
+compiled SDK, exact receiver/property pair and visible native cycle.
+Skin selects linear weighting, object transforms, mesh coordinates and no
+length scaling. This is mixed weighting in the linear algorithm, not the
+separate spherical or Blended Skin algorithm. `get_mg` reuses the existing
+canonical `BaseObject::GetMg() const -> Matrix` identity for native pose
+observation. The [Windows guide](windows-live-testing.md) lists the separate
+licensed verification steps.
+
+On an attached Constraint or IK tag, `parameter_set` accepts
+`{kind: "tag_parameter_edit", value: {before: <typed value>, after: <typed value>}}`.
+Both values must have the same reviewed scalar type, except that the 2D IK
+solver choice uses an integer prior and a reviewed `enum_symbol` replacement.
+Native policies admit PSR enable/maintain/strength, position-axis/local flags,
+offset vectors, and IK enable/point mode/strength/IK-FK/2D-solver settings.
+They reject tag animation, stale priors, disabled or unreviewed parameters,
+and out-of-range strengths. Tag edits are journaled by scoped owner, ordinal,
+type, name and complete path; save independently verifies reopened values.
+
+`constraint_link_edit` also supports documented IK tip, goal and pole paths
+and initialization of an existing visible native null link. It does not
+invent dynamic slot IDs or add new target rows. An IK tip must end a single
+unbranched scoped joint chain; goal, pole and PSR targets must not descend from
+the driven owner. Dependency and deletion protection include IK links.
+See public [Constraint](https://developers.maxon.net/docs/cpp/2027_0_0/page_resource_tcaconstraint.html)
+and [IK](https://developers.maxon.net/docs/cpp/2027_0_0/page_resource_tcaik.html)
+resources. The opt-in PSR/IK/FK fixtures remain unverified on a licensed host.
+
 * `parameter_get` reports SDK filename values as `{"kind":"filename","value":"textures/sky.exr"}`. Filenames retain their type in data keys and nested containers. This is a read projection. No host file is opened and no path is granted write access.
 * `camera_focus` reads native focus. For `set_camera_focus`, `set_camera_zoom` or `set_camera_aperture`, supply the observed scalar and the new positive scalar. Animated cameras are excluded. Reopen checks projection, offset, focus, zoom and aperture. Native lights also retain type, color, brightness, shadow type, temperature and outer angle where present.
 * `MCOMMAND_CONVERTSELECTION` takes point mode, selected points or `current`, and empty settings. The offline policy pins the dialog indices to 0 and 2 and disables tolerant conversion. It requires exactly the fully selected polygons and preserves the point selection. A mismatch fails the operation. The independent comparison uses the four corners of the central quad. SDK dialog semantics still need a live comparison.
