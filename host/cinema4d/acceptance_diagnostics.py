@@ -18,7 +18,8 @@ SCENARIO_CHECKS = frozenset((
     'fields_reopen_state', 'render_reopen_state',
     'rig_tag_search', 'rig_joint_count', 'rig_map_dimensions', 'rig_weight_crosscheck',
     'rig_joint_insertion', 'rig_upload_boundary', 'rig_preserved_state',
-    'skin_setup', 'skin_authored_state', 'skin_deformation', 'skin_reopen_state',
+    'skin_setup', 'skin_authored_state', 'skin_deformation', 'skin_reopen_state', 'skin_joint_pose',
+    'rig_controls_setup', 'rig_controls_reopen', 'rig_controls_evaluation',
     'rig_build_identity', 'rig_save', 'rig_reopen_identity', 'rig_reopen_state',
 ))
 

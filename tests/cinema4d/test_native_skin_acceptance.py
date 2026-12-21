@@ -127,7 +127,7 @@ class SkinTests(unittest.TestCase):
             yield fixture, None, identity
             if fixture.saved is not None:saved = fixture.saved
         with patch.object(skin, 'bind', lambda worker,*_: (worker.call,worker.doc)):
-            report = skin.run_skin(SimpleNamespace(), Path('source.c4d'), self.identity, start=start)
+            report = skin.run_translation(SimpleNamespace(), Path('source.c4d'), self.identity, start=start)
         return report, sessions
 
     def test_author_save_and_two_fresh_evaluation_processes(self):

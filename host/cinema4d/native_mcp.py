@@ -223,23 +223,24 @@ def launch(args):
             worker.close()
 
 def optional_acceptance(args,managed,identity,directory,*,runners=None):
-    requested=[name for name in ("rigging","fields","render","skin") if getattr(args,name+"_acceptance",False)]
+    requested=[name for name in ("rigging","fields","render","skin","rig_controls") if getattr(args,name+"_acceptance",False)]
     if not requested:return None
     if not managed.get("verified") or not managed.get("scene"):raise ValueError("optional scenarios require a verified managed scene")
     if runners is None:
         from host.cinema4d.native_rigging_acceptance import run_rigging
         from host.cinema4d.native_skin_acceptance import run_skin
+        from host.cinema4d.native_rig_controls_acceptance import run_rig_controls
         from host.cinema4d.native_field_render_acceptance import run_scenario
         runners={"rigging":run_rigging,
                  "fields":lambda a,s,i:run_scenario(a,s,i,"fields"),
-                 "render":lambda a,s,i:run_scenario(a,s,i,"render"),"skin":run_skin}
+                 "render":lambda a,s,i:run_scenario(a,s,i,"render"),"skin":run_skin,"rig_controls":run_rig_controls}
     source=Path(managed["scene"]["path"])
     results={}
     for name in requested:
         print(json.dumps({"scenario":name,"stage":"starting"}),flush=True)
         try:
             result=runners[name](args,source,identity)
-            proof={"rigging":"staged_maps_verified","skin":"deformation_verified"}.get(name,"edits_verified")
+            proof={"rigging":"staged_maps_verified","skin":"deformation_verified","rig_controls":"evaluation_verified"}.get(name,"edits_verified")
             if (type(result) is not dict or result.get(proof) is not True or
                     result.get("fresh_process_reopen_verified") is not True or result.get("verified",True) is not True or
                     type(result.get("scene_sha256")) is not str or not re.fullmatch(r"[0-9a-f]{64}",result["scene_sha256"])):
@@ -253,6 +254,8 @@ def optional_acceptance(args,managed,identity,directory,*,runners=None):
             if type(stage) is str and stage in NATIVE_STAGES:result["native_stage"]=stage
             check=getattr(exc,"acceptance_check",None)
             if type(check) is str and check in SCENARIO_CHECKS:result["acceptance_check"]=check
+            case=getattr(exc,"acceptance_case",None)
+            if case in ("translation","rotation_blend","scale_blend","constraint","ik","fk"):result["acceptance_case"]=case
             from capability_registry.external import rows as external_rows
             method=getattr(exc,"native_method",None)
             if type(method) is str and method in {r["method"] for r in external_rows()}:result["native_method"]=method
@@ -296,8 +299,10 @@ def main():
     parser.add_argument("--fields-acceptance",action="store_true",help="Verify native field-tree edits and fresh-process reopen")
     parser.add_argument("--render-acceptance",action="store_true",help="Verify nested multipass edits and fresh-process reopen")
     parser.add_argument("--skin-acceptance",action="store_true",help="Verify native bind pose and Skin cache deformation across fresh processes")
+    parser.add_argument("--rig-controls-acceptance",action="store_true",help="Verify PSR following, native IK goal tracking and an FK control across fresh processes")
     args=parser.parse_args()
     if args.skin_acceptance and not args.acceptance:parser.error("skin acceptance requires --acceptance")
+    if args.rig_controls_acceptance and not args.acceptance:parser.error("rig controls acceptance requires --acceptance")
     if args.rigging_acceptance and not args.acceptance:parser.error("rigging acceptance requires --acceptance")
     if (args.fields_acceptance or args.render_acceptance) and not args.acceptance:parser.error("field/render acceptance requires --acceptance")
     if args.acceptance and (args.resume or args.input):parser.error("fresh scene required for acceptance")

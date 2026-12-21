@@ -1,0 +1,217 @@
+"""Opt-in authored rig controls and independent native evaluation/reopen checks."""
+from fractions import Fraction
+import math
+from pathlib import Path
+import secrets
+from types import SimpleNamespace
+from host.cinema4d.native_external_acceptance import bind,value
+from host.cinema4d.native_skin_acceptance import find_named
+from host.cinema4d.native_skin_poses import close
+from host.cinema4d.acceptance_diagnostics import AcceptanceFailure
+
+CASES=('constraint','ik','fk')
+GOAL_X=(0.,40.,-40.)
+GOAL_Y=(180.,160.,150.)
+FK_ANGLES=(0.,.2,-.2)
+PSR_PARAMETERS={
+    'ID_CA_CONSTRAINT_TAG_PSR':dict(kind='bool',value=True),
+    'ID_CA_CONSTRAINT_TAG_PSR_MAINTAIN':dict(kind='bool',value=False),
+    'ID_CA_CONSTRAINT_TAG_PSR_TWEIGHT':dict(kind='real',value=1.),
+    'ID_CA_CONSTRAINT_TAG_LOCAL_P':dict(kind='bool',value=False),
+    'ID_CA_CONSTRAINT_TAG_PSR_P_OFFSET':dict(kind='vector',value=[0.,0.,0.]),
+    **{key:dict(kind='bool',value=True) for key in ('ID_CA_CONSTRAINT_TAG_PSR_CONSTRAIN_P_X','ID_CA_CONSTRAINT_TAG_PSR_CONSTRAIN_P_Y','ID_CA_CONSTRAINT_TAG_PSR_CONSTRAIN_P_Z')},
+}
+IK_PARAMETERS={
+    'ID_CA_IK_TAG_ENABLE':dict(kind='bool',value=True),
+    'ID_CA_IK_TAG_SPLINE':dict(kind='bool',value=False),
+    'ID_CA_IK_TAG_SOLVER':dict(kind='enum_symbol',value='ID_CA_IK_TAG_SOLVER_2D'),
+    'ID_CA_IK_TAG_STRENGTH':dict(kind='real',value=1.),
+}
+
+
+def check(condition,label='rig_controls_setup'):
+    if not condition:raise AcceptanceFailure(label,label)
+
+
+def only_tag(call, owner):
+    tag=value(call,'first_tag',owner)
+    check(tag is not None and value(call,'next_tag',tag) is None)
+    return tag
+
+
+def path(call, owner, identifier):
+    row=value(call,'description_at',owner,'ident:'+identifier,0)
+    check(row is not None)
+    return row['path']
+
+
+def scalar(call, owner, identifier, desired):
+    tag=only_tag(call,owner);field=path(call,tag,identifier)
+    before=value(call,'parameter_get',tag,field,0)
+    if before!=desired:
+        check(value(call,'parameter_set',tag,field,dict(kind='tag_parameter_edit',value=dict(before=before,after=desired)),0) is True)
+    return field
+
+
+def link(call, owner, field, target):
+    tag=only_tag(call,owner);before=value(call,'parameter_get',tag,field,0)
+    check(before['kind']=='link')
+    check(value(call,'parameter_set',tag,field,dict(kind='constraint_link_edit',value=dict(before=before['value'],after=target)),0) is True)
+    check(value(call,'parameter_get',only_tag(call,owner),field,0)==dict(kind='link',value=target))
+
+
+def sole_visible_link(call, owner):
+    # Discover the dynamic target slot; never guess its numeric ID or label.
+    # DTYPE_BASELISTLINK (133) is the public declared type in the DescID codec.
+    tag=only_tag(call,owner);offset=0;candidates=[]
+    for _ in range(64):
+        page=value(call,'description_at',tag,dict(offset=offset,count=12),0)
+        for row in page['rows']:
+            if row['path'].split('/')[-1].split(':')[1]=='133':
+                current=value(call,'parameter_get',tag,row['path'],0)
+                if current['kind']=='link':candidates.append(row['path'])
+        offset=page['next_offset']
+        if offset is None:break
+    else:check(False)
+    check(len(candidates)==1)
+    return candidates[0]
+
+
+def object_(call,doc,name,kind='Onull',parent=None,position=None):
+    node=value(call,'insert_object',doc,value(call,'alloc_object',doc,kind),parent,None,False,True)
+    call('set_name',node,name,True)
+    if position is not None:call('set_pos',node,position)
+    return node
+
+
+def tracks(call, node):
+    result={};seen=set();track=value(call,'first_track',node)
+    while track is not None:
+        check(track not in seen and len(seen)<16);seen.add(track)
+        description=value(call,'track_description',track)
+        check(description not in result);result[description]=track
+        track=value(call,'next_track',track)
+    return result
+
+
+def animate(call,node,parameter,axis,motion):
+    field=path(call,node,parameter)
+    track=value(call,'insert_track',node,value(call,'alloc_track',node,dict(path=field,component=axis)))
+    description=value(call,'track_description',track)
+    for frame,number in enumerate(motion):
+        current=tracks(call,node)
+        check(description in current)
+        check(value(call,'track_add_key',current[description],frame,dict(value=number,interpolation='LINEAR'))==number)
+
+
+def author(call,doc,name,case):
+    call('set_time',doc,0.)
+    if case=='constraint':
+        owner=object_(call,doc,name,position=[7.,11.,13.])
+        goal=object_(call,doc,name+' goal',position=[0.,50.,0.])
+        value(call,'insert_tag',owner,value(call,'alloc_tag',doc,'Tcaconstraint'),None)
+        for identifier,desired in PSR_PARAMETERS.items():scalar(call,owner,identifier,desired)
+        link(call,owner,sole_visible_link(call,owner),goal)
+        animate(call,goal,'ID_BASEOBJECT_REL_POSITION','x',GOAL_X)
+    else:
+        owner=object_(call,doc,name,'Ojoint',position=[0.,0.,0.])
+        middle=object_(call,doc,name+' middle','Ojoint',owner,[30.,90.,0.])
+        tip=object_(call,doc,name+' tip','Ojoint',middle,[-30.,90.,0.])
+        goal=object_(call,doc,name+' goal',position=[0.,180.,0.])
+        pole=object_(call,doc,name+' pole',position=[0.,0.,200.])
+        value(call,'insert_tag',owner,value(call,'alloc_tag',doc,'Tcaik'),None)
+        for identifier,desired in IK_PARAMETERS.items():scalar(call,owner,identifier,desired)
+        for identifier,target in (('ID_CA_IK_TAG_TIP',tip),('ID_CA_IK_TAG_TARGET',goal),('ID_CA_IK_TAG_POLE',pole)):
+            link(call,owner,path(call,only_tag(call,owner),identifier),target)
+        scalar(call,owner,'ID_CA_IK_TAG_IKFK',dict(kind='real',value=1. if case=='ik' else 0.))
+        animate(call,goal,'ID_BASEOBJECT_REL_POSITION','x',GOAL_X)
+        animate(call,goal,'ID_BASEOBJECT_REL_POSITION','y',GOAL_Y)
+        if case=='fk':animate(call,owner,'ID_BASEOBJECT_REL_ROTATION','z',FK_ANGLES)
+
+
+def observe(call,doc,name,case):
+    names=[name,name+' goal'] if case=='constraint' else [name,name+' middle',name+' tip',name+' goal',name+' pole']
+    nodes=[find_named(call,doc,n) for n in names]
+    state=dict(fps=value(call,'get_fps',doc),nodes=[],parameters={},links={},curves={})
+    check(type(state['fps']) is int and 1<=state['fps']<=240,'rig_controls_reopen')
+    for node,n in zip(nodes,names):
+        parent=value(call,'up',node)
+        state['nodes'].append(dict(name=n,parent=None if parent is None else value(call,'get_name',parent),
+                                   position=value(call,'get_pos',node),rotation=value(call,'get_rot',node),scale=value(call,'get_scale',node)))
+        curves=[]
+        for description,track in tracks(call,node).items():
+            page=value(call,'track_curve',track,0,8)
+            check(page['count']==3 and len(page['keys'])==3,'rig_controls_reopen')
+            for frame,key in enumerate(page['keys']):
+                check(key['interpolation']=='LINEAR' and Fraction(key['time']['numerator'],key['time']['denominator'])==Fraction(frame,state['fps']),'rig_controls_reopen')
+            curves.append((description,page['keys']))
+        state['curves'][n]=curves
+    owner=nodes[0]
+    identifiers=PSR_PARAMETERS if case=='constraint' else (*IK_PARAMETERS,'ID_CA_IK_TAG_IKFK')
+    for identifier in identifiers:
+        tag=only_tag(call,owner);field=path(call,tag,identifier)
+        state['parameters'][identifier]=value(call,'parameter_get',tag,field,0)
+    fields=[sole_visible_link(call,owner)] if case=='constraint' else [path(call,only_tag(call,owner),i) for i in ('ID_CA_IK_TAG_TIP','ID_CA_IK_TAG_TARGET','ID_CA_IK_TAG_POLE')]
+    for field in fields:
+        target=value(call,'parameter_get',only_tag(call,owner),field,0)
+        check(target['kind']=='link' and target['value'] is not None,'rig_controls_reopen')
+        state['links'][field]=value(call,'get_name',target['value'])
+    return state
+
+
+def evaluate(call,doc,name,case,state):
+    owner=find_named(call,doc,name);goal=find_named(call,doc,name+' goal');samples=[]
+    for frame in range(3):
+        call('set_time',doc,frame/state['fps'])
+        check(value(call,'evaluate',doc,None,True,True,True,0) is True,'rig_controls_evaluation')
+        actual=value(call,'get_mg',owner)
+        target=value(call,'get_mg',goal)
+        expected=[GOAL_X[frame],50.,0.] if case=='constraint' else [GOAL_X[frame],GOAL_Y[frame],0.]
+        check(close(target[:3],expected),'rig_controls_evaluation')
+        if case=='constraint':check(close(actual[:3],expected),'rig_controls_evaluation')
+        else:
+            middle=value(call,'get_mg',find_named(call,doc,name+' middle'))
+            tip=value(call,'get_mg',find_named(call,doc,name+' tip'))
+            check(close(actual[:3],[0.,0.,0.]),'rig_controls_evaluation')
+            for a,b in ((actual,middle),(middle,tip)):
+                check(abs(math.dist(a[:3],b[:3])-math.sqrt(9000.))<=1e-3,'rig_controls_evaluation')
+            if case=='ik':check(close(tip[:3],expected,1e-3),'rig_controls_evaluation')
+            else:
+                angle=FK_ANGLES[frame]
+                check(close(tip[:3],[180.*math.sin(angle),180.*math.cos(angle),0.],1e-4),'rig_controls_evaluation')
+                if frame:check(not close(tip[:3],expected,1e-3),'rig_controls_evaluation')
+            actual=actual+middle+tip
+        samples.append(actual+target)
+    check(not close(samples[0],samples[1]),'rig_controls_evaluation')
+    return samples
+
+
+def run_case(args,source,identity,case,*,start=None):
+    from host.cinema4d.native_mcp import launch
+    start=start or launch
+    local=SimpleNamespace(**vars(args));local.input=Path(source);local.resume=None
+    name='OmniBridge '+case+' '+secrets.token_hex(6)
+    with start(local) as (worker,manifest,current):
+        check(current==identity,'scenario_build_identity');call,doc=bind(worker,manifest,current)
+        author(call,doc,name,case);expected=observe(call,doc,name,case)
+        receipt=call('save_copy',doc);check(receipt['value'] is True,'scenario_save')
+        artifact=receipt['artifact'];local.input=Path(artifact['path'])
+    samples=None
+    for _ in range(2):
+        with start(local) as (worker,manifest,current):
+            check(current==identity,'scenario_reopen_identity');call,doc=bind(worker,manifest,current)
+            observed=observe(call,doc,name,case);check(observed==expected,'rig_controls_reopen')
+            actual=evaluate(call,doc,name,case,observed)
+            check(samples is None or all(close(a,b,1e-6) for a,b in zip(actual,samples)),'rig_controls_reopen')
+            samples=actual
+    return dict(evaluation_verified=True,fresh_process_reopen_verified=True,scene_sha256=artifact['sha256'],frames=[0,1,2],scope=case)
+
+
+def run_rig_controls(args,source,identity,*,start=None):
+    cases={}
+    for case in CASES:
+        try:cases[case]=run_case(args,source,identity,case,start=start)
+        except Exception as exc:
+            exc.acceptance_case=case
+            raise
+    return dict(evaluation_verified=True,fresh_process_reopen_verified=True,scene_sha256=cases['constraint']['scene_sha256'],cases=cases)

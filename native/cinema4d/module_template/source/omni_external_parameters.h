@@ -493,8 +493,17 @@ public:
             desired=GeData(static_cast<Int32>(selected));symbolic=true;
         }
         const auto* editable=metadata.GetDataPointer(DESC_EDITABLE);
+        auto exact_prior=[&](const GeData& a,const GeData& b){
+            if(a.GetType()!=b.GetType())return false;
+            if(dtype==DTYPE_REAL)return a.GetType()==DA_REAL&&a.GetFloat()==b.GetFloat();
+            if(dtype==DTYPE_VECTOR){
+                if(a.GetType()!=DA_VECTOR)return false;
+                const auto x=a.GetVector(),y=b.GetVector();return x.x==y.x&&x.y==y.y&&x.z==y.z;
+            }
+            return same(dtype,a,b);
+        };
         if(!tag->GetParameter(id,before,DESCFLAGS_GET::NONE)||!to_data(dtype,r.arguments[1],prior,scope)||
-           !(symbolic||(!solver&&to_data(dtype,r.arguments[3],desired,scope)))||!same(dtype,before,prior)||(!symbolic&&same(dtype,before,desired))||
+           !(symbolic||(!solver&&to_data(dtype,r.arguments[3],desired,scope)))||!exact_prior(before,prior)||(!symbolic&&same(dtype,before,desired))||
            (real&&(desired.GetFloat()<0||desired.GetFloat()>1))||
            (editable&&(editable->GetType()!=DA_LONG||!editable->GetInt32()))||
            !tag->GetEnabling(id,before,DESCFLAGS_ENABLE::NONE,&metadata))return Status::invalid_arguments;

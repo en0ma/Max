@@ -10,6 +10,7 @@ param(
     [switch]$RunAcceptance,
     [switch]$IncludeRigging,
     [switch]$IncludeSkin,
+    [switch]$IncludeRigControls,
     [switch]$IncludeFields,
     [switch]$IncludeRender,
     [switch]$ConfirmAuthorizedHost
@@ -20,6 +21,7 @@ if ($RunAcceptance -and -not $ConfirmAuthorizedHost) {
 }
 if ($RunAcceptance -and -not $Workspace) { throw 'Supply a dedicated -Workspace for acceptance outputs.' }
 if ($IncludeSkin -and -not $RunAcceptance) { throw '-IncludeSkin requires -RunAcceptance.' }
+if ($IncludeRigControls -and -not $RunAcceptance) { throw '-IncludeRigControls requires -RunAcceptance.' }
 if ($IncludeRigging -and -not $RunAcceptance) { throw '-IncludeRigging requires -RunAcceptance.' }
 if (($IncludeFields -or $IncludeRender) -and -not $RunAcceptance) { throw '-IncludeFields and -IncludeRender require -RunAcceptance.' }
 $repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
@@ -54,6 +56,7 @@ try {
     $extra = @()
     if ($IncludeRigging) { $extra += '--rigging-acceptance' }
     if ($IncludeSkin) { $extra += '--skin-acceptance' }
+    if ($IncludeRigControls) { $extra += '--rig-controls-acceptance' }
     if ($IncludeFields) { $extra += '--fields-acceptance' }
     if ($IncludeRender) { $extra += '--render-acceptance' }
     & $Python -m host.cinema4d.native_mcp --commandline $exe --module (Join-Path $bundleRoot 'module') --catalog (Join-Path $bundleRoot 'scene-catalog.json') --archive $archive --workspace $work --startup-timeout $StartupTimeout --confirm-authorized-host --acceptance @extra

@@ -106,6 +106,21 @@ class OptionalAcceptanceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             native.optional_acceptance(SimpleNamespace(rigging_acceptance=True),{'verified':False},self.identity,Path('.'),runners={})
 
+    def test_rig_controls_require_evaluation_and_publish_fixed_case_diagnostics(self):
+        from host.cinema4d.acceptance_diagnostics import AcceptanceFailure
+        with tempfile.TemporaryDirectory() as tmp:
+            def failure(*_):
+                error=AcceptanceFailure('rig_controls_evaluation','private fixture data');error.acceptance_case='ik';raise error
+            for index,(runner,expected) in enumerate(((lambda *_:dict(evaluation_verified=True,fresh_process_reopen_verified=True,scene_sha256='a'*64),True),
+                                    (lambda *_:dict(edits_verified=True,fresh_process_reopen_verified=True,scene_sha256='a'*64),False),
+                                    (failure,False))):
+                directory=Path(tmp)/str(index);directory.mkdir()
+                with redirect_stdout(StringIO()):
+                    report=native.optional_acceptance(SimpleNamespace(rig_controls_acceptance=True),{'verified':True,'scene':{'path':'input.c4d'}},
+                        self.identity,directory,runners={'rig_controls':runner})
+                self.assertEqual(report['verified'],expected)
+            self.assertEqual(report['scenarios']['rig_controls'],dict(verified=False,error_type='RuntimeError',acceptance_case='ik',acceptance_check='rig_controls_evaluation'))
+
     def test_selected_scenario_requires_a_persisted_scene_digest(self):
         for digest,verified in (('a'*64,True),('invalid',False)):
             with tempfile.TemporaryDirectory() as tmp:

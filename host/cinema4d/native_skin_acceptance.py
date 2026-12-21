@@ -19,6 +19,13 @@ FACES = [0, 1, 3, 2, 2, 3, 5, 4]
 IDENTITY = [0.,0.,0.,1.,0.,0.,0.,1.,0.,0.,0.,1.]
 MAPS = [[0.,1.,0.,0.,0.,0.], [0.,0.,1.,1.,1.,1.]]
 MOTION = (0., 10., -5.)
+TRANSLATION = ((0, 'ID_BASEOBJECT_REL_POSITION', 'x', MOTION),)
+SKIN_SETTINGS = {
+    'ID_CA_SKIN_OBJECT_TYPE': 'ID_CA_SKIN_OBJECT_TYPE_LINEAR',
+    'ID_CA_SKIN_OBJECT_COORD': 'ID_CA_SKIN_OBJECT_COORD_MESH',
+    'ID_CA_SKIN_OBJECT_TRANSFORM': 'ID_CA_SKIN_OBJECT_TRANSFORM_OBJECT',
+    'ID_CA_SKIN_OBJECT_SCALING': 'ID_CA_SKIN_OBJECT_SCALING_NONE',
+}
 
 
 def check(condition, label):
@@ -44,7 +51,7 @@ def find_named(call, doc, name):
     return node
 
 
-def author(call, doc, name):
+def author(call, doc, name, *, maps=MAPS, animations=None, settings=False):
     call('set_time', doc, 0.)
     check(value(call, 'get_time', doc) == 0., 'skin_setup')
     mesh = value(call, 'alloc_polygon', doc, 6, 2, POINTS, FACES)
@@ -60,6 +67,11 @@ def author(call, doc, name):
     skin = value(call, 'alloc_object', doc, 'Oskin')
     skin = value(call, 'insert_object', doc, skin, mesh, None, False, True)
     call('set_name', skin, name+' skin', True)
+    if settings:
+        for parameter, symbol in SKIN_SETTINGS.items():
+            path = value(call, 'description_at', skin, 'ident:'+parameter, 0)
+            check(path is not None, 'skin_setup')
+            check(value(call, 'parameter_set', skin, path['path'], dict(kind='enum_symbol', value=symbol), 0) is True, 'skin_setup')
     value(call, 'insert_tag', mesh, value(call, 'alloc_tag', doc, 'Tweights'), None)
     for index, joint in enumerate(joints):
         check(value(call, 'add_joint', weight_tag(call, mesh), joint) == index, 'skin_setup')
@@ -75,20 +87,21 @@ def author(call, doc, name):
     tag = weight_tag(call, mesh)
     for index in range(2):
         request = dict(joints=joints, total_points=6, joint_index=index, offset=0,
-                       before=before[index], after=MAPS[index])
+                       before=before[index], after=maps[index])
         check(value(call, 'set_joint_weight_maps', tag, request) is (index == 1), 'skin_setup')
-    path = value(call, 'description_at', joints[0], 'ident:ID_BASEOBJECT_REL_POSITION', 0)
-    check(path is not None, 'skin_setup')
-    track = value(call, 'alloc_track', joints[0], dict(path=path['path'], component='x'))
-    value(call, 'insert_track', joints[0], track)
-    for frame, position in enumerate(MOTION):
-        track = value(call, 'first_track', joints[0])
-        check(value(call, 'track_add_key', track, frame,
-                    dict(value=position, interpolation='LINEAR')) == position, 'skin_setup')
+    for index, parameter, component, motion in animations or TRANSLATION:
+        path = value(call, 'description_at', joints[index], 'ident:'+parameter, 0)
+        check(path is not None, 'skin_setup')
+        track = value(call, 'alloc_track', joints[index], dict(path=path['path'], component=component))
+        value(call, 'insert_track', joints[index], track)
+        for frame, position in enumerate(motion):
+            track = value(call, 'first_track', joints[index])
+            check(value(call, 'track_add_key', track, frame,
+                        dict(value=position, interpolation='LINEAR')) == position, 'skin_setup')
     return mesh
 
 
-def observe(call, doc, name):
+def observe(call, doc, name, *, maps=MAPS, animations=None, settings=False):
     mesh = find_named(call, doc, name)
     joints = [find_named(call, doc, name+' joint '+str(index)) for index in range(2)]
     check(value(call, 'up', joints[1]) == joints[0], 'skin_authored_state')
@@ -103,18 +116,29 @@ def observe(call, doc, name):
     for index, joint in enumerate(joints):
         check(value(call, 'weight_joint', tag, index) == joint, 'skin_authored_state')
         page = value(call, 'joint_weight_map', tag, index, 0, 6)
-        check(page['count'] == 6 and page['offset'] == 0 and page['weights'] == MAPS[index], 'skin_authored_state')
+        from host.cinema4d.native_rigging_acceptance import weight_matches
+        check(page['count'] == 6 and page['offset'] == 0 and len(page['weights']) == 6 and
+              all(weight_matches(a,b) for a,b in zip(maps[index],page['weights'])), 'skin_authored_state')
         state['maps'].append(page['weights'])
         state['rest'].append(value(call, 'joint_rest_state', tag, index))
-    track = value(call, 'first_track', joints[0])
-    curve = value(call, 'track_curve', track, 0, 8)
-    check(curve['count'] == 3 and len(curve['keys']) == 3, 'skin_authored_state')
     check(state['geometry'] == IDENTITY and type(state['fps']) is int and 1 <= state['fps'] <= 240, 'skin_authored_state')
-    for frame, (key, position) in enumerate(zip(curve['keys'], MOTION)):
-        check(key['value'] == position and key['interpolation'] == 'LINEAR' and
-              Fraction(key['time']['numerator'], key['time']['denominator']) == Fraction(frame, state['fps']),
-              'skin_authored_state')
-    state['keys'] = curve['keys']
+    for index, parameter, component, motion in animations or TRANSLATION:
+        track = value(call, 'first_track', joints[index])
+        curve = value(call, 'track_curve', track, 0, 8)
+        check(curve['count'] == 3 and len(curve['keys']) == 3, 'skin_authored_state')
+        for frame, (key, position) in enumerate(zip(curve['keys'], motion)):
+            check(key['value'] == position and key['interpolation'] == 'LINEAR' and
+                  Fraction(key['time']['numerator'], key['time']['denominator']) == Fraction(frame, state['fps']),
+                  'skin_authored_state')
+        state['keys'].append(curve['keys'])
+    if settings:
+        state['settings'] = []
+        for parameter in SKIN_SETTINGS:
+            path = value(call, 'description_at', skin, 'ident:'+parameter, 0)
+            check(path is not None, 'skin_authored_state')
+            current = value(call, 'parameter_get', skin, path['path'], 0)
+            check(current['kind'] == 'int32', 'skin_authored_state')
+            state['settings'].append(current)
     return mesh, state
 
 
@@ -144,7 +168,7 @@ def deform(call, doc, mesh, fps):
     return samples
 
 
-def run_skin(args, source, expected_identity, *, start=None):
+def run_translation(args, source, expected_identity, *, start=None):
     from host.cinema4d.native_mcp import launch
     start = start or launch
     local = SimpleNamespace(**vars(args));local.input = Path(source);local.resume = None
@@ -172,3 +196,17 @@ def run_skin(args, source, expected_identity, *, start=None):
                 scene_sha256=artifact['sha256'], points=6, joints=2, animated_joints=1,
                 frames=[0,1,2], unweighted_control_points=1,
                 scope='chain_root_translation_with_unweighted_control')
+
+
+def run_skin(args, source, expected_identity, *, start=None):
+    from host.cinema4d.native_skin_poses import run_pose
+    cases = {}
+    for case in ('translation', 'rotation_blend', 'scale_blend'):
+        try:
+            cases[case] = (run_translation(args, source, expected_identity, start=start) if case == 'translation'
+                           else run_pose(args, source, expected_identity, case, start=start))
+        except Exception as exc:
+            exc.acceptance_case = case
+            raise
+    return dict(scenario='skin', deformation_verified=True, fresh_process_reopen_verified=True,
+                scene_sha256=cases['translation']['scene_sha256'], cases=cases)
