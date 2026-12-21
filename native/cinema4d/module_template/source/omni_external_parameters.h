@@ -114,9 +114,59 @@ class ParameterOwner {
         }
         return true;
     }
-    static bool target_groups(const std::vector<ShapeValue>& rows,std::vector<std::vector<std::size_t>>& groups){
-        return rig_groups(rows,[](const auto& r){return r.dtype==DTYPE_BASELISTLINK;},[](const auto& r){return r.dtype==DTYPE_REAL;},
-                          [](const auto& r){return r.dtype==DTYPE_BOOL;},groups);
+    static bool psr_button(BaseTag* tag,bool removing,const std::string& path,DescID& button){
+        omni::DescriptionGuard guard;
+        if(!guard.desc||!tag->GetDescription(guard.desc,DESCFLAGS_DESC::NONE))return false;
+        guard.cursor=guard.desc->BrowseInit();if(!guard.cursor)return false;
+        const BaseContainer* info=nullptr;DescID id,group;int visited=0;bool matched=false;
+        while(guard.desc->GetNext(guard.cursor,&info,id,group)){
+            if(++visited>4096)return false;
+            if(id.GetDepth()!=1||id[0].id!=(removing?ID_CA_CONSTRAINT_TAG_PSR_REMOVE:ID_CA_CONSTRAINT_TAG_PSR_ADD)||id[0].dtype!=DTYPE_BUTTON||path_for(id)!=path)continue;
+            GeData unused;
+            if(matched||!info||info->GetBool(DESC_HIDE)||!tag->GetEnabling(id,unused,DESCFLAGS_ENABLE::NONE,info))return false;
+            matched=true;button=id;
+        }
+        return matched;
+    }
+    static bool target_groups(BaseTag* tag,const std::vector<ShapeValue>& rows,std::vector<std::vector<std::size_t>>& groups){
+        if(!rig_groups(rows,[](const auto& r){return r.dtype==DTYPE_BASELISTLINK;},[](const auto& r){return r.dtype==DTYPE_REAL;},
+                       [](const auto& r){return r.dtype==DTYPE_BOOL;},groups))return false;
+        // The primitive projection intentionally omits opaque custom values.
+        // Such a field in a target group must block logical row operations.
+        omni::DescriptionGuard guard;
+        if(!guard.desc||!tag->GetDescription(guard.desc,DESCFLAGS_DESC::NONE))return false;
+        guard.cursor=guard.desc->BrowseInit();if(!guard.cursor)return false;
+        const BaseContainer* info=nullptr;DescID id,parent;int visited=0;
+        while(guard.desc->GetNext(guard.cursor,&info,id,parent)){
+            if(++visited>4096)return false;
+            if(!info||info->GetBool(DESC_HIDE))continue;
+            if(!rig_group_field(rows,groups,path_for(id),path_for(parent)))return false;
+        }
+        return true;
+    }
+    static bool target_prior(const Scope& scope,BaseTag* tag,const std::vector<ShapeValue>& rows,
+                             const std::vector<std::vector<std::size_t>>& groups,const native_call::ResourceArray& prior,
+                             const native_call::RealBuffer& values){
+        if(groups.size()<2||groups.size()>16||prior.count!=groups.size())return false;
+        std::size_t cursor=0;
+        for(std::size_t g=0;g<groups.size();++g){
+            if(!prior.ids[g])return false;
+            for(std::size_t j=0;j<g;++j)if(prior.ids[g]==prior.ids[j])return false;
+            std::vector<std::size_t> fields;
+            for(auto i:groups[g]){
+                if(rows[i].dtype==DTYPE_BASELISTLINK&&rows[i].values!=std::vector<double>{double(prior.ids[g])})return false;
+                if(rows[i].dtype==DTYPE_REAL)fields.push_back(i);
+            }
+            for(auto i:groups[g])if(rows[i].dtype==DTYPE_BOOL)fields.push_back(i);
+            for(auto i:fields){
+                DescID id;BaseContainer metadata;Int32 dtype=0;GeData data;
+                if(cursor>=values.values.size()||resolve(tag,rows[i].path,id,metadata,dtype)!=Lookup::found||
+                   !tag->GetParameter(id,data,DESCFLAGS_GET::NONE)||data.GetType()!=(dtype==DTYPE_REAL?DA_REAL:DA_LONG))return false;
+                const double actual=dtype==DTYPE_REAL?data.GetFloat():double(data.GetInt32());
+                if(actual!=values.values[cursor++]||actual<0||actual>1)return false;
+            }
+        }
+        return cursor==values.values.size();
     }
     static std::string path_for(const DescID& id){
         const auto count=id.GetDepth();
@@ -535,25 +585,10 @@ public:
            !valid_arg<native_call::ResourceArray>(r.arguments[1])||!valid_arg<Int32>(r.arguments[2])||std::get<Int32>(r.arguments[2])||
            !valid_arg<native_call::IndexBuffer>(r.arguments[3])||!valid_arg<native_call::RealBuffer>(r.arguments[4])||!verify(scope))return Status::invalid_arguments;
         std::vector<ShapeValue> before,expected,after;std::vector<std::vector<std::size_t>> groups;
-        if(!tag_values(scope,tag,before)||!target_groups(before,groups)||tag_edits.size()+before.size()>256)return Status::invalid_arguments;
+        if(!tag_values(scope,tag,before)||!target_groups(tag,before,groups)||tag_edits.size()+before.size()>256)return Status::invalid_arguments;
         const auto& prior=std::get<native_call::ResourceArray>(r.arguments[1]);
         const auto& order=std::get<native_call::IndexBuffer>(r.arguments[3]).values;
-        if(prior.count!=groups.size()||!rig_permutation(order,groups.size()))return Status::invalid_arguments;
-        for(std::size_t i=0;i<prior.count;++i)for(std::size_t j=0;j<i;++j)if(prior.ids[i]==prior.ids[j])return Status::invalid_arguments;
-        const auto& prior_values=std::get<native_call::RealBuffer>(r.arguments[4]).values;std::size_t cursor=0;
-        for(const auto& group:groups){
-            std::vector<std::size_t> values;
-            for(auto index:group)if(before[index].dtype==DTYPE_REAL)values.push_back(index);
-            for(auto index:group)if(before[index].dtype==DTYPE_BOOL)values.push_back(index);
-            for(auto index:values){
-                DescID id;BaseContainer metadata;Int32 dtype=0;GeData data;
-                if(cursor>=prior_values.size()||resolve(tag,before[index].path,id,metadata,dtype)!=Lookup::found||!tag->GetParameter(id,data,DESCFLAGS_GET::NONE))return Status::invalid_arguments;
-                if(data.GetType()!=(dtype==DTYPE_REAL?DA_REAL:DA_LONG))return Status::invalid_arguments;
-                const double actual=dtype==DTYPE_REAL?data.GetFloat():double(data.GetInt32());
-                if(actual!=prior_values[cursor++]||actual<0||actual>1)return Status::invalid_arguments;
-            }
-        }
-        if(cursor!=prior_values.size())return Status::invalid_arguments;
+        if(!rig_permutation(order,groups.size())||!target_prior(scope,tag,before,groups,prior,std::get<native_call::RealBuffer>(r.arguments[4])))return Status::invalid_arguments;
         expected=before;
         std::vector<std::pair<Int32,unsigned>> links;
         if(!constraint_links(tag,scope.document,[&](const BaseList2D* p){return scope.identity(p);},links))return Status::invalid_arguments;
@@ -608,7 +643,9 @@ public:
         std::vector<std::pair<Int32,unsigned>> actual_links;
         if(!live.collect(scope.document,&scope)||!scope.same_members(live)||!tag_values(live,tag,after)||after.size()!=expected.size()||
            !constraint_links(tag,scope.document,[&](const BaseList2D* p){return live.identity(p);},actual_links)||links!=actual_links)return Status::failed;
-        for(std::size_t i=0;i<after.size();++i)if(after[i].path!=expected[i].path||after[i].dtype!=expected[i].dtype||after[i].group!=expected[i].group||after[i].values!=expected[i].values)return Status::failed;
+        std::vector<std::vector<std::size_t>> checked_groups;
+        if(!target_groups(tag,after,checked_groups))return Status::failed;
+        for(std::size_t i=0;i<after.size();++i)if(after[i].path!=expected[i].path||after[i].dtype!=expected[i].dtype||after[i].group!=expected[i].group||after[i].ident!=expected[i].ident||after[i].values!=expected[i].values)return Status::failed;
         if(!result.collect(scope.document,live))return Status::failed;
         original.rows[index].constraints=result.rows[index].constraints;
         if(!original.equal(result))return Status::failed;
@@ -616,6 +653,87 @@ public:
             GeData actual;
             if(!tag->GetParameter(write.first,actual,DESCFLAGS_GET::NONE)||!remember_tag(live,tag,path_for(write.first),write.first[0].dtype,actual))return Status::failed;
         }
+        out=true;return Status::ok;
+    }
+    template<class Invalidate>
+    Status delete_constraint_target(const Scope& scope,BaseTag* tag,const typed_wire::Request& r,Result& out,Invalidate invalidate){
+        if(!psr_only(tag)||!tag->GetObject()||tag->GetFirstCTrack()||r.count!=6||
+           !valid_arg<TextValue>(r.arguments[0])||std::get<TextValue>(r.arguments[0]).value!="MSG_DESCRIPTION_COMMAND"||
+           !valid_arg<TextValue>(r.arguments[1])||!valid_arg<Int32>(r.arguments[2])||std::get<Int32>(r.arguments[2])!=3||
+           !valid_arg<native_call::ResourceArray>(r.arguments[3])||!valid_arg<native_call::IndexBuffer>(r.arguments[4])||
+           !valid_arg<native_call::RealBuffer>(r.arguments[5])||!verify(scope))return Status::invalid_arguments;
+        std::vector<ShapeValue> before;std::vector<std::vector<std::size_t>> groups;
+        if(!tag_values(scope,tag,before)||!target_groups(tag,before,groups)||tag_shapes.size()>=64||tag_edits.size()+before.size()>256||
+           !target_prior(scope,tag,before,groups,std::get<native_call::ResourceArray>(r.arguments[3]),std::get<native_call::RealBuffer>(r.arguments[5])))return Status::invalid_arguments;
+        const auto& selection=std::get<native_call::IndexBuffer>(r.arguments[4]).values;
+        std::vector<std::int32_t> order;
+        if(selection.size()!=groups.size()+1||!rig_remove_order(groups.size(),selection[0],order))return Status::invalid_arguments;
+        for(std::size_t g=0;g<groups.size();++g){
+            const auto flags=std::count_if(groups[g].begin(),groups[g].end(),[&](auto i){return before[i].dtype==DTYPE_BOOL;});
+            if(flags>16||selection[g+1]!=flags)return Status::invalid_arguments;
+        }
+        TagEdit identity;identity.owner=scope.identity(tag->GetObject());identity.type=tag->GetType();identity.name=tag->GetName();bool found=false;
+        for(auto* p=tag->GetObject()->GetFirstTag();p&&identity.ordinal<1024;p=p->GetNext(),++identity.ordinal)if(p==tag){found=true;break;}
+        Observation original,result;
+        if(!found||!identity.owner||tag->GetDocument()!=scope.document||!original.collect(scope.document,scope))return Status::invalid_arguments;
+        const auto owner=std::find_if(scope.entries.begin(),scope.entries.end(),[&](const auto& e){return e.id==identity.owner;});
+        if(owner==scope.entries.end())return Status::invalid_arguments;
+        const auto owner_index=static_cast<std::size_t>(owner-scope.entries.begin());int expressions=0;
+        for(auto type:original.rows[owner_index].tag_types)expressions+=type==Tcaconstraint||type==Tcaik;
+        if(expressions!=1)return Status::invalid_arguments;
+        // Resolve only the enabled public Remove button before any mutation.
+        DescID button;
+        if(!psr_button(tag,true,std::get<TextValue>(r.arguments[1]).value,button))return Status::invalid_arguments;
+        // Compact complete logical rows, preserving survivor order. The
+        // existing reorder verifier checks every setter and all scene state.
+        if(rig_permutation(order,groups.size())){
+            typed_wire::Request compact=r;compact.count=5;
+            for(auto i:groups.front())if(before[i].dtype==DTYPE_BASELISTLINK)compact.arguments[0]=TextValue{before[i].path};
+            compact.arguments[1]=r.arguments[3];compact.arguments[2]=Int32{0};
+            compact.arguments[3]=native_call::IndexBuffer{order};compact.arguments[4]=r.arguments[5];
+            const auto status=reorder_constraint_targets(scope,tag,compact,out,invalidate);
+            if(status!=Status::ok)return status;
+        }
+        Scope live;
+        std::vector<ShapeValue> staged,after;std::vector<std::vector<std::size_t>> staged_groups;
+        std::vector<std::pair<Int32,unsigned>> expected_links,actual_links;
+        if(!live.collect(scope.document,&scope)||!scope.same_members(live)||locate_tag(live,identity)!=tag||
+           !tag_values(live,tag,staged)||!target_groups(tag,staged,staged_groups)||staged_groups.size()!=groups.size()||
+           !constraint_links(tag,scope.document,[&](const BaseList2D* p){return live.identity(p);},expected_links))return Status::failed;
+        const auto removed=staged_groups.back();std::vector<std::string> removed_paths;
+        for(auto i:removed){
+            removed_paths.push_back(staged[i].path);
+            if(staged[i].dtype!=DTYPE_BASELISTLINK)continue;
+            DescID field;BaseContainer metadata;Int32 dtype=0;
+            if(resolve(tag,staged[i].path,field,metadata,dtype)!=Lookup::found||
+               std::count_if(expected_links.begin(),expected_links.end(),[&](auto row){return row.first==field[0].id;})!=1)return Status::failed;
+            expected_links.erase(std::remove_if(expected_links.begin(),expected_links.end(),[&](auto row){return row.first==field[0].id;}),expected_links.end());
+        }
+        DescID live_button;
+        if(!psr_button(tag,true,path_for(button),live_button))return Status::failed;
+        invalidate();DescriptionCommand command{};command._descId=live_button;
+        if(!GeIsMainThread()||!tag->Message(MSG_DESCRIPTION_COMMAND,&command)||!live.collect(scope.document,&scope)||
+           !scope.same_members(live)||locate_tag(live,identity)!=tag||!tag_values(live,tag,after)||
+           !rig_removed_projection(staged,after,removed,[](const auto& a,const auto& b){return a.path==b.path&&a.dtype==b.dtype&&a.group==b.group&&a.ident==b.ident&&a.values==b.values;})||
+           !constraint_links(tag,scope.document,[&](const BaseList2D* p){return live.identity(p);},actual_links)||expected_links!=actual_links||
+           !result.collect(scope.document,live))return Status::failed;
+        original.rows[owner_index].constraints=result.rows[owner_index].constraints;
+        if(!original.equal(result))return Status::failed;
+        // Removed paths must not survive in the value journal. Rebind each
+        // retained row to its logical payload, including after a fresh load.
+        tag_edits.erase(std::remove_if(tag_edits.begin(),tag_edits.end(),[&](const auto& edit){
+            return edit.owner==identity.owner&&edit.ordinal==identity.ordinal&&
+                std::find(removed_paths.begin(),removed_paths.end(),edit.path)!=removed_paths.end();}),tag_edits.end());
+        std::vector<std::vector<std::size_t>> retained;
+        if(!target_groups(tag,after,retained))return Status::failed;
+        for(const auto& target:retained)for(auto i:target){
+            DescID field;BaseContainer metadata;Int32 dtype=0;GeData actual;
+            if(resolve(tag,after[i].path,field,metadata,dtype)!=Lookup::found||!tag->GetParameter(field,actual,DESCFLAGS_GET::NONE)||
+               !remember_tag(live,tag,after[i].path,dtype,actual))return Status::failed;
+        }
+        const auto journal=std::find_if(tag_shapes.begin(),tag_shapes.end(),[&](const auto& edit){return locate_tag(live,edit.tag)==tag;});
+        if(journal==tag_shapes.end())tag_shapes.push_back({identity,shape(after),{}});
+        else {journal->rows=shape(after);journal->created.clear();}
         out=true;return Status::ok;
     }
     template<class Invalidate>
@@ -636,22 +754,13 @@ public:
         }
         if(!located||expressions!=1||!verify(scope))return Status::invalid_arguments;
         if(!psr_only(tag))return Status::invalid_arguments;
-        DescID button;omni::DescriptionGuard guard;
-        if(!guard.desc||!tag->GetDescription(guard.desc,DESCFLAGS_DESC::NONE))return Status::invalid_arguments;
-        guard.cursor=guard.desc->BrowseInit();if(!guard.cursor)return Status::invalid_arguments;
-        const BaseContainer* info=nullptr;DescID id,group;int visited=0;bool matched=false;
-        while(guard.desc->GetNext(guard.cursor,&info,id,group)){
-            if(++visited>4096)return Status::invalid_arguments;
-            if(id.GetDepth()!=1||id[0].id!=(removing?ID_CA_CONSTRAINT_TAG_PSR_REMOVE:ID_CA_CONSTRAINT_TAG_PSR_ADD)||id[0].dtype!=DTYPE_BUTTON||path_for(id)!=std::get<TextValue>(r.arguments[1]).value)continue;
-            GeData unused;
-            if(matched||!info||info->GetBool(DESC_HIDE)||!tag->GetEnabling(id,unused,DESCFLAGS_ENABLE::NONE,info))return Status::invalid_arguments;
-            matched=true;button=id;
-        }
+        DescID button;
+        if(!psr_button(tag,removing,std::get<TextValue>(r.arguments[1]).value,button))return Status::invalid_arguments;
         std::vector<ShapeValue> before,after;
         std::vector<std::pair<Int32,unsigned>> old_links,new_links;
         auto links=[&](auto& rows){return constraint_links(tag,scope.document,[&](const BaseList2D* p){return scope.identity(p);},rows);};
         Observation original,result;
-        if(!matched||!tag_values(scope,tag,before)||!links(old_links)||!original.collect(scope.document,scope))return Status::invalid_arguments;
+        if(!tag_values(scope,tag,before)||!links(old_links)||!original.collect(scope.document,scope))return Status::invalid_arguments;
         const auto visible_links=std::count_if(before.begin(),before.end(),[](const auto& row){return row.dtype==DTYPE_BASELISTLINK;});
         if(visible_links<1||(!removing&&(visible_links>=32||before.size()>=512)))return Status::invalid_arguments;
         auto journal=std::find_if(tag_shapes.begin(),tag_shapes.end(),[&](const auto& entry){return locate_tag(scope,entry.tag)==tag;});
@@ -715,7 +824,7 @@ public:
             ik&&(key==ID_CA_IK_TAG_ENABLE||key==ID_CA_IK_TAG_SPLINE);
         std::vector<ShapeValue> weight_before;std::vector<std::vector<std::size_t>> groups;
         bool dynamic_weight=false;
-        if(constraint&&dtype==DTYPE_REAL&&key!=ID_CA_CONSTRAINT_TAG_PSR_TWEIGHT&&psr_only(tag)&&tag_values(scope,tag,weight_before)&&target_groups(weight_before,groups)){
+        if(constraint&&dtype==DTYPE_REAL&&key!=ID_CA_CONSTRAINT_TAG_PSR_TWEIGHT&&psr_only(tag)&&tag_values(scope,tag,weight_before)&&target_groups(tag,weight_before,groups)){
             for(const auto& group:groups)for(auto index:group)if(weight_before[index].path==path_for(id)&&weight_before[index].dtype==DTYPE_REAL)dynamic_weight=true;
         }
         const bool real=constraint?(key==ID_CA_CONSTRAINT_TAG_PSR_TWEIGHT||dynamic_weight):
@@ -773,7 +882,8 @@ public:
            !after_scene.collect(scope.document,live)||!before_scene.equal(after_scene))return Status::failed;
         if(dynamic_weight){
             std::vector<ShapeValue> after;
-            if(!tag_values(live,tag,after)||after.size()!=weight_before.size())return Status::failed;
+            std::vector<std::vector<std::size_t>> checked_groups;
+            if(!tag_values(live,tag,after)||!target_groups(tag,after,checked_groups)||after.size()!=weight_before.size())return Status::failed;
             for(std::size_t i=0;i<after.size();++i)if(after[i].path!=weight_before[i].path||after[i].dtype!=weight_before[i].dtype||after[i].group!=weight_before[i].group||
                 (after[i].path!=path_for(id)&&after[i].values!=weight_before[i].values))return Status::failed;
         }

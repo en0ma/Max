@@ -914,10 +914,12 @@ public:
         if(method==Method::cache_message){
             if(evaluated()||structure.pending())return Status::invalid_arguments;
             nested.invalidate();
-            if(r.count==3){
+            if(r.count==3||r.count==6){
                 if(cache_changed)return Status::invalid_arguments;
                 auto* tag=tags.attached(scope,r.receiver);
-                const auto status=parameters.constraint_target_action(scope,tag,r,out,[&]{ready=false;graphs.invalidate();});
+                const auto invalidate=[&]{ready=false;graphs.invalidate();};
+                const auto status=r.count==6?parameters.delete_constraint_target(scope,tag,r,out,invalidate):
+                    parameters.constraint_target_action(scope,tag,r,out,invalidate);
                 if(status==Status::ok){tags.invalidate();ready=true;}
                 return status;
             }

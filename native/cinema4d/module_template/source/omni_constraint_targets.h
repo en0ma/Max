@@ -1,5 +1,7 @@
 #pragma once
 #include <algorithm>
+#include <cstdint>
+#include <string>
 #include <vector>
 #include <utility>
 namespace omni::external {
@@ -18,6 +20,12 @@ bool rig_groups(const Rows& rows,Link link,Weight weight,Control control,std::ve
     }
     return !groups.empty();
 }
+template<class Rows,class Groups>
+bool rig_group_field(const Rows& rows,const Groups& groups,const std::string& path,const std::string& parent){
+    for(const auto& target:groups)if(parent==rows[target.front()].group)
+        return std::any_of(target.begin(),target.end(),[&](auto i){return rows[i].path==path;});
+    return true;
+}
 template<class Order>
 bool rig_permutation(const Order& order,std::size_t count){
     if(count<2||count>16||order.size()!=count)return false;
@@ -27,6 +35,24 @@ bool rig_permutation(const Order& order,std::size_t count){
         seen[order[i]]=true;changed|=static_cast<std::size_t>(order[i])!=i;
     }
     return changed;
+}
+// Keep survivor order stable and move only the selected logical row to the
+// final native slot. The public Remove command then deletes that final slot.
+inline bool rig_remove_order(std::size_t count,int selected,std::vector<std::int32_t>& order){
+    order.clear();
+    if(count<2||count>16||selected<0||static_cast<std::size_t>(selected)>=count)return false;
+    for(std::size_t i=0;i<count;++i)if(i!=static_cast<std::size_t>(selected))order.push_back(static_cast<std::int32_t>(i));
+    order.push_back(selected);return true;
+}
+template<class Rows,class Indices,class Same>
+bool rig_removed_projection(const Rows& before,const Rows& after,const Indices& removed,Same same){
+    if(removed.empty()||before.size()!=after.size()+removed.size())return false;
+    std::size_t cursor=0;
+    for(std::size_t i=0;i<before.size();++i){
+        if(std::find(removed.begin(),removed.end(),i)!=removed.end())continue;
+        if(cursor>=after.size()||!same(before[i],after[cursor++]))return false;
+    }
+    return cursor==after.size();
 }
 template<class Rows,class IsLink,class Same,class NewValue>
 bool appended_rig_target(const Rows& before,const Rows& after,IsLink link,Same same,NewValue valid_new){
