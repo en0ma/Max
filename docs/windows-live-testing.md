@@ -127,7 +127,7 @@ Alternatively, append `--skin-acceptance` to the existing Python
 three existing optional flags. The result is `skin-acceptance.json` in the
 managed run directory. These Commandline checks do not change the opened UI.
 
-Add `-IncludeRigControls` (or Python `--rig-controls-acceptance`) for three more
+Add `-IncludeRigControls` (or Python `--rig-controls-acceptance`) for seven
 cases: PSR following of an animated target; a three-joint 2D IK chain with a
 goal and pole; and a pure FK control that must follow authored root rotations
 instead of the animated IK goal. Target discovery uses the live description,
@@ -139,15 +139,29 @@ lengths, a fixed root, persisted controls/links/curves and fresh-process repeat.
 .\scripts\test-cinema4d-bundle.ps1 -Cinema4D 'C:\Program Files\Maxon Cinema 4D 2027' -Bundle C:\omni-plugin -Python .\.venv\Scripts\python.exe -RunAcceptance -ConfirmAuthorizedHost -Workspace C:\omni-work -IncludeSkin -IncludeRigControls
 ```
 
-Each of these two optional suites contains three cases. Every case starts
-from the managed saved source, saves authored state, then uses two fresh
-evaluation processes: nine processes per suite. No evaluated state is saved
-as authored state. `skin-acceptance.json` and `rig_controls-acceptance.json`
+Every case starts from the managed saved source, saves authored state, then
+uses two fresh evaluation processes. No evaluated state is saved as authored
+state. `skin-acceptance.json` and `rig_controls-acceptance.json`
 contain nested case proofs and digests. Failures include a fixed
 `acceptance_case` and check or native rejection when available. The rig-control
 suite has offline checks only; licensed PSR/IK/FK execution remains pending.
-Additional target rows, branching/3D IK, fractional IK/FK blending and solver
-snap/reset commands are outside this first scope.
+
+The expanded rig suite also appends one target using the public PSR Add button
+and checks the mean of two fresh equal-default-weight targets. It tests a 50%
+IK/FK pose distinct from both endpoints, 3D goals with nonzero Z motion and a
+3D chain with one leaf sibling. The sibling must preserve local transforms
+and follow only its parent's world transform. The blend check covers interior
+pose/reach/length/readback/repeatability, not an invented linear mixing formula.
+
+Rig controls now use seven authored cases and two independent evaluation
+reopens per case: **21 processes**, in addition to the three Skin cases' nine
+processes when both switches are selected. Download a newly compiled matching
+artifact for these additions. Case failures identify `multi_constraint`,
+`blend`, `ik3d` or `ik_branch` as appropriate. Target removal/reordering,
+per-target weight authoring, deeper side branches, general blend-ratio accuracy
+and solver snap/reset remain open. Bone/uniform/bone-axis/bone-volume Skin
+choices can be authored through reviewed symbols; their numerical compensation
+scenarios remain separate pending work.
 
 The managed report is labeled `acceptance_scope: managed`; its success does
 not mean the requested optional scenarios passed. Each optional scenario now

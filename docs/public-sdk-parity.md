@@ -337,6 +337,29 @@ See public [Constraint](https://developers.maxon.net/docs/cpp/2027_0_0/page_reso
 and [IK](https://developers.maxon.net/docs/cpp/2027_0_0/page_resource_tcaik.html)
 resources. The opt-in PSR/IK/FK fixtures remain unverified on a licensed host.
 
+The same canonical `C4DAtom::Message` binding accepts
+`["MSG_DESCRIPTION_COMMAND", {"action":"constraint_add_target", "path":"<visible button path>"}]`
+on a current Constraint tag lease. Discover `ID_CA_CONSTRAINT_TAG_PSR_ADD`
+through `description_at`. This explicit action does not enable simulation
+cache mode. Native admission requires PSR-only mode, one expression tag on
+the owner and an enabled public button. It compares existing visible primitive
+values and stored links, requires exactly one new empty link, preserves scene
+membership/transforms and journals the resulting visible primitive path/type
+shape for reopen. Unsupported visible containers are rejected; opaque custom
+data is outside the value projection. Reacquire leases and discover the new
+link path after the action. Dynamic IDs, arbitrary buttons, remove/reorder and
+per-target weight authoring are not admitted by this policy.
+
+The 3D solver can also select a joint chain with joint-leaf siblings beside
+its path; nested/non-joint side branches remain excluded. Switching such a
+tip to the unbranched 2D policy is rejected. The new opt-in fixture checks
+spatial goal tracking and the sibling's preserved local pose and inherited
+world position. A separate 50% IK/FK fixture checks a repeatable reachable
+interior pose and rejects either endpoint; exact mixing-ratio accuracy remains
+unverified. Skin enum symbols now also include Bone transforms and uniform,
+bone-axis and bone-volume length scaling. Their selection uses compiled public
+constants and live cycles; numerical compensation oracles remain pending.
+
 * `parameter_get` reports SDK filename values as `{"kind":"filename","value":"textures/sky.exr"}`. Filenames retain their type in data keys and nested containers. This is a read projection. No host file is opened and no path is granted write access.
 * `camera_focus` reads native focus. For `set_camera_focus`, `set_camera_zoom` or `set_camera_aperture`, supply the observed scalar and the new positive scalar. Animated cameras are excluded. Reopen checks projection, offset, focus, zoom and aperture. Native lights also retain type, color, brightness, shadow type, temperature and outer angle where present.
 * `MCOMMAND_CONVERTSELECTION` takes point mode, selected points or `current`, and empty settings. The offline policy pins the dialog indices to 0 and 2 and disables tolerant conversion. It requires exactly the fully selected polygons and preserves the point selection. A mismatch fails the operation. The independent comparison uses the four corners of the central quad. SDK dialog semantics still need a live comparison.
