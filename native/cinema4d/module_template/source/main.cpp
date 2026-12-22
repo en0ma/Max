@@ -10,6 +10,10 @@
 #include "omni_cinema_parameter_write.h"
 #include "omni_cinema_wire.h"
 #include "omni_cinema_mailbox.h"
+#include "omni_persistent_scene.h"
+#include "omni_native_worker.h"
+#include "omni_desktop_live.h"
+#include <cstring>
 using namespace cinema;
 namespace {
 struct CinemaSceneAccess {
@@ -22,15 +26,28 @@ struct CinemaSceneAccess {
 };
 class ProbeCommand final : public CommandData
 {
+    std::unique_ptr<omni::desktop::LiveDialog> desktop;
 public:
+    Bool RestoreLayout(void* secret) override {
+        if(!desktop)desktop=std::make_unique<omni::desktop::LiveDialog>();
+        return desktop->RestoreLayout(@PLUGIN_ID@,0,secret);
+    }
     Bool Execute(BaseDocument* doc, GeDialog* parentManager) override
     {
         if (!doc || !GeIsMainThread()) return false;
+        if (doc->GetFirstObject() && (doc->GetFirstObject()->GetName().StartsWith(maxon::String("OmniBridge Session Challenge ")) ||
+                                      doc->GetFirstObject()->GetName().StartsWith(maxon::String("OmniBridge Resume Challenge "))))
+            return omni::persistent_scene_command(doc);
         if (doc->GetFirstObject() && doc->GetFirstObject()->GetName().StartsWith(maxon::String("OmniBridge City Challenge ")))
             return omni::city_command(doc);
         // The RPC lab carrier is separate from the original one-shot smoke.
         if (doc->GetFirstObject() && doc->GetFirstObject()->GetName().StartsWith(maxon::String("OmniBridge RPC Challenge ")))
             return omni::rpc_scratch_command(doc);
+        if (GeGetVersionType()!=VERSIONTYPE::COMMANDLINE &&
+            (!doc->GetFirstObject() || !doc->GetFirstObject()->GetName().StartsWith(maxon::String("OmniBridge Native Challenge ")))) {
+            if(!desktop)desktop=std::make_unique<omni::desktop::LiveDialog>();
+            return desktop->Open(DLG_TYPE::ASYNC,@PLUGIN_ID@,-1,-1,600,180);
+        }
         if (!omni::enqueue_mailbox_smoke(@MESSAGE_ID@)) return false;
         GePrint(maxon::String("OmniBridge: main-thread mailbox probe queued"));
         if (!omni::reflection_smoke()) {
@@ -108,11 +125,26 @@ Bool cinema::PluginStart()
 {
     if (!RegisterMessagePlugin(@MESSAGE_ID@, maxon::String("OmniBridge Mailbox Lab"), 0,
         NewObjClear(omni::MainMailboxMessage, @MESSAGE_ID@))) return false;
-    return RegisterCommandPlugin(@PLUGIN_ID@, maxon::String("OmniBridge Native Probe"), 0, nullptr,
-        maxon::String("Native command smoke test"), NewObjClear(ProbeCommand));
+    return RegisterCommandPlugin(@PLUGIN_ID@, maxon::String("OmniBridge Live Session"), 0, nullptr,
+        maxon::String("Connect the active desktop document or run headless native probes"), NewObjClear(ProbeCommand));
 }
-void cinema::PluginEnd() { omni::main_mailbox().close(); }
+void cinema::PluginEnd() { omni::desktop::shutdown();omni::main_mailbox().close(); }
 Bool cinema::PluginMessage(Int32 id, void* data)
 {
+    if(id==C4DPL_COMMANDLINEARGS && data) {
+        auto* args=static_cast<C4DPL_CommandLineArgs*>(data);
+        for(Int32 i=0;i<args->argc;++i) {
+            if(!args->argv[i])continue;
+            const bool inventory=std::strcmp(args->argv[i],"-omnibridge-native-inventory")==0;
+            if(!inventory&&std::strcmp(args->argv[i],"-omnibridge-native-lab")!=0)continue;
+            args->argv[i]=nullptr;
+            if(i+1>=args->argc || !args->argv[i+1]) return false;
+            const std::string workspace(args->argv[i+1]);
+            args->argv[i+1]=nullptr;
+            const bool ok=omni::run_native_worker(workspace,inventory);
+            SetExitCode(ok?0:1);
+            return ok;
+        }
+    }
     return id == C4DPL_INIT_SYS;
 }

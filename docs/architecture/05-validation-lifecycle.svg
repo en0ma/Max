@@ -34,8 +34,8 @@
 <text x="655" y="378" font-size="19" font-weight="700" fill="#172b3c"><tspan x="655" dy="0">Native assertions</tspan></text>
 <text x="655" y="404" font-size="14" font-weight="400" fill="#536675"><tspan x="655" dy="0">Load module; invoke command</tspan><tspan x="655" dy="17.5">Require markers + readback</tspan></text>
 <rect x="938" y="345" width="218" height="110" rx="12" fill="#edf0f5" stroke="#77849a" stroke-width="1.35"/>
-<text x="953" y="378" font-size="19" font-weight="700" fill="#172b3c"><tspan x="953" dy="0">GUI / mailbox</tspan></text>
-<text x="953" y="404" font-size="14" font-weight="400" fill="#536675"><tspan x="953" dy="0">Event loop proof separate</tspan><tspan x="953" dy="17.5">Viewport requires GUI</tspan></text>
+<text x="953" y="378" font-size="19" font-weight="700" fill="#172b3c"><tspan x="953" dy="0">Scene conformance</tspan></text>
+<text x="953" y="404" font-size="14" font-weight="400" fill="#536675"><tspan x="953" dy="0">Editable scene round trips</tspan><tspan x="953" dy="17.5">Agent workflow proof</tspan></text>
 <rect x="342" y="525" width="814" height="80" rx="12" fill="#f4f4f0" stroke="#9b9d96" stroke-width="1.35"/>
 <text x="357" y="558" font-size="19" font-weight="700" fill="#172b3c"><tspan x="357" dy="0">Evidence gate</tspan></text>
 <text x="357" y="584" font-size="14" font-weight="400" fill="#536675"><tspan x="357" dy="0">Fixture success ≠ SDK compile ≠ licensed execution ≠ production parity. Stop on a license or verification failure.</tspan></text>

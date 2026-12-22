@@ -1,5 +1,7 @@
 """Bounded MCP stdio lab using the official v1 SDK; not a persistent server."""
 import asyncio
+import tempfile
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -47,7 +49,8 @@ NAMES={"get_host_info","list_capabilities","read_cube_dimensions","set_cube_dime
 
 class ScratchSession:
     """One read and one compare-and-set plus readback. Never auto-retry."""
-    def __init__(self,port,token):
+    def __init__(self,port,token,timeout=12):
+        self.timeout=timeout
         self.port=port
         self.token=token
         self.sock=None
@@ -55,10 +58,10 @@ class ScratchSession:
         self.phase=0
         self.lock=threading.Lock()
     def connect(self):
-        with socket.create_connection(("127.0.0.1",self.port),timeout=12) as sock:
+        with socket.create_connection(("127.0.0.1",self.port),timeout=self.timeout) as sock:
             sock.sendall(bytes([self.token[0]^1])+self.token[1:])
             if RPC["recv_exact"](sock,1)!=b"\0": raise RuntimeError("authentication rejection failed")
-        self.sock=socket.create_connection(("127.0.0.1",self.port),timeout=12)
+        self.sock=socket.create_connection(("127.0.0.1",self.port),timeout=self.timeout)
         self.sock.sendall(self.token)
         if RPC["recv_exact"](self.sock,1)!=b"\1": raise RuntimeError("authentication failed")
     def close(self):
@@ -95,14 +98,30 @@ class ScratchSession:
             finally:
                 self.close()
 
+def scene_module():
+    # Register a real module so SDK/Pydantic introspection can resolve annotations.
+    name="omni_scene_mcp_lab"
+    if name not in sys.modules:
+        spec=importlib.util.spec_from_file_location(name,Path(__file__).with_name("scene_mcp.py"))
+        module=importlib.util.module_from_spec(spec)
+        sys.modules[name]=module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
 def run_server():
     from mcp.server.fastmcp import FastMCP
     config=json.loads(os.environ.pop("OMNI_MCP_SESSION"))
     token=bytes.fromhex(config["token"])
     if len(token)!=32 or type(config["port"]) is not int or not 1<=config["port"]<=65535:
         raise ValueError("invalid session")
-    session=ScratchSession(config["port"],token)
+    session=ScratchSession(config["port"],token,timeout=100 if config.get("scene") is True else 12)
     server=FastMCP("OmniBridge Scratch Lab")
+    if config.get("scene") is True:
+        scene_module().register(server,session,config.get("scene_catalog"),
+                                start_sequence=config.get("sequence",0),namespace=config.get("namespace"))
+        try: server.run(transport="stdio")
+        finally: session.close()
+        return
     if config.get("city") is True:
         @server.tool()
         def generate_city(rows: Annotated[int,Field(strict=True,ge=1,le=8)], cols: Annotated[int,Field(strict=True,ge=1,le=8)], spacing: Annotated[int,Field(strict=True,ge=100,le=500)], base: Annotated[int,Field(strict=True,ge=50,le=500)], variation: Annotated[int,Field(strict=True,ge=1,le=500)], seed: Annotated[int,Field(strict=True,ge=0,le=65535)]) -> CityResult:
@@ -141,7 +160,7 @@ def run_server():
     finally:
         session.close()
 
-async def check_session(config):
+async def check_session(config,errlog=None):
     stage('sdk_import')
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
@@ -149,13 +168,18 @@ async def check_session(config):
     env["OMNI_MCP_SESSION"]=json.dumps(config)
     parameters=StdioServerParameters(command=sys.executable,args=["-I",str(Path(__file__).resolve()),"--server"],env=env)
     stage('stdio_connect')
-    async with stdio_client(parameters) as (reader,writer):
+    async with stdio_client(parameters,errlog=errlog if errlog is not None else sys.stderr) as (reader,writer):
         async with ClientSession(reader,writer) as session:
             stage('initialize')
             initialized=await session.initialize()
             if initialized.serverInfo.name!="OmniBridge Scratch Lab": raise ValueError("unexpected server")
             stage('list_tools')
             listed=await session.list_tools()
+            if config.get("scene") is True:
+                stage("scene_compose")
+                await scene_module().check(session,listed)
+                stage("session_close")
+                return
             if config.get("city") is True:
                 if {tool.name for tool in listed.tools}!={"generate_city"}: raise ValueError("unexpected city surface")
                 stage("invalid_arguments")
@@ -203,7 +227,19 @@ async def check_session(config):
             stage("session_close")
 
 def run_client(config):
-    asyncio.run(asyncio.wait_for(check_session(config),timeout=35))
+    if config.get("scene") is not True:
+        asyncio.run(asyncio.wait_for(check_session(config),timeout=35))
+        return
+    with tempfile.TemporaryFile(mode="w+",encoding="utf-8",errors="replace") as errlog:
+        try:
+            asyncio.run(asyncio.wait_for(check_session(config,errlog),timeout=100))
+        finally:
+            errlog.seek(0)
+            # Never forward raw SDK log lines, only exact allowlisted markers.
+            for line in errlog.read(32768).splitlines():
+                if line in {"OMNI_SERVER_STAGE "+s for s in RPC["SERVER_STAGES"]} or line in {"OMNI_SERVER_ERROR "+s for s in RPC["ERROR_TYPES"]}:
+                    print(line,flush=True)
+
 
 if __name__=="__main__" and sys.argv[1:]==["--server"]:
     run_server()
