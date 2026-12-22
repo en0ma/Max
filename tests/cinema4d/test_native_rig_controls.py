@@ -133,7 +133,7 @@ class RigFixture(SkinFixture):
                     if self.fault!='no_solver':
                         x=rig.GOAL_X[frame]
                         if self.case=='target_editing':x=(x+100.)/2 if self.fault=='ignore_weights' else .25*x+75.
-                        elif self.case=='target_delete':x=.25*x-75.
+                        elif self.case in rig.DELETE_CASES:x=.25*x-75.
                         elif self.case=='multi_constraint' and self.fault!='single_target':x=(x+100.)/2
                         position=[x,50.,0.]
                 elif self.case=='ik_long' and any(name.endswith(s) for s,_ in rig.chain_spec(self.case)):
@@ -194,13 +194,13 @@ class RigControlTests(unittest.TestCase):
         for case in rig.CASES:
             with self.subTest(case=case):
                 result,sessions=self.run_case(case)
-                self.assertTrue(result['evaluation_verified']);self.assertEqual(len(sessions),4 if case=='target_delete' else 3)
+                self.assertTrue(result['evaluation_verified']);self.assertEqual(len(sessions),4 if case in rig.DELETE_CASES else 3)
                 self.assertEqual(result['evaluation_processes'],2)
                 if case=='ik_long':self.assertEqual(result['chain_joints'],6)
                 if case=='ik_deep_branch':self.assertEqual(result['side_joints'],6)
                 self.assertEqual(sum(m=='evaluate' for s in sessions for m,_,_ in s.calls),6)
                 self.assertFalse(any(m in ('parameter_set','set_pos','track_add_key','save_copy','cache_message') for s in sessions[-2:] for m,_,_ in s.calls))
-                if case=='target_delete':
+                if case in rig.DELETE_CASES:
                     self.assertTrue(result['deletion_after_reopen']);self.assertEqual(result['targets_remaining'],2)
                     self.assertTrue(any(m=='cache_message' and a[1]['action']=='constraint_delete_target' for m,_,a in sessions[1].calls))
 
@@ -210,7 +210,7 @@ class RigControlTests(unittest.TestCase):
                ('blend','blend_is_fk'),('blend','blend_is_ik'),('ik3d','no_solver'),('ik_branch','branch_local'),('ik_branch','branch_world'),
                ('ik_branch','branch_child_local'),('ik_branch','branch_child_world'),('target_editing','ignore_weights'),
                ('target_editing','remove_changes_survivor'),('target_editing','reorder_links_only'),('target_editing','reorder_bad_flag'),
-               ('target_delete','delete_ignored'),('target_delete','delete_wrong_row'),('target_delete','delete_bad_weight'),('target_delete','delete_bad_flag'),
+               ('target_empty','delete_wrong_row'),('target_duplicate','delete_bad_weight'),('target_delete','delete_ignored'),('target_delete','delete_wrong_row'),('target_delete','delete_bad_weight'),('target_delete','delete_bad_flag'),
                ('ik_long','no_solver'),('ik_long','long_stretch'),('ik_deep_branch','deep_local'),('ik_deep_branch','deep_world'),('ik_deep_branch','elbow_world'))
         for case,fault in cases:
             with self.subTest(case=case,fault=fault),self.assertRaises(AcceptanceFailure):self.run_case(case,fault)

@@ -145,16 +145,18 @@ class ParameterOwner {
         return true;
     }
     static bool target_prior(const Scope& scope,BaseTag* tag,const std::vector<ShapeValue>& rows,
-                             const std::vector<std::vector<std::size_t>>& groups,const native_call::ResourceArray& prior,
+                             const std::vector<std::vector<std::size_t>>& groups,const std::vector<unsigned>& prior,
                              const native_call::RealBuffer& values){
-        if(groups.size()<2||groups.size()>16||prior.count!=groups.size())return false;
+        if(groups.size()<2||groups.size()>16||prior.size()!=groups.size())return false;
         std::size_t cursor=0;
         for(std::size_t g=0;g<groups.size();++g){
-            if(!prior.ids[g])return false;
-            for(std::size_t j=0;j<g;++j)if(prior.ids[g]==prior.ids[j])return false;
+            if(prior[g]){
+                const auto* target=scope.get(prior[g]);
+                if(!target||!target->object)return false;
+            }
             std::vector<std::size_t> fields;
             for(auto i:groups[g]){
-                if(rows[i].dtype==DTYPE_BASELISTLINK&&rows[i].values!=std::vector<double>{double(prior.ids[g])})return false;
+                if(rows[i].dtype==DTYPE_BASELISTLINK&&rows[i].values!=std::vector<double>{double(prior[g])})return false;
                 if(rows[i].dtype==DTYPE_REAL)fields.push_back(i);
             }
             for(auto i:groups[g])if(rows[i].dtype==DTYPE_BOOL)fields.push_back(i);
@@ -613,11 +615,26 @@ public:
         if(!psr_only(tag)||!tag->GetObject()||tag->GetFirstCTrack()||r.count!=5||!valid_arg<TextValue>(r.arguments[0])||
            !valid_arg<native_call::ResourceArray>(r.arguments[1])||!valid_arg<Int32>(r.arguments[2])||std::get<Int32>(r.arguments[2])||
            !valid_arg<native_call::IndexBuffer>(r.arguments[3])||!valid_arg<native_call::RealBuffer>(r.arguments[4])||!verify(scope))return Status::invalid_arguments;
-        std::vector<ShapeValue> before,expected,after;std::vector<std::vector<std::size_t>> groups;
+        std::vector<ShapeValue> before;std::vector<std::vector<std::size_t>> groups;
         if(!tag_values(scope,tag,before)||!target_groups(tag,before,groups)||tag_edits.size()+before.size()>256)return Status::invalid_arguments;
-        const auto& prior=std::get<native_call::ResourceArray>(r.arguments[1]);
+        const auto& resources=std::get<native_call::ResourceArray>(r.arguments[1]);
+        if(resources.count!=groups.size()||resources.count>resources.ids.size())return Status::invalid_arguments;
+        std::vector<unsigned> prior;
+        for(std::size_t i=0;i<resources.count;++i){
+            const auto id=resources.ids[i];
+            if(!id||std::find(prior.begin(),prior.end(),id)!=prior.end())return Status::invalid_arguments;
+            prior.push_back(id);
+        }
         const auto& order=std::get<native_call::IndexBuffer>(r.arguments[3]).values;
         if(!rig_permutation(order,groups.size())||!target_prior(scope,tag,before,groups,prior,std::get<native_call::RealBuffer>(r.arguments[4])))return Status::invalid_arguments;
+        return apply_target_order(scope,tag,before,groups,prior,order,&std::get<TextValue>(r.arguments[0]),out,invalidate);
+    }
+private:
+    template<class Invalidate>
+    Status apply_target_order(const Scope& scope,BaseTag* tag,const std::vector<ShapeValue>& before,
+                              const std::vector<std::vector<std::size_t>>& groups,const std::vector<unsigned>& prior,
+                              const std::vector<std::int32_t>& order,const TextValue* anchor,Result& out,Invalidate invalidate){
+        std::vector<ShapeValue> after,expected;
         expected=before;
         std::vector<std::pair<Int32,unsigned>> links;
         if(!constraint_links(tag,scope.document,[&](const BaseList2D* p){return scope.identity(p);},links))return Status::invalid_arguments;
@@ -630,18 +647,18 @@ public:
                 if(before[d].dtype!=before[s].dtype||before[d].ident!=before[s].ident)return Status::invalid_arguments;
                 if(before[d].dtype==DTYPE_BASELISTLINK){
                     if(g==0)first=before[d].path;
-                    if(before[d].values!=std::vector<double>{double(prior.ids[g])})return Status::invalid_arguments;
-                    const auto* target=scope.get(prior.ids[g]);
-                    if(!target||!target->object||!scope.permits_instance(scope.identity(tag->GetObject()),target->id)||
-                       !rig_target_hierarchy(scope.entries,scope.identity(tag->GetObject()),target->id,false,[](const auto& e){return e.object&&e.object->GetType()==Ojoint;}))return Status::invalid_arguments;
+                    if(before[d].values!=std::vector<double>{double(prior[g])})return Status::invalid_arguments;
+                    const auto owner=scope.identity(tag->GetObject());
+                    if(prior[g]&&(!scope.permits_instance(owner,prior[g])||
+                       !rig_target_hierarchy(scope.entries,owner,prior[g],false,[](const auto& e){return e.object&&e.object->GetType()==Ojoint;})))return Status::invalid_arguments;
                     DescID id;BaseContainer metadata;Int32 dtype=0;
                     if(resolve(tag,before[d].path,id,metadata,dtype)!=Lookup::found)return Status::invalid_arguments;
-                    if(order[g]!=static_cast<int>(g)&&!patch_constraint_target(links,id[0].id,prior.ids[g],prior.ids[order[g]]))return Status::invalid_arguments;
+                    if(!rig_slot_alias(links,id[0].id,prior[g],prior[order[g]]))return Status::invalid_arguments;
                 }
                 expected[d].values=before[s].values;
             }
         }
-        if(first!=std::get<TextValue>(r.arguments[0]).value)return Status::invalid_arguments;
+        if(anchor&&first!=anchor->value)return Status::invalid_arguments;
         std::vector<std::pair<DescID,GeData>> writes;
         for(std::size_t g=0;g<groups.size();++g)for(std::size_t i=0;i<groups[g].size();++i){
             const auto d=groups[g][i],s=groups[order[g]][i];
@@ -655,7 +672,8 @@ public:
             writes.emplace_back(target,value);
         }
         Observation original,result;
-        if(writes.empty()||!original.collect(scope.document,scope))return Status::invalid_arguments;
+        if(writes.empty())return anchor?Status::invalid_arguments:Status::ok;
+        if(!original.collect(scope.document,scope))return Status::invalid_arguments;
         TagEdit identity;identity.owner=scope.identity(tag->GetObject());identity.type=tag->GetType();identity.name=tag->GetName();bool found=false;
         for(auto* current=tag->GetObject()->GetFirstTag();current&&identity.ordinal<1024;current=current->GetNext(),++identity.ordinal)if(current==tag){found=true;break;}
         const auto row=std::find_if(scope.entries.begin(),scope.entries.end(),[&](const auto& e){return e.id==identity.owner;});
@@ -684,6 +702,7 @@ public:
         }
         out=true;return Status::ok;
     }
+public:
     template<class Invalidate>
     Status delete_constraint_target(const Scope& scope,BaseTag* tag,const typed_wire::Request& r,Result& out,Invalidate invalidate){
         if(!psr_only(tag)||!tag->GetObject()||tag->GetFirstCTrack()||r.count!=6||
@@ -692,15 +711,15 @@ public:
            !valid_arg<native_call::ResourceArray>(r.arguments[3])||!valid_arg<native_call::IndexBuffer>(r.arguments[4])||
            !valid_arg<native_call::RealBuffer>(r.arguments[5])||!verify(scope))return Status::invalid_arguments;
         std::vector<ShapeValue> before;std::vector<std::vector<std::size_t>> groups;
-        if(!tag_values(scope,tag,before)||!target_groups(tag,before,groups)||tag_shapes.size()>=64||tag_edits.size()+before.size()>256||
-           !target_prior(scope,tag,before,groups,std::get<native_call::ResourceArray>(r.arguments[3]),std::get<native_call::RealBuffer>(r.arguments[5])))return Status::invalid_arguments;
+        if(!tag_values(scope,tag,before)||!target_groups(tag,before,groups)||tag_shapes.size()>=64||tag_edits.size()+before.size()>256)return Status::invalid_arguments;
         const auto& selection=std::get<native_call::IndexBuffer>(r.arguments[4]).values;
         std::vector<std::int32_t> order;
-        if(selection.size()!=groups.size()+1||!rig_remove_order(groups.size(),selection[0],order))return Status::invalid_arguments;
-        for(std::size_t g=0;g<groups.size();++g){
-            const auto flags=std::count_if(groups[g].begin(),groups[g].end(),[&](auto i){return before[i].dtype==DTYPE_BOOL;});
-            if(flags>16||selection[g+1]!=flags)return Status::invalid_arguments;
-        }
+        std::vector<unsigned> prior;
+        std::vector<std::size_t> flags;
+        for(const auto& group:groups)flags.push_back(std::count_if(group.begin(),group.end(),[&](auto i){return before[i].dtype==DTYPE_BOOL;}));
+        if(!rig_delete_prior(std::get<native_call::ResourceArray>(r.arguments[3]),selection,flags,prior)||
+           !rig_remove_order(groups.size(),selection[0],order)||
+           !target_prior(scope,tag,before,groups,prior,std::get<native_call::RealBuffer>(r.arguments[5])))return Status::invalid_arguments;
         TagEdit identity;identity.owner=scope.identity(tag->GetObject());identity.type=tag->GetType();identity.name=tag->GetName();bool found=false;
         for(auto* p=tag->GetObject()->GetFirstTag();p&&identity.ordinal<1024;p=p->GetNext(),++identity.ordinal)if(p==tag){found=true;break;}
         Observation original,result;
@@ -716,11 +735,7 @@ public:
         // Compact complete logical rows, preserving survivor order. The
         // existing reorder verifier checks every setter and all scene state.
         if(rig_permutation(order,groups.size())){
-            typed_wire::Request compact=r;compact.count=5;
-            for(auto i:groups.front())if(before[i].dtype==DTYPE_BASELISTLINK)compact.arguments[0]=TextValue{before[i].path};
-            compact.arguments[1]=r.arguments[3];compact.arguments[2]=Int32{0};
-            compact.arguments[3]=native_call::IndexBuffer{order};compact.arguments[4]=r.arguments[5];
-            const auto status=reorder_constraint_targets(scope,tag,compact,out,invalidate);
+            const auto status=apply_target_order(scope,tag,before,groups,prior,order,nullptr,out,invalidate);
             if(status!=Status::ok)return status;
         }
         Scope live;
@@ -734,9 +749,10 @@ public:
             removed_paths.push_back(staged[i].path);
             if(staged[i].dtype!=DTYPE_BASELISTLINK)continue;
             DescID field;BaseContainer metadata;Int32 dtype=0;
-            if(resolve(tag,staged[i].path,field,metadata,dtype)!=Lookup::found||
-               std::count_if(expected_links.begin(),expected_links.end(),[&](auto row){return row.first==field[0].id;})!=1)return Status::failed;
-            expected_links.erase(std::remove_if(expected_links.begin(),expected_links.end(),[&](auto row){return row.first==field[0].id;}),expected_links.end());
+            const auto selected=prior[selection[0]];
+            if(staged[i].values!=std::vector<double>{double(selected)}||
+               resolve(tag,staged[i].path,field,metadata,dtype)!=Lookup::found)return Status::failed;
+            if(!rig_slot_alias(expected_links,field[0].id,selected,0u,true))return Status::failed;
         }
         DescID live_button;
         if(!psr_button(tag,true,path_for(button),live_button))return Status::failed;

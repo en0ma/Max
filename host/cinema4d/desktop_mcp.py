@@ -196,7 +196,7 @@ class DesktopBindings(ExternalSession):
                 buttons=[s for s in ARG['description_button']['oneOf'] if s.get('type')=='object']
                 properties={**item['input_schema']['properties']};arguments={**properties['arguments']};prefix=list(arguments['prefixItems']);prefix[1]={'oneOf':buttons}
                 properties['arguments']={**arguments,'prefixItems':prefix};item['input_schema']={**item['input_schema'],'properties':properties}
-                item['execution_constraint']="Only explicit PSR add/owned-remove/assigned-delete actions on a revalidated Constraint tag, with native tag CHANGE Undo and retained-state checks. No rigid-body bake/clear actions."
+                item['execution_constraint']="Only explicit PSR add/owned-remove/indexed-delete (including empty or repeated links) actions on a revalidated Constraint tag, with native tag CHANGE Undo and retained-state checks. No rigid-body bake/clear actions."
             if row["method"] in ("description_at","parameter_get","parameter_set"):
                 properties={**item["input_schema"]["properties"]}
                 properties["receiver_id"]={"type":"string","pattern":"^"+self.namespace+r":(e[1-9][0-9]{0,3}|t[0-9]{9})$"}

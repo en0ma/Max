@@ -383,20 +383,21 @@ Each setter revalidates membership, and final projection/link/journal checks
 must pass before publication. Grouped weights also use the existing exact-prior
 `tag_parameter_edit` codec, with values restricted to [0,1].
 
-For an assigned target, use the existing `cache_message` binding with
+To delete a target by index, use the existing `cache_message` binding with
 `["MSG_DESCRIPTION_COMMAND", {action: "constraint_delete_target", path: "<visible PSR Remove button>", before: [{target: "<object ID>", weight: 0.25, flags: [true, true, true]}, ...], index: 1}]`.
-The prior uses the same complete ordered row snapshots as reordering. The index
-is zero-based. Between 2 and 16 distinct assigned targets are required; one
-native target must remain. Unlike the owned-empty removal policy, this action
+Supply 2–16 complete ordered snapshots. Use `null` for an empty link and
+repeat the scoped object ID for each occurrence of a shared target. Include
+each row's own weight and ordered Boolean flags. The zero-based index selects
+one row even when several payloads match. At least one slot must remain. Unlike the owned-empty removal policy, this action
 also works on reopened targets. It compacts complete logical rows in survivor
 order, invokes the enabled public Remove button and verifies retained fields,
 stored aliases, membership and remaining scene state. Removed journal paths are
 discarded; retained links/scalars and the new primitive shape are checked on
 save/reopen. Group shapes and public roles must match for compaction. Opaque
-row fields, empty/duplicate assigned targets and deleting the last native row
-remain excluded. A failed native mutation invalidates the copy; no SDK write
-is replayed automatically. The `target_delete` acceptance case deletes a middle
-row after a fresh load, saves, then independently reopens twice for evaluation.
+row fields and deleting the sole native row remain excluded. A failed mutation
+invalidates the copy. The owner never retries an SDK write automatically.
+The `target_delete`, `target_empty` and `target_duplicate` cases delete a middle
+row after a fresh load, save, then independently reopen twice for evaluation.
 
 The 3D hierarchy policy now accepts joint-only side trees of depth at most four
 and at most 64 nodes per sibling subtree, with existing cycle/fanout limits.
@@ -447,7 +448,7 @@ inserted with NEWOBJ Undo. Only these two rig-tag types may use the guarded
 `tag_parameter_edit`, `constraint_link_edit` and `constraint_reorder` property
 payloads. They reuse native description, type, exact-prior, dependency and
 readback checks and record tag CHANGE Undo. Explicit PSR add/owned-remove/
-assigned-delete messages reuse the headless policies. Generic rigid-body
+indexed deletion messages reuse the headless policies. Generic rigid-body
 messages, other tag types and unguarded tag writes remain excluded.
 
 The desktop watcher compares the rig's visible supported description identities,

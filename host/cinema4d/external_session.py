@@ -204,10 +204,11 @@ ARG["parameter_value"]={"oneOf":[PARAMETER_VALUE,curve_values.record(kind={"cons
     after={"oneOf":[curve_values.record(kind={"const":k},value=PARAMETER_TYPES[k]) for k in PATCH_TYPES]}))]}
 ARG["parameter_value"]["oneOf"].append(curve_values.record(kind={"const":"constraint_link_edit"},
     value=curve_values.record(before=ARG["element_or_null"],after=ARG["element_or_null"])))
-TARGET_PRIOR={'type':'array','minItems':2,'maxItems':16,'items':curve_values.record(target={'type':'string'},weight={'type':'number','minimum':0,'maximum':1},
+def target_prior_schema(target):
+    return {'type':'array','minItems':2,'maxItems':16,'items':curve_values.record(target=target,weight={'type':'number','minimum':0,'maximum':1},
     flags={'type':'array','items':{'type':'boolean'},'maxItems':16})}
 ARG['parameter_value']['oneOf'].append(curve_values.record(kind={'const':'constraint_reorder'},value=curve_values.record(
-    before=TARGET_PRIOR,
+    before=target_prior_schema({"type":"string"}),
     order={'type':'array','minItems':2,'maxItems':16,'items':{'type':'integer','minimum':0,'maximum':15},'uniqueItems':True})))
 ARG["parameter_value"]["oneOf"].append(curve_values.record(kind={"const":"enum_symbol"},value={"enum":list(OBJECT_SYMBOLS)}))
 TAG_SCALAR_TYPES=("bool","real","vector","int32")
@@ -216,7 +217,7 @@ ARG["parameter_value"]["oneOf"].append(curve_values.record(kind={"const":"tag_pa
     value=curve_values.record(before=TAG_SCALAR,after={"oneOf":[*TAG_SCALAR['oneOf'],curve_values.record(kind={"const":"enum_symbol"},value={"enum":list(TAG_SYMBOLS)})]})))
 EDITOR_CAMERA=0x1fffffff
 ARG['description_button']={'oneOf':[ARG['desc_path'],curve_values.record(action={'enum':['constraint_add_target','constraint_remove_target']},path=ARG['desc_path']),
-    curve_values.record(action={'const':'constraint_delete_target'},path=ARG['desc_path'],before=TARGET_PRIOR,index={'type':'integer','minimum':0,'maximum':15})]}
+    curve_values.record(action={'const':'constraint_delete_target'},path=ARG['desc_path'],before=target_prior_schema(ARG['element_or_null']),index={'type':'integer','minimum':0,'maximum':15})]}
 ARG["take_target"]=ARG["element_or_null"]
 RESULT["take_info"]={"oneOf":[{"type":"null"},curve_values.record(index=ARG["take_index"],
     parent={"type":["integer","null"],"minimum":0,"maximum":1023},name={"type":["string","null"]},current={"type":"boolean"})]}
@@ -262,7 +263,7 @@ class ExternalSession:
             if row["method"]=="polygonize":
                 row["verification_scope"]="static polygonized copy: polygon points/indices, hierarchy, transforms and names; not live solver state"
                 row["result_projection"]="artifact receipt for a native-owned polygonized document, not a pointer"
-            if row["method"]=="cache_message":row["verification_scope"]="A string path invokes the reviewed rigid-body bake/clear policy. Explicit constraint_add_target/constraint_remove_target actions invoke the matching enabled visible public PSR button on a PSR-only Constraint tag. Add discovers one new empty target and journals its primitive shape. Remove requires the last session-created target to remain empty and unedited. Preserve retained projected values, links and scene membership; compare shape on save/reopen. constraint_delete_target additionally requires complete priors for 2-16 assigned distinct targets and an index: compact whole rows in survivor order, remove the final slot, preserve remaining fields and journal links/scalars/shape across reopen. Opaque target-group fields block grouped edits. These actions keep authored mode. No arbitrary buttons or native solver-state serialization."
+            if row["method"]=="cache_message":row["verification_scope"]="A string path invokes the reviewed rigid-body bake/clear policy. Explicit constraint_add_target/constraint_remove_target actions invoke the matching enabled visible public PSR button on a PSR-only Constraint tag. Add discovers one new empty target and journals its primitive shape. Remove requires the last session-created target to remain empty and unedited. Preserve retained projected values, links and scene membership; compare shape on save/reopen. constraint_delete_target additionally requires complete priors for 2-16 rows and a zero-based index (null and repeated targets allowed): compact whole rows in survivor order, remove the final slot, preserve remaining fields and journal links/scalars/shape across reopen. Opaque target-group fields block grouped edits. These actions keep authored mode. No arbitrary buttons or native solver-state serialization."
             if row["method"]=="evaluate":row["execution_constraint"]="start at frame 0, advance sequentially; at most frame 240; authored save disabled after evaluation"
             if row["method"]=="plugin_name":row["result_projection"]="Installed name by positive plugin ID and family (0 objects, 1 materials, 2 tags, 3 shaders). Use the numeric ID for allocation."
             if row["method"]=="plugin_at":row["result_projection"]="native registered plugin ID by index; 0=objects, 1=materials, 2=tags, 3=shaders; null at end"
@@ -425,14 +426,16 @@ class ExternalSession:
             n=int(value.split(":d")[1])
             if 0x40000000<n<0x7ffffffe:return n
         raise ValueError("foreign or invalid detached resource")
-    def target_prior(self,prior):
+    def target_prior(self,prior,*,deleting=False):
         if (type(prior) is not list or not 2<=len(prior)<=16 or
-            any(type(x) is not dict or x.keys()!={'target','weight','flags'} or type(x['target']) is not str or
+            any(type(x) is not dict or x.keys()!={'target','weight','flags'} or
+                (type(x['target']) is not str and not (deleting and x['target'] is None)) or
                 type(x['weight']) not in (int,float) or not 0<=x['weight']<=1 or not math.isfinite(x['weight']) or
                 type(x['flags']) is not list or len(x['flags'])>16 or any(type(f) is not bool for f in x['flags']) for x in prior) or
-            len(set(x['target'] for x in prior))!=len(prior)):
-            raise ValueError('complete assigned distinct target priors required')
-        for target in prior:self.receiver({'receiver':'object'},target['target'])
+            (not deleting and len(set(x['target'] for x in prior))!=len(prior))):
+            raise ValueError('complete target priors required for deletion' if deleting else 'complete assigned distinct target priors required')
+        for target in prior:
+            if target['target'] is not None:self.receiver({'receiver':'object'},target['target'])
     def prepare(self,ident,args):
         row=self.rows.get(ident)
         if self.closed or row is None or type(args) is not dict or set(args)!={"receiver_id","arguments"}:raise ValueError("external call fields")
@@ -620,7 +623,7 @@ class ExternalSession:
                     if (v.keys()!={'action','path','before','index'} or not args['receiver_id'].startswith(self.namespace+':t') or
                         type(v['path']) is not str or len(v['path'])>94 or re.fullmatch(PATH,v['path']) is None):
                         raise ValueError('target deletion requires a current tag, public button path and complete prior')
-                    self.target_prior(v['before'])
+                    self.target_prior(v['before'],deleting=True)
                     valid=type(v['index']) is int and 0<=v['index']<len(v['before'])
                 else:valid=(type(v) is str and len(v)<=94 and re.fullmatch(PATH,v) is not None or
                        type(v) is dict and v.keys()=={'action','path'} and v['action'] in ('constraint_add_target','constraint_remove_target') and
@@ -962,8 +965,11 @@ class ExternalSession:
             action=values[1]
             if action['action']=='constraint_delete_target':
                 prior=action['before']
-                values=[values[0],action['path'],3,ResourceArrayArgument(tuple(self.receiver({'receiver':'object'},p['target']) for p in prior)),
-                        IndexBufferArgument((action['index'],*(len(p['flags']) for p in prior))),
+                # Preserve the assigned-only wire format. A negative count
+                # encodes an empty slot without issuing a null resource ID.
+                counts=[len(p['flags']) if p['target'] is not None else -1-len(p['flags']) for p in prior]
+                values=[values[0],action['path'],3,ResourceArrayArgument(tuple(self.receiver({'receiver':'object'},p['target']) for p in prior if p['target'] is not None)),
+                        IndexBufferArgument((action['index'],*counts)),
                         RealBufferArgument(tuple(float(v) for p in prior for v in (p['weight'],*p['flags'])))]
             else:values=[values[0],action['path'],1 if action['action']=='constraint_add_target' else 2]
         if row["method"] in ("track_delete_key","track_move_key") and len(values[0].values)>4090:

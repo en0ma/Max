@@ -27,6 +27,11 @@ class DesktopRigPolicyTests(unittest.TestCase):
         message=dict(receiver_id=tag,arguments=['MSG_DESCRIPTION_COMMAND',dict(action='constraint_delete_target',path='12001:8:0',before=prior,index=0)])
         Draft202012Validator(bindings.rows[ids['cache_message']]['input_schema']).validate(message);bindings.invoke(ids['cache_message'],message)
         self.assertEqual(calls[-1][2],3);self.assertFalse(bindings.cache_changed)
+        message['arguments'][1]['before']=[prior[0],dict(prior[1],target=None),prior[0]]
+        Draft202012Validator(bindings.rows[ids['cache_message']]['input_schema']).validate(message)
+        bindings.invoke(ids['cache_message'],message)
+        self.assertEqual(calls[-1][3].ids,(1,1))
+        self.assertEqual(calls[-1][4].values,(0,1,-2,1))
         for method,args in (('cache_message',['MSG_DESCRIPTION_COMMAND','12000:8:0']),('alloc_tag',['Tweights']),('alloc_tag',['Trigidbody'])):
             with self.assertRaises(ValueError):bindings.prepare(ids[method],dict(receiver_id=doc if method=='alloc_tag' else tag,arguments=args))
         bindings.invoke(ids['set_time'],dict(receiver_id=doc,arguments=[0.]));self.assertTrue(bindings.previewed)

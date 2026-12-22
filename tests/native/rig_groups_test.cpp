@@ -1,5 +1,6 @@
 #include "omni_constraint_targets.h"
 #include <cassert>
+#include <array>
 #include <string>
 using namespace omni::external;
 struct Row {std::string path,group;int type;};
@@ -31,6 +32,27 @@ int main(){
     assert(rig_remove_order(3,0,order)&&(order==std::vector<std::int32_t>{1,2,0}));
     assert(rig_remove_order(2,1,order)&&(order==std::vector<std::int32_t>{0,1}));
     for(auto [count,index]:{std::pair{1,0},std::pair{17,0},std::pair{3,-1},std::pair{3,3}})assert(!rig_remove_order(count,index,order));
+    struct Resources {std::array<unsigned,16> ids;std::size_t count;};
+    const Resources repeated{{7,7},2};
+    std::vector<unsigned> ids;
+    using Counts=std::vector<std::int32_t>;
+    assert(rig_delete_prior(repeated,Counts{1,2,-1,2},{2,0,2},ids)&&(ids==std::vector<unsigned>{7,0,7}));
+    assert(rig_delete_prior(Resources{{},0},Counts{0,-17,-1},{16,0},ids)&&(ids==std::vector<unsigned>{0,0}));
+    for(const auto& bad:{Counts{1,2,-2,2},Counts{1,2,0,2},Counts{1,-3,-1,2},Counts{1,2,INT32_MIN,2},Counts{1,2,-1}})
+        assert(!rig_delete_prior(repeated,bad,{2,0,2},ids));
+    assert(!rig_delete_prior(Resources{{7,0},2},Counts{1,2,-1,2},{2,0,2},ids));
+    assert(!rig_delete_prior(repeated,Counts{1,17,0},{17,0},ids));
+    std::vector<std::pair<int,unsigned>> links={{10,7},{11,7},{12,0}};
+    assert(rig_slot_alias(links,10,7u,7u));
+    assert(!rig_slot_alias(links,11,0u,7u));
+    assert(rig_slot_alias(links,11,7u,0u,true));
+    assert(rig_slot_alias(links,12,0u,0u,true));
+    assert(rig_slot_alias(links,13,0u,0u,true));
+    assert(!rig_slot_alias(links,13,7u,0u,true));
+    assert(rig_slot_alias(links,13,0u,7u));
+    assert((links==std::vector<std::pair<int,unsigned>>{{10,7},{13,7}}));
+    links.emplace_back(10,7);
+    assert(!rig_slot_alias(links,10,7u,0u,true));
     auto same=[](int a,int b){return a==b;};
     const std::vector<int> prior{1,2,3,4,5},survivors{1,2,5};const std::vector<std::size_t> removed{2,3};
     assert(rig_removed_projection(prior,survivors,removed,same));

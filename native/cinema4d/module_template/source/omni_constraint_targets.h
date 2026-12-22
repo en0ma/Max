@@ -36,6 +36,25 @@ bool rig_permutation(const Order& order,std::size_t count){
     }
     return changed;
 }
+// Decode deletion priors by slot, never by object identity. Null slots
+// consume no resource ID. Compare encoded counts without negating wire input.
+template<class Resources,class Selection>
+bool rig_delete_prior(const Resources& assigned,const Selection& selection,const std::vector<std::size_t>& flags,
+                      std::vector<unsigned>& ids){
+    ids.clear();
+    if(flags.size()<2||flags.size()>16||selection.size()!=flags.size()+1||assigned.count>assigned.ids.size())return false;
+    std::size_t cursor=0;
+    for(std::size_t i=0;i<flags.size();++i){
+        if(flags[i]>16)return false;
+        const int count=static_cast<int>(flags[i]);
+        if(selection[i+1]==-1-count)ids.push_back(0);
+        else {
+            if(selection[i+1]!=count||cursor>=assigned.count||!assigned.ids[cursor])return false;
+            ids.push_back(assigned.ids[cursor++]);
+        }
+    }
+    return cursor==assigned.count;
+}
 // Keep survivor order stable and move only the selected logical row to the
 // final native slot. The public Remove command then deletes that final slot.
 inline bool rig_remove_order(std::size_t count,int selected,std::vector<std::int32_t>& order){
@@ -89,6 +108,17 @@ template<class Key,class ID>
 bool initialize_constraint_target(std::vector<std::pair<Key,ID>>& rows,Key key,ID replacement){
     if(!replacement||rows.size()>=1024||std::any_of(rows.begin(),rows.end(),[&](auto row){return row.first==key;}))return false;
     rows.emplace_back(key,replacement);return true;
+}
+// Aliases belong to description slots. Equal object IDs do not imply
+// equal rows, and a never-initialized null may have no stored alias.
+template<class Key,class ID>
+bool rig_slot_alias(std::vector<std::pair<Key,ID>>& rows,Key key,ID prior,ID next,bool remove=false){
+    const auto slot=std::find_if(rows.begin(),rows.end(),[&](auto row){return row.first==key;});
+    if(slot==rows.end())return !prior&&(remove||!next||initialize_constraint_target(rows,key,next));
+    if(slot->second!=prior||std::count_if(rows.begin(),rows.end(),[&](auto row){return row.first==key;})!=1)return false;
+    if(remove)rows.erase(slot);
+    else slot->second=next;
+    return true;
 }
 template<class Entries,class IsJoint>
 bool rig_side_tree(const Entries& entries,unsigned root,IsJoint joint){

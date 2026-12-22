@@ -9,9 +9,10 @@ from host.cinema4d.native_skin_acceptance import find_named
 from host.cinema4d.native_skin_poses import close,point
 from host.cinema4d.acceptance_diagnostics import AcceptanceFailure
 
-CASES=('constraint','multi_constraint','target_editing','target_delete','ik','fk','blend','ik3d','ik_branch','ik_deep_branch','ik_long')
-PSR_CASES=('constraint','multi_constraint','target_editing','target_delete')
-MULTI_CASES=('multi_constraint','target_editing','target_delete')
+DELETE_CASES=('target_delete','target_empty','target_duplicate')
+CASES=('constraint','multi_constraint','target_editing',*DELETE_CASES,'ik','fk','blend','ik3d','ik_branch','ik_deep_branch','ik_long')
+PSR_CASES=('constraint','multi_constraint','target_editing',*DELETE_CASES)
+MULTI_CASES=('multi_constraint','target_editing',*DELETE_CASES)
 SPATIAL_CASES=('ik3d','ik_branch','ik_deep_branch','ik_long')
 GOAL_X=(0.,40.,-40.)
 GOAL_Y=(180.,160.,150.)
@@ -211,13 +212,15 @@ def author(call,doc,name,case):
             after=visible_links(call,owner)
             added=[field for field in after if field not in before]
             check(len(after)==len(before)+1 and len(added)==1)
-            link(call,owner,added[0],second)
+            if case!='target_empty':link(call,owner,added[0],goal if case=='target_duplicate' else second)
             if case=='target_editing':edit_targets(call,doc,owner)
-            if case=='target_delete':
+            if case in DELETE_CASES:
                 third=object_(call,doc,name+' third goal',position=[-100.,50.,0.])
                 check(value(call,'cache_message',only_tag(call,owner),'MSG_DESCRIPTION_COMMAND',dict(action='constraint_add_target',path=button)) is True)
                 fields=visible_links(call,owner);check(len(fields)==3)
-                link(call,owner,fields[-1],third);weighted_targets(call,owner,(.25,.5,.75))
+                link(call,owner,fields[-1],third)
+                middle=target_rows(call,owner)[1]['weight'] if case=='target_empty' else .5
+                weighted_targets(call,owner,(.25,middle,.75))
     else:
         owner=object_(call,doc,name,'Ojoint',position=[0.,0.,0.])
         tip=owner;nodes={'':owner}
@@ -242,7 +245,7 @@ def author(call,doc,name,case):
 def observe(call,doc,name,case,*,before_delete=False):
     names=[name,name+' goal'] if case in PSR_CASES else [name,*(name+s for s,_ in chain_spec(case)),name+' goal',name+' pole']
     if case in MULTI_CASES:names.append(name+' second goal')
-    if case=='target_delete':names.append(name+' third goal')
+    if case in DELETE_CASES:names.append(name+' third goal')
     names.extend(name+s for s,_,_ in branch_spec(case))
     nodes=[find_named(call,doc,n) for n in names]
     state=dict(fps=value(call,'get_fps',doc),nodes=[],parameters={},links={},curves={})
@@ -265,14 +268,24 @@ def observe(call,doc,name,case,*,before_delete=False):
         tag=only_tag(call,owner);field=path(call,tag,identifier)
         state['parameters'][identifier]=value(call,'parameter_get',tag,field,0)
     fields=visible_links(call,owner) if case in PSR_CASES else [path(call,only_tag(call,owner),i) for i in (('ID_CA_IK_TAG_TIP','ID_CA_IK_TAG_TARGET') if case in SPATIAL_CASES else ('ID_CA_IK_TAG_TIP','ID_CA_IK_TAG_TARGET','ID_CA_IK_TAG_POLE'))]
-    if case in PSR_CASES:check(len(fields)==(3 if before_delete and case=='target_delete' else 2 if case in MULTI_CASES else 1),'rig_controls_reopen')
-    for field in fields:
+    if case in PSR_CASES:check(len(fields)==(3 if before_delete and case in DELETE_CASES else 2 if case in MULTI_CASES else 1),'rig_controls_reopen')
+    for index,field in enumerate(fields):
         target=value(call,'parameter_get',only_tag(call,owner),field,0)
-        check(target['kind']=='link' and target['value'] is not None,'rig_controls_reopen')
-        state['links'][field]=value(call,'get_name',target['value'])
-    if case in ('target_editing','target_delete'):
-        state['targets']=[dict(path=r['path'],target=value(call,'get_name',r['target']),weight_path=r['weight_path'],weight=r['weight'],flags=r['flags']) for r in target_rows(call,owner)]
+        empty=before_delete and case=='target_empty' and index==1
+        check(target['kind']=='link' and (target['value'] is None)==empty,'rig_controls_reopen')
+        state['links'][field]=None if empty else value(call,'get_name',target['value'])
+    if case in DELETE_CASES:
+        expected=[name+' goal',name+' third goal']
+        if before_delete:
+            expected.insert(1,{'target_delete':name+' second goal','target_empty':None,'target_duplicate':name+' goal'}[case])
+        check(list(state['links'].values())==expected,'rig_controls_reopen')
+    if case in ('target_editing',*DELETE_CASES):
+        state['targets']=[dict(path=r['path'],target=None if r['target'] is None else value(call,'get_name',r['target']),weight_path=r['weight_path'],weight=r['weight'],flags=r['flags']) for r in target_rows(call,owner)]
         weights=[.75,.25] if case=='target_editing' else [.25,.5,.75] if before_delete else [.25,.75]
+        if before_delete and case=='target_empty':
+            # Keep the SDK's empty-slot default and compare it across reopen.
+            weights[1]=state['targets'][1]['weight']
+            check(0<=weights[1]<=1,'rig_controls_reopen')
         check([r['weight'] for r in state['targets']]==weights,'rig_controls_reopen')
     return state
 
@@ -290,7 +303,7 @@ def evaluate(call,doc,name,case,state):
             if case in MULTI_CASES:
                 second=value(call,'get_mg',find_named(call,doc,name+' second goal'))
                 check(close(second[:3],[100.,50.,0.]),'rig_controls_evaluation')
-                if case=='target_delete':
+                if case in DELETE_CASES:
                     third=value(call,'get_mg',find_named(call,doc,name+' third goal'))
                     check(close(third[:3],[-100.,50.,0.]),'rig_controls_evaluation')
                     expected=[.25*a+.75*b for a,b in zip(expected,third[:3])]
@@ -333,11 +346,11 @@ def run_case(args,source,identity,case,*,start=None):
     name='OmniBridge '+case+' '+secrets.token_hex(6)
     with start(local) as (worker,manifest,current):
         check(current==identity,'scenario_build_identity');call,doc=bind(worker,manifest,current)
-        author(call,doc,name,case);expected=observe(call,doc,name,case,before_delete=case=='target_delete')
+        author(call,doc,name,case);expected=observe(call,doc,name,case,before_delete=case in DELETE_CASES)
         receipt=call('save_copy',doc);check(receipt['value'] is True,'scenario_save')
         artifact=receipt['artifact'];local.input=Path(artifact['path'])
-    if case=='target_delete':
-        # Reopened targets carry no creation receipts. Delete an assigned
+    if case in DELETE_CASES:
+        # Reopened targets carry no creation receipts. Delete the selected
         # middle row, save authored state, then independently reopen twice.
         with start(local) as (worker,manifest,current):
             check(current==identity,'scenario_reopen_identity');call,doc=bind(worker,manifest,current)
@@ -354,8 +367,8 @@ def run_case(args,source,identity,case,*,start=None):
             check(samples is None or all(close(a,b,1e-6) for a,b in zip(actual,samples)),'rig_controls_reopen')
             samples=actual
     return dict(evaluation_verified=True,fresh_process_reopen_verified=True,scene_sha256=artifact['sha256'],frames=[0,1,2],scope=case,
-                authored_processes=2 if case=='target_delete' else 1,evaluation_processes=2,
-                **({'deleted_index':1,'deletion_after_reopen':True,'targets_remaining':2} if case=='target_delete' else {}),
+                authored_processes=2 if case in DELETE_CASES else 1,evaluation_processes=2,
+                **({'deleted_index':1,'deletion_after_reopen':True,'targets_remaining':2} if case in DELETE_CASES else {}),
                 **({'chain_joints':1+len(chain_spec(case)),'side_joints':len(branch_spec(case))} if case not in PSR_CASES else {}),
                 **({'blend_check':'interior_pose_not_endpoint_and_reachable','blend':.5} if case=='blend' else {}))
 

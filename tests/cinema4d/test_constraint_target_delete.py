@@ -21,8 +21,18 @@ class TargetDeleteWireTests(unittest.TestCase):
         self.assertFalse(session.cache_changed)
         self.assertEqual(calls[-1],['MSG_DESCRIPTION_COMMAND','123:8:0',3,ResourceArrayArgument((1,2)),
                                   IndexBufferArgument((0,2,2)),RealBufferArgument((.25,1.,0.,.75,0.,1.))])
+        from jsonschema import Draft202012Validator
+        schema=Draft202012Validator(session.rows[ident]['input_schema'])
+        empty=dict(target=None,weight=1.,flags=[])
+        for prior,ids,counts in (([before[0],empty,before[0]],(1,1),(1,2,-1,2)),
+                                 ([empty,dict(empty,flags=[True])],(),(1,-1,-2)),
+                                 ([before[0]]*2,(1,1),(1,2,2))):
+            args=request(prior,index=1)
+            schema.validate(args)
+            session.invoke(ident,args)
+            self.assertEqual(calls[-1][3:5],[ResourceArrayArgument(ids),IndexBufferArgument(counts)])
         for bad in (request(index=-1),request(index=2),request(index=True),request(prior=before[:1]),request(prior=before*9),
-                    request(prior=[before[0]]*2),request(prior=[before[0],{**before[1],'target':'a'*32+':e2'}]),
+                    request(prior=[empty,dict(empty,target=False)]),request(prior=[before[0],{**before[1],'target':'a'*32+':e2'}]),
                     request(prior=[before[0],{**before[1],'weight':float('nan')}]),request(prior=[before[0],{**before[1],'flags':[0]}]),
                     request(receiver=worker.namespace+':e1'),request(unreviewed=True)):
             with self.assertRaises(ValueError):session.prepare(ident,bad)
