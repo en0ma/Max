@@ -331,7 +331,7 @@ class DesktopTests(unittest.TestCase):
             methods={row['method']:row for row in bindings.rows.values()}
             document=worker.namespace+':document';element=worker.namespace+':e1'
             for method,receiver,args in (
-                ('alloc_material',document,[5703]),('alloc_tag',document,['Tweights']),
+                ('alloc_material',document,[5703]),('alloc_tag',document,['Trigidbody']),
                 ('parameter_set',element,['1000:133:0',{'kind':'link','value':None},0]),
                 ('parameter_get',worker.namespace+':r268435457',['MULTIPASSOBJECT_TYPE',0]),
                 ('parameter_set',worker.namespace+':t536870913',['1000:19:0',{'kind':'real','value':.5},0]),

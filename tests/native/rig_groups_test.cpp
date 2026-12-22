@@ -5,6 +5,24 @@
 using namespace omni::external;
 struct Row {std::string path,group;int type;};
 int main(){
+    const auto matches=[](const std::vector<double>& data){
+        RigPrior prior(data);
+        return prior.row(1,2)&&prior.take(.25)&&prior.take(1)&&prior.path(21,15,0)&&prior.take(-42)&&
+               prior.path(22,23,0)&&prior.take(1)&&prior.take(-2)&&prior.take(3)&&
+               prior.row(0,0)&&prior.take(.75)&&prior.done();
+    };
+    const std::vector<double> typed={-1,1,2,.25,1,21,15,0,-42,22,23,0,1,-2,3,0,0,.75};
+    assert(matches(typed));
+    for(std::size_t i=0;i<typed.size();++i){
+        auto data=typed;data[i]+=1;
+        assert(!matches(data));
+        data.resize(i);assert(!matches(data));
+    }
+    auto surplus=typed;surplus.push_back(0);assert(!matches(surplus));
+    const std::vector<double> legacy={.25,1,.75};
+    RigPrior old(legacy);assert(old.row(1,0)&&old.take(.25)&&old.take(1)&&old.row(0,0)&&old.take(.75)&&old.done());
+    RigPrior missing(legacy);assert(!missing.row(1,1));
+    RigPrior limits(typed);assert(!limits.row(17,0)&&!limits.row(0,9));
     std::vector<Row> rows={{"link1","a",1},{"weight1","a",2},{"p1","a",3},{"link2","b",1},{"weight2","b",2},{"p2","b",3}};
     auto link=[](const Row& row){return row.type==1;};
     auto weight=[](const Row& row){return row.type==2;};

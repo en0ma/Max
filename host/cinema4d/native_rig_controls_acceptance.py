@@ -105,17 +105,22 @@ def target_rows(call,owner):
         target=value(call,'parameter_get',tag,row['path'],0)
         weight=value(call,'parameter_get',tag,weights[0]['path'],0)
         check(target['kind']=='link' and weight['kind']=='real')
-        flags=[]
+        flags=[];fields=[]
         for member in members:
             if member['path'] in (row['path'],weights[0]['path']):continue
-            flag=value(call,'parameter_get',tag,member['path'],0);check(flag['kind']=='bool')
+            flag=value(call,'parameter_get',tag,member['path'],0)
+            if flag['kind'] in ('int32','vector'):
+                fields.append(dict(path=member['path'],**flag))
+                continue
+            check(flag['kind']=='bool')
             flags.append(dict(path=member['path'],value=flag['value']))
-        result.append(dict(path=row['path'],target=target['value'],weight_path=weights[0]['path'],weight=weight['value'],flags=flags))
+        result.append(dict(path=row['path'],target=target['value'],weight_path=weights[0]['path'],weight=weight['value'],flags=flags,fields=fields))
     return result
 
 
 def target_prior(rows):
-    return [dict(target=r['target'],weight=r['weight'],flags=[f['value'] for f in r['flags']]) for r in rows]
+    return [dict(target=r['target'],weight=r['weight'],flags=[f['value'] for f in r['flags']],
+                 **({'fields':r['fields']} if r['fields'] else {})) for r in rows]
 
 
 def weighted_targets(call,owner,weights):
@@ -133,9 +138,12 @@ def delete_target(call,owner,index):
                 dict(action='constraint_delete_target',path=button,before=target_prior(before),index=index)) is True,'rig_controls_target_delete')
     after=target_rows(call,owner);survivors=[row for i,row in enumerate(before) if i!=index]
     check(len(after)==len(survivors),'rig_controls_target_delete')
-    for actual,expected in zip(after,survivors):
-        check((actual['target'],actual['weight'],[f['value'] for f in actual['flags']])==
-              (expected['target'],expected['weight'],[f['value'] for f in expected['flags']]),'rig_controls_target_delete')
+    check([row_values(row) for row in after]==[row_values(row) for row in survivors],'rig_controls_target_delete')
+
+
+def row_values(row):
+    return (row['target'],row['weight'],[f['value'] for f in row['flags']],
+            [(f['kind'],f['value']) for f in row['fields']])
 
 
 def edit_targets(call,doc,owner):
@@ -152,8 +160,7 @@ def edit_targets(call,doc,owner):
     check(value(call,'parameter_set',only_tag(call,owner),before[0]['path'],dict(kind='constraint_reorder',
         value=dict(before=target_prior(before),order=[1,0])),0) is True)
     after=target_rows(call,owner)
-    check([r['target'] for r in after]==[r['target'] for r in reversed(before)] and [r['weight'] for r in after]==[.75,.25] and
-          [[f['value'] for f in r['flags']] for r in after]==[[f['value'] for f in r['flags']] for r in reversed(before)])
+    check([row_values(row) for row in after]==[row_values(row) for row in reversed(before)])
 
 
 def object_(call,doc,name,kind='Onull',parent=None,position=None):
@@ -280,7 +287,7 @@ def observe(call,doc,name,case,*,before_delete=False):
             expected.insert(1,{'target_delete':name+' second goal','target_empty':None,'target_duplicate':name+' goal'}[case])
         check(list(state['links'].values())==expected,'rig_controls_reopen')
     if case in ('target_editing',*DELETE_CASES):
-        state['targets']=[dict(path=r['path'],target=None if r['target'] is None else value(call,'get_name',r['target']),weight_path=r['weight_path'],weight=r['weight'],flags=r['flags']) for r in target_rows(call,owner)]
+        state['targets']=[dict(path=r['path'],target=None if r['target'] is None else value(call,'get_name',r['target']),weight_path=r['weight_path'],weight=r['weight'],flags=r['flags'],fields=r['fields']) for r in target_rows(call,owner)]
         weights=[.75,.25] if case=='target_editing' else [.25,.5,.75] if before_delete else [.25,.75]
         if before_delete and case=='target_empty':
             # Keep the SDK's empty-slot default and compare it across reopen.

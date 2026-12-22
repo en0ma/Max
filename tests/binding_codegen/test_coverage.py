@@ -34,6 +34,10 @@ class CoverageTests(unittest.TestCase):
             self.assertTrue(all("parameters" in item for item in details["unmatched_observations"]))
             self.assertEqual(summary["unmatched_syntax_observations"],2)
             self.assertEqual(len(details["unmatched_observations"]),2)
+            receipt["results"][0]["status"]="deferred_budget"
+            receipt["report"]["counts"]={"deferred_budget":1}
+            summary,_=report(archive,[receipt])
+            self.assertEqual(summary["candidate_stages"],{"deferred_budget":1})
             receipt["report"]["archive_sha256"]="b"*64
             with self.assertRaises(ValueError):report(archive,[receipt])
 

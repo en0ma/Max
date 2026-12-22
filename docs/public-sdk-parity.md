@@ -383,6 +383,29 @@ Each setter revalidates membership, and final projection/link/journal checks
 must pass before publication. Grouped weights also use the existing exact-prior
 `tag_parameter_edit` codec, with values restricted to [0,1].
 
+For grouped reorder and indexed deletion, include an ordered `fields` array
+when a row has additional named Int32 or Vector values. Copy the complete
+single-level paths and current values from the live group. Each row supports
+up to eight such fields. A sample prior with illustrative paths follows.
+
+```json
+{
+  "target": null,
+  "weight": 1,
+  "flags": [true],
+  "fields": [
+    {"path":"21:15:0","kind":"int32","value":2},
+    {"path":"22:23:0","kind":"vector","value":[1,0,0]}
+  ]
+}
+```
+
+The owner matches paths and values against each slot before writing. During
+compaction, source and destination must share field types and SDK identifiers.
+Values move while paths stay fixed. Unnamed extra fields, unsupported payloads,
+stale priors and disabled changes block the operation. Rows with no extra
+fields retain the original wire format.
+
 To delete a target by index, use the existing `cache_message` binding with
 `["MSG_DESCRIPTION_COMMAND", {action: "constraint_delete_target", path: "<visible PSR Remove button>", before: [{target: "<object ID>", weight: 0.25, flags: [true, true, true]}, ...], index: 1}]`.
 Supply 2–16 complete ordered snapshots. Use `null` for an empty link and

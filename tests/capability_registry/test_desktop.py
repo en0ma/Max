@@ -7,7 +7,7 @@ from capability_registry.scene_catalog import contracts
 class DesktopPolicyTests(unittest.TestCase):
     def test_only_reviewed_canonical_signatures_are_admitted(self):
         selected=rows();external={r['id']:r for r in external_rows()}
-        self.assertEqual(len(selected),78)
+        self.assertEqual(len(selected),91)
         self.assertEqual(len({r['id'] for r in selected}),len(selected))
         for row in selected:
             self.assertFalse(row['runtime_enabled'])

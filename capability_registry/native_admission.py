@@ -7,6 +7,7 @@ must resolve resource membership and contextual argument guards on the owner.
 """
 import hashlib
 import math
+import struct
 import re
 from pathlib import Path
 from binding_codegen.native_batch import plan
@@ -39,7 +40,12 @@ def bounds(pair,kind):
 def inside(value,kind,limit):
     return scalar(value,kind) and ordered(limit[0],kind)<=ordered(value,kind)<=ordered(limit[1],kind)
 
+def exact_float32(value):
+    if type(value) not in (int,float) or not abs(value)<=3.4028234663852886e38:return False
+    return struct.unpack('<f',struct.pack('<f',value))[0]==value
+
 def argument_inside(value,kind,limit):
+    if kind=="float" and not exact_float32(value):return False
     if kind in ("omni::native_call::VectorValue","omni::native_call::MatrixValue"):
         count=3 if kind.endswith("VectorValue") else 12
         return type(value) is list and len(value)==count and all(inside(v,"double",limit) for v in value)

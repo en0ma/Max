@@ -32,7 +32,7 @@ class DesktopRigPolicyTests(unittest.TestCase):
         bindings.invoke(ids['cache_message'],message)
         self.assertEqual(calls[-1][3].ids,(1,1))
         self.assertEqual(calls[-1][4].values,(0,1,-2,1))
-        for method,args in (('cache_message',['MSG_DESCRIPTION_COMMAND','12000:8:0']),('alloc_tag',['Tweights']),('alloc_tag',['Trigidbody'])):
+        for method,args in (('cache_message',['MSG_DESCRIPTION_COMMAND','12000:8:0']),('alloc_tag',['Tunknown']),('alloc_tag',['Trigidbody'])):
             with self.assertRaises(ValueError):bindings.prepare(ids[method],dict(receiver_id=doc if method=='alloc_tag' else tag,arguments=args))
         bindings.invoke(ids['set_time'],dict(receiver_id=doc,arguments=[0.]));self.assertTrue(bindings.previewed)
         for method,args,receiver in (('save_copy',[],doc),('set_pos',[[1.,0.,0.]],worker.namespace+':e1'),('parameter_set',call['arguments'],tag)):

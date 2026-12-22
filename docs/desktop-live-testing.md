@@ -491,7 +491,7 @@ reads/further seeks are allowed; even seeking back to zero does not re-enable
 writes or verified save. Prepare/select a fresh session before authoring again.
 Playhead changes have no scene Undo entry. Manual changes to rig values/targets,
 tag animation, time, geometry or document membership revoke an active session.
-Desktop Skin binding/maps/rest, other constraint families, unrestricted seeking
+Desktop Skin evaluation, other constraint families, unrestricted seeking
 and play/stop remain separate work.
 
 Desktop authoring refreshes use public `EVENT::NOEXPRESSION`, so a queued GUI
@@ -499,3 +499,34 @@ refresh does not run rig expressions outside the verified call. Discrete
 preview runs `ExecutePasses` explicitly, then uses the same non-expression
 refresh to avoid an unobserved second pass. This policy still needs licensed
 viewport confirmation.
+
+## Desktop Skin authoring
+
+Use a matching plugin and checkout. Prepare a new session and select a fresh
+empty document stopped at frame zero. Run the following in PowerShell.
+
+```powershell
+.\.venv\Scripts\python.exe -m host.cinema4d.desktop_mcp skin-smoke `
+  --session $live.session `
+  --bundle C:\omni-plugin `
+  --archive 'C:\Program Files\Maxon Cinema 4D 2027\sdk.zip'
+```
+
+The client builds a two-quad mesh, two joints and a Skin child, inserts a weight
+tag, binds the current pose and stages two maps. It verifies the joint links,
+rest and geometry matrices, all 12 weights and the original mesh before the
+terminal clone-save/load. One point remains unweighted and two share influences.
+The selected document remains open. The receipt covers authored state only.
+
+Each staged map page needs the same live tag lease, ordered joint IDs and point
+count. Supply all pages consecutively. A false result means staging continues.
+Only the final page publishes the complete normalized map under tag CHANGE
+Undo. Reacquire the tag after publication. A rejected upload may require a
+fresh session. The watcher compares bounded joint, rest, bind and weight data.
+
+For licensed verification, reopen the reported clone separately. In the original
+document, undo and redo the complete map and inspect the joint and rest data.
+In a separate session manually edit a weight and verify that the panel revokes
+the session. Record the matching build identity and results. The desktop
+timeline command still excludes Skin. Use the separate licensed headless Skin
+cases for numerical deformation checks.

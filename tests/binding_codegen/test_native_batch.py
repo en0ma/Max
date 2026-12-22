@@ -346,10 +346,10 @@ int main() {
             root=Path(tmp);archive=root/"sdk.zip"
             with zipfile.ZipFile(archive,"w") as z:
                 z.writestr("cinema.framework/source/fixture.h",
-                    "struct FutureSdkType { Bool IsReady(Bool gate) const; Int64 GetLarge() const; Float32 GetSmall() const; void SetLarge(Int64 value); };")
+                    "struct FutureSdkType { Bool IsReady(Bool gate) const; Int64 GetLarge() const; Float32 GetSmall() const; Float32 GetScaled(Float32 x, const Float32& y) const; void SetLarge(Int64 value); };")
             rows,_=plan(archive)
             reads,bindings=generate(rows);writes,mutations=generate_mutations(rows)
-            self.assertEqual(len(bindings),3)
+            self.assertEqual(len(bindings),4)
             self.assertEqual(len(mutations),1)
             self.assertEqual({r["receiver"] for r in bindings+mutations},{"FutureSdkType"})
             sha=hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -371,6 +371,7 @@ struct FutureSdkType {
     Bool IsReady(Bool gate) const {return gate;}
     Int64 GetLarge() const {return value;}
     Float32 GetSmall() const {return 1.25f;}
+    Float32 GetScaled(Float32 x,const Float32& y) const {return x*y;}
     void SetLarge(Int64 v) {value=v;}
 };
 }
@@ -393,6 +394,13 @@ int main(){
     assert(std::get<Int64Value>(result).value==9223372036854775807LL);
     assert(ob_discovered::invoke("SMALL",receiver,{},result)==Status::ok);
     assert((std::get<std::array<double,1>>(result)[0]==1.25));
+    std::array<Scalar,2> scaled{1.5,2.};
+    assert(ob_discovered::invoke("SCALED",receiver,scaled,result)==Status::ok);
+    assert((std::get<std::array<double,1>>(result)[0]==3.));
+    for(double bad:{0.1,1.e100,1.e-100,16777217.}){
+        scaled[1]=bad;
+        assert(ob_discovered::invoke("SCALED",receiver,scaled,result)==Status::invalid_arguments);
+    }
     args[0]=Int64Value{-9223372036854775807LL-1};
     assert(ob_discovered_mutation::invoke("SET_LARGE",writer,args)==Status::ok);
     assert(ob_discovered::invoke("LARGE",receiver,{},result)==Status::ok);
@@ -401,7 +409,7 @@ int main(){
     assert(ob_discovered::invoke("LARGE",ob_discovered::Receivers{static_cast<const cinema::BaseObject*>(&unrelated)},{},result)==Status::invalid_receiver);
 }
 """
-            for token,method in (("SET_LARGE","SetLarge"),("LARGE","GetLarge"),("READY","IsReady"),("SMALL","GetSmall")):
+            for token,method in (("SET_LARGE","SetLarge"),("LARGE","GetLarge"),("READY","IsReady"),("SMALL","GetSmall"),("SCALED","GetScaled")):
                 code=code.replace('"'+token+'"','"'+names[method]+'"')
             source.write_text(render_batch(rows)+"\n"+reads+"\n"+writes+code)
             include=Path(__file__).resolve().parents[2]/"native/cinema4d/module_template/source"

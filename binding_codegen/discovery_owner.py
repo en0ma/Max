@@ -16,7 +16,7 @@ def bound_kind(kind):
     return "double" if kind.endswith(("VectorValue","MatrixValue")) else kind
 
 def argument_policy(kind,limits):
-    value={"std::int32_t":"integer","bool":"boolean","double":"real",
+    value={"std::int32_t":"integer","bool":"boolean","double":"real","float":"real",
            "omni::native_call::Int64Value":"wide",
            "omni::native_call::VectorValue":"real","omni::native_call::MatrixValue":"real"}[kind]
     count=3 if kind.endswith("VectorValue") else 12 if kind.endswith("MatrixValue") else 1

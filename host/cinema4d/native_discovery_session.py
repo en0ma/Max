@@ -98,7 +98,7 @@ class NativeDiscoverySession:
         return ident,args
     @staticmethod
     def convert(row,values):
-        return [Int64Argument(int(v)) if k=="omni::native_call::Int64Value" else float(v) if k=="double" else [float(x) for x in v] if k.endswith(("VectorValue","MatrixValue")) else v
+        return [Int64Argument(int(v)) if k=="omni::native_call::Int64Value" else float(v) if k in ("double","float") else [float(x) for x in v] if k.endswith(("VectorValue","MatrixValue")) else v
                 for k,v in zip(row["arguments"],values)]
     def invoke(self,ident,args):
         self.reserve(1);ident,args=self.prepare(ident,args)

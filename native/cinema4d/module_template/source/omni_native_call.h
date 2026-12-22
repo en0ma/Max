@@ -4,6 +4,7 @@
 #include <array>
 #include <vector>
 #include <cmath>
+#include <limits>
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -160,6 +161,19 @@ inline bool valid_arg(const Scalar& value) {
         for(const auto component:*item) if(!std::isfinite(component)) return false;
     return true;
 }
+// OB03 carries binary64. Validate before narrowing so the SDK observes
+// the exact reviewed value, including for copied const-reference arguments.
+template<>
+inline bool valid_arg<float>(const Scalar& value){
+    const auto* item=std::get_if<double>(&value);
+    return item&&std::isfinite(*item)&&std::abs(*item)<=(std::numeric_limits<float>::max)()&&
+           static_cast<double>(static_cast<float>(*item))==*item;
+}
+template<class T>
+inline decltype(auto) reader_argument(const Scalar& value){
+    if constexpr(std::is_same_v<T,float>)return static_cast<float>(std::get<double>(value));
+    else return std::get<T>(value);
+}
 template<auto Function,class Receiver,class Out,std::size_t Count,class... Args>
 struct Binding {
     template<class Receivers,std::size_t... I>
@@ -170,7 +184,7 @@ struct Binding {
         if(args.size()!=sizeof...(Args) || !(valid_arg<Args>(args[I]) && ...))
             return Status::invalid_arguments;
         std::array<Out,Count> value{};
-        if(!Function(*object,std::get<Args>(args[I])...,value.data(),static_cast<std::uint32_t>(Count)))
+        if(!Function(*object,reader_argument<Args>(args[I])...,value.data(),static_cast<std::uint32_t>(Count)))
             return Status::failed;
         if constexpr (std::is_same_v<Out,std::uint8_t>) {
             static_assert(Count==1);

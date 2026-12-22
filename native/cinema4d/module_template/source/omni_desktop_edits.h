@@ -39,6 +39,9 @@ inline bool edit_arguments(const Policy& policy,const typed_wire::Request& reque
         if(request.receiver<=0x34000000u||request.receiver>=0x38000000u)return false;
     }
     const bool rig_receiver=request.receiver>0x20000000u&&request.receiver<0x30000000u;
+    if(policy.action==Action::weight_change)return rig_receiver;
+    if(policy.action==Action::weight_maps)return rig_receiver&&request.count==2&&
+        valid_arg<IndexBuffer>(request.arguments[0])&&valid_arg<RealBuffer>(request.arguments[1]);
     if(policy.action==Action::timeline)
         return request.receiver==0x7fffffffu&&request.count==1&&valid_arg<double>(request.arguments[0]);
     if(policy.action==Action::rig_message){
@@ -81,7 +84,7 @@ inline bool changes_document(const Policy& policy,const typed_wire::Request& req
     if(policy.action==Action::modeling)
         return !native_call::valid_arg<native_call::TextValue>(request.arguments[0])||
             !detached_modeling_command(std::get<native_call::TextValue>(request.arguments[0]).value);
-    return policy.action==Action::change||policy.action==Action::parameter_change||
+    return policy.action==Action::weight_change||policy.action==Action::weight_maps||policy.action==Action::change||policy.action==Action::parameter_change||
         policy.action==Action::texture_change||policy.action==Action::track_change||policy.action==Action::geometry_change||policy.action==Action::rig_message;
 }
 // NEWOBJ Undo entries must follow verified insertion; CHANGE must precede

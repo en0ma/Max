@@ -5,6 +5,25 @@
 #include <vector>
 #include <utility>
 namespace omni::external {
+// A negative sentinel is outside the legacy [0,1] weight domain.
+// Consume only the exact live shape, never caller-provided iteration bounds.
+struct RigPrior {
+    const std::vector<double>& data;
+    std::size_t cursor=0;
+    bool extended=false,has_fields=false;
+    explicit RigPrior(const std::vector<double>& values):data(values){
+        extended=!data.empty()&&data.front()==-1.;
+        if(extended)++cursor;
+    }
+    bool take(double value){return cursor<data.size()&&data[cursor++]==value;}
+    bool row(std::size_t flags,std::size_t fields){
+        if(flags>16||fields>8)return false;
+        has_fields|=fields!=0;
+        return extended?(take(double(flags))&&take(double(fields))):fields==0;
+    }
+    bool path(int id,int type,int creator){return extended&&take(id)&&take(type)&&take(creator);}
+    bool done()const{return cursor==data.size()&&extended==has_fields;}
+};
 template<class Rows,class Link,class Weight,class Control>
 bool rig_groups(const Rows& rows,Link link,Weight weight,Control control,std::vector<std::vector<std::size_t>>& groups){
     groups.clear();

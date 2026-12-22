@@ -2,7 +2,7 @@
 // Generated from capability_registry/desktop.py.
 #include <string_view>
 namespace omni::desktop {
-enum class Action { read, change, allocate, allocate_material, allocate_tag, insert, release, world, describe, parameter_read, parameter_change, texture_change, mesh, allocate_track, track_change, track_root, save, allocate_spline, modeling, geometry_change, rig_message, timeline };
+enum class Action { read, change, allocate, allocate_material, allocate_tag, insert, release, world, describe, parameter_read, parameter_change, texture_change, mesh, allocate_track, track_change, track_root, save, allocate_spline, modeling, geometry_change, rig_message, weight_change, weight_maps, timeline };
 struct Policy { std::string_view id; Action action; };
 inline constexpr Policy policies[]={
     {"ob:5b9a6f2df8545144839665e645f79965",Action::read},
@@ -55,6 +55,19 @@ inline constexpr Policy policies[]={
     {"ob:b673c2f9e1e827defb769434e8ff0e24",Action::modeling},
     {"ob:708001ae3b16cff1840a393aa75b974a",Action::allocate_spline},
     {"ob:dc2cec89889414d98383b48ed56b1c25",Action::mesh},
+    {"ob:22be569908b0078c5023da741116bb2a",Action::weight_change},
+    {"ob:a5ba6a9fc7fda97cb77c20eb03eacb35",Action::read},
+    {"ob:7b7c863768777fc0827d19d7add714ec",Action::weight_change},
+    {"ob:5bd093f70f24cc6150942f5027eb836a",Action::read},
+    {"ob:c6b48e7bb6b10b5298d752267aa8bf7f",Action::weight_change},
+    {"ob:0268487793e4b604d6a4d0b8035c0b28",Action::read},
+    {"ob:e87201e35f58fd11c37db09a0645ffb5",Action::weight_maps},
+    {"ob:caceca0de9705897d6ecfcf5cbf9a092",Action::read},
+    {"ob:982910547480f5b4cba5d98f9378b580",Action::read},
+    {"ob:b67fec4863957b430309228a6ec74030",Action::read},
+    {"ob:d9b4287bba4c52106f93517d53401816",Action::weight_change},
+    {"ob:70fe82c4f885f7a9c4a16c2673ee7c3e",Action::weight_change},
+    {"ob:7da3bf2005e7593c389146f51d65f264",Action::weight_change},
     {"ob:0d67ec77afe0178187b93cc2c518d236",Action::read},
     {"ob:df48c35d5ee3e74e1d44f1f47cb126ab",Action::read},
     {"ob:3d1b8c617e58b73eb1dadc81478d08cb",Action::read},
@@ -94,12 +107,12 @@ inline const Policy* find(std::string_view id) {
     for(const auto& p:policies) {if(p.id==id)return &p;} return nullptr;
 }
 inline bool object_type(std::string_view name) {
-    return name=="Onull" || name=="Ocube" || name=="Osphere" || name=="Ocamera" || name=="Olight" || name=="Ocylinder" || name=="Otorus" || name=="Osds" || name=="Ojoint";
+    return name=="Onull" || name=="Ocube" || name=="Osphere" || name=="Ocamera" || name=="Olight" || name=="Ocylinder" || name=="Otorus" || name=="Osds" || name=="Ojoint" || name=="Oskin";
 }
 inline bool read_action(Action action) {
     return action==Action::read || action==Action::world || action==Action::describe || action==Action::parameter_read || action==Action::track_root;
 }
 inline bool tag_type(std::string_view name) {
-    return name=="Ttexture" || name=="Tphong" || name=="Tcaconstraint" || name=="Tcaik";
+    return name=="Ttexture" || name=="Tphong" || name=="Tcaconstraint" || name=="Tcaik" || name=="Tweights";
 }
 }

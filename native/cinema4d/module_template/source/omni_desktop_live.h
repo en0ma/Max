@@ -152,11 +152,14 @@ class LiveDialog final:public GeDialog {
                 for(double value:{v.x,v.y,v.z})copied[i++]=value;
             out=copied;return Status::ok;
         }
+        const bool weight=policy->action==Action::weight_change||policy->action==Action::weight_maps;
+        if(policy->action==Action::weight_maps&&owner->desktop_staging_only(request))
+            return owner->invoke(request,out);
         const bool change=changes_document(*policy,request);
         const bool insert=policy->action==Action::insert;
         if(!change&&!insert){if(policy->action==Action::save||policy->action==Action::modeling)StopAllThreads();return owner->invoke(request,out);}
         StopAllThreads();
-        auto* target=change?owner->desktop_element(request.receiver,policy->action==Action::modeling||policy->action==Action::geometry_change,policy->action==Action::texture_change,policy->action==Action::track_change,rig_property||policy->action==Action::rig_message):nullptr;
+        auto* target=change?owner->desktop_element(request.receiver,policy->action==Action::modeling||policy->action==Action::geometry_change,policy->action==Action::texture_change,policy->action==Action::track_change,rig_property||policy->action==Action::rig_message,weight):nullptr;
         if(change&&!target)return Status::invalid_receiver;
         struct Undo {
             BaseDocument* doc;external::Owner* owner;BaseList2D* target;bool track;
@@ -164,7 +167,7 @@ class LiveDialog final:public GeDialog {
             bool before(){return doc->AddUndo(UNDOTYPE::CHANGE,target);}
             bool after(const native_call::Result& value){
                 const auto* resource=std::get_if<native_call::ResourceValue>(&value);
-                target=resource?owner->desktop_element(resource->id,false,true,true,true):nullptr;
+                target=resource?owner->desktop_element(resource->id,false,true,true,true,external::TagOwner::is_tag(resource->id)):nullptr;
                 track=resource&&resource->id>0x34000000u&&resource->id<0x38000000u;
                 // One root Undo retains the already attached subtree. Creating
                 // extra NEWOBJ entries for its existing children would duplicate
@@ -176,7 +179,7 @@ class LiveDialog final:public GeDialog {
                 // Notify only after the owner's independent membership/value
                 // proof and Undo publication. Message is a notification.
                 if(target){
-                    if(track||target->GetType()==Ttexture||target->GetType()==Tphong||target->GetType()==Tcaconstraint||target->GetType()==Tcaik)target->SetDirty(DIRTYFLAGS::DATA);
+                    if(track||target->GetType()==Ttexture||target->GetType()==Tphong||target->GetType()==Tcaconstraint||target->GetType()==Tcaik||target->GetType()==Tweights)target->SetDirty(DIRTYFLAGS::DATA);
                     else target->Message(MSG_UPDATE);
                 }
                 // Keep queued UI refresh from evaluating expressions after

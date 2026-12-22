@@ -167,6 +167,17 @@ struct WeightSnapshot {
         }
         return true;
     }
+    // Desktop watcher compares copied values only. collect() has already
+    // charged one point count, 12 geometry values and 50+points per joint.
+    void watch_values(std::vector<double>& values)const{
+        values.assign(1,double(points));
+        values.insert(values.end(),geometry.begin(),geometry.end());
+        for(std::size_t i=0;i<joints.size();++i){
+            values.push_back(joints[i]);
+            values.insert(values.end(),rest[i].begin(),rest[i].end());
+        }
+        values.insert(values.end(),weights.begin(),weights.end());
+    }
     bool change_joint(unsigned id,bool add){
         const auto it=std::find(joints.begin(),joints.end(),id);
         if(!id||add!=(it==joints.end()))return false;
@@ -213,6 +224,15 @@ private:
     bool complete()const{return !received.empty()&&received_count==received.size();}
 public:
     bool pending()const{return tag_id!=0;}
+    // Only a page that cannot complete an upload may bypass desktop Undo.
+    // accept() still validates every header, identity, range and prior.
+    bool staging_only(const std::vector<std::int32_t>& header,std::size_t values)const{
+        if(header.size()<4||header.size()>1027||!values||values%2)return false;
+        const auto rows=header.size()-3;
+        const auto points=header[rows];
+        if(points<=0||points>WeightSnapshot::map_page_limit)return false;
+        return received_count+values/2<rows*static_cast<std::size_t>(points);
+    }
     void reset(){tag_id=0;point_count=0;joint_ids.clear();before_values.clear();after_values.clear();received.clear();received_count=0;}
     State accept(std::uint32_t receiver,const std::vector<std::int32_t>& header,const std::vector<double>& values){
         if(!receiver||header.size()<4||values.empty()||values.size()%2){reset();return State::rejected;}

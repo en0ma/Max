@@ -35,7 +35,16 @@ int main(){
     request.arguments[0]=TextValue{"Mmaterial"};assert(edit_arguments(material,request));
     request.arguments[0]=std::int32_t{5703};assert(!edit_arguments(material,request));
     request.arguments[0]=TextValue{"Ttexture"};assert(edit_arguments(tag,request));
-    request.arguments[0]=TextValue{"Tweights"};assert(!edit_arguments(tag,request));
+    request.arguments[0]=TextValue{"Tweights"};assert(edit_arguments(tag,request));
+    request.arguments[0]=TextValue{"Trigidbody"};assert(!edit_arguments(tag,request));
+    const Policy weights{"",Action::weight_change},maps{"",Action::weight_maps};
+    assert(!edit_arguments(weights,request));
+    request.receiver=0x20000001;
+    assert(edit_arguments(weights,request)&&changes_document(weights,request));
+    assert(!edit_arguments(maps,request));
+    request.count=2;request.arguments[0]=IndexBuffer{{1,2,3,0,0}};request.arguments[1]=RealBuffer{{0.,0.,0.,1.,0.,1.}};
+    assert(edit_arguments(maps,request)&&changes_document(maps,request));
+    request.receiver=1;
     request.count=3;request.arguments[0]=TextValue{"1000:19:0"};request.arguments[2]=std::int32_t{0};
     for(const Scalar& value:{Scalar{true},Scalar{std::int32_t{2}},Scalar{1.25},Scalar{VectorValue{1.,.5,0.}},Scalar{Utf8Value{"color"}}}){
         request.arguments[1]=value;assert(edit_arguments(parameter,request));

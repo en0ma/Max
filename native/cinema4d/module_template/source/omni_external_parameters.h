@@ -130,7 +130,8 @@ class ParameterOwner {
     }
     static bool target_groups(BaseTag* tag,const std::vector<ShapeValue>& rows,std::vector<std::vector<std::size_t>>& groups){
         if(!rig_groups(rows,[](const auto& r){return r.dtype==DTYPE_BASELISTLINK;},[](const auto& r){return r.dtype==DTYPE_REAL;},
-                       [](const auto& r){return r.dtype==DTYPE_BOOL;},groups))return false;
+                       [](const auto& r){return r.dtype==DTYPE_BOOL||
+                           (!r.ident.empty()&&(r.dtype==DTYPE_LONG||r.dtype==DTYPE_VECTOR));},groups))return false;
         // The primitive projection intentionally omits opaque custom values.
         // Such a field in a target group must block logical row operations.
         omni::DescriptionGuard guard;
@@ -148,7 +149,7 @@ class ParameterOwner {
                              const std::vector<std::vector<std::size_t>>& groups,const std::vector<unsigned>& prior,
                              const native_call::RealBuffer& values){
         if(groups.size()<2||groups.size()>16||prior.size()!=groups.size())return false;
-        std::size_t cursor=0;
+        RigPrior payload(values.values);
         for(std::size_t g=0;g<groups.size();++g){
             if(prior[g]){
                 const auto* target=scope.get(prior[g]);
@@ -160,15 +161,30 @@ class ParameterOwner {
                 if(rows[i].dtype==DTYPE_REAL)fields.push_back(i);
             }
             for(auto i:groups[g])if(rows[i].dtype==DTYPE_BOOL)fields.push_back(i);
+            const auto flags=fields.size()-1; // rig_groups requires exactly one real weight.
+            for(auto i:groups[g])if(rows[i].dtype==DTYPE_LONG||rows[i].dtype==DTYPE_VECTOR)fields.push_back(i);
+            if(!payload.row(flags,fields.size()-1-flags))return false;
             for(auto i:fields){
                 DescID id;BaseContainer metadata;Int32 dtype=0;GeData data;
-                if(cursor>=values.values.size()||resolve(tag,rows[i].path,id,metadata,dtype)!=Lookup::found||
-                   !tag->GetParameter(id,data,DESCFLAGS_GET::NONE)||data.GetType()!=(dtype==DTYPE_REAL?DA_REAL:DA_LONG))return false;
+                if(resolve(tag,rows[i].path,id,metadata,dtype)!=Lookup::found||
+                   dtype!=rows[i].dtype||!tag->GetParameter(id,data,DESCFLAGS_GET::NONE))return false;
+                if(dtype==DTYPE_LONG||dtype==DTYPE_VECTOR){
+                    if(id.GetDepth()!=1||!payload.path(id[0].id,dtype,id[0].creator))return false;
+                    if(dtype==DTYPE_LONG){
+                        if(data.GetType()!=DA_LONG||!payload.take(data.GetInt32()))return false;
+                    }else{
+                        if(data.GetType()!=DA_VECTOR)return false;
+                        const auto v=data.GetVector();
+                        for(double component:{v.x,v.y,v.z})if(!std::isfinite(component)||std::abs(component)>1e12||!payload.take(component))return false;
+                    }
+                    continue;
+                }
+                if(data.GetType()!=(dtype==DTYPE_REAL?DA_REAL:DA_LONG))return false;
                 const double actual=dtype==DTYPE_REAL?data.GetFloat():double(data.GetInt32());
-                if(actual!=values.values[cursor++]||actual<0||actual>1)return false;
+                if(!payload.take(actual)||actual<0||actual>1)return false;
             }
         }
-        return cursor==values.values.size();
+        return payload.done();
     }
     static std::string path_for(const DescID& id){
         const auto count=id.GetDepth();
@@ -583,6 +599,15 @@ public:
     // and scoped links. No SDK pointer or lease is retained in this snapshot.
     static bool desktop_rig_state(const Scope& scope,BaseTag* tag,std::vector<double>& out,std::size_t& budget){
         out.clear();
+        if(tag->GetType()==Tweights){
+            auto* mesh=tag->GetObject();
+            if(!mesh||!mesh->IsInstanceOf(Opoint)||tag->GetFirstCTrack())return false;
+            WeightSnapshot state;
+            if(!state.collect(static_cast<CAWeightTag*>(tag),scope.document,static_cast<PointObject*>(mesh)->GetPointCount(),
+                              budget,[&](const BaseObject* joint){return scope.identity(joint);}))return false;
+            state.watch_values(out);
+            return true;
+        }
         if(tag->GetType()!=Tcaconstraint&&tag->GetType()!=Tcaik)return true;
         if(tag->GetFirstCTrack())return false;
         std::vector<ShapeValue> rows;std::vector<std::pair<Int32,unsigned>> links;

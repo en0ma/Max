@@ -21,6 +21,7 @@ def schemas(row):
     fields=[]
     for kind,limits in zip(row["arguments"],row["argument_bounds"]):
         field=value_schema(kind,limits)
+        if kind=="float":field["description"]="Finite number exactly representable as SDK Float32. Lossy conversion is rejected."
         if kind.endswith(("VectorValue","MatrixValue")):
             count=3 if kind.endswith("VectorValue") else 12
             field={"type":"array","items":field,"minItems":count,"maxItems":count}

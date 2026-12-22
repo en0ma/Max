@@ -31,7 +31,18 @@ int main(){
     int doc=0;
     auto collect=[&](std::size_t n){return w.collect(&rig,&doc,2,n,[](auto* p){return *p;});};
     assert(!collect(116)&&collect(117));
+    std::vector<double> initial,changed;
+    w.watch_values(initial);
+    assert(initial.size()==117);
     auto original=w;
+    for(int fault=0;fault<4;++fault){
+        auto altered=w;
+        if(fault==0)altered.geometry[0]=3;
+        if(fault==1)altered.joints[0]=4;
+        if(fault==2)altered.rest[1][48]=1.5;
+        if(fault==3)altered.weights[0]=.25f;
+        altered.watch_values(changed);assert(initial!=changed);
+    }
     rig.states[1].m_Len=2;
     assert(collect(117)&&w!=original);
     rig.states[1].m_Len=1;rig.geometry.off.x=1;
@@ -113,6 +124,9 @@ int main(){
     WeightSnapshot staged;
     staged.points=3;staged.joints={1,2};staged.weights={.5f,0.f,.5f,.5f,1.f,.5f};
     WeightMapUpload upload;
+    assert(!upload.staging_only({1,3,0,0},6));
+    assert(upload.staging_only({1,2,3,0,0},6));
+    assert(!upload.staging_only({1,2,-1,0,0},6));
     const std::vector<std::int32_t> first={1,2,3,0,0};
     const std::vector<std::int32_t> second={1,2,3,1,0};
     assert(upload.accept(7,first,{.5,0,.5,.25,0,.5})==WeightMapUpload::State::pending);
@@ -120,6 +134,7 @@ int main(){
     assert(upload.accept(7,first,{.5,0,.5,.25,0,.5})==WeightMapUpload::State::rejected);
     assert(!upload.pending());
     assert(upload.accept(7,first,{.5,0,.5,.25,0,.5})==WeightMapUpload::State::pending);
+    assert(!upload.staging_only(second,6));
     assert(upload.accept(7,second,{.5,1,.5,.75,1,.5})==WeightMapUpload::State::complete);
     assert(upload.apply(staged));
     assert(staged.weights==std::vector<float>({.25f,0.f,.5f,.75f,1.f,.5f}));

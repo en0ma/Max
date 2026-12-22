@@ -758,19 +758,25 @@ public:
     bool complete()const{return saved;}
     const char* diagnostic()const{return weight_diagnostic?weight_diagnostic:structure.diagnostic();}
     // Trusted desktop Undo adapter only; pointers never leave the owner.
-    BaseList2D* desktop_element(std::uint32_t id,bool object_only=false,bool texture_tag=false,bool numeric_track=false,bool rig_tag=false) {
+    BaseList2D* desktop_element(std::uint32_t id,bool object_only=false,bool texture_tag=false,bool numeric_track=false,bool rig_tag=false,bool weight_tag=false) {
         Scope current;
         if(!GeIsMainThread()||!ready||!current.collect(doc,&initial)||!initial.same_members(current))return nullptr;
         if(numeric_track&&id>0x34000000u&&id<0x38000000u)return nested.desktop_track(current,id);
-        if((texture_tag||rig_tag)&&TagOwner::is_tag(id)){
+        if(weight_tag&&!TagOwner::is_tag(id))return nullptr;
+        if((texture_tag||rig_tag||weight_tag)&&TagOwner::is_tag(id)){
             auto* tag=tags.attached(current,id);
-            return tag&&((texture_tag&&(tag->GetType()==Ttexture||tag->GetType()==Tphong))||
+            return tag&&((weight_tag&&tag->GetType()==Tweights)||(texture_tag&&(tag->GetType()==Ttexture||tag->GetType()==Tphong))||
                         (rig_tag&&(tag->GetType()==Tcaconstraint||tag->GetType()==Tcaik)))?tag:nullptr;
         }
         const auto* entry=current.get(id);
         return entry?(object_only?entry->object:entry->node):nullptr;
     }
-    bool desktop_permits(const desktop::Policy& policy)const{return ready&&desktop_preview.permits(!desktop::read_action(policy.action),policy.action==desktop::Action::timeline);}
+    bool desktop_staging_only(const typed_wire::Request& request)const{
+        return weight_upload.staging_only(std::get<native_call::IndexBuffer>(request.arguments[0]).values,
+                                          std::get<native_call::RealBuffer>(request.arguments[1]).values.size());
+    }
+    bool desktop_permits(const desktop::Policy& policy)const{return ready&&
+        (!weight_upload.pending()||policy.action==desktop::Action::weight_maps)&&desktop_preview.permits(!desktop::read_action(policy.action),policy.action==desktop::Action::timeline);}
     Status desktop_seek(const typed_wire::Request& r,Result& out){
         if(!clone_on_save||!ready||saved||!GeIsMainThread()||GetActiveDocument()!=doc||r.receiver!=document_receiver||r.count!=1||
            !valid_arg<double>(r.arguments[0])||structure.pending()||tags.pending()||nested.pending()||cache_changed||evaluated())return Status::invalid_arguments;

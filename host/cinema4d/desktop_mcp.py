@@ -153,7 +153,7 @@ class DesktopBindings(ExternalSession):
                 item["input_schema"]={**item["input_schema"],"properties":{
                     **item["input_schema"]["properties"],"arguments":{"type":"array",
                     "prefixItems":[{"type":"string","enum":list(OBJECT_TYPES)}],"minItems":1,"maxItems":1,"items":False}}}
-                item["execution_constraint"]="Desktop allocation accepts reviewed nulls, cube/sphere/cylinder/torus primitives, cameras/lights, Osds generators and Ojoint; insert or free before another edit."
+                item["execution_constraint"]="Desktop allocation accepts reviewed nulls, cube/sphere/cylinder/torus primitives, cameras/lights, Osds generators, Ojoint and Oskin; insert or free before another edit."
             if row["method"] in ("alloc_material","alloc_tag"):
                 symbol="Mmaterial" if row["method"]=="alloc_material" else "Ttexture"
                 item["input_schema"]={**item["input_schema"],"properties":{
@@ -321,11 +321,12 @@ async def smoke(args):
                 report=await preview(call,document)
                 report.update(execution_backend='native_cpp_desktop',document_remains_open=True)
                 return report
-            if getattr(args,"command",None) in ("bell-smoke","modeling-smoke","animation-smoke","conversion-smoke","rigging-smoke"):
+            if getattr(args,"command",None) in ("bell-smoke","modeling-smoke","animation-smoke","conversion-smoke","skin-smoke","rigging-smoke"):
                 if args.command=="bell-smoke":from host.cinema4d.desktop_bell import exercise
                 elif args.command=="modeling-smoke":from host.cinema4d.desktop_modeling import exercise
                 elif args.command=="animation-smoke":from host.cinema4d.desktop_animation import exercise
                 elif args.command=='conversion-smoke':from host.cinema4d.desktop_conversion import exercise
+                elif args.command=='skin-smoke':from host.cinema4d.desktop_skin import exercise
                 else:from host.cinema4d.desktop_rigging import exercise
                 report=await exercise(call,document)
                 saved=await client.call_tool("invoke_capability",{"capability_id":rows["save_copy"]["id"],
@@ -388,7 +389,7 @@ def main():
     lifecycle=commands.add_parser("lifecycle-check")
     lifecycle.add_argument("--session",type=Path,required=True)
     lifecycle.add_argument("--timeout",type=int,default=60)
-    for name in ("serve","smoke","authoring-smoke","bell-smoke","modeling-smoke","animation-smoke","conversion-smoke","rigging-smoke","timeline-smoke"):
+    for name in ("serve","smoke","authoring-smoke","bell-smoke","modeling-smoke","animation-smoke","conversion-smoke","skin-smoke","rigging-smoke","timeline-smoke"):
         sub=commands.add_parser(name)
         sub.add_argument("--session",type=Path,required=True)
         sub.add_argument("--bundle",type=Path,required=True)
@@ -401,7 +402,7 @@ def main():
     elif args.command=="lifecycle-check":
         print(json.dumps({"stage":"waiting_for_session_close"}),flush=True)
         print(json.dumps(lifecycle_check(args.session,args.timeout)))
-    elif args.command in ("smoke","authoring-smoke","bell-smoke","modeling-smoke","animation-smoke","conversion-smoke","rigging-smoke","timeline-smoke"):print(json.dumps(asyncio.run(smoke(args))))
+    elif args.command in ("smoke","authoring-smoke","bell-smoke","modeling-smoke","animation-smoke","conversion-smoke","skin-smoke","rigging-smoke","timeline-smoke"):print(json.dumps(asyncio.run(smoke(args))))
     else:
         from mcp.server.fastmcp import FastMCP
         from host.cinema4d.scene_mcp import register

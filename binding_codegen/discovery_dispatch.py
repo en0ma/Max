@@ -36,6 +36,10 @@ def abi_arguments(kind,name):
     count=3 if kind.endswith("VectorValue") else 12 if kind.endswith("MatrixValue") else 1
     return [name] if count==1 else [f"{name}[{j}]" for j in range(count)]
 
+# Float32 readers project exactly representable binary64 values. Keep
+# mutation admission separate until paired Float32 readback is reviewed.
+READER_TYPES={**COMPOUND_TYPES,"Float32":"float","const Float32&":"float"}
+
 def describe(row):
     if row["family"] in ("factory","borrowed"):return None # resource ownership is not a copied-value reader
     src=row["source"]
@@ -47,11 +51,11 @@ def describe(row):
         d=schema(src);sig=d["native_signature"];args=src["args"];effect=d["effect"]
     else:raise ValueError("unknown binding family")
     if row["id"]!=key_for(sig) or row["signature"]!=sig:raise ValueError("candidate identity mismatch")
-    if effect!="read" or any(a not in COMPOUND_TYPES for a in args):
+    if effect!="read" or any(a not in READER_TYPES for a in args):
         return None
     wire,fields=TYPES[ret]
     if (wire,len(fields)) not in RESULT_TYPES:return None
-    return {"id":row["id"],"signature":sig,"receiver":cls,"arguments":[COMPOUND_TYPES[a] for a in args],
+    return {"id":row["id"],"signature":sig,"receiver":cls,"arguments":[READER_TYPES[a] for a in args],
             "result_type":wire,"components":len(fields),"symbol":"ob_batch_"+row["id"][3:]}
 
 def generate(rows):
