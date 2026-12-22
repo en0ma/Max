@@ -42,12 +42,17 @@ The previous Cinema 4D Python SDK execution path is retired. Current native impl
 | Current surface | Reviewed scope | Evidence limits |
 | --- | --- | --- |
 | Managed scene | 50 contracts | Historical 182-request licensed baseline |
-| External native copy | 198 catalog entries, including 37 conditional material-graph entries | Bounded authored weight/field/render-resource passes; most expanded scenarios still need licensed results |
-| Selected desktop | 92 canonical signatures, 60 modeling policies, PSR/IK and Skin authoring, discrete PSR/IK and Skin preview | Original 12-call licensed smoke; newer suites and manual viewport/Undo remain pending |
+| External native copy | 200 catalog entries, including 37 conditional material-graph entries | Bounded authored weight/field/render-resource passes; most expanded scenarios still need licensed results |
+| Selected desktop | 94 canonical signatures, 60 modeling policies, PSR/IK and Skin authoring, discrete PSR/IK and Skin preview | Original 12-call licensed smoke; newer suites and manual viewport/Undo remain pending |
 
 The desktop rig increment adds `Ojoint`, Constraint/IK tags, guarded settings and
 target actions with tag Undo. [Desktop Skin authoring](docs/desktop-live-testing.md#desktop-skin-authoring)
 includes binding, joint membership, staged weight maps and rest matrices.
+Set `normalize=true` on every page to proportionally normalize each weighted
+point. Indexed influence pages cross-check the dense maps in the desktop smoke
+test. The two added read signatures change the external catalog digest. Finish
+older external jobs with their original build and catalog, or start a fresh
+job from a verified authored copy.
 `skin-preview` samples evaluated deformation on a separate test scene. Frame
 preview accepts paused integral frames 0–240 for reviewed object/tag families,
 runs native passes and blocks authored edits/save until a fresh session. It
@@ -84,6 +89,11 @@ The target is **headless functional parity with user-accessible Cinema 4D featur
 A successful native save publishes an independently observed bounded state snapshot alongside the .c4d artifact and an immutable manifest bound to the SDK archive, native plugin hash, host version, catalog digest, logical scene namespace and consumed sequence. A trusted local operator may pass `--resume <checkpoint-directory>` to start a new native process, stage verified bytes in its private workspace and independently compare the loaded scene against the snapshot before admitting further calls. The transport nonce changes, but durable managed resource IDs and sequence remain continuous. This is managed-document resume only, not arbitrary external document import or licensed acceptance evidence.
 
 A local durable job controller, `python -m host.cinema4d.native_jobs`, runs bounded stages of canonical capability IDs using the same four-tool implementation and publishes one native checkpoint per stage. The plan is immutable, results can reference earlier call keys, and cursor advancement requires a verified checkpoint. A crash leaves an explicit uncertain marker; an operator can abandon that isolated attempt and resume from the previous checkpoint, never automatically replay a live mutation. This is external orchestration, not a second SDK execution engine or a new MCP tool. Use `--help` for create/status/advance/recover arguments.
+
+If the controller exits during publication, `recover` preserves partial stage
+files under `abandoned-*`. Only a published stage record with a verified
+checkpoint advances the cursor. The [interruption tests](tests/cinema4d/test_job_interruptions.py)
+exercise six process exits using synthetic scene bytes.
 
 The shared OB03 typed ABI now distinguishes Boolean, opaque resource references, bounded ASCII SDK identifiers/paths, contextual null and void results in addition to the numeric and compound value codecs. A generic C++ typed lease table and exact static factory binding enforce owner/document scope, non-recycled lease IDs, reviewed adoption and independent membership verification. These are shared infrastructure; adding a codec does not automatically admit arbitrary graph, solver or factory signatures.
 

@@ -44,6 +44,8 @@ int main(){
     assert(!edit_arguments(maps,request));
     request.count=2;request.arguments[0]=IndexBuffer{{1,2,3,0,0}};request.arguments[1]=RealBuffer{{0.,0.,0.,1.,0.,1.}};
     assert(edit_arguments(maps,request)&&changes_document(maps,request));
+    request.count=3;request.arguments[2]=true;assert(edit_arguments(maps,request));
+    request.arguments[2]=std::int32_t{1};assert(!edit_arguments(maps,request));
     request.receiver=1;
     request.count=3;request.arguments[0]=TextValue{"1000:19:0"};request.arguments[2]=std::int32_t{0};
     for(const Scalar& value:{Scalar{true},Scalar{std::int32_t{2}},Scalar{1.25},Scalar{VectorValue{1.,.5,0.}},Scalar{Utf8Value{"color"}}}){

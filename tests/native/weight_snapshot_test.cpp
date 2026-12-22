@@ -26,6 +26,25 @@ struct Node {
     const Node* GetNext()const{return next;}
 };
 int main(){
+    struct Sparse {
+        int count=2,first=3;
+        double weight=.25;
+        int GetWeightCount(int){return count;}
+        double GetWeight(int,int point){return point==3?.25:.75;}
+        void GetIndexWeight(int,int ordinal,int& point,double& w){
+            point=ordinal?1:first;w=ordinal?.75:weight;
+        }
+    } sparse;
+    std::vector<double> entries;
+    assert(sparse_weights(&sparse,0,4,2,0,2046,entries)&&entries==std::vector<double>({2,0,4,3,.25,1,.75}));
+    assert(sparse_weights(&sparse,0,4,2,1,2,entries)&&entries==std::vector<double>({2,1,4,1,.75}));
+    assert(sparse_weights(&sparse,0,4,2,2,2,entries)&&entries.size()==3);
+    assert(!sparse_weights(&sparse,0,4,2,3,1,entries)&&!sparse_weights(&sparse,0,4,2,0,2047,entries));
+    sparse.count=1;assert(!sparse_weights(&sparse,0,4,2,0,2,entries));
+    sparse.count=2;sparse.weight=.75;
+    for(int point:{3,1,4,-1}){
+        sparse.first=point;assert(!sparse_weights(&sparse,0,4,2,0,2,entries)&&entries.size()==3);
+    }
     WeightSnapshot w;
     Rig rig;
     int doc=0;
@@ -197,6 +216,28 @@ int main(){
     assert(stale.accept(7,stale_first,{.5+1e-12,.5,.5,.25,.25,.25})==WeightMapUpload::State::pending);
     assert(stale.accept(7,stale_second,{.5,.5,.5,.75,.75,.75})==WeightMapUpload::State::complete);
     assert(!stale.apply(prior_map)&&prior_map.weights==std::vector<float>(6,.5f));
+    WeightMapUpload ratios;
+    using State=WeightMapUpload::State;
+    const std::vector<double> row_a={.5,.5,.5,.25,0,1e-80},row_b={.5,.5,.5,.5,0,3e-80};
+    assert(ratios.accept(7,stale_first,row_a,true)==State::pending);
+    assert(ratios.accept(7,stale_second,row_b)==State::rejected&&!ratios.pending());
+    assert(ratios.accept(7,stale_first,row_a)==State::pending);
+    assert(ratios.accept(7,stale_second,row_b)==State::complete);
+    assert(!ratios.apply(prior_map)&&prior_map.weights==std::vector<float>(6,.5f));
+    ratios.reset();
+    assert(ratios.accept(7,stale_second,row_b,true)==State::pending);
+    assert(ratios.accept(7,{1,2,3,0,1},{.5,.5,0,1e-80},true)==State::pending);
+    assert(!ratios.apply(prior_map));
+    assert(ratios.accept(7,{1,2,3,0,0},{.5,.25},true)==State::complete);
+    prior_map.weights[5]=0;
+    assert(!ratios.apply(prior_map)&&prior_map.weights[0]==.5f);
+    prior_map.weights[5]=.5f;
+    assert(ratios.apply(prior_map));
+    assert(prior_map.weights==std::vector<float>({1.f/3,0,.25f,2.f/3,0,.75f}));
+    ratios.reset();
+    assert(ratios.accept(7,stale_first,{1.f/3,0,.25,.25,0,.25},true)==State::pending);
+    assert(ratios.accept(7,stale_second,{2.f/3,0,.75,.5,0,.75},true)==State::complete);
+    assert(!ratios.apply(prior_map));
     Colors colors;
     std::vector<double> matrices(12),rgb;
     std::size_t budget=3;

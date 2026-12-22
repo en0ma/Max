@@ -2,11 +2,31 @@
 #include <algorithm>
 #include <array>
 #include <vector>
+#include <unordered_set>
 #include <cmath>
 #include <utility>
 #include <cstdint>
 #include <limits>
 namespace omni::external {
+// Page by native influence ordinal. A point index need not equal its ordinal.
+template<class Tag>
+bool sparse_weights(Tag* tag,int joint,int points,int total,int offset,int count,std::vector<double>& out){
+    if(total<0||total>points||offset<0||offset>total||count<1||count>2046)return false;
+    const int size=(std::min)(count,total-offset);
+    std::vector<double> page{double(total),double(offset),double(points)};
+    std::unordered_set<std::int32_t> seen;
+    for(int i=0;i<size;++i){
+        std::int32_t point=-1;
+        auto weight=decltype(tag->GetWeight(joint,0))(-1);
+        tag->GetIndexWeight(joint,offset+i,point,weight);
+        if(point<0||point>=points||!seen.insert(point).second||!std::isfinite(weight)||
+           weight<0||weight>1||weight!=tag->GetWeight(joint,point))return false;
+        page.push_back(point);page.push_back(weight);
+    }
+    if(tag->GetWeightCount(joint)!=total)return false;
+    out.swap(page);return true;
+}
+
 struct WeightSnapshot {
     using MatrixValues=std::array<double,12>;
     using RestValues=std::array<double,49>;
@@ -235,7 +255,8 @@ private:
     int point_count=0;
     std::vector<unsigned> joint_ids;
     std::vector<double> before_values;
-    std::vector<float> after_values;
+    std::vector<double> after_values;
+    bool normalize=false;
     std::vector<unsigned char> received;
     std::size_t received_count=0;
     static bool finite_weight(double value){return std::isfinite(value)&&value>=0&&value<=1;}
@@ -251,8 +272,8 @@ public:
         if(points<=0||points>WeightSnapshot::map_page_limit)return false;
         return received_count+values/2<rows*static_cast<std::size_t>(points);
     }
-    void reset(){tag_id=0;point_count=0;joint_ids.clear();before_values.clear();after_values.clear();received.clear();received_count=0;}
-    State accept(std::uint32_t receiver,const std::vector<std::int32_t>& header,const std::vector<double>& values){
+    void reset(){normalize=false;tag_id=0;point_count=0;joint_ids.clear();before_values.clear();after_values.clear();received.clear();received_count=0;}
+    State accept(std::uint32_t receiver,const std::vector<std::int32_t>& header,const std::vector<double>& values,bool proportional=false){
         if(!receiver||header.size()<4||values.empty()||values.size()%2){reset();return State::rejected;}
         const auto rows=header.size()-3;
         const auto total=header[rows],joint=header[rows+1],offset=header[rows+2];
@@ -268,15 +289,15 @@ public:
             ids.push_back(static_cast<unsigned>(header[i]));
         }
         if(!pending()){
-            tag_id=receiver;point_count=total;joint_ids=std::move(ids);
+            normalize=proportional;tag_id=receiver;point_count=total;joint_ids=std::move(ids);
             const auto size=joint_ids.size()*static_cast<std::size_t>(point_count);
             before_values.assign(size,0.f);after_values.assign(size,0.f);received.assign(size,0);
-        }else if(tag_id!=receiver||point_count!=total||joint_ids!=ids){reset();return State::rejected;}
+        }else if(normalize!=proportional||tag_id!=receiver||point_count!=total||joint_ids!=ids){reset();return State::rejected;}
         std::vector<double> before(page);
-        std::vector<float> after(page);
+        std::vector<double> after(page);
         for(std::size_t i=0;i<page;++i){
             if(!finite_weight(values[i])||!finite_weight(values[page+i])){reset();return State::rejected;}
-            before[i]=values[i];after[i]=static_cast<float>(values[page+i]);
+            before[i]=values[i];after[i]=values[page+i];
         }
         const auto begin=static_cast<std::size_t>(joint)*point_count+offset;
         for(std::size_t i=0;i<page;++i)if(received[begin+i]){reset();return State::rejected;}
@@ -288,18 +309,21 @@ public:
     }
     bool apply(WeightSnapshot& snapshot)const{
         if(!complete()||snapshot.points!=point_count||snapshot.joints!=joint_ids||snapshot.weights.size()!=before_values.size())return false;
-        bool changed=false;
-        for(std::size_t i=0;i<snapshot.weights.size();++i){
-            if(snapshot.weights[i]!=before_values[i])return false;
-            changed=changed||snapshot.weights[i]!=after_values[i];
-        }
-        if(!changed)return false;
+        if(!std::equal(snapshot.weights.begin(),snapshot.weights.end(),before_values.begin()))return false;
+        // Normalize only complete columns, in double precision. Preserve
+        // unweighted points and the legacy Float32 sum check in strict mode.
+        std::vector<float> projected(after_values.size());
         for(int point=0;point<point_count;++point){
             double total=0;
-            for(std::size_t joint=0;joint<joint_ids.size();++joint)total+=after_values[joint*point_count+point];
-            if(total!=0&&std::abs(total-1.)>1e-6)return false;
+            for(std::size_t i=point;i<after_values.size();i+=point_count)
+                total+=normalize?after_values[i]:static_cast<float>(after_values[i]);
+            if(!normalize&&total!=0&&std::abs(total-1.)>1e-6)return false;
+            const double divisor=normalize&&total>0?total:1.;
+            for(std::size_t i=point;i<after_values.size();i+=point_count)
+                projected[i]=static_cast<float>(after_values[i]/divisor);
         }
-        snapshot.weights=after_values;return true;
+        if(snapshot.weights==projected)return false;
+        snapshot.weights.swap(projected);return true;
     }
 };
 }

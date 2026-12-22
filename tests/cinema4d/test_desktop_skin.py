@@ -76,6 +76,11 @@ class SkinFixture(Fixture):
             state[37] = -state[25]
             if self.fault == 'rest' and len(self.staged) == 2:state[48] += 1.
             return reply(14, state)
+        if method in ('joint_weight_count', 'joint_index_weight'):
+            pairs = [(i,w) for i,w in enumerate(self.maps[values[0]]) if w]
+            if method == 'joint_weight_count':return reply(1, [len(pairs)])
+            if self.fault == 'indexed':pairs.pop()
+            return reply(14, [len(pairs), 0, 6, *(v for pair in reversed(pairs) for v in pair)])
         if method == 'joint_weight_map':return reply(14, [6., 0., *self.maps[values[0]]])
         if method == 'joint_weight':return reply(2, [self.maps[values[0]][values[1]]])
         if method == 'set_joint_weight_maps':
@@ -83,7 +88,10 @@ class SkinFixture(Fixture):
             assert values[1][:6] == [0.]*6
             self.staged.append(values[1][6:])
             if len(self.staged) == 2:
-                self.maps = self.staged
+                assert values[2] is True
+                totals = [sum(column) for column in zip(*self.staged)]
+                assert totals == [0.] + [.5]*5
+                self.maps = [[w / (t or 1.) for w, t in zip(row, totals)] for row in self.staged]
                 self.leases.clear()
                 if self.fault == 'weight':self.maps[0][2] = .5
             return reply(5, [len(self.staged) == 2 or self.fault == 'early'])
@@ -92,7 +100,7 @@ class SkinFixture(Fixture):
 
 class DesktopSkinTests(unittest.TestCase):
     def test_authoring_and_failed_readback(self):
-        self.run_cases('skin-smoke', (None, 'early', 'weight', 'rest'))
+        self.run_cases('skin-smoke', (None, 'early', 'weight', 'rest', 'indexed'))
 
     def test_preview_and_corrupt_cache(self):
         self.run_cases('skin-preview', (None, 'control', 'topology', 'stale'))

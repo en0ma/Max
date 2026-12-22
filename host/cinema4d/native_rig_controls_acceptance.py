@@ -10,7 +10,8 @@ from host.cinema4d.native_skin_poses import close,point
 from host.cinema4d.acceptance_diagnostics import AcceptanceFailure
 
 DELETE_CASES=('target_delete','target_empty','target_duplicate')
-CASES=('constraint','multi_constraint','target_editing',*DELETE_CASES,'ik','fk','blend','ik3d','ik_branch','ik_deep_branch','ik_long')
+BLENDS={'blend_quarter':.25,'blend':.5,'blend_three_quarters':.75}
+CASES=('constraint','multi_constraint','target_editing',*DELETE_CASES,'ik','fk',*BLENDS,'ik3d','ik_branch','ik_deep_branch','ik_long')
 PSR_CASES=('constraint','multi_constraint','target_editing',*DELETE_CASES)
 MULTI_CASES=('multi_constraint','target_editing',*DELETE_CASES)
 SPATIAL_CASES=('ik3d','ik_branch','ik_deep_branch','ik_long')
@@ -242,11 +243,11 @@ def author(call,doc,name,case):
         for identifier,target in (('ID_CA_IK_TAG_TIP',tip),('ID_CA_IK_TAG_TARGET',goal),('ID_CA_IK_TAG_POLE',pole)):
             if identifier=='ID_CA_IK_TAG_POLE' and case in SPATIAL_CASES:continue
             link(call,owner,path(call,only_tag(call,owner),identifier),target)
-        scalar(call,owner,'ID_CA_IK_TAG_IKFK',dict(kind='real',value=0. if case=='fk' else .5 if case=='blend' else 1.))
+        scalar(call,owner,'ID_CA_IK_TAG_IKFK',dict(kind='real',value=0. if case=='fk' else BLENDS.get(case,1.)))
         animate(call,goal,'ID_BASEOBJECT_REL_POSITION','x',GOAL_X)
         animate(call,goal,'ID_BASEOBJECT_REL_POSITION','y',GOAL_Y)
         if case in SPATIAL_CASES:animate(call,goal,'ID_BASEOBJECT_REL_POSITION','z',GOAL_Z)
-        if case in ('fk','blend'):animate(call,owner,'ID_BASEOBJECT_REL_ROTATION','z',FK_ANGLES)
+        if case in ('fk',*BLENDS):animate(call,owner,'ID_BASEOBJECT_REL_ROTATION','z',FK_ANGLES)
 
 
 def observe(call,doc,name,case,*,before_delete=False):
@@ -332,7 +333,7 @@ def evaluate(call,doc,name,case,state):
                     # interior pose, in reach, distinct from both endpoints.
                     check(not close(tip[:3],fk,1e-3) and math.dist(tip[:3],[0.,0.,0.])<=2*math.sqrt(9000.)+1e-3,'rig_controls_blend')
                     blend=value(call,'parameter_get',only_tag(call,owner),path(call,only_tag(call,owner),'ID_CA_IK_TAG_IKFK'),0)
-                    check(blend==dict(kind='real',value=.5),'rig_controls_blend')
+                    check(blend==dict(kind='real',value=BLENDS[case]),'rig_controls_blend')
                 if frame:check(not close(tip[:3],expected,1e-3),'rig_controls_evaluation')
             branch_matrices=[]
             for suffix,parent,position in branch_spec(case):
@@ -346,7 +347,7 @@ def evaluate(call,doc,name,case,state):
     return samples
 
 
-def run_case(args,source,identity,case,*,start=None):
+def run_case(args,source,identity,case,*,start=None,blend_poses=None):
     from host.cinema4d.native_mcp import launch
     start=start or launch
     local=SimpleNamespace(**vars(args));local.input=Path(source);local.resume=None
@@ -373,18 +374,26 @@ def run_case(args,source,identity,case,*,start=None):
             actual=evaluate(call,doc,name,case,observed)
             check(samples is None or all(close(a,b,1e-6) for a,b in zip(actual,samples)),'rig_controls_reopen')
             samples=actual
+    if case in BLENDS and blend_poses is not None:
+        # Each sample ends in the tip and goal world matrices. Compare
+        # animated frames only, since both endpoints coincide at frame zero.
+        tips=[sample[-24:-21] for sample in samples[1:]]
+        for prior in blend_poses.values():
+            check(all(not close(a,b,1e-3) for a,b in zip(prior,tips)),'rig_controls_blend')
+        blend_poses[case]=tips
     return dict(evaluation_verified=True,fresh_process_reopen_verified=True,scene_sha256=artifact['sha256'],frames=[0,1,2],scope=case,
                 authored_processes=2 if case in DELETE_CASES else 1,evaluation_processes=2,
                 **({'deleted_index':1,'deletion_after_reopen':True,'targets_remaining':2} if case in DELETE_CASES else {}),
                 **({'chain_joints':1+len(chain_spec(case)),'side_joints':len(branch_spec(case))} if case not in PSR_CASES else {}),
-                **({'blend_check':'interior_pose_not_endpoint_and_reachable','blend':.5} if case=='blend' else {}))
+                **({'blend_check':'interior_pose_not_endpoint_and_reachable','blend':BLENDS[case]} if case in BLENDS else {}))
 
 
 def run_rig_controls(args,source,identity,*,start=None):
-    cases={}
+    cases={};blend_poses={}
     for case in CASES:
-        try:cases[case]=run_case(args,source,identity,case,start=start)
+        try:cases[case]=run_case(args,source,identity,case,start=start,blend_poses=blend_poses)
         except Exception as exc:
             exc.acceptance_case=case
             raise
-    return dict(evaluation_verified=True,fresh_process_reopen_verified=True,scene_sha256=cases['constraint']['scene_sha256'],cases=cases)
+    return dict(evaluation_verified=True,fresh_process_reopen_verified=True,scene_sha256=cases['constraint']['scene_sha256'],
+                distinct_blends_verified=set(blend_poses)==set(BLENDS),cases=cases)

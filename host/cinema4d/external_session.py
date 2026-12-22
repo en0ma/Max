@@ -168,12 +168,16 @@ ARG["joint_rest"]={"type":"array","minItems":49,"maxItems":49,"items":PARAMETER_
 RESULT["joint_rest"]=ARG["joint_rest"]
 ARG["joint_map_offset"]=INDEX
 ARG["joint_map_count"]={"type":"integer","minimum":1,"maximum":BULK_LIMIT-2}
+ARG["sparse_count"]={"type":"integer","minimum":1,"maximum":2046}
+RESULT["sparse_weights"]=curve_values.record(count=INDEX,offset=INDEX,points=INDEX,
+    entries={"type":"array","maxItems":2046,"items":curve_values.record(point=INDEX,weight=ARG["weight"])})
 RESULT["joint_map_page"]=curve_values.record(count=INDEX,offset=ARG["joint_map_offset"],
     weights={"type":"array","maxItems":BULK_LIMIT-2,"items":ARG["weight"]})
 map_array={"type":"array","minItems":1,"maxItems":2048,"items":ARG["weight"]}
 ARG["joint_maps"]=curve_values.record(joints={"type":"array","minItems":1,"maxItems":1024,"uniqueItems":True,"items":ARG["joint_ref"]},
     total_points={"type":"integer","minimum":1,"maximum":524288},joint_index={"type":"integer","minimum":0,"maximum":1023},
     offset=ARG["joint_map_offset"],before=map_array,after=map_array)
+ARG["joint_maps"]["properties"]["normalize"]={"type":"boolean","default":False}
 for name,width,limit in (("instance_colors",3,2046),("instance_matrices",12,2040)):
     ARG[name]={"type":"array","items":{"type":"number","minimum":0 if width==3 else -1e12,
                                      "maximum":1 if width==3 else 1e12},"maxItems":limit}
@@ -358,11 +362,12 @@ class ExternalSession:
             if row["method"]=="joint_rest_state":row["result_projection"]="49 scalars: bone global and inverse matrices, joint global and inverse matrices, bone length. Matrix order offset,v1,v2,v3."
             if row["method"]=="set_joint_rest_state":row["execution_constraint"]="Joint ordinal, exact joint object identity, observed 49 scalars and replacement. Both inverse pairs must compose to identity. Reacquire tag lease after writing."
             if row["method"]=="set_weight_geometry_matrix":row["execution_constraint"]="Pass the observed bind geometry matrix and an invertible replacement; all joint states and weights stay unchanged."
+            if row["method"]=="joint_index_weight":row["execution_constraint"]="Joint ordinal, stored influence offset and page size (1..2046). Entries carry mesh point indices in native order. An offset equal to the influence count returns an empty page."
             if row["method"]=="joint_weight_map":row["execution_constraint"]="Joint ordinal, zero-based point offset and page size (1..4094, reserving two wire values for count and offset). Pages maps through 524,288 points using the public native map reader, then verifies every returned value against the individual native weight."
             if row["method"]=="set_bind_pose":
                 row["execution_constraint"]="Native document is inferred from the attached weight tag. Pass false for SDK Undo. Requires exactly one weight tag on a static point object, scoped unanimated joints and a geometry bind matrix already matching the mesh global matrix. Binds the current joint pose; unavailable after evaluation."
                 row["verification_scope"]="Preserve points, joint identities, weights and geometry bind matrix; validate inverse rest/bone matrices, current joint object matrices and all other supported scene observations. Save/reload independently compares the authored bind state."
-            if row["method"]=="set_joint_weight_maps":row["execution_constraint"]="Stage non-overlapping pages of up to 2,048 points for every joint, using the same ordered joint identities and total point count. Every page supplies exact observed before and replacement after values. Nothing changes until the complete map is staged; then exact observed prior values and normalized authored per-point totals are checked. Full native map readback allows at most one UInt16 weight bin (1/65535) plus Float32 projection error per authored weight; joint identities and bind/rest state remain exact. Returns false while staging and true only after publication. Reacquire tag leases."
+            if row["method"]=="set_joint_weight_maps":row["execution_constraint"]="Stage non-overlapping pages of up to 2,048 points for every joint, using the same ordered joint identities and total point count. Every page supplies exact observed before and replacement after values. Keep normalize identical across pages. By default each point must sum to one or zero. With normalize=true the complete upload divides each positive column by its sum, leaving unweighted points at zero. All prior values must match before publication. Full native map readback allows at most one UInt16 weight bin (1/65535) plus Float32 projection error per authored weight; joint identities and bind/rest state remain exact. Returns false while staging and true only after publication. Reacquire tag leases."
             if row["method"]=="remove_joint":row["execution_constraint"]="Only an attached joint with zero weights can be removed."
             if row["method"]=="set_instance_matrix":row["execution_constraint"]="Multi-instance index, exact prior global matrix from instance_matrix_slice and replacement. The whole array is checked after writing."
             if row["method"]=="graph_asset_at":row["result_projection"]="asset ID at zero-based native callback index; null at end"
@@ -611,11 +616,13 @@ class ExternalSession:
                             valid=False;break
                         if l["linked"] is not None:self.receiver({"receiver":"element"},l["linked"])
             elif k in ("field_channel","field_blend"):valid=v in ARG[k]["enum"]
+            elif k=="sparse_count":valid=type(v) is int and 1<=v<=2046
             elif k=="joint_map_offset":valid=type(v) is int and 0<=v<=MAX_INDEX
             elif k=="joint_map_count":valid=type(v) is int and 1<=v<=BULK_LIMIT-2
             elif k=="joint_rest":valid=type(v) is list and len(v)==49 and all(type(x) in (int,float) and -1e12<=x<=1e12 for x in v)
             elif k=="joint_maps":
-                valid=(type(v) is dict and v.keys()=={"joints","total_points","joint_index","offset","before","after"} and
+                valid=(type(v) is dict and type(v.get("normalize",False)) is bool and
+                       v.keys()-{"normalize"}=={"joints","total_points","joint_index","offset","before","after"} and
                        type(v["joints"]) is list and 1<=len(v["joints"])<=1024 and
                        all(type(x) is str for x in v["joints"]) and len(set(v["joints"]))==len(v["joints"]) and
                        type(v.get("total_points")) is int and 1<=v["total_points"]<=524288 and
@@ -955,6 +962,7 @@ class ExternalSession:
             item=values[0]
             values=[IndexBufferArgument(tuple([*(self.receiver({"receiver":"object"},j) for j in item["joints"]),item["total_points"],item["joint_index"],item["offset"]])),
                     RealBufferArgument(tuple(map(float,item["before"]+item["after"])))]
+            if item.get("normalize"):values.append(True)
         if row["method"]=="set_joint_weight":values=[*values[:2],float(values[2]),float(values[3])]
         if row["method"] in ("set_instance_colors","set_instance_matrices"):
             if values[0]==values[1]:raise ValueError("unchanged instance array")
@@ -1085,6 +1093,25 @@ class ExternalSession:
             if len(result)!=1 or type(result[0]) is not RealBufferArgument or len(result[0].values)!=length or any(type(v) is not float or not lo<=v<=hi for v in result[0].values):
                 raise RuntimeError("invalid native rig receipt")
             value=list(result[0].values)
+        elif row["method"]=="joint_weight_count":
+            if len(result)!=1 or type(result[0]) is not int or not 0<=result[0]<=MAX_INDEX:
+                raise RuntimeError("invalid joint weight count")
+            value=result[0]
+        elif codec=="sparse_weights":
+            if len(result)!=1 or type(result[0]) is not RealBufferArgument:raise RuntimeError("sparse weight receipt")
+            raw=result[0].values
+            if len(raw)<3 or any(type(v) is not float or not math.isfinite(v) for v in raw):
+                raise RuntimeError("sparse weight values")
+            total,offset,points=raw[:3]
+            if (not all(v.is_integer() for v in raw[:3]) or not values[1]==offset<=total<=points<=MAX_INDEX
+                    or len(raw)!=3+2*min(values[2],int(total-offset))):
+                raise RuntimeError("sparse weight header")
+            seen=set();entries=[]
+            for point,weight in zip(raw[3::2],raw[4::2]):
+                if not point.is_integer() or not 0<=point<points or point in seen or not 0<=weight<=1:
+                    raise RuntimeError("sparse weight entry")
+                seen.add(point);entries.append(dict(point=int(point),weight=weight))
+            value=dict(count=int(total),offset=int(offset),points=int(points),entries=entries)
         elif codec=="joint_map_page":
             if len(result)!=1 or type(result[0]) is not RealBufferArgument:raise RuntimeError("joint map page receipt")
             raw=result[0].values

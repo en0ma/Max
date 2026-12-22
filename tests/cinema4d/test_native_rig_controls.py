@@ -145,7 +145,7 @@ class RigFixture(SkinFixture):
                     if self.fault=='long_stretch' and index==3:position[1]+=10.
                     if self.fault=='no_solver':position=[sum(v[j] for _,v in rig.chain_spec(self.case)[:index]) for j in range(3)]
                 elif name.endswith(' middle'):
-                    if self.case in ('ik',*rig.SPATIAL_CASES,'blend'):
+                    if self.case in ('ik',*rig.SPATIAL_CASES,*rig.BLENDS):
                         end=self.endpoint(frame)
                         y,z=end[1:];norm=math.hypot(y,z);height=math.sqrt(9000.-sum(v*v for v in end)/4.)
                         position=[end[0]/2,end[1]/2-height*z/norm,end[2]/2+height*y/norm]
@@ -153,7 +153,7 @@ class RigFixture(SkinFixture):
                         angle=rig.FK_ANGLES[frame];position=[30.*math.cos(angle)+90.*math.sin(angle),90.*math.cos(angle)-30.*math.sin(angle),0.]
                     if self.fault=='stretch':position[2]+=10.
                 elif name.endswith(' tip'):
-                    if self.case in ('ik',*rig.SPATIAL_CASES,'blend') and self.fault!='no_solver' or self.case=='fk' and self.fault=='ik_in_fk':
+                    if self.case in ('ik',*rig.SPATIAL_CASES,*rig.BLENDS) and self.fault!='no_solver' or self.case=='fk' and self.fault=='ik_in_fk':
                         position=self.endpoint(frame)
                     elif self.case=='fk':
                         angle=rig.FK_ANGLES[frame];position=[180.*math.sin(angle),180.*math.cos(angle),0.]
@@ -165,17 +165,18 @@ class RigFixture(SkinFixture):
 
     def endpoint(self,frame):
         end=[rig.GOAL_X[frame],rig.GOAL_Y[frame],rig.GOAL_Z[frame] if self.case in rig.SPATIAL_CASES else 0.]
-        if self.case=='blend':
+        if self.case in rig.BLENDS:
             angle=rig.FK_ANGLES[frame];fk=[180.*math.sin(angle),180.*math.cos(angle),0.]
             if self.fault=='blend_is_fk':return fk
             if self.fault=='blend_is_ik':return end
-            return [(a+b)/2 for a,b in zip(fk,end)]
+            ratio=.5 if self.fault=='stuck_blend' else rig.BLENDS[self.case]
+            return [a*(1-ratio)+b*ratio for a,b in zip(fk,end)]
         return end
 
 
 class RigControlTests(unittest.TestCase):
     identity=('sdk','host','binary')
-    def run_case(self,case,fault=None):
+    def run_case(self,case,fault=None,blend_poses=None):
         saved=None;sessions=[]
         @contextmanager
         def start(_):
@@ -187,8 +188,17 @@ class RigControlTests(unittest.TestCase):
             yield fixture,None,self.identity
             if fixture.saved is not None:saved=fixture.saved
         with patch.object(rig,'bind',lambda worker,*_:(worker.call,worker.doc)):
-            result=rig.run_case(SimpleNamespace(),Path('source.c4d'),self.identity,case,start=start)
+            result=rig.run_case(SimpleNamespace(),Path('source.c4d'),self.identity,case,start=start,blend_poses=blend_poses)
         return result,sessions
+
+    def test_distinct_blends_across_reopened_scenes(self):
+        poses={}
+        for case,ratio in rig.BLENDS.items():
+            result,_=self.run_case(case,blend_poses=poses)
+            self.assertEqual(result['blend'],ratio)
+            self.assertEqual(len(poses[case]),2)
+        with self.assertRaises(AcceptanceFailure):
+            self.run_case('blend_quarter','stuck_blend',{'blend':poses['blend']})
 
     def test_constraint_ik_fk_author_save_and_independent_reopen_evaluation(self):
         for case in rig.CASES:

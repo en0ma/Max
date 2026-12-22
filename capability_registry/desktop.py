@@ -10,7 +10,7 @@ DETACHED_COMMANDS=tuple(name for name,row in COMMANDS.items() if row["post"]=="d
 GEOMETRY_WRITES=frozenset({"mesh_point_write","mesh_uv_write","mesh_normal_write","mesh_weight_write",
     "mesh_project_uv","mesh_create_ngon","mesh_weld_points","spline_segment_write","spline_tangent_write"})
 
-WEIGHT_READS=frozenset({"joint_count","weight_joint","joint_weight","joint_rest_state","weight_geometry_matrix","joint_weight_map"})
+WEIGHT_READS=frozenset({"joint_count","joint_weight_count","joint_index_weight","weight_joint","joint_weight","joint_rest_state","weight_geometry_matrix","joint_weight_map"})
 WEIGHT_WRITES=frozenset({"add_joint","remove_joint","set_joint_weight","set_joint_rest_state","set_weight_geometry_matrix","set_bind_pose"})
 READS=WEIGHT_READS|frozenset({"deform_cache_points","first_object","first_material","down","up","next_object","next_material",
                 "get_type","get_name","get_pos","abs_pos","get_rot","get_scale","get_fps",

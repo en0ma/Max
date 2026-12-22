@@ -51,7 +51,8 @@ async def author(call, doc):
         pages.append(page['weights'])
     # The tag lease stays live until the final page commits the complete map.
     for i in range(2):
-        request = dict(joints=joints, total_points=6, joint_index=i, offset=0, before=pages[i], after=MAPS[i])
+        request = dict(joints=joints, total_points=6, joint_index=i, offset=0, before=pages[i],
+                       after=[w * .5 for w in MAPS[i]], normalize=True)
         check(await call('set_joint_weight_maps', tag, request) is (i == 1), 'desktop map publication')
     tag = await weight_tag(call, mesh)
     check(await call('up', skin) == mesh and await call('up', tip) == root and
@@ -62,7 +63,12 @@ async def author(call, doc):
               'desktop joint or rest state changed')
         page = await call('joint_weight_map', tag, i, 0, 6)
         check(page['count'] == 6 and page['offset'] == 0 and len(page['weights']) == 6, 'desktop map readback')
+        count = await call('joint_weight_count', tag, i)
+        indexed = await call('joint_index_weight', tag, i, 0, 6)
+        check(indexed['points'] == 6 and indexed['count'] == count, 'desktop influence count')
+        sparse = {entry['point']: entry['weight'] for entry in indexed['entries']}
         for point, observed in enumerate(page['weights']):
+            check(weight_matches(observed, sparse.get(point, 0.)), 'desktop indexed weight mismatch')
             check(weight_matches(MAPS[i][point], observed) and
                   weight_matches(observed, await call('joint_weight', tag, i, point)), 'desktop weight mismatch')
     check(await call('mesh_point_slice', mesh, 0, 6) == POINTS and await call('mesh_face_slice', mesh, 0, 2) == FACES,

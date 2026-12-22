@@ -1112,11 +1112,12 @@ public:
                 return state.collect(weights,doc,points,budget,[&](const BaseObject* joint){return scope.identity(joint);});
             };
             if(method==Method::set_joint_weight_maps){
-                if(r.count!=2||!valid_arg<native_call::IndexBuffer>(r.arguments[0])||!valid_arg<native_call::RealBuffer>(r.arguments[1])){
+                if((r.count!=2&&(r.count!=3||!valid_arg<bool>(r.arguments[2])))||
+                   !valid_arg<native_call::IndexBuffer>(r.arguments[0])||!valid_arg<native_call::RealBuffer>(r.arguments[1])){
                     weight_upload.reset();return Status::invalid_arguments;
                 }
                 const auto state=weight_upload.accept(r.receiver,std::get<native_call::IndexBuffer>(r.arguments[0]).values,
-                    std::get<native_call::RealBuffer>(r.arguments[1]).values);
+                    std::get<native_call::RealBuffer>(r.arguments[1]).values,r.count==3&&std::get<bool>(r.arguments[2]));
                 if(state==WeightMapUpload::State::rejected)return Status::invalid_arguments;
                 if(state==WeightMapUpload::State::pending){out=false;return Status::ok;}
             }
@@ -1161,7 +1162,8 @@ public:
             }else if(expected!=actual)return failed("weight_preserved_state");
             weight_upload.reset();tags.invalidate();ready=true;return Status::ok;
         }
-        if(method==Method::joint_count||method==Method::weight_joint||method==Method::joint_weight||
+        if(method==Method::joint_weight_count||method==Method::joint_index_weight||
+           method==Method::joint_count||method==Method::weight_joint||method==Method::joint_weight||
            method==Method::set_joint_weight||method==Method::add_joint||method==Method::remove_joint){
             if(structure.pending()||tags.pending())return Status::invalid_arguments;
             auto* tag=tags.attached(scope,r.receiver);
@@ -1178,6 +1180,21 @@ public:
             if(!r.count||(!link&&!valid_arg<Int32>(r.arguments[0])))return Status::invalid_arguments;
             const auto index=link?0:std::get<Int32>(r.arguments[0]);
             if(!link&&(index<0||index>=joints))return Status::invalid_arguments;
+            if(method==Method::joint_weight_count||method==Method::joint_index_weight){
+                if(!scope.identity(weights->GetJoint(index,doc)))return Status::invalid_receiver;
+                const auto total=weights->GetWeightCount(index);
+                if(total<0||total>points)return Status::failed;
+                if(method==Method::joint_weight_count){
+                    if(r.count!=1)return Status::invalid_arguments;
+                    out=std::array<Int32,1>{total};return Status::ok;
+                }
+                if(r.count!=3||!valid_arg<Int32>(r.arguments[1])||!valid_arg<Int32>(r.arguments[2]))return Status::invalid_arguments;
+                const auto offset=std::get<Int32>(r.arguments[1]),count=std::get<Int32>(r.arguments[2]);
+                if(offset<0||offset>total||count<1||count>2046)return Status::invalid_arguments;
+                std::vector<double> page;
+                if(!sparse_weights(weights,index,points,total,offset,count,page))return Status::failed;
+                out=native_call::RealBuffer{std::move(page)};return Status::ok;
+            }
             if(method==Method::weight_joint)return r.count==1?resource(scope,weights->GetJoint(index,doc),out):Status::invalid_arguments;
             if(!link&&(r.count<2||!valid_arg<Int32>(r.arguments[1])))return Status::invalid_arguments;
             const auto point=link?0:std::get<Int32>(r.arguments[1]);

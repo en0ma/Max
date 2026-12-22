@@ -513,13 +513,20 @@ empty document stopped at frame zero. Run the following in PowerShell.
 ```
 
 The client builds a two-quad mesh, two joints and a Skin child, inserts a weight
-tag, binds the current pose and stages two maps. It verifies the joint links,
+tag, binds the current pose and stages two half-strength maps with
+`normalize=true`. It compares indexed influences with dense map pages and
+individual point reads. It verifies the joint links,
 rest and geometry matrices, all 12 weights and the original mesh before the
 terminal clone-save/load. One point remains unweighted and two share influences.
 The selected document remains open. The receipt covers authored state only.
 
 Each staged map page needs the same live tag lease, ordered joint IDs and point
-count. Supply all pages consecutively. A false result means staging continues.
+count. Supply all pages consecutively with the same normalization policy.
+By default the supplied weights at each point must total zero or one. With
+`normalize=true`, each nonzero point total becomes the divisor for that
+point across all joints. Zero totals stay zero. Input weights remain in [0,1].
+The bridge projects the completed map to Float32 before calling SetWeightMap.
+A false result means staging continues.
 Only the final page publishes the complete normalized map under tag CHANGE
 Undo. Reacquire the tag after publication. A rejected upload may require a
 fresh session. The watcher compares bounded joint, rest, bind and weight data.

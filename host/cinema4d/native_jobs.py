@@ -144,15 +144,30 @@ class NativeJob:
         return encoded({"index":index,"prior":prior,"plan_sha256":self.manifest["plan_sha256"],
                         "source_sha256":self.manifest.get("source_sha256")})
 
-    def uncertain(self,index,prior):
-        if index>=len(self.plan):return False
-        path=self.pending_path(index)
-        if path.is_symlink():raise ValueError("invalid pending stage")
-        if not path.exists():return False
+    def interrupted_files(self,index,prior):
+        if index>=len(self.plan):return []
+        pending=self.pending_path(index)
+        marker=pending.with_suffix(".pending.tmp")
+        result=self.record_path(index).with_suffix(".json.tmp")
+        for path in (pending,marker,result):
+            if path.is_symlink() or (path.exists() and (
+                    not path.is_file() or path.stat().st_nlink!=1 or path.stat().st_size>MAX_JSON)):
+                raise ValueError("invalid pending stage")
         expected=self.pending_record(index,prior)
-        if not path.is_file() or path.stat().st_size!=len(expected) or path.read_bytes()!=expected:
-            raise ValueError("pending stage scope changed")
-        return True
+        if marker.exists():
+            # Execution starts only after the marker is atomically published.
+            if pending.exists() or result.exists() or not expected.startswith(marker.read_bytes()):
+                raise ValueError("invalid interrupted marker")
+            return [marker]
+        if not pending.exists():
+            if result.exists():raise ValueError("unscoped interrupted result")
+            return []
+        if pending.read_bytes()!=expected:raise ValueError("pending stage scope changed")
+        # A temporary result is never authoritative, even if it parses.
+        return [result,pending] if result.exists() else [pending]
+
+    def uncertain(self,index,prior):
+        return bool(self.interrupted_files(index,prior))
 
     def status(self):
         prior=None;results={};cursor=0;previous=None
@@ -161,8 +176,13 @@ class NativeJob:
             raise ValueError("external job source changed")
         for i,stage in enumerate(self.plan):
             path=self.record_path(i)
+            if path.is_symlink():raise ValueError("invalid native job record")
             if not path.exists():
-                if any(self.record_path(j).exists() for j in range(i+1,len(self.plan))):raise ValueError("native job record gap")
+                for j in range(i+1,len(self.plan)):
+                    for future in (self.record_path(j),self.pending_path(j)):
+                        temporary=future.with_suffix(future.suffix+".tmp")
+                        if future.exists() or future.is_symlink() or temporary.exists() or temporary.is_symlink():
+                            raise ValueError("native job record gap")
                 break
             data=read(path)
             if (set(data)!={"index","prior","checkpoint","checkpoint_sha256","results","identity","plan_sha256"} or
@@ -248,7 +268,12 @@ class NativeJob:
         with self.exclusive():
             status=self.status()
             if type(expected_cursor) is not int or expected_cursor!=status["cursor"] or not status["uncertain"]:raise ValueError("no uncertain native job stage")
-            self.pending_path(expected_cursor).rename(self.root/("abandoned-"+str(expected_cursor)+"-"+secrets.token_hex(8)+".json"))
+            prefix="abandoned-"+str(expected_cursor)+"-"+secrets.token_hex(8)
+            # Move the result first. A second interruption leaves the marker
+            # in place, so another advance still requires explicit recovery.
+            for path in self.interrupted_files(expected_cursor,status["checkpoint"]):
+                suffix=".json" if path.suffix==".pending" else "".join(path.suffixes)
+                path.rename(self.root/(prefix+suffix))
 
 class LocalTools:
     def __init__(self):self.functions={}

@@ -40,7 +40,8 @@ inline bool edit_arguments(const Policy& policy,const typed_wire::Request& reque
     }
     const bool rig_receiver=request.receiver>0x20000000u&&request.receiver<0x30000000u;
     if(policy.action==Action::weight_change)return rig_receiver;
-    if(policy.action==Action::weight_maps)return rig_receiver&&request.count==2&&
+    if(policy.action==Action::weight_maps)return rig_receiver&&
+        (request.count==2||(request.count==3&&valid_arg<bool>(request.arguments[2])))&&
         valid_arg<IndexBuffer>(request.arguments[0])&&valid_arg<RealBuffer>(request.arguments[1]);
     if(policy.action==Action::timeline)
         return request.receiver==0x7fffffffu&&request.count==1&&valid_arg<double>(request.arguments[0]);

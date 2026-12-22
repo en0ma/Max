@@ -127,9 +127,9 @@ Alternatively, append `--skin-acceptance` to the existing Python
 three existing optional flags. The result is `skin-acceptance.json` in the
 managed run directory. These Commandline checks do not change the opened UI.
 
-Add `-IncludeRigControls` (or Python `--rig-controls-acceptance`) for thirteen
+Add `-IncludeRigControls` (or Python `--rig-controls-acceptance`) for fifteen
 cases: single-target PSR, two-target PSR, grouped target editing, reopened-target
-deletion with distinct, empty and duplicate links, 2D IK, pure FK, 50% IK/FK blending, 3D IK, a nested side branch, a
+deletion with distinct, empty and duplicate links, 2D IK, pure FK, 25%, 50% and 75% IK/FK blending, 3D IK, a nested side branch, a
 four-deep side tree with an intermediate-joint branch, and a six-joint chain. The pure FK
 control must follow authored root rotations instead of the animated IK goal.
 Target discovery uses the live description,
@@ -149,18 +149,19 @@ contain nested case proofs and digests. Failures include a fixed
 suite has offline checks only; licensed PSR/IK/FK execution remains pending.
 
 The expanded rig suite also appends one target using the public PSR Add button
-and checks the mean of two fresh equal-default-weight targets. It tests a 50%
-IK/FK pose distinct from both endpoints, 3D goals with nonzero Z motion and a
+and checks the mean of two fresh equal-default-weight targets. It tests three
+IK/FK poses distinct from both endpoints, 3D goals with nonzero Z motion and a
 3D chain with a joint side branch. Its joints must preserve local transforms
-and follow only their parents' world transforms. The blend check covers interior
-pose/reach/length/readback/repeatability, not an invented linear mixing formula.
+and follow only their parents' world transforms. The blend check compares tip positions pairwise on frames 1 and 2 and checks
+reach, length, control values and repeatability. It leaves the exact solver
+interpolation formula unspecified.
 
-Rig controls now use thirteen authored cases and two independent evaluation
+Rig controls now use fifteen authored cases and two independent evaluation
 reopens per case. Each of the three deletion cases adds one authored reopen/save, for a total of
-**42 processes**, in addition to the three Skin cases' nine
+**48 processes**, in addition to the three Skin cases' nine
 processes when both switches are selected. Download a newly compiled matching
 artifact for these additions. Case failures identify `multi_constraint`,
-`blend`, `ik3d`, `ik_branch`, `target_editing`, `target_delete`, `target_empty`, `target_duplicate`, `ik_deep_branch`
+`blend_quarter`, `blend`, `blend_three_quarters`, `ik3d`, `ik_branch`, `target_editing`, `target_delete`, `target_empty`, `target_duplicate`, `ik_deep_branch`
 or `ik_long` as appropriate. The target-editing
 case appends and removes one temporary empty target, authors 25/75 weights,
 swaps complete target rows and verifies the weighted native result on reopen.

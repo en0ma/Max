@@ -359,6 +359,21 @@ class NativeExtensions(unittest.TestCase):
         self.reply=[]
         self.assertIsNone(self.invoke("set_weight_geometry_matrix",tag,matrix,target))
         self.assertEqual(self.last,[RealBufferArgument(tuple(matrix+target))])
+        self.reply=[2]
+        self.assertEqual(self.invoke("joint_weight_count",tag,0),2)
+        self.reply=[-1]
+        with self.assertRaises(RuntimeError):self.invoke("joint_weight_count",tag,0)
+        self.reply=[RealBufferArgument((3.,2.,6.,4.,.5))]
+        self.assertEqual(self.invoke("joint_index_weight",tag,0,2,2046),
+                         dict(count=3,offset=2,points=6,entries=[dict(point=4,weight=.5)]))
+        self.reply=[RealBufferArgument((0.,0.,6.))]
+        self.assertEqual(self.invoke("joint_index_weight",tag,0,0,2)["entries"],[])
+        for size in (True,0,2047):
+            with self.assertRaises(ValueError):self.invoke("joint_index_weight",tag,0,0,size)
+        for raw in ((2.,0.,3.,1.,.5,1.,.5),(1.,0.,3.,3.,.5),(1.,0.,3.,.5,.5),
+                    (1.,0.,3.,1.,float("nan")),(1.,0.,3.,1.,1.1),(1.,0.,3.),(1.,1.,3.),(1.,0.,0.)):
+            self.reply=[RealBufferArgument(raw)]
+            with self.assertRaises(RuntimeError):self.invoke("joint_index_weight",tag,0,0,2)
         self.reply=[RealBufferArgument((5.,2.,.5,0.))]
         self.assertEqual(self.invoke("joint_weight_map",tag,0,2,2),{"count":5,"offset":2,"weights":[.5,0.]})
         self.assertEqual(self.last,[0,2,2])
@@ -374,6 +389,12 @@ class NativeExtensions(unittest.TestCase):
         maps=dict(joints=[joint,self.namespace+":e3"],total_points=2,joint_index=0,offset=0,before=[.5,0],after=[.25,0])
         self.assertTrue(self.invoke("set_joint_weight_maps",tag,maps))
         self.assertEqual(self.last,[IndexBufferArgument((2,3,2,0,0)),RealBufferArgument((.5,0.,.25,0.))])
+        for flag in (True,False):
+            self.assertTrue(self.invoke("set_joint_weight_maps",tag,dict(maps,normalize=flag)))
+            self.assertEqual(len(self.last),3 if flag else 2)
+            if flag:self.assertIs(self.last[-1],True)
+        for flag in (1,None,"true"):
+            with self.assertRaises(ValueError):self.invoke("set_joint_weight_maps",tag,dict(maps,normalize=flag))
         page=dict(joints=[joint,self.namespace+":e3"],total_points=4096,joint_index=1,offset=2048,before=[0.]*2048,after=[0.]*2048)
         self.assertTrue(self.invoke("set_joint_weight_maps",tag,page))
         self.assertEqual(self.last,[IndexBufferArgument((2,3,4096,1,2048)),RealBufferArgument((0.,)*4096)])

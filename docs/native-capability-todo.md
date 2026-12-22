@@ -12,9 +12,9 @@ The latest history audit covered all 328 commits from `6d900cf` through `c066ca1
 
 | Surface | Implemented scope | Evidence still needed |
 | --- | --- | --- |
-| Native external owner | 198 canonical routes; 60 modeling policies with 68 reference cases | Licensed comparisons for the full modeling inventory, additional types and larger scenes |
-| Desktop owner | 92 canonical routes; 60 modeling policies, joint/PSR/IK and Skin authoring and bounded discrete timeline preview | Licensed rigging/timeline plus prior desktop scenarios; Skin deformation preview, continuous playback, native Undo/Redo and session revocation |
-| Rigging | Native bind/maps; Skin pose scenarios; guarded PSR append/owned removal and indexed target deletion including empty and repeated links, grouped weights and logical row permutation; 2D/3D IK with bounded joint side trees; thirteen rig-control scenarios; Skin scaling selectors | Licensed advanced scenarios, opaque row data, broader rig references, exact blend-ratio and numerical length/volume compensation proofs |
+| Native external owner | 200 canonical routes; 60 modeling policies with 68 reference cases | Licensed comparisons for the full modeling inventory, additional types and larger scenes |
+| Desktop owner | 94 canonical routes; 60 modeling policies, joint/PSR/IK and Skin authoring and bounded discrete timeline preview | Licensed rigging/timeline plus prior desktop scenarios; Skin deformation preview, continuous playback, native Undo/Redo and session revocation |
+| Rigging | Native bind/maps; Skin pose scenarios; guarded PSR append/owned removal and indexed target deletion including empty and repeated links, grouped weights and logical row permutation; 2D/3D IK with bounded joint side trees; fifteen rig-control scenarios; Skin scaling selectors | Licensed advanced scenarios, opaque row data, broader rig references, exact blend-ratio and numerical length/volume compensation proofs |
 
 Counts describe implementation, not production admission or complete creative parity.
 The earlier 36/54-signature desktop milestones below remain historical subsets.
@@ -195,11 +195,15 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 - [x] Extend PSR grouped reorder and indexed deletion to named Int32 and Vector fields with ordered path and value priors. See `tests/native/rig_groups_test.cpp` and `tests/cinema4d/test_constraint_target_delete.py`. Opaque custom data stays excluded.
 - [x] Generate exact Float32 and copied const-reference argument adapters for readers. Separate deferred SDK compile candidates in the coverage report. See `tests/binding_codegen/test_native_batch.py`, `tests/cinema4d/test_float32_reader.py` and `tests/binding_codegen/test_coverage.py`.
 
+- [x] Recover interrupted marker and stage record publication. Six [controller process exits](../tests/cinema4d/test_job_interruptions.py) check preservation of the prior checkpoint, explicit recovery and the committed cursor. Scene bytes are synthetic.
+- [x] Normalize complete staged maps proportionally on explicit request, retaining zero columns and strict prior checks. Cross-check indexed influence pages against point reads and desktop dense maps. See [native maps](../tests/native/weight_snapshot_test.cpp), [page receipts](../tests/cinema4d/test_native_extensions.py) and [desktop checks](../tests/cinema4d/test_desktop_skin.py).
+- [x] Compare distinct reachable 25%, 50% and 75% IK/FK poses across two animated frames after independent reopens. [Rig tests](../tests/cinema4d/test_native_rig_controls.py) include a stuck midpoint. Exact solver interpolation and licensed evaluation remain open.
+
 ## Next implementation batches
 
 1. Run the desktop Skin and rigging/timeline scenarios and prior scenarios to close the visible preview/Undo/revocation evidence gap. The previous bell build compiled successfully, but its licensed bell run has not been reported.
 2. Validate desktop conversions on the licensed installation, including entire result-subtree Undo/Redo and cleanup of uninserted results. Their source-preserving implementation is complete; this live check remains open.
-3. Run `--skin-acceptance --rig-controls-acceptance` with a matching new artifact. Collect licensed results for the thirteen rig-control cases and three Skin cases. Next review opaque row contracts and broader rig references, then add exact blend-ratio and numerical Skin length/volume compensation evidence.
+3. Run `--skin-acceptance --rig-controls-acceptance` with a matching new artifact. Collect licensed results for the fifteen rig-control cases and three Skin cases. Next review opaque row contracts and broader rig references, then add exact blend-ratio and numerical Skin length/volume compensation evidence.
 4. Extend remaining command contracts and attribute remaps, animation payload/budget coverage, asset resolution and rendered-output verification as listed below.
 
 ## Remaining native contracts
@@ -210,9 +214,9 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 4. [ ] **Camera and lighting**. Extend renderer-specific custom codecs as public contracts become available.
 5. [ ] **Modeling**. Verify the [remaining command families](public-sdk-parity.md#modeling-command-review) and topology-changing attribute remaps. Spline patches preserve array sizes.
 6. [ ] **Materials and nodes**. Resolve additional graph resource values and asset repositories beyond typed identifier defaults. Verify rollback and persistence for additional graph families.
-7. [ ] **Procedural scenes and rigging**. Handle further field-layer types, opaque target-group payloads, licensed PSR/IK/blend/branch evaluation, richer blend and chain reference cases, numerical scale-compensation verification and further bind/rest modes, larger aggregate maps, reviewed automatic normalization and topology remapping.
+7. [ ] **Procedural scenes and rigging**. Handle further field-layer types, opaque target-group payloads, licensed PSR/IK/blend/branch evaluation, richer blend and chain reference cases, numerical scale-compensation verification and further bind/rest modes, larger aggregate maps and topology remapping.
 8. [ ] **Simulation**. Extend public cache and time evaluation contracts beyond hierarchy/geometry inspection and the existing rigid-body path. Keep authored state separate from evaluated snapshots.
 9. [ ] **Rendering and delivery**. Extend output edits to groups beyond reflection/specular folders and to existing passes with ownership and dependency checks. Resolve asset references to scoped document resources and verify rendered output paths.
-10. [ ] **Persistence**. Extend reopen checks to newly supported custom types and verify interrupted native saves across processes.
+10. [ ] **Persistence**. Extend reopen checks to newly supported custom types and verify interruption during a licensed Cinema 4D save across processes.
 
 For each change, update the relevant row with its exact scope and test path. Split partially finished rows. Report missing public contracts separately. The SDK coverage summary measures evidence and outstanding work, never a percentage of creative parity.

@@ -63,6 +63,8 @@ inline constexpr Policy policies[]={
     {"ob:c6b48e7bb6b10b5298d752267aa8bf7f",Action::weight_change},
     {"ob:0268487793e4b604d6a4d0b8035c0b28",Action::read},
     {"ob:e87201e35f58fd11c37db09a0645ffb5",Action::weight_maps},
+    {"ob:371d20779f24f0b40d30698d9c049ab3",Action::read},
+    {"ob:6c6ec0842c9cb923d70717b519394ea4",Action::read},
     {"ob:caceca0de9705897d6ecfcf5cbf9a092",Action::read},
     {"ob:982910547480f5b4cba5d98f9378b580",Action::read},
     {"ob:b67fec4863957b430309228a6ec74030",Action::read},
