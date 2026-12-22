@@ -46,6 +46,10 @@ class SkinFixture(Fixture):
             return reply(8, [])
         if method == 'deform_cache_points':
             mesh = self.objects[receiver]['mesh']
+            if values == [0, 1, 3]:
+                matrix = self.identity[:]
+                if self.fault == 'placement':matrix[0] = 5.
+                return reply(14, [self.frame,30,1,0,-1,0,5100,6,2,*matrix])
             if len(values) == 3:
                 faces = mesh['faces'][:]
                 if self.fault == 'topology':faces[0] = 2
@@ -103,7 +107,7 @@ class DesktopSkinTests(unittest.TestCase):
         self.run_cases('skin-smoke', (None, 'early', 'weight', 'rest', 'indexed'))
 
     def test_preview_and_corrupt_cache(self):
-        self.run_cases('skin-preview', (None, 'control', 'topology', 'stale'))
+        self.run_cases('skin-preview', (None, 'control', 'topology', 'stale', 'placement'))
 
     def run_cases(self, command, faults):
         import mcp

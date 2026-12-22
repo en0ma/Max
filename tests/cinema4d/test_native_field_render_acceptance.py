@@ -90,11 +90,23 @@ class RenderFixture:
             self.counter += 1
             result = 'pass' + str(self.counter)
             kinds = dict(VPBUFFER_REFLECTION_FOLDER=10, VPBUFFER_REFLECTION_LAYER=11,
-                         VPBUFFER_SPECULAR_FOLDER=12, VPBUFFER_SPECULAR_LAYER=13)
+                         VPBUFFER_SPECULAR_FOLDER=12, VPBUFFER_SPECULAR_LAYER=13,
+                         VPBUFFER_BLEND=14, VPBUFFER_MAT_UV=15, VPBUFFER_MAT_NORMAL=16,
+                         VPBUFFER_MOTIONVECTOR=17)
             self.nodes[result] = dict(kind=kinds[args[0]], children=[])
+            if args[0] == 'VPBUFFER_BLEND':
+                self.nodes[result]['channels'] = [True, False]
             (self.roots if receiver == 'root' else self.nodes[receiver]['children']).append(result)
             if self.corrupt:
                 self.nodes['existing']['kind'] = 99
+        elif method in ('blend_channel', 'set_blend_channel'):
+            index = ('MULTIPASSOBJECT_DIFFUSE', 'MULTIPASSOBJECT_SHADOW').index(args[0])
+            channels = self.nodes[receiver]['channels']
+            if method == 'blend_channel':
+                result = channels[index]
+            else:
+                assert list(args[1:3]) == channels
+                channels[index] = args[3]
         elif method == 'free_multipass':
             for peers in [self.roots, *(n['children'] for n in self.nodes.values())]:
                 if receiver in peers:
@@ -149,21 +161,58 @@ class FieldRenderAcceptanceTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'cycle'):
             scenario.render_tree(fixture, 'doc')
 
-    def test_each_scenario_uses_fresh_process_and_saved_source(self):
+    def test_field_reopen_uses_saved_source(self):
         identity = ('sdk', 'host', 'binary')
-        for kind in ('fields', 'render'):
+        expected = {'count': 0, 'offset': 0, 'flags': 1, 'layers': []}
+        sources = []
+        @contextmanager
+        def start(args):
+            sources.append(args.input)
+            yield object(), {}, identity
+        def call(*args):
+            return dict(value=True, artifact=dict(path='saved.c4d', sha256='digest'))
+        with patch.object(scenario, 'bind', return_value=(call, 'doc')), patch.object(
+                scenario, 'exercise_fields', return_value=expected), patch.object(
+                scenario, 'find_named', return_value='owner'), patch.object(
+                scenario, 'field_path', return_value='path'), patch.object(
+                scenario, 'fields', side_effect=[expected, {'changed': True}]):
+            result = scenario.run_scenario(SimpleNamespace(), 'source.c4d', identity, 'fields', start=start)
+            self.assertEqual(sources, [Path('source.c4d'), Path('saved.c4d')])
+            self.assertTrue(result['fresh_process_reopen_verified'])
+            with self.assertRaisesRegex(RuntimeError, 'persistence differs'):
+                scenario.run_scenario(SimpleNamespace(), 'source.c4d', identity, 'fields', start=start)
+
+    def test_blend_edit_after_reopen_and_final_persistence(self):
+        identity = ('sdk', 'host', 'binary')
+        for fault in (None, 'tree', 'channel', 'ignored', 'final_tree', 'final_channel'):
+            saved = {Path('source.c4d'): RenderFixture()}
             sources = []
             @contextmanager
             def start(args):
                 sources.append(args.input)
-                yield object(), {}, identity
-            def call(*args):
-                return dict(value=True, artifact=dict(path='saved.c4d', sha256='digest'))
-            expected = {'count': 0, 'offset': 0, 'flags': 1, 'layers': []} if kind == 'fields' else []
-            with patch.object(scenario, 'bind', return_value=(call, 'doc')), patch.object(scenario, 'exercise_fields', return_value=expected), patch.object(scenario, 'exercise_render', return_value=expected), patch.object(scenario, 'find_named', return_value='owner'), patch.object(scenario, 'field_path', return_value='path'), patch.object(scenario, 'fields', return_value=expected), patch.object(scenario, 'render_tree', return_value=expected):
-                result = scenario.run_scenario(SimpleNamespace(), 'source.c4d', identity, kind, start=start)
-            self.assertEqual(sources, [Path('source.c4d'), Path('saved.c4d')])
-            self.assertTrue(result['fresh_process_reopen_verified'])
-            with patch.object(scenario, 'bind', return_value=(call, 'doc')), patch.object(scenario, 'exercise_fields', return_value=expected), patch.object(scenario, 'exercise_render', return_value=expected), patch.object(scenario, 'find_named', return_value='owner'), patch.object(scenario, 'field_path', return_value='path'), patch.object(scenario, 'fields', return_value={'changed': True}), patch.object(scenario, 'render_tree', return_value=[{'changed': True}]):
-                with self.assertRaisesRegex(RuntimeError, 'persistence differs'):
-                    scenario.run_scenario(SimpleNamespace(), 'source.c4d', identity, kind, start=start)
+                fixture = deepcopy(saved[args.input])
+                step = len(sources)
+                if (step == 2 and fault == 'tree') or (step == 3 and fault == 'final_tree'):
+                    fixture.nodes['existing']['kind'] += 1
+                if (step == 2 and fault == 'channel') or (step == 3 and fault == 'final_channel'):
+                    fixture.nodes[fixture.roots[-1]]['channels'] = [True, True]
+                def call(method, receiver, *values):
+                    if method == 'save_copy':
+                        path = str(step) + '.c4d'
+                        saved[Path(path)] = deepcopy(fixture)
+                        return dict(value=True, artifact=dict(path=path, sha256=str(step)))
+                    if method == 'set_blend_channel':
+                        self.assertEqual(step, 2)
+                        if fault == 'ignored':
+                            return dict(value=None)
+                    return fixture(method, receiver, *values)
+                yield call, {}, identity
+            with self.subTest(fault=fault), patch.object(scenario, 'bind', lambda worker,*_: (worker,'doc')):
+                if fault:
+                    with self.assertRaises(scenario.AcceptanceFailure):
+                        scenario.run_scenario(SimpleNamespace(), 'source.c4d', identity, 'render', start=start)
+                else:
+                    result = scenario.run_scenario(SimpleNamespace(), 'source.c4d', identity, 'render', start=start)
+                    self.assertTrue(result['existing_blend_verified'])
+                    self.assertEqual(result['scene_sha256'], '2')
+                    self.assertEqual(sources, list(map(Path, ('source.c4d', '1.c4d', '2.c4d'))))

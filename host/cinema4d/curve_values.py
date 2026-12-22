@@ -309,6 +309,26 @@ def face_page(result,offset,size):
         raise RuntimeError("cache polygon bounds")
     return dict(frame=frame,fps=fps,count=total,offset=start,point_count=points,faces=list(data[5:]))
 
+def cache_transform_page(result,offset,size):
+    from host.cinema4d.native_wire import IndexBufferArgument
+    if not result:return None
+    if len(result)!=1 or type(result[0]) is not RealBufferArgument:raise RuntimeError("cache transform receipt")
+    raw=result[0].values
+    if len(raw)<4 or any(type(x) is not float or not -1e12<=x<=1e12 for x in raw):
+        raise RuntimeError("cache transform values")
+    if not raw[2].is_integer() or not 1<=raw[2]<=1024 or offset>raw[2]:
+        raise RuntimeError("cache transform count")
+    length=min(size,int(raw[2])-offset)
+    end=4+5*length
+    if len(raw)!=end+12*length or any(not x.is_integer() for x in raw[:end]):
+        raise RuntimeError("cache transform width")
+    page=cache_tree_page([IndexBufferArgument(tuple(map(int,raw[:end])))],offset,size)
+    nodes=page.pop("nodes")
+    for i,node in enumerate(nodes):
+        node["local_matrix"]=list(raw[end+12*i:end+12*(i+1)])
+    return dict(page,transforms=nodes)
+
+
 def cache_tree_page(result,offset,size):
     from host.cinema4d.native_wire import IndexBufferArgument
     if not result:return None

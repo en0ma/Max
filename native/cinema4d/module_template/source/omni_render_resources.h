@@ -96,6 +96,11 @@ public:
     void retire(BaseList2D* node){
         for(auto& lease:leases)if(lease.node==node)lease.node=nullptr;
     }
+    bool active_pass(unsigned id)const{
+        if(id<=base||id-base>leases.size())return false;
+        const auto& lease=leases[id-base-1];
+        return lease.node&&!lease.lookup&&!lease.parent&&lease.index<0;
+    }
     bool settings(unsigned id)const{return id>base&&id-base<=leases.size()&&!leases[id-base-1].index;}
 };
 }

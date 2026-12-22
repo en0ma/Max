@@ -6,29 +6,29 @@ The agent chooses the scene and composes public SDK operations. Keep one Applica
 
 ## Decisions from PR 11
 
-The latest history audit covered all 328 commits from `6d900cf` through `c066ca1`, including the native migration, reverts and later desktop work. GitHub’s PR commit endpoint returned only 250; repository history was checked back to the PR base to cover the remaining commits. The persistent session and compositional work established identity, undo and readback. The earlier Python implementations of features such as rendering and rigging are historical. The native migration at `b723a22` and `1da6b61` changed what counts as current support. Reverts `398f372` and `d235a8a` rule out adding a separate runtime route per creative task. The generated receiver work at `0663806` and [public native parity decision](public-sdk-parity.md) at `890d32c` guide new work. The 60 modeling command policies are one family within this architecture.
+The latest history audit covered all 357 commits from `6d900cf` through `de46f69`, including the native migration, reverts and later desktop work. GitHub’s PR commit endpoint returned only 250; repository history was checked back to the PR base to cover the remaining commits. The persistent session and compositional work established identity, undo and readback. The earlier Python implementations of features such as rendering and rigging are historical. The native migration at `b723a22` and `1da6b61` changed what counts as current support. Reverts `398f372` and `d235a8a` rule out adding a separate runtime route per creative task. The generated receiver work at `0663806` and [public native parity decision](public-sdk-parity.md) at `890d32c` guide new work. The 60 modeling command policies are one family within this architecture.
 
 ## Current implementation and evidence
 
 | Surface | Implemented scope | Evidence still needed |
 | --- | --- | --- |
-| Native external owner | 200 canonical routes; 60 modeling policies with 68 reference cases | Licensed comparisons for the full modeling inventory, additional types and larger scenes |
+| Native external owner | 202 canonical routes; 60 modeling policies with 68 reference cases | Licensed comparisons for the full modeling inventory, additional types and larger scenes |
 | Desktop owner | 94 canonical routes; 60 modeling policies, joint/PSR/IK and Skin authoring and bounded discrete timeline preview | Licensed rigging/timeline plus prior desktop scenarios; Skin deformation preview, continuous playback, native Undo/Redo and session revocation |
+| Render resources | Ordered multipass trees, four additional flat outputs and guarded diffuse/shadow edits on a reopened Blend pass | Licensed Blend edit and reopen, further output families and rendered files |
+| Evaluated caches | Hierarchy, geometry and local matrix pages with frame and FPS | Licensed placement checks, solver-specific data and time contracts |
 | Rigging | Native bind/maps; Skin pose scenarios; guarded PSR append/owned removal and indexed target deletion including empty and repeated links, grouped weights and logical row permutation; 2D/3D IK with bounded joint side trees; fifteen rig-control scenarios; Skin scaling selectors | Licensed advanced scenarios, opaque row data, broader rig references, exact blend-ratio and numerical length/volume compensation proofs |
 
 Counts describe implementation, not production admission or complete creative parity.
 The earlier 36/54-signature desktop milestones below remain historical subsets.
 
-The assigned-target deletion/rig-reference batch passed 284 host tests (one
-platform skip), 65 native
-fixtures, 46 binding-codegen tests, 54 registry tests and generated-header drift
-checks. These are offline results. The preceding `DescID::PushId` construction
-repair and grouped-target/branch batch compiled in the [installed-SDK workflow](https://github.com/en0ma/Max/actions/runs/50743264700). The new assigned-target deletion
-batch needs its own matching SDK build and licensed acceptance receipts.
+### Build and execution evidence
 
-The desktop rig/preview batch passed 289 host tests (one platform skip), 66
-native fixtures, 46 codegen tests, 54 registry tests and generated-header checks.
-Its matching SDK build and licensed desktop runs remain separate checks.
+- [x] [Build 51021908069](https://github.com/en0ma/Max/actions/runs/51021908069) compiled and linked the native module through `de46f69` against the installed SDK. This includes target deletion, desktop rigging, Skin preview and indexed weights. The corresponding local run passed 66 native fixtures and 426 Python tests with one Windows-only skip.
+- [x] **Shared bindings**. The same build compiled a discovered signature batch and ran the ranked coverage report with the SDK archive, object receipts and link receipts. The [summary artifact](https://github.com/en0ma/Max/actions/runs/51021908069/artifacts/17533070505) contains aggregate results. Receiver names and individual gaps stay private. See [coverage tests](../tests/binding_codegen/test_coverage.py).
+- [x] **Rendering**. Insert Blend, material normal, material UV and motion-vector outputs. Guard diffuse and shadow edits on a unique active top-level Blend leaf against stale priors, take aliases, animation and recorded property dependencies. Compare the ordered tree and both flags on publication and reopen. See [native ownership](../tests/native/render_resources_test.cpp), [host codecs](../tests/cinema4d/test_native_extensions.py) and [fresh-process fixtures](../tests/cinema4d/test_native_field_render_acceptance.py).
+- [x] **Simulation**. Read up to 240 local transforms per evaluated cache or deformation-cache page. Preserve parent ordinals, type, geometry counts and frame identity. Reject malformed trees and nonfinite matrices. The desktop Skin preview verifies root placement. See [native pages](../tests/native/snapshot_pages_test.cpp), [host pages](../tests/cinema4d/test_native_extensions.py) and [desktop placement](../tests/cinema4d/test_desktop_skin.py).
+- [ ] Run the expanded `-IncludeRender` scenario with a matching licensed build. Verify the final authored artifact after two independent reopens. The earlier licensed run covered the reflection and specular hierarchy only.
+- [ ] Confirm the evaluated deformation-cache matrix and frame in the licensed desktop `skin-preview` run. Record the build and receipt alongside viewport checks.
 
 ## Implemented and checked offline
 
@@ -209,14 +209,14 @@ The [host tests](../tests/cinema4d/test_native_extensions.py) cover schemas, arg
 ## Remaining native contracts
 
 1. [ ] **Property metadata**. Additional plugin cycle payloads need evidence for their meaning. Unknown payloads remain opaque.
-2. [ ] **Shared bindings**. Run the ranked report against the private SDK archive and corresponding object and link receipts. Review remaining receiver, argument, compound result and array families individually. Synthetic fixture coverage cannot establish installed SDK linkage.
+2. [ ] **Shared bindings**. Review the ranked private results for remaining receiver, argument, compound result and array families individually. Synthetic fixture coverage cannot establish installed SDK linkage.
 3. [ ] **Animation**. Add codecs for further custom data keys and stream tracks exceeding the new aggregate observation budget. Current typed edits reject unsupported curves as a whole.
 4. [ ] **Camera and lighting**. Extend renderer-specific custom codecs as public contracts become available.
 5. [ ] **Modeling**. Verify the [remaining command families](public-sdk-parity.md#modeling-command-review) and topology-changing attribute remaps. Spline patches preserve array sizes.
 6. [ ] **Materials and nodes**. Resolve additional graph resource values and asset repositories beyond typed identifier defaults. Verify rollback and persistence for additional graph families.
 7. [ ] **Procedural scenes and rigging**. Handle further field-layer types, opaque target-group payloads, licensed PSR/IK/blend/branch evaluation, richer blend and chain reference cases, numerical scale-compensation verification and further bind/rest modes, larger aggregate maps and topology remapping.
-8. [ ] **Simulation**. Extend public cache and time evaluation contracts beyond hierarchy/geometry inspection and the existing rigid-body path. Keep authored state separate from evaluated snapshots.
-9. [ ] **Rendering and delivery**. Extend output edits to groups beyond reflection/specular folders and to existing passes with ownership and dependency checks. Resolve asset references to scoped document resources and verify rendered output paths.
+8. [ ] **Simulation**. Extend solver-specific cache and time evaluation beyond the existing rigid-body path and local transform observations. Keep authored state separate from evaluated snapshots.
+9. [ ] **Rendering and delivery**. Review additional documented output groups, Blend channels and existing pass kinds beyond the diffuse/shadow pair. Resolve asset references to scoped document resources and verify rendered output paths.
 10. [ ] **Persistence**. Extend reopen checks to newly supported custom types and verify interruption during a licensed Cinema 4D save across processes.
 
 For each change, update the relevant row with its exact scope and test path. Split partially finished rows. Report missing public contracts separately. The SDK coverage summary measures evidence and outstanding work, never a percentage of creative parity.

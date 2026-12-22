@@ -1330,6 +1330,9 @@ public:
             if(!patch_container(desired,scope,r.arguments[1],std::get<native_call::IndexBuffer>(r.arguments[3]).values))
                 return Status::invalid_arguments;
         }
+        if(e->node->GetType()==Zmultipass&&id.GetDepth()&&
+           (id[0].id==MULTIPASSOBJECT_TYPE||id[0].id==MULTIPASSOBJECT_DIFFUSE||id[0].id==MULTIPASSOBJECT_SHADOW))
+            return Status::invalid_arguments;
         const auto* editable=metadata.GetDataPointer(DESC_EDITABLE);
         if((editable&&(editable->GetType()!=DA_LONG||!editable->GetInt32()))||
            !e->node->GetEnabling(id,before,DESCFLAGS_ENABLE::NONE,&metadata)||

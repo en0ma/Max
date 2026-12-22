@@ -1313,6 +1313,35 @@ public:
             if(graph_write&&status==Status::failed)ready=false;
             return status;
         }
+        if(method==Method::blend_channel||method==Method::set_blend_channel){
+            const bool write=method==Method::set_blend_channel;
+            if(!parameters.render.active_pass(r.receiver))return Status::invalid_receiver;
+            auto* node=parameters.render.resolve(doc,r.receiver);
+            if(!node||node->GetType()!=Zmultipass)return Status::invalid_receiver;
+            if(r.count!=(write?4:1)||!valid_arg<TextValue>(r.arguments[0]))return Status::invalid_arguments;
+            const auto& channel=std::get<TextValue>(r.arguments[0]).value;
+            const bool diffuse=channel=="MULTIPASSOBJECT_DIFFUSE";
+            if(!diffuse&&channel!="MULTIPASSOBJECT_SHADOW")return Status::invalid_arguments;
+            auto* pass=static_cast<MultipassObject*>(node);
+            auto* root=doc->GetActiveRenderData();
+            auto& order=parameters.outputs;
+            PassOrder::Item item{};
+            if(!order.blend(root,pass,item,write))return Status::invalid_arguments;
+            const bool prior=diffuse?item.diffuse:item.shadow;
+            if(!write){out=prior;return Status::ok;}
+            if(evaluated()||cache_changed||root->GetFirstCTrack()||node->GetFirstCTrack()||
+               parameters.uses_render_node(node,doc)||!valid_arg<bool>(r.arguments[1])||
+               !valid_arg<bool>(r.arguments[2])||!valid_arg<bool>(r.arguments[3])||
+               std::get<bool>(r.arguments[1])!=item.diffuse||std::get<bool>(r.arguments[2])!=item.shadow)
+                return Status::invalid_arguments;
+            const bool desired=std::get<bool>(r.arguments[3]);
+            if(desired==prior||(!desired&&!(diffuse?item.shadow:item.diffuse)))return Status::invalid_arguments;
+            const Int32 key=diffuse?MULTIPASSOBJECT_DIFFUSE:MULTIPASSOBJECT_SHADOW;
+            ready=false;tags.invalidate();nested.invalidate();graphs.invalidate();
+            pass->GetDataInstanceRef().SetBool(key,desired);
+            if(parameters.render.resolve(doc,r.receiver)!=pass||!order.finish_blend(root,pass,key,desired))return Status::failed;
+            ready=true;out=VoidValue{};return Status::ok;
+        }
         if(method==Method::insert_multipass||method==Method::insert_multipass_child||method==Method::free_multipass){
             const bool child=method==Method::insert_multipass_child;
             const bool add=method!=Method::free_multipass;
@@ -1330,6 +1359,10 @@ public:
                     else if(name=="VPBUFFER_SPECULAR_LAYER"&&folder==VPBUFFER_SPECULAR_FOLDER)kind=VPBUFFER_SPECULAR_LAYER;
                     else return Status::invalid_arguments;
                 }else if(name=="VPBUFFER_RGBA")kind=VPBUFFER_RGBA;
+                else if(name=="VPBUFFER_BLEND")kind=VPBUFFER_BLEND;
+                else if(name=="VPBUFFER_MAT_NORMAL")kind=VPBUFFER_MAT_NORMAL;
+                else if(name=="VPBUFFER_MAT_UV")kind=VPBUFFER_MAT_UV;
+                else if(name=="VPBUFFER_MOTIONVECTOR")kind=VPBUFFER_MOTIONVECTOR;
                 else if(name=="VPBUFFER_ALPHA")kind=VPBUFFER_ALPHA;
                 else if(name=="VPBUFFER_DEPTH")kind=VPBUFFER_DEPTH;
                 else if(name=="VPBUFFER_DIFFUSE")kind=VPBUFFER_DIFFUSE;
@@ -1348,6 +1381,10 @@ public:
                 auto* pass=static_cast<MultipassObject*>(BaseList2D::Alloc(Zmultipass));
                 if(!pass)return Status::failed;
                 pass->GetDataInstanceRef().SetInt32(MULTIPASSOBJECT_TYPE,kind);
+                if(kind==VPBUFFER_BLEND){
+                    pass->GetDataInstanceRef().SetBool(MULTIPASSOBJECT_DIFFUSE,true);
+                    pass->GetDataInstanceRef().SetBool(MULTIPASSOBJECT_SHADOW,false);
+                }
                 if(child)pass->InsertUnderLast(node);
                 else root->InsertMultipass(pass,tail);
                 if(!pass->GetDocument()){
@@ -1805,13 +1842,14 @@ public:
             out=std::move(page);return Status::ok;
         }
         if(method==Method::cache_points||method==Method::deform_cache_points){
-            const bool tree=r.count==3&&valid_arg<Int32>(r.arguments[2])&&std::get<Int32>(r.arguments[2])==2;
+            const auto projection=r.count==3&&valid_arg<Int32>(r.arguments[2])?std::get<Int32>(r.arguments[2]):0;
+            const bool tree=projection==2||projection==3;
             if(!evaluated()||evaluation_fps!=doc->GetFps()||!near(doc->GetTime().Get(),BaseTime(evaluated_frame,evaluation_fps).Get())||
                (!tree&&r.count!=2&&((r.count!=3&&r.count!=4)||!valid_arg<bool>(r.arguments[2])||
                  (r.count==3?!std::get<bool>(r.arguments[2]):!valid_arg<native_call::IndexBuffer>(r.arguments[3]))))||
                !valid_arg<Int32>(r.arguments[0])||!valid_arg<Int32>(r.arguments[1]))return Status::invalid_arguments;
             const auto start=std::get<Int32>(r.arguments[0]),size=std::get<Int32>(r.arguments[1]);
-            if(start<0||size<1||size>454)return Status::invalid_arguments;
+            if(start<0||size<1||size>454||(projection==3&&(size>240||start>1024)))return Status::invalid_arguments;
             const auto* cache=method==Method::cache_points?object->GetCache():object->GetDeformCache();
             if(!cache){out=VoidValue{};return Status::ok;}
             if(tree){
@@ -1822,6 +1860,12 @@ public:
                     if(p->IsInstanceOf(Opolygon))faces=static_cast<const PolygonObject*>(p)->GetPolygonCount();
                     return true;
                 };
+                if(projection==3){
+                    native_call::RealBuffer transforms;
+                    if(!cache_transforms<BaseObject>(cache,object,evaluated_frame,evaluation_fps,start,size,observe,transforms))
+                        return Status::invalid_arguments;
+                    out=std::move(transforms);return Status::ok;
+                }
                 if(!cache_tree<BaseObject>(cache,object,evaluated_frame,evaluation_fps,start,size,observe,page))return Status::invalid_arguments;
                 out=std::move(page);return Status::ok;
             }

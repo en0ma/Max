@@ -2,7 +2,7 @@
 #include <string>
 namespace maxon {using String=std::string;}
 struct BaseDocument;
-constexpr int Zmultipass=1;
+constexpr int Zmultipass=1,VPBUFFER_BLEND=90,MULTIPASSOBJECT_DIFFUSE=91,MULTIPASSOBJECT_SHADOW=92,DA_LONG=15;
 struct BaseList2D {
     BaseDocument* doc=nullptr;
     BaseList2D* child=nullptr;
@@ -18,6 +18,13 @@ struct BaseVideoPost:BaseList2D {
     BaseVideoPost* GetNext(){return next;}
 };
 struct MultipassObject:BaseList2D {
+    struct Flag {
+        int type=DA_LONG,value=0;
+        int GetType()const{return type;}
+        int GetInt32()const{return value;}
+    } diffuse,shadow;
+    const Flag* GetDataPointer(int id)const{return id==MULTIPASSOBJECT_DIFFUSE?&diffuse:&shadow;}
+    bool GetBool(int id,bool)const{return GetDataPointer(id)->value!=0;}
     int kind=0;
     MultipassObject& GetDataInstanceRef(){return *this;}
     int GetInt32(int){return kind;}
@@ -107,7 +114,37 @@ void created_folder_test(){
     doc.root.pass=nullptr;
     assert(order.finish(&doc.root,nullptr,0));
 }
+void blend_test(){
+    using namespace omni::external;
+    BaseDocument doc,loaded;
+    MultipassObject pass,other,copy,sibling;
+    pass.doc=other.doc=&doc;copy.doc=sibling.doc=&loaded;
+    pass.kind=copy.kind=VPBUFFER_BLEND;pass.diffuse.value=copy.diffuse.value=1;
+    doc.root.pass=&pass;loaded.root.pass=&copy;
+    pass.next=&other;copy.next=&sibling;
+    PassOrder order;PassOrder::Item state{};
+    assert(!order.blend(&doc.root,&copy,state,true));
+    assert(!order.blend(&doc.root,&other,state,true));
+    other.kind=VPBUFFER_BLEND;assert(!order.blend(&doc.root,&pass,state,true));other.kind=0;
+    pass.shadow.type=99;assert(!order.blend(&doc.root,&pass,state,true));pass.shadow.type=DA_LONG;
+    pass.shadow.value=2;assert(!order.blend(&doc.root,&pass,state,true));pass.shadow.value=0;
+    assert(order.blend(&doc.root,&pass,state,true)&&state.diffuse&&!state.shadow);
+    pass.shadow.value=1;
+    assert(order.finish_blend(&doc.root,&pass,MULTIPASSOBJECT_SHADOW,true));
+    assert(!order.verify(&loaded.root));copy.shadow.value=1;assert(order.verify(&loaded.root));
+    copy.diffuse.value=0;assert(!order.verify(&loaded.root));
+    pass.shadow.value=0;assert(!order.blend(&doc.root,&pass,state,true));
+    pass.shadow.value=1;assert(order.blend(&doc.root,&pass,state,true));
+    pass.diffuse.value=0;other.name="modified";
+    assert(!order.finish_blend(&doc.root,&pass,MULTIPASSOBJECT_DIFFUSE,false));
+    PassOrder appended;MultipassObject* tail=nullptr;
+    doc.root.pass=nullptr;pass.next=nullptr;
+    assert(appended.prepare(&doc.root,tail,true,VPBUFFER_BLEND));
+    doc.root.pass=&pass;
+    assert(!appended.finish(&doc.root,&pass,VPBUFFER_BLEND));
+}
 int main(){
+    blend_test();
     output_test();
     nested_output_test();
     created_folder_test();
@@ -130,6 +167,7 @@ int main(){
     loaded.root.pass=&z;z.doc=&loaded;
     unsigned pass,next;
     assert(leases.issue(&original,settings,pass,true)&&pass!=first);
+    assert(leases.active_pass(pass)&&!leases.active_pass(first)&&!leases.active_pass(settings));
     assert(leases.resolve(&original,pass)==&x&&leases.resolve(&loaded,pass,true)==&z);
     assert(!leases.resolve(&loaded,pass)&&!leases.issue(&original,pass,next));
     assert(!leases.issue(&original,first,next,true));
@@ -140,6 +178,7 @@ int main(){
     x.child=&nested;nested.next=&peer;z.child=&reopened;
     unsigned sub;
     assert(leases.issue(&original,pass,sub,true,nullptr,-1,false,true));
+    assert(!leases.active_pass(sub));
     assert(leases.resolve(&original,sub)==&nested&&leases.resolve(&loaded,sub,true)==&reopened);
     assert(leases.issue(&original,sub,end,true)&&leases.resolve(&original,end)==&peer);
     nested.child=&x;
@@ -160,6 +199,9 @@ int main(){
     assert(!leases.issue(&original,0,inherited,false,lookup,3,false));
     assert(leases.issue(&original,0,inherited,false,lookup,2,true)&&inherited!=settings);
     assert(leases.resolve(&loaded,inherited,true)==&loaded.root);
+    y.next=nullptr;
+    unsigned via_take;
+    assert(leases.issue(&original,inherited,via_take,true)&&!leases.active_pass(via_take));
     unsigned post;
     assert(leases.issue(&original,inherited,post)&&post!=first);
     loaded.root.type=2;

@@ -42,7 +42,7 @@ The previous Cinema 4D Python SDK execution path is retired. Current native impl
 | Current surface | Reviewed scope | Evidence limits |
 | --- | --- | --- |
 | Managed scene | 50 contracts | Historical 182-request licensed baseline |
-| External native copy | 200 catalog entries, including 37 conditional material-graph entries | Bounded authored weight/field/render-resource passes; most expanded scenarios still need licensed results |
+| External native copy | 202 catalog entries, including 37 conditional material-graph entries | Bounded authored weight/field/render-resource passes; most expanded scenarios still need licensed results |
 | Selected desktop | 94 canonical signatures, 60 modeling policies, PSR/IK and Skin authoring, discrete PSR/IK and Skin preview | Original 12-call licensed smoke; newer suites and manual viewport/Undo remain pending |
 
 The desktop rig increment adds `Ojoint`, Constraint/IK tags, guarded settings and
@@ -50,9 +50,16 @@ target actions with tag Undo. [Desktop Skin authoring](docs/desktop-live-testing
 includes binding, joint membership, staged weight maps and rest matrices.
 Set `normalize=true` on every page to proportionally normalize each weighted
 point. Indexed influence pages cross-check the dense maps in the desktop smoke
-test. The two added read signatures change the external catalog digest. Finish
-older external jobs with their original build and catalog, or start a fresh
-job from a verified authored copy.
+test. Evaluated cache reads accept `{"transforms": 240}` with a node offset
+to inspect local matrices and parent ordinals at the sampled frame.
+
+The [render-resource scenario](docs/windows-live-testing.md) now creates Blend,
+material normal, material UV and motion-vector passes. It reopens the scene to
+edit diffuse and shadow on the existing Blend pass, then saves and reopens again.
+The two new Blend signatures change the external catalog digest. Finish older
+external jobs with their original build and catalog, or start a fresh job from
+a verified authored copy.
+
 `skin-preview` samples evaluated deformation on a separate test scene. Frame
 preview accepts paused integral frames 0–240 for reviewed object/tag families,
 runs native passes and blocks authored edits/save until a fresh session. It

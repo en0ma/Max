@@ -101,6 +101,30 @@ class NativeExtensions(unittest.TestCase):
         self.assertEqual(self.invoke("deform_cache_points","e1",0,10)["points"],[1,2,3])
         with self.assertRaises(RuntimeError):self.invoke("cache_points","e1",1,1)
 
+    def test_cache_transforms(self):
+        self.session.evaluated=True
+        matrix=[5.,0.,0.,1.,0.,0.,0.,1.,0.,0.,0.,1.]
+        header=[4.,30.,2.,1.,0.,0.,5100.,6.,2.]
+        for method in ("cache_points","deform_cache_points"):
+            self.reply=[RealBufferArgument(tuple(header+matrix))]
+            page=self.invoke(method,"e1",1,{"transforms":240})
+            self.assertEqual(self.last,[1,240,3])
+            self.assertEqual(page["transforms"][0]["local_matrix"],matrix)
+            self.assertEqual(page["transforms"][0]["parent"],0)
+            self.reply=[RealBufferArgument((4.,30.,2.,2.))]
+            self.assertEqual(self.invoke(method,"e1",2,{"transforms":1})["transforms"],[])
+            self.reply=[]
+            self.assertIsNone(self.invoke(method,"e1",0,{"transforms":1}))
+        for count in (True,0,241,1.5):
+            with self.assertRaises(ValueError):self.invoke("cache_points","e1",0,{"transforms":count})
+        for i,v in ((0,241.),(1,0.),(2,1.5),(3,0.),(4,1.),(6,.5),(9,float("inf")),(13,1e15)):
+            raw=header+matrix
+            raw[i]=v
+            self.reply=[RealBufferArgument(tuple(raw))]
+            with self.assertRaises(RuntimeError):self.invoke("cache_points","e1",1,{"transforms":1})
+        self.reply=[RealBufferArgument(tuple(header+matrix[:-1]))]
+        with self.assertRaises(RuntimeError):self.invoke("cache_points","e1",1,{"transforms":1})
+
     def test_cache_faces(self):
         self.session.evaluated=True
         self.reply=[IndexBufferArgument((4,30,1,0,3,0,1,2,2))]
@@ -156,6 +180,25 @@ class NativeExtensions(unittest.TestCase):
         self.assertTrue(self.invoke("parameter_set","r268435458","10:19:0",{"kind":"real","value":4.},0))
         with self.assertRaises(ValueError):self.invoke("mesh_point_count","r268435458")
         with self.assertRaises(ValueError):self.invoke("parameter_get","r268435969","10:19:0",0)
+
+    def test_guarded_blend_channels(self):
+        diffuse,shadow="MULTIPASSOBJECT_DIFFUSE","MULTIPASSOBJECT_SHADOW"
+        root,node="r268435457","r268435458"
+        self.reply=[ResourceArgument(0x10000002)]
+        for kind in ("BLEND","MAT_NORMAL","MAT_UV","MOTIONVECTOR"):
+            self.assertEqual(self.invoke("insert_multipass",root,"VPBUFFER_"+kind),self.namespace+":"+node)
+        self.reply=[False]
+        self.assertIs(self.invoke("blend_channel",node,shadow),False)
+        self.reply=[]
+        self.assertIsNone(self.invoke("set_blend_channel",node,shadow,True,False,True))
+        self.assertEqual(self.last,[shadow,True,False,True])
+        self.assertIsNone(self.invoke("set_blend_channel",node,diffuse,True,True,False))
+        for args in ((diffuse,True,False,False),(shadow,True,False,False),(diffuse,1,True,False),
+                     ("MULTIPASSOBJECT_TYPE",True,False,True),(shadow,True,False)):
+            with self.assertRaises(ValueError):self.invoke("set_blend_channel",node,*args)
+        with self.assertRaises(ValueError):self.invoke("blend_channel","e1",shadow)
+        self.reply=[1]
+        with self.assertRaises(RuntimeError):self.invoke("blend_channel",node,diffuse)
 
     def test_variable_data_key_widths(self):
         encoded=list("こんにちは".encode())

@@ -43,6 +43,34 @@ bool cache_tree(const Node* root,const Node* source,int frame,int fps,int offset
     out.values.insert(out.values.end(),rows.begin()+5*offset,rows.begin()+5*(offset+std::min(count,total-offset)));
     return true;
 }
+// Use the same traversal for geometry and transforms. Cache objects can be
+// detached from the document, so copy GetMl() and keep the parent ordinal.
+template<class Node,class Observe>
+bool cache_transforms(const Node* root,const Node* source,int frame,int fps,int offset,int count,Observe observe,native_call::RealBuffer& out){
+    if(count<1||count>240||offset<0||offset>1024)return false;
+    native_call::IndexBuffer hierarchy;
+    std::vector<double> matrices;
+    int ordinal=0;
+    const auto capture=[&](const Node* node,int& type,int& points,int& faces){
+        if(!observe(node,type,points,faces))return false;
+        const int index=ordinal++;
+        if(index>=offset&&index-offset<count){
+            const auto& matrix=node->GetMl();
+            for(const auto& v:{matrix.off,matrix.sqmat.v1,matrix.sqmat.v2,matrix.sqmat.v3})
+                for(double x:{v.x,v.y,v.z}){
+                    if(!std::isfinite(x)||std::abs(x)>1e12)return false;
+                    matrices.push_back(x);
+                }
+        }
+        return true;
+    };
+    if(!cache_tree(root,source,frame,fps,offset,count,capture,hierarchy))return false;
+    native_call::RealBuffer page;
+    page.values.assign(hierarchy.values.begin(),hierarchy.values.end());
+    page.values.insert(page.values.end(),matrices.begin(),matrices.end());
+    if(!native_call::valid_buffer(page))return false;
+    out=std::move(page);return true;
+}
 // A parent depends on its children. An instance also depends on its source.
 // Shared targets are legal. A dependency back to the instance is not.
 template<class Entries,class Target>

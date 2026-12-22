@@ -544,7 +544,7 @@ at least 24 frames in range. Run the same command with `skin-preview` in place
 of `skin-smoke`. The client binds the rig, keys root translation and seeks to
 frames 0, 12 and 24. Inspect the weighted points moving by 0, 10 and −5 units
 along X while the unweighted point stays fixed. The client compares native
-deformation cache points and faces, checks the cache frame and FPS, and
+deformation cache points, faces and the identity local matrix of the cache root, checks the cache frame and FPS, and
 verifies that the authored mesh and its world matrix stay unchanged.
 
 The owner accepts a single leaf Skin child of a polygon mesh with one weight

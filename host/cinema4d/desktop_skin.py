@@ -94,8 +94,12 @@ async def preview(call, doc):
         await call('set_time', doc, frame/fps)
         points = await call('deform_cache_points', mesh, 0, 6)
         faces = await call('deform_cache_points', mesh, 0, dict(faces=2))
+        placement = await call('deform_cache_points', mesh, 0, dict(transforms=1))
         check(all(page and page['frame'] == frame and page['fps'] == fps and page['offset'] == 0
-                  for page in (points, faces)), 'stale desktop deformation cache')
+                  for page in (points, faces, placement)), 'stale desktop deformation cache')
+        cache_root = placement['transforms'][0]
+        check(cache_root['point_count'] == 6 and cache_root['face_count'] == 2 and
+              close(cache_root['local_matrix'], IDENTITY), 'desktop Skin cache placement')
         check(points['count'] == 6 and faces['count'] == 2 and faces['point_count'] == 6 and
               faces['faces'] == FACES, 'desktop deformed mesh topology')
         # All weighted points follow the root. Point zero is unweighted.

@@ -144,7 +144,8 @@ ARG["material_type"]={"oneOf":[ARG["positive_int32"],{"const":"Mmaterial"}]}
 ARG["tag_type"]={"oneOf":[ARG["positive_int32"],{"enum":["Tweights","Trigidbody","Ttexture","Tcaconstraint","Tcaik","Tphong"]}]}
 ARG["node_asset_index"]={"oneOf":[ARG["asset_index"],curve_values.record(version=ARG["asset_index"])]}
 ARG["pass_layer_type"]={"type":"string","enum":["VPBUFFER_REFLECTION_LAYER","VPBUFFER_SPECULAR_LAYER"]}
-ARG["pass_type"]={"type":"string","enum":["VPBUFFER_RGBA","VPBUFFER_ALPHA","VPBUFFER_DEPTH","VPBUFFER_DIFFUSE","VPBUFFER_SPECULAR","VPBUFFER_SHADOW","VPBUFFER_REFLECTION_FOLDER","VPBUFFER_SPECULAR_FOLDER"]}
+ARG["blend_channel"]={"type":"string","enum":["MULTIPASSOBJECT_DIFFUSE","MULTIPASSOBJECT_SHADOW"]}
+ARG["pass_type"]={"type":"string","enum":["VPBUFFER_BLEND","VPBUFFER_MAT_NORMAL","VPBUFFER_MAT_UV","VPBUFFER_MOTIONVECTOR","VPBUFFER_RGBA","VPBUFFER_ALPHA","VPBUFFER_DEPTH","VPBUFFER_DIFFUSE","VPBUFFER_SPECULAR","VPBUFFER_SHADOW","VPBUFFER_REFLECTION_FOLDER","VPBUFFER_SPECULAR_FOLDER"]}
 ARG.update(joint_index={"type":"integer","minimum":0,"maximum":1023},point_index=INDEX,
            joint_ref={"type":"string"},weight={"type":"number","minimum":0,"maximum":1})
 ARG["graph_int64"]=PARAMETER_TYPES["int64"]
@@ -184,12 +185,16 @@ for name,width,limit in (("instance_colors",3,2046),("instance_matrices",12,2040
 ARG["snapshot_count"]={"type":"integer","minimum":1,"maximum":454}
 cache_path={"type":"array","minItems":1,"maxItems":32,"items":{"type":"integer","minimum":0,"maximum":255}}
 ARG["cache_request"]={"oneOf":[ARG["snapshot_count"],curve_values.record(faces=ARG["snapshot_count"]),
-    curve_values.record(path=cache_path,faces=ARG["snapshot_count"]),curve_values.record(path=cache_path,points=ARG["snapshot_count"]),curve_values.record(tree=ARG["snapshot_count"])]}
+    curve_values.record(path=cache_path,faces=ARG["snapshot_count"]),curve_values.record(path=cache_path,points=ARG["snapshot_count"]),curve_values.record(tree=ARG["snapshot_count"]),
+    curve_values.record(transforms={"type":"integer","minimum":1,"maximum":240})]}
 snapshot_xyz={"type":"array","items":{"type":"number"},"maxItems":1362}
+cache_node=curve_values.record(index=INDEX,parent={"type":["integer","null"]},sibling=INDEX,type=ARG["positive_int32"],point_count={"type":["integer","null"]},face_count={"type":["integer","null"]})
 RESULT["cache_page"]={"oneOf":[{"type":"null"},curve_values.record(frame=INDEX,fps=INDEX,count=INDEX,offset=INDEX,points=snapshot_xyz),
     curve_values.record(frame=INDEX,fps=INDEX,count=INDEX,offset=INDEX,point_count=INDEX,
                         faces={"type":"array","items":INDEX,"maxItems":1816}),
-    curve_values.record(frame=INDEX,fps=INDEX,count=INDEX,offset=INDEX,nodes={"type":"array","maxItems":454,"items":curve_values.record(index=INDEX,parent={"type":["integer","null"]},sibling=INDEX,type=ARG["positive_int32"],point_count={"type":["integer","null"]},face_count={"type":["integer","null"]})})]}
+    curve_values.record(frame=INDEX,fps=INDEX,count=INDEX,offset=INDEX,nodes={"type":"array","maxItems":454,"items":cache_node})]}
+RESULT["cache_page"]["oneOf"].append(curve_values.record(frame=INDEX,fps=INDEX,count=INDEX,offset=INDEX,
+    transforms={"type":"array","maxItems":240,"items":curve_values.record(**cache_node["properties"],local_matrix=PARAMETER_TYPES["matrix"])}))
 RESULT["pla_page"]=curve_values.record(time=PARAMETER_TYPES["time"],count=INDEX,offset=INDEX,points=snapshot_xyz,
     handles={"type":"array","items":{"type":"number"},"maxItems":2724})
 RESULT["matrix"]=PARAMETER_TYPES["matrix"]
@@ -327,7 +332,7 @@ class ExternalSession:
                 row["execution_constraint"]="Pass a complete key from track_curve and its edited copy at the same time. Reacquire the track after each edit."
                 row["result_projection"]="Verified before and after keys. Reverse their order to undo on a fresh track lease."
             if row["method"] in ("cache_points","deform_cache_points"):
-                row["result_projection"]="Evaluated local geometry. Supply offset and point count, or {faces: count}. For descendants use {path: [child indices], points: count} or replace points with faces. Use {tree: count} to discover root and descendants by parent ordinal and child index. Null if the root is absent."
+                row["result_projection"]="Evaluated local geometry. Supply offset and point count, or {faces: count}. For descendants use {path: [child indices], points: count} or replace points with faces. Use {tree: count} to discover root and descendants by parent ordinal and child index. Use {transforms: count} for up to 240 nodes with local matrices in offset, v1, v2, v3 order. Parent ordinals refer to the full traversal. Null if the root is absent."
             if row["method"]=="pla_slice":
                 row["result_projection"]="Key index, point offset and maximum count. Returns exact time, total points, XYZ triples and optional left/right handle pairs."
             if row["method"].startswith("instance_") and row["method"].endswith("_slice"):
@@ -343,7 +348,9 @@ class ExternalSession:
             if row["method"]=="graph_node_asset_at":row["result_projection"]="Pass an ordinal for the asset ID or {version: ordinal} for its version. Null at end."
             if row["method"] in ("set_instance_matrices","set_instance_colors"):
                 row["execution_constraint"]="Pass the complete current and replacement flat arrays. Resize only uncolored instances. RGB in [0,1]. Max 170 matrices or 682 colors."
-            if row["method"]=="insert_multipass":row["execution_constraint"]="Append a unique top-level pass or reflection/specular folder to the active settings; preserve nested groups. A created folder may then receive its matching layer. Returns its render lease."
+            if row["method"]=="blend_channel":row["execution_constraint"]="Read diffuse or shadow from a top-level Blend pass in active render settings."
+            if row["method"]=="set_blend_channel":row["execution_constraint"]="Supply channel, prior diffuse, prior shadow and replacement Boolean. Requires a unique unanimated top-level Blend pass without recorded property dependencies. Keep at least one reviewed channel enabled."
+            if row["method"]=="insert_multipass":row["execution_constraint"]="Append a unique top-level pass or reflection/specular folder to the active settings. Blend starts with diffuse on and shadow off. Preserve nested groups. A created folder may then receive its matching layer. Returns its render lease."
             if row["method"]=="insert_multipass_child":row["execution_constraint"]="Append one matching reflection or specular layer to an existing active-settings folder. Returns child lease. No duplicate layer kind."
             if row["method"]=="free_multipass":row["execution_constraint"]="Only the most recently appended unedited pass can be removed. Use its render lease."
             if row["method"] in ("set_camera_focus","set_camera_zoom","set_camera_aperture"):
@@ -539,11 +546,15 @@ class ExternalSession:
             if len(values)==3 and (type(values[0]) is not int or not 0<=values[0]<curve_values.MAX_KEYS):raise ValueError("key index")
             offset,count=values[-2:]
             if row["result_type"]=="cache_page" and type(count) is dict:
-                if count.keys() not in ({"faces"},{"path","faces"},{"path","points"},{"tree"}):raise ValueError("cache request")
+                if count.keys() not in ({"faces"},{"path","faces"},{"path","points"},{"tree"},{"transforms"}):raise ValueError("cache request")
                 if "path" in count:
                     path=count["path"]
                     if type(path) is not list or not 1<=len(path)<=32 or any(type(i) is not int or not 0<=i<=255 for i in path):
                         raise ValueError("cache child indices")
+                if "transforms" in count:
+                    if type(offset) is not int or not 0<=offset<=1024 or type(count["transforms"]) is not int or not 1<=count["transforms"]<=240:
+                        raise ValueError("cache transform page bounds")
+                    return ident,args
                 count=count.get("faces",count.get("points",count.get("tree")))
             if type(offset) is not int or not 0<=offset<=MAX_INDEX or type(count) is not int or not 1<=count<=454:
                 raise ValueError("snapshot bounds")
@@ -583,7 +594,7 @@ class ExternalSession:
             elif k=="projection_scale":valid=type(v) is list and len(v)==3 and all(type(x) in (int,float) and 1e-6<=x<=1e7 for x in v)
             elif k=="object_type":valid=(type(v) is str and v in OBJECT_TYPES) or (type(v) is int and 1<=v<2**31)
             elif k in ("bool","int32","matrix"):valid=self.valid_parameter({"kind":k,"value":v})
-            elif k in ("pass_type","pass_layer_type"):valid=type(v) is str and v in ARG[k]["enum"]
+            elif k in ("pass_type","pass_layer_type","blend_channel"):valid=type(v) is str and v in ARG[k]["enum"]
             elif k=="joint_ref":self.receiver({"receiver":"object"},v);valid=True
             elif k in ("joint_index","point_index"):valid=type(v) is int and 0<=v<=(1023 if k=="joint_index" else MAX_INDEX)
             elif k in ("field_offset","field_count"):valid=type(v) is int and ARG[k]["minimum"]<=v<=ARG[k]["maximum"]
@@ -740,6 +751,10 @@ class ExternalSession:
             elif k=="port_dir":valid=type(v) is int and v in (0,1)
             else:valid=type(v) is list and len(v)==3 and all(type(x) in (int,float) and abs(x)<=1e7 and math.isfinite(x) for x in v)
             if not valid:raise ValueError("external argument codec")
+        if row["method"]=="set_blend_channel":
+            channel,diffuse,shadow,desired=values
+            prior,other=(diffuse,shadow) if channel=="MULTIPASSOBJECT_DIFFUSE" else (shadow,diffuse)
+            if prior==desired or not (desired or other):raise ValueError("unchanged or empty blend channels")
         return ident,args
     @classmethod
     def spline_values(cls,payload,kind):
@@ -903,6 +918,7 @@ class ExternalSession:
         if row["result_type"]=="cache_page" and type(values[1]) is dict:
             page=values[1]
             if "tree" in page:values=[values[0],page["tree"],2]
+            elif "transforms" in page:values=[values[0],page["transforms"],3]
             else:
                 values=[values[0],page.get("faces",page.get("points")),"faces" in page]
                 if "path" in page:values.append(IndexBufferArgument(tuple(page["path"])))
@@ -1061,6 +1077,7 @@ class ExternalSession:
         elif codec in ("cache_page","pla_page"):
             if codec=="pla_page":value=curve_values.snapshot_page(result,*values[-2:],True)
             elif len(values)>2 and type(values[2]) is int and values[2]==2:value=curve_values.cache_tree_page(result,*values[:2])
+            elif len(values)>2 and type(values[2]) is int and values[2]==3:value=curve_values.cache_transform_page(result,*values[:2])
             elif len(values)>2 and values[2]:value=curve_values.face_page(result,*values[:2])
             else:value=curve_values.snapshot_page(result,*values[:2],False)
         elif codec=="int64":

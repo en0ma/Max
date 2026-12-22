@@ -80,8 +80,19 @@ subtrees while preserving the retained branch.
 
 Add `-IncludeRender` to exercise reflection/specular multipass folders and
 matching child layers. It checks the existing pass tree, appends and removes
-a temporary pair, then saves two persistent pairs. This tests authored render
-outputs and their hierarchy, not rendered pixel files.
+a temporary pair, then saves two persistent pairs plus material normal, material
+UV, motion-vector and Blend outputs. A fresh process opens the saved copy,
+enables shadow and disables diffuse on the existing Blend pass. A second fresh
+process verifies the ordered hierarchy and both flags. Check
+`existing_blend_verified`, `reopen_processes` (2) and the final authored scene
+digest in the receipt. Rendered pixel files require a separate test.
+
+For manual calls, `blend_channel` accepts `MULTIPASSOBJECT_DIFFUSE` or
+`MULTIPASSOBJECT_SHADOW`. Supply the channel, previous diffuse Boolean,
+previous shadow Boolean and desired channel Boolean to `set_blend_channel`.
+Use an active-settings lease for a single top-level Blend leaf. Keep at least
+one of the two channels enabled. Animated settings or passes, take-derived
+leases and passes with recorded property edits are excluded.
 
 Each optional scenario starts from its own copy of the managed suite's saved
 scene, saves its changes, and checks them again in a fresh Commandline
@@ -94,11 +105,10 @@ switches can be combined:
 ```
 
 The fields scenario has operator-reported licensed edit/save/reopen passes.
-The render-resource scenario now also has an operator-reported licensed pass.
+The earlier reflection/specular scenario passed on the licensed host. The expanded Blend scenario still needs a matching live run.
 Both scenarios have offline
 orchestration tests. The field fixture expects a fresh empty FieldList.
-The render fixture expects the source has no reflection/specular folders
-that would conflict with the unique-kind insertion contract.
+Start with a source free of the six top-level kinds added by the render fixture so each insertion has a unique kind.
 
 Add `-IncludeSkin` for the new deformation scenario. Download a newly compiled
 matching artifact first; the earlier passing plugin does not contain the bind

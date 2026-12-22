@@ -108,6 +108,23 @@ def exercise_render(call, doc):
     return after
 
 
+def blend_state(call, doc, expected):
+    root = value(call, 'active_render_data', doc)
+    node = value(call, 'first_multipass', root)
+    for _ in range(256):
+        if node is None:
+            break
+        following = value(call, 'next_multipass', node)
+        if following is None:
+            channels = tuple(value(call, 'blend_channel', node, 'MULTIPASSOBJECT_' + key)
+                             for key in ('DIFFUSE', 'SHADOW'))
+            if all(type(v) is bool for v in channels) and channels == expected:
+                return node
+            break
+        node = following
+    raise AcceptanceFailure('render_blend_channels', 'unexpected Blend channel state')
+
+
 def run_scenario(args, source, expected_identity, scenario, *, start=None):
     from host.cinema4d.native_mcp import launch
     if scenario not in ('fields', 'render'):
@@ -121,6 +138,15 @@ def run_scenario(args, source, expected_identity, scenario, *, start=None):
             raise AcceptanceFailure('scenario_build_identity', 'field/render native build mismatch')
         call, doc = bind(worker, manifest, identity)
         expected = exercise_fields(call, doc, name) if scenario == 'fields' else exercise_render(call, doc)
+        if scenario == 'render':
+            for symbol in ('MAT_NORMAL', 'MAT_UV', 'MOTIONVECTOR', 'BLEND'):
+                value(call, 'insert_multipass', value(call, 'active_render_data', doc), 'VPBUFFER_' + symbol)
+            expanded = render_tree(call, doc)
+            first = sum(len(row['path']) == 1 for row in expected)
+            if expanded[:-4] != expected or [row['path'] for row in expanded[-4:]] != [[first+i] for i in range(4)]:
+                raise AcceptanceFailure('render_persistent_hierarchy', 'flat pass insertion changed the tree')
+            expected = expanded
+            blend_state(call, doc, (True, False))
         receipt = call('save_copy', doc)
         if receipt['value'] is not True:
             raise AcceptanceFailure('scenario_save', 'field/render save failed')
@@ -137,5 +163,28 @@ def run_scenario(args, source, expected_identity, scenario, *, start=None):
             observed = render_tree(call, doc)
         if observed != expected:
             raise AcceptanceFailure(scenario + '_reopen_state', scenario + ' fresh-process persistence differs')
+        if scenario == 'render':
+            # This process has no creation receipt for the saved pass.
+            node = blend_state(call, doc, (True, False))
+            call('set_blend_channel', node, 'MULTIPASSOBJECT_SHADOW', True, False, True)
+            blend_state(call, doc, (True, True))
+            call('set_blend_channel', node, 'MULTIPASSOBJECT_DIFFUSE', True, True, False)
+            blend_state(call, doc, (False, True))
+            if render_tree(call, doc) != expected:
+                raise AcceptanceFailure('render_persistent_hierarchy', 'Blend edit changed pass hierarchy')
+            receipt = call('save_copy', doc)
+            if receipt['value'] is not True:
+                raise AcceptanceFailure('scenario_save', 'edited Blend save failed')
+            artifact = receipt['artifact']
+            local.input = Path(artifact['path'])
+    if scenario == 'render':
+        with start(local) as (worker, manifest, identity):
+            if identity != expected_identity:
+                raise AcceptanceFailure('scenario_reopen_identity', 'edited Blend build mismatch')
+            call, doc = bind(worker, manifest, identity)
+            if render_tree(call, doc) != expected:
+                raise AcceptanceFailure('render_reopen_state', 'edited pass hierarchy differs')
+            blend_state(call, doc, (False, True))
     return dict(scenario=scenario, edits_verified=True, fresh_process_reopen_verified=True,
+                **({'existing_blend_verified': True, 'reopen_processes': 2} if scenario == 'render' else {}),
                 scene_sha256=artifact['sha256'])

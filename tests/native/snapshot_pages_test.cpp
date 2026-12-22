@@ -27,6 +27,8 @@ struct Arrays {
     const Vec* GetPointR()const{return &m.off;}
 };
 struct Layer {
+    Mat local;
+    const Mat& GetMl()const{return local;}
     Layer *next=nullptr,*down=nullptr,*mask=nullptr;
     unsigned* target=nullptr;
     int secondary=0;
@@ -75,6 +77,16 @@ void field_tree_test(){
     auto observe=[](const Layer*,int& kind,int& points,int& faces){kind=1;points=3;faces=1;return true;};
     assert(cache_tree<Layer>(&root,&source,4,24,0,2,observe,page));
     assert((page.values==std::vector<std::int32_t>{4,24,2,0,-1,0,1,3,1,0,0,1,3,1}));
+    omni::native_call::RealBuffer poses;
+    child.local.off.x=42;
+    assert(cache_transforms(&root,&source,4,24,1,240,observe,poses));
+    assert(poses.values.size()==21&&poses.values[2]==2&&poses.values[4]==0&&poses.values[9]==42);
+    assert(cache_transforms(&root,&source,4,24,2,1,observe,poses)&&poses.values.size()==4);
+    assert(!cache_transforms(&root,&source,4,24,0,241,observe,poses));
+    child.local.off.x=std::nan("");
+    assert(!cache_transforms(&root,&source,4,24,0,2,observe,poses)&&poses.values.size()==4);
+    child.local.off.x=42;child.next=&source;
+    assert(!cache_transforms(&root,&source,4,24,0,1,observe,poses));
     child.next=&source;assert(!cache_tree<Layer>(&root,&source,4,24,0,2,observe,page));
 }
 

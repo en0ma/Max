@@ -312,6 +312,8 @@ SPECS = [
 {"method":"get_max_time","signature":"BaseDocument::GetMaxTime() const -> BaseTime","receiver":"document","effect":"read","args":[],"result":"seconds"},
 {"method":"get_loop_min_time","signature":"BaseDocument::GetLoopMinTime() const -> BaseTime","receiver":"document","effect":"read","args":[],"result":"seconds"},
 {"method":"get_loop_max_time","signature":"BaseDocument::GetLoopMaxTime() const -> BaseTime","receiver":"document","effect":"read","args":[],"result":"seconds"},
+{"method":"blend_channel","signature":"BaseContainer::GetBool(Int32,Bool) const -> Bool","receiver":"render","effect":"read","args":["blend_channel"],"result":"bool"},
+{"method":"set_blend_channel","signature":"BaseContainer::SetBool(Int32,Bool) -> void","receiver":"render","effect":"write","args":["blend_channel","bool","bool","bool"],"result":"void"},
 {"method":"insert_multipass","signature":"RenderData::InsertMultipass(MultipassObject*,MultipassObject*) -> void","receiver":"render","effect":"write","args":["pass_type"],"result":"resource"},
 {"method":"insert_multipass_child","signature":"GeListNode::InsertUnderLast(GeListNode*) -> void","receiver":"render","effect":"write","args":["pass_layer_type"],"result":"resource"},
 {"method":"free_multipass","signature":"BaseList2D::Free(BaseList2D*&) static -> void","receiver":"render","effect":"write","args":[],"result":"void"},
