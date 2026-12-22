@@ -20,6 +20,7 @@ class SkinFixture(Fixture):
         self.joints = []
         self.maps = [[0.] * 6, [0.] * 6]
         self.staged = []
+        self.frame = 0
         self.identity = [0.,0.,0.,1.,0.,0.,0.,1.,0.,0.,0.,1.]
 
     def dispatch(self, raw):
@@ -29,10 +30,32 @@ class SkinFixture(Fixture):
 
         def reply(tag, data):
             self.calls.append(method)
-            payload = struct.pack('<I', len(data)) if tag == 14 else b''
-            fmt = {1:'i', 2:'d', 4:'12d', 5:'?', 6:'I', 14:str(len(data))+'d'}[tag]
+            payload = struct.pack('<I', len(data)) if tag in (14,15) else b''
+            fmt = {1:'i', 2:'d', 4:'12d', 5:'?', 6:'I', 14:str(len(data))+'d', 15:str(len(data))+'i', 8:''}[tag]
             return RESULT_HEADER.pack(b'OR03', sequence, signature, receiver, 0, tag)+payload+struct.pack('<'+fmt, *data)
 
+        if method == 'description_at':
+            assert values[0] == 'ident:ID_BASEOBJECT_REL_POSITION'
+            self.calls.append(method)
+            path = b'910:23:0|Position'
+            return RESULT_HEADER.pack(b'OR03', sequence, signature, receiver, 0, 7)+struct.pack('<H',len(path))+path
+        if method == 'set_time':
+            self.frame = round(values[0]*30)
+            root = self.joints[0]
+            self.objects[root]['pos'][0] = next(iter(self.tracks.values()))['keys'][self.frame]
+            return reply(8, [])
+        if method == 'deform_cache_points':
+            mesh = self.objects[receiver]['mesh']
+            if len(values) == 3:
+                faces = mesh['faces'][:]
+                if self.fault == 'topology':faces[0] = 2
+                return reply(15, [self.frame,30,2,0,6,*faces])
+            points = mesh['points'][:]
+            for i in range(6):
+                influence = sum(row[i] for row in self.maps)
+                points[3*i] += influence*self.objects[self.joints[0]]['pos'][0]
+            if self.fault == 'control':points[0] += 1.
+            return reply(14, [0 if self.fault == 'stale' else self.frame,30,6,0,0,*points])
         if method == 'first_object':return reply(6, [0])
         if method == 'up':return reply(6, [self.objects[receiver]['parent']])
         if method == 'get_type':return reply(1, [1019365])
@@ -69,27 +92,38 @@ class SkinFixture(Fixture):
 
 class DesktopSkinTests(unittest.TestCase):
     def test_authoring_and_failed_readback(self):
+        self.run_cases('skin-smoke', (None, 'early', 'weight', 'rest'))
+
+    def test_preview_and_corrupt_cache(self):
+        self.run_cases('skin-preview', (None, 'control', 'topology', 'stale'))
+
+    def run_cases(self, command, faults):
         import mcp
         actual = mcp.StdioServerParameters
         def parameters(**kwargs):
             kwargs['args'] = ['-c','from host.cinema4d import desktop_mcp as d; d.checkout_revision=lambda:"'+('1'*40)+'"; d.main()',*kwargs['args'][2:]]
             return actual(**kwargs)
-        for fault in (None, 'early', 'weight', 'rest'):
+        for fault in faults:
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp, patch.object(mcp,'StdioServerParameters',parameters):
                 fixture = SkinFixture(tmp, fault)
                 thread = threading.Thread(target=fixture.run)
                 thread.start()
                 args = SimpleNamespace(session=fixture.directory, bundle=fixture.bundle, archive=fixture.archive,
-                                       startup_timeout=5, command='skin-smoke')
+                                       startup_timeout=5, command=command)
                 try:
                     if fault:
                         with self.assertRaises(ExceptionGroup):asyncio.run(desktop.smoke(args))
                         self.assertNotIn('save_copy', fixture.calls)
                     else:
                         result = asyncio.run(desktop.smoke(args))
-                        self.assertTrue(result['native_save_reload_verified'])
-                        self.assertEqual(result['weights_checked'], 12)
-                        self.assertFalse(result['deformation_verified'])
+                        if command == 'skin-smoke':
+                            self.assertTrue(result['native_save_reload_verified'])
+                            self.assertEqual(result['weights_checked'], 12)
+                            self.assertFalse(result['deformation_verified'])
+                        else:
+                            self.assertTrue(result['deformation_verified'])
+                            self.assertEqual(result['frames'], [0,12,24])
+                            self.assertNotIn('save_copy', fixture.calls)
                     thread.join(5)
                     self.assertIsNone(fixture.error)
                 finally:

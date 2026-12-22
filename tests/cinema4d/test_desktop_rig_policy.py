@@ -34,7 +34,11 @@ class DesktopRigPolicyTests(unittest.TestCase):
         self.assertEqual(calls[-1][4].values,(0,1,-2,1))
         for method,args in (('cache_message',['MSG_DESCRIPTION_COMMAND','12000:8:0']),('alloc_tag',['Tunknown']),('alloc_tag',['Trigidbody'])):
             with self.assertRaises(ValueError):bindings.prepare(ids[method],dict(receiver_id=doc if method=='alloc_tag' else tag,arguments=args))
+        cache=dict(receiver_id=worker.namespace+':e1',arguments=[0,6])
+        with self.assertRaises(ValueError):bindings.prepare(ids['deform_cache_points'],cache)
         bindings.invoke(ids['set_time'],dict(receiver_id=doc,arguments=[0.]));self.assertTrue(bindings.previewed)
+        bindings.prepare(ids['deform_cache_points'],cache)
+        with self.assertRaises(ValueError):bindings.prepare(ids['set_bind_pose'],dict(receiver_id=tag,arguments=[False]))
         for method,args,receiver in (('save_copy',[],doc),('set_pos',[[1.,0.,0.]],worker.namespace+':e1'),('parameter_set',call['arguments'],tag)):
             with self.assertRaises(ValueError):bindings.prepare(ids[method],dict(receiver_id=receiver,arguments=args))
         bindings.prepare(ids['get_time'],dict(receiver_id=doc,arguments=[]));bindings.prepare(ids['set_time'],dict(receiver_id=doc,arguments=[.4]))

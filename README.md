@@ -31,7 +31,7 @@ The offline research plane can discover more signatures than can currently be ex
 - [Native dispatcher](native/cinema4d/module_template/source/omni_persistent_scene.h): typed OB01/OB02/OB03 calls, scoped resource identities, context checks, ownership transfers, undo and readback.
 - [Native artifacts](native/cinema4d/module_template/source/omni_native_artifacts.h): bounded managed state observations, rollback checks, native save/reopen and PNG preview rendering.
 - [External transport](host/cinema4d/native_mcp.py): ordinary Python starts the dedicated licensed host, verifies response correlation and artifact bytes, and serves the existing MCP interface. No scene objects or raw pointers cross into the client.
-- [Desktop attach](docs/desktop-live-testing.md): an explicit Live Session panel binds the visible document to the same four tools through a private typed mailbox. Native main-thread edits have Undo entries. This Windows subset has offline transport/MCP coverage; licensed viewport and Undo verification remain pending. The 91-signature subset includes 60 reviewed modeling command policies, spline/attribute access, numeric key edits, joint/PSR/IK and Skin authoring, discrete frame previews and native clone-save/load checks. Use the matching build for `bell-smoke`, `modeling-smoke`, `animation-smoke`, `conversion-smoke`, `rigging-smoke`, `skin-smoke` or `timeline-smoke`. Conversions preserve their sources. Preview is a separate evaluated phase: only reads and further seeks remain until reconnecting.
+- [Desktop attach](docs/desktop-live-testing.md): an explicit Live Session panel binds the visible document to the same four tools through a private typed mailbox. Native main-thread edits have Undo entries. This Windows subset has offline transport/MCP coverage; licensed viewport and Undo verification remain pending. The 92-signature subset includes 60 reviewed modeling command policies, spline/attribute access, numeric key edits, joint/PSR/IK and Skin authoring, discrete frame previews and native clone-save/load checks. Use the matching build for `bell-smoke`, `modeling-smoke`, `animation-smoke`, `conversion-smoke`, `rigging-smoke`, `skin-smoke`, `skin-preview` or `timeline-smoke`. Conversions preserve their sources. Preview is a separate evaluated phase: only reads and further seeks remain until reconnecting.
 
 ## Current scope
 
@@ -43,11 +43,12 @@ The previous Cinema 4D Python SDK execution path is retired. Current native impl
 | --- | --- | --- |
 | Managed scene | 50 contracts | Historical 182-request licensed baseline |
 | External native copy | 198 catalog entries, including 37 conditional material-graph entries | Bounded authored weight/field/render-resource passes; most expanded scenarios still need licensed results |
-| Selected desktop | 91 canonical signatures, 60 modeling policies, PSR/IK and Skin authoring, discrete PSR/IK preview | Original 12-call licensed smoke; newer suites and manual viewport/Undo remain pending |
+| Selected desktop | 92 canonical signatures, 60 modeling policies, PSR/IK and Skin authoring, discrete PSR/IK and Skin preview | Original 12-call licensed smoke; newer suites and manual viewport/Undo remain pending |
 
 The desktop rig increment adds `Ojoint`, Constraint/IK tags, guarded settings and
 target actions with tag Undo. [Desktop Skin authoring](docs/desktop-live-testing.md#desktop-skin-authoring)
-includes binding, joint membership, staged weight maps and rest matrices. Frame
+includes binding, joint membership, staged weight maps and rest matrices.
+`skin-preview` samples evaluated deformation on a separate test scene. Frame
 preview accepts paused integral frames 0–240 for reviewed object/tag families,
 runs native passes and blocks authored edits/save until a fresh session. It
 adds no continuous play/stop control. See [desktop testing](docs/desktop-live-testing.md#desktop-psrik-and-timeline-preview-batch).

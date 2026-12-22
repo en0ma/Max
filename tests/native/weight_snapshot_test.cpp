@@ -78,6 +78,17 @@ int main(){
     WeightSnapshot::RestValues state{};
     for(int i=0;i<4;++i)std::copy(identity.begin(),identity.end(),state.begin()+12*i);
     state.back()=1;bind.rest={state,state};
+    assert(bind.preview_ready());
+    for(int fault=0;fault<6;++fault){
+        auto broken=bind;
+        if(fault==0)broken.weights[0]=.25f;
+        if(fault==1)broken.geometry[3]=0.;
+        if(fault==2)broken.rest[0][12]=1.;
+        if(fault==3)broken.weights.assign(4,0.f);
+        if(fault==4)broken.weights.pop_back();
+        if(fault==5)broken.weights[1]=std::nanf("");
+        assert(!broken.preview_ready());
+    }
     assert(WeightSnapshot::rest_valid(state));
     {
         auto prior=bind;prior.geometry=identity;prior.rest={state,state};

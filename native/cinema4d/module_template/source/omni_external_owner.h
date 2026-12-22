@@ -779,19 +779,37 @@ public:
         (!weight_upload.pending()||policy.action==desktop::Action::weight_maps)&&desktop_preview.permits(!desktop::read_action(policy.action),policy.action==desktop::Action::timeline);}
     Status desktop_seek(const typed_wire::Request& r,Result& out){
         if(!clone_on_save||!ready||saved||!GeIsMainThread()||GetActiveDocument()!=doc||r.receiver!=document_receiver||r.count!=1||
-           !valid_arg<double>(r.arguments[0])||structure.pending()||tags.pending()||nested.pending()||cache_changed||evaluated())return Status::invalid_arguments;
+           !valid_arg<double>(r.arguments[0])||structure.pending()||tags.pending()||nested.pending()||cache_changed||weight_upload.pending()||(evaluated()&&!desktop_preview.sampled))return Status::invalid_arguments;
         Scope scope;
         if(!scope.collect(doc,&initial)||!initial.same_members(scope))return Status::failed;
         // This initial desktop preview projection excludes simulations,
-        // arbitrary plugin objects and expression types outside PSR/IK.
+        // arbitrary plugin objects and unreviewed expressions.
+        std::size_t rig_budget=mesh_topology::observation_limit;
         for(const auto& entry:scope.entries)if(entry.object){
             const auto type=entry.object->GetType();
             if(type!=Onull&&type!=Ocube&&type!=Osphere&&type!=Ocamera&&type!=Olight&&type!=Ocylinder&&type!=Otorus&&
-               type!=Osds&&type!=Ojoint&&type!=Opolygon&&type!=Ospline)return Status::invalid_arguments;
+               type!=Osds&&type!=Ojoint&&type!=Opolygon&&type!=Ospline&&type!=Oskin)return Status::invalid_arguments;
+            if(type==Oskin){
+                auto* parent=entry.object->GetUp();
+                if(!parent||parent->GetType()!=Opolygon||parent->GetDown()!=entry.object||entry.object->GetNext()||
+                   entry.object->GetDown()||entry.object->GetFirstCTrack()||parent->GetFirstCTrack())return Status::invalid_arguments;
+                CAWeightTag* weights=nullptr;
+                for(auto* tag=parent->GetFirstTag();tag;tag=tag->GetNext())if(tag->GetType()==Tweights){
+                    if(weights||tag->GetFirstCTrack())return Status::invalid_arguments;
+                    weights=static_cast<CAWeightTag*>(tag);
+                }
+                WeightSnapshot state;
+                if(!weights||!state.collect(weights,doc,static_cast<PolygonObject*>(parent)->GetPointCount(),rig_budget,
+                    [&](const BaseObject* joint){return joint->GetType()==Ojoint?scope.identity(joint):0u;})||
+                   !state.preview_ready())return Status::invalid_arguments;
+                for(auto joint:state.joints)if(!scope.permits_instance(scope.identity(parent),joint))return Status::invalid_arguments;
+            }
             for(auto* tag=entry.object->GetFirstTag();tag;tag=tag->GetNext()){
                 const auto kind=tag->GetType();
                 if(kind!=Ttexture&&kind!=Tphong&&kind!=Tpoint&&kind!=Tpolygon&&kind!=Tuvw&&kind!=Tnormal&&kind!=Tvertexmap&&
-                   kind!=Tcaconstraint&&kind!=Tcaik)return Status::invalid_arguments;
+                   kind!=Tcaconstraint&&kind!=Tcaik&&kind!=Tweights)return Status::invalid_arguments;
+                if(kind==Tweights&&(type!=Opolygon||!entry.object->GetDown()||entry.object->GetDown()->GetType()!=Oskin))
+                    return Status::invalid_arguments;
                 if(!ParameterOwner::desktop_preview_tag(tag))return Status::invalid_arguments;
             }
         }
@@ -802,7 +820,10 @@ public:
             [&]{return doc->ExecutePasses(nullptr,true,true,true,BUILDFLAGS::NONE);},
             [&]{Scope live;return GetActiveDocument()==doc&&live.collect(doc,&scope)&&scope.same_members(live)&&
                 doc->GetFps()==fps&&near(doc->GetTime().Get(),seconds);},[&]{EventAdd(EVENT::NOEXPRESSION);});
-        if(status==Status::ok){ready=true;out=VoidValue{};}
+        if(status==Status::ok){
+            evaluated_frame=static_cast<Int32>(std::llround(seconds*fps));
+            evaluation_fps=fps;ready=true;out=VoidValue{};
+        }
         return status;
     }
     Status invoke(const typed_wire::Request& r,Result& out){

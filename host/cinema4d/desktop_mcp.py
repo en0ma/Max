@@ -191,7 +191,7 @@ class DesktopBindings(ExternalSession):
                 props={**item['input_schema']['properties']};arguments={**props['arguments']}
                 props['arguments']={**arguments,'prefixItems':[{'type':'number','minimum':0,'maximum':240}]}
                 item['input_schema']={**item['input_schema'],'properties':props}
-                item["execution_constraint"]="Paused desktop preview only: integral frames 0-240 within the document range, FPS 1-240. Native SetTime and ExecutePasses update supported desktop objects/geometry and PSR/IK rigs; simulations and other object/tag types are rejected. After the first successful seek, only reads and further seeks are allowed. Reconnect before authored writes or verified save. Playhead changes have no scene Undo entry."
+                item["execution_constraint"]="Paused desktop preview only: integral frames 0-240 within the document range, FPS 1-240. Native SetTime and ExecutePasses update supported desktop objects/geometry and PSR/IK rigs plus single-child polygon Skin rigs with validated weights. Simulations and other object/tag types are rejected. After the first successful seek, only reads and further seeks are allowed. Reconnect before authored writes or verified save. Playhead changes have no scene Undo entry."
             if row["method"]=="cache_message":
                 buttons=[s for s in ARG['description_button']['oneOf'] if s.get('type')=='object']
                 properties={**item['input_schema']['properties']};arguments={**properties['arguments']};prefix=list(arguments['prefixItems']);prefix[1]={'oneOf':buttons}
@@ -253,7 +253,7 @@ class DesktopBindings(ExternalSession):
         row=self.rows.get(ident)
         if row is None or row["method"]!="save_copy":
             result=super().invoke(ident,args)
-            if row is not None and row['method']=='set_time' and result.get('status')=='verified':self.previewed=True
+            if row is not None and row['method']=='set_time' and result.get('status')=='verified':self.previewed=self.evaluated=True
             return result
         # Desktop scenes have no external-input file. Publish a desktop copy
         # receipt rather than inventing a headless input/checkpoint identity.
@@ -316,8 +316,9 @@ async def smoke(args):
             description=await client.call_tool("describe_capability",{"capability_id":rows["first_object"]["id"]})
             if description.isError:raise RuntimeError("desktop MCP description")
             document=description.structuredContent["input_schema"]["properties"]["receiver_id"]["const"]
-            if getattr(args,'command',None)=='timeline-smoke':
-                from host.cinema4d.desktop_rigging import preview
+            if getattr(args,'command',None) in ('timeline-smoke','skin-preview'):
+                if args.command=='skin-preview':from host.cinema4d.desktop_skin import preview
+                else:from host.cinema4d.desktop_rigging import preview
                 report=await preview(call,document)
                 report.update(execution_backend='native_cpp_desktop',document_remains_open=True)
                 return report
@@ -389,7 +390,7 @@ def main():
     lifecycle=commands.add_parser("lifecycle-check")
     lifecycle.add_argument("--session",type=Path,required=True)
     lifecycle.add_argument("--timeout",type=int,default=60)
-    for name in ("serve","smoke","authoring-smoke","bell-smoke","modeling-smoke","animation-smoke","conversion-smoke","skin-smoke","rigging-smoke","timeline-smoke"):
+    for name in ("serve","smoke","authoring-smoke","bell-smoke","modeling-smoke","animation-smoke","conversion-smoke","skin-smoke","rigging-smoke","timeline-smoke","skin-preview"):
         sub=commands.add_parser(name)
         sub.add_argument("--session",type=Path,required=True)
         sub.add_argument("--bundle",type=Path,required=True)
@@ -402,7 +403,7 @@ def main():
     elif args.command=="lifecycle-check":
         print(json.dumps({"stage":"waiting_for_session_close"}),flush=True)
         print(json.dumps(lifecycle_check(args.session,args.timeout)))
-    elif args.command in ("smoke","authoring-smoke","bell-smoke","modeling-smoke","animation-smoke","conversion-smoke","skin-smoke","rigging-smoke","timeline-smoke"):print(json.dumps(asyncio.run(smoke(args))))
+    elif args.command in ("smoke","authoring-smoke","bell-smoke","modeling-smoke","animation-smoke","conversion-smoke","skin-smoke","rigging-smoke","timeline-smoke","skin-preview"):print(json.dumps(asyncio.run(smoke(args))))
     else:
         from mcp.server.fastmcp import FastMCP
         from host.cinema4d.scene_mcp import register

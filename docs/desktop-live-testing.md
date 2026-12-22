@@ -485,13 +485,13 @@ and test playback separately after the session has ended.
 The generic `set_time` binding accepts seconds aligned to an integral frame
 0–240, within the document range, with FPS 1–240. Native animation/expression/
 cache passes update the supported desktop object families and PSR/IK rigs.
-Playback must be stopped. Other plugin objects, simulation tags and Skin are
-outside this initial preview projection. After the first successful seek, only
+Playback must be stopped. Other plugin objects and simulation tags remain excluded. The bounded Skin
+preview below uses the same paused timeline policy. After the first successful seek, only
 reads/further seeks are allowed; even seeking back to zero does not re-enable
 writes or verified save. Prepare/select a fresh session before authoring again.
 Playhead changes have no scene Undo entry. Manual changes to rig values/targets,
 tag animation, time, geometry or document membership revoke an active session.
-Desktop Skin evaluation, other constraint families, unrestricted seeking
+Other constraint families, unrestricted seeking
 and play/stop remain separate work.
 
 Desktop authoring refreshes use public `EVENT::NOEXPRESSION`, so a queued GUI
@@ -527,6 +527,21 @@ fresh session. The watcher compares bounded joint, rest, bind and weight data.
 For licensed verification, reopen the reported clone separately. In the original
 document, undo and redo the complete map and inspect the joint and rest data.
 In a separate session manually edit a weight and verify that the panel revokes
-the session. Record the matching build identity and results. The desktop
-timeline command still excludes Skin. Use the separate licensed headless Skin
-cases for numerical deformation checks.
+the session. Record the matching build identity and results. Use the separate licensed headless Skin
+cases for additional rotation and scaling checks.
+
+### Desktop Skin preview
+
+Prepare another session with a new empty document stopped at frame zero and
+at least 24 frames in range. Run the same command with `skin-preview` in place
+of `skin-smoke`. The client binds the rig, keys root translation and seeks to
+frames 0, 12 and 24. Inspect the weighted points moving by 0, 10 and −5 units
+along X while the unweighted point stays fixed. The client compares native
+deformation cache points and faces, checks the cache frame and FPS, and
+verifies that the authored mesh and its world matrix stay unchanged.
+
+The owner accepts a single leaf Skin child of a polygon mesh with one weight
+tag, scoped joints and valid rest matrices. Nonzero point totals must be
+within 0.00004 of one. The mesh, Skin child and weight tag must have no tracks.
+The first seek ends authoring for the session. Preview produces no saved copy
+and makes no continuous playback claim. Licensed viewport checks remain open.

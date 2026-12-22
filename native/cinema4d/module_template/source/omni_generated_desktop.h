@@ -55,6 +55,7 @@ inline constexpr Policy policies[]={
     {"ob:b673c2f9e1e827defb769434e8ff0e24",Action::modeling},
     {"ob:708001ae3b16cff1840a393aa75b974a",Action::allocate_spline},
     {"ob:dc2cec89889414d98383b48ed56b1c25",Action::mesh},
+    {"ob:8af5d1ad5d9fe91bea36e952b51bccad",Action::read},
     {"ob:22be569908b0078c5023da741116bb2a",Action::weight_change},
     {"ob:a5ba6a9fc7fda97cb77c20eb03eacb35",Action::read},
     {"ob:7b7c863768777fc0827d19d7add714ec",Action::weight_change},

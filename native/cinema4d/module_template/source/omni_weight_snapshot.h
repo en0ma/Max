@@ -178,6 +178,24 @@ struct WeightSnapshot {
         }
         values.insert(values.end(),weights.begin(),weights.end());
     }
+    bool preview_ready()const{
+        if(points<=0||joints.empty()||rest.size()!=joints.size()||
+           weights.size()!=joints.size()*static_cast<std::size_t>(points)||!matrix_valid(geometry.data()))return false;
+        for(const auto& state:rest)if(!rest_valid(state))return false;
+        bool weighted=false;
+        for(int i=0;i<points;++i){
+            double sum=0.;
+            for(std::size_t j=0;j<joints.size();++j){
+                const auto w=weights[j*points+i];
+                if(!std::isfinite(w)||w<0||w>1)return false;
+                sum+=w;
+            }
+            if(sum==0)continue;
+            if(std::abs(sum-1.)>4e-5)return false;
+            weighted=true;
+        }
+        return weighted;
+    }
     bool change_joint(unsigned id,bool add){
         const auto it=std::find(joints.begin(),joints.end(),id);
         if(!id||add!=(it==joints.end()))return false;

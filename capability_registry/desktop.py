@@ -12,7 +12,7 @@ GEOMETRY_WRITES=frozenset({"mesh_point_write","mesh_uv_write","mesh_normal_write
 
 WEIGHT_READS=frozenset({"joint_count","weight_joint","joint_weight","joint_rest_state","weight_geometry_matrix","joint_weight_map"})
 WEIGHT_WRITES=frozenset({"add_joint","remove_joint","set_joint_weight","set_joint_rest_state","set_weight_geometry_matrix","set_bind_pose"})
-READS=WEIGHT_READS|frozenset({"first_object","first_material","down","up","next_object","next_material",
+READS=WEIGHT_READS|frozenset({"deform_cache_points","first_object","first_material","down","up","next_object","next_material",
                 "get_type","get_name","get_pos","abs_pos","get_rot","get_scale","get_fps",
                 "first_tag","next_tag","texture_material","material_channel",
                 "get_min_time","get_max_time","get_time","next_track","track_curve","track_description","curve_value",

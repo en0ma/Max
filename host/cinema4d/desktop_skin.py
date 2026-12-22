@@ -21,7 +21,7 @@ async def weight_tag(call, mesh):
     return found
 
 
-async def exercise(call, doc):
+async def author(call, doc):
     check(await call('first_object', doc) is None and await call('get_time', doc) == 0.,
           'desktop Skin smoke requires a new empty document at frame zero')
     detached = await call('alloc_polygon', doc, 6, 2, POINTS, FACES)
@@ -67,5 +67,38 @@ async def exercise(call, doc):
                   weight_matches(observed, await call('joint_weight', tag, i, point)), 'desktop weight mismatch')
     check(await call('mesh_point_slice', mesh, 0, 6) == POINTS and await call('mesh_face_slice', mesh, 0, 2) == FACES,
           'desktop Skin geometry changed')
+    return mesh, root
+
+
+async def exercise(call, doc):
+    await author(call, doc)
     return dict(verified=True, joints=2, points=6, weights_checked=12, bind_verified=True,
                 deformation_verified=False, undo_redo_verified=False)
+
+
+async def preview(call, doc):
+    from host.cinema4d.desktop_rigging import FRAMES, animate
+    fps = await call('get_fps', doc)
+    check(type(fps) is int and 1 <= fps <= 240 and await call('get_min_time', doc) <= 0.
+          and await call('get_max_time', doc) >= FRAMES[-1]/fps, 'desktop Skin preview timeline')
+    mesh, root = await author(call, doc)
+    motion = (0., 10., -5.)
+    await animate(call, root, 'x', motion, fps)
+    for frame, offset in zip(FRAMES, motion):
+        await call('set_time', doc, frame/fps)
+        points = await call('deform_cache_points', mesh, 0, 6)
+        faces = await call('deform_cache_points', mesh, 0, dict(faces=2))
+        check(all(page and page['frame'] == frame and page['fps'] == fps and page['offset'] == 0
+                  for page in (points, faces)), 'stale desktop deformation cache')
+        check(points['count'] == 6 and faces['count'] == 2 and faces['point_count'] == 6 and
+              faces['faces'] == FACES, 'desktop deformed mesh topology')
+        # All weighted points follow the root. Point zero is unweighted.
+        expected = POINTS[:]
+        for i in range(1, 6):
+            expected[3*i] += offset
+        check(close(points['points'], expected) and close(await call('get_mg', root), [offset, *IDENTITY[1:]]),
+              'desktop Skin deformation or joint motion')
+        check(await call('mesh_point_slice', mesh, 0, 6) == POINTS and close(await call('get_mg', mesh), IDENTITY),
+              'desktop Skin changed authored geometry')
+    return dict(verified=True, frames=list(FRAMES), points=6, keys=3, deformation_verified=True,
+                native_save_reload_verified=False, continuous_playback_verified=False, undo_redo_verified=False)
